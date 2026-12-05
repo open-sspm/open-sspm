@@ -24,7 +24,7 @@ Open-SSPM is a small “who has access to what” service. It syncs identities f
 - Server-rendered UI: Echo + templ; Tailwind v4 with custom component library; minimal vanilla JS for UX.
 
 ## Requirements
-- Go 1.26.x (go.mod uses toolchain `go1.26.0`)
+- Go 1.27.x (go.mod targets `go 1.27.4`)
 - Docker + Docker Compose
 - Node.js + npm (for building CSS)
 - Optional: `air` (live reload), `templ` (template generation), `sqlc` (regen DB code)

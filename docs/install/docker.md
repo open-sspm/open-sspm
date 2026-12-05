@@ -6,7 +6,7 @@ This repository uses Docker for the local PostgreSQL dependency. The checked-in 
 
 - Docker 20.10+
 - Docker Compose 2.0+
-- Go 1.26.x
+- Go 1.27.x
 - Node.js + npm
 
 ## Quick Start
@@ -102,14 +102,14 @@ If you want to run the published container image in Docker Compose, create your 
 ```yaml
 services:
   db:
-    image: postgres:17
+    image: postgres:19
     environment:
       POSTGRES_PASSWORD: postgres
       POSTGRES_DB: opensspm
     ports:
       - "5432:5432"
     volumes:
-      - db-data:/var/lib/postgresql/data
+      - db-data:/var/lib/postgresql
 
   api:
     image: ghcr.io/open-sspm/open-sspm:latest
