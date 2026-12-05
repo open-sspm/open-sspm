@@ -102,14 +102,14 @@ If you want to run the published container image in Docker Compose, create your 
 ```yaml
 services:
   db:
-    image: postgres:19
+    image: postgres:17
     environment:
       POSTGRES_PASSWORD: postgres
       POSTGRES_DB: opensspm
     ports:
       - "5432:5432"
     volumes:
-      - db-data:/var/lib/postgresql
+      - db-data:/var/lib/postgresql/data
 
   api:
     image: ghcr.io/open-sspm/open-sspm:latest
