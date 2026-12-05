@@ -64,7 +64,7 @@ func (s *dbSyncJobStore) EnqueueManualSyncJob(ctx context.Context, lane, connect
 	}
 	lane, connectorKind, sourceName = normalizedSyncJobScope(lane, connectorKind, sourceName)
 
-	for attempt := 0; attempt < 5; attempt++ {
+	for range 5 {
 		active, ok, err := s.getActiveSyncJobByScope(ctx, lane, connectorKind, sourceName)
 		if err != nil {
 			return err
@@ -112,7 +112,7 @@ func (s *dbSyncJobStore) EnqueueScheduledSyncJob(ctx context.Context, lane, conn
 	}
 	lane, connectorKind, sourceName = normalizedSyncJobScope(lane, connectorKind, sourceName)
 
-	for attempt := 0; attempt < 5; attempt++ {
+	for range 5 {
 		if _, ok, err := s.getActiveSyncJobByScope(ctx, lane, connectorKind, sourceName); err != nil {
 			return err
 		} else if ok {

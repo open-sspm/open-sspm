@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -137,9 +138,7 @@ func (r *workerHostRun) Go(component string, critical bool, fn func(context.Cont
 		return
 	}
 	component = stringsTrimDefault(component, "worker")
-	r.wg.Add(1)
-	go func() {
-		defer r.wg.Done()
+	r.wg.Go(func() {
 		err := fn(r.ctx)
 		if err == nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || r.ctx.Err() != nil {
 			return
@@ -155,7 +154,7 @@ func (r *workerHostRun) Go(component string, critical bool, fn func(context.Cont
 			slog.Error("worker critical component failed after error channel filled", "lane", r.laneName, "component", component, "err", err)
 		}
 		r.stop()
-	}()
+	})
 }
 
 // OnShutdown registers cleanup that runs after Wait returns. Lanes should
@@ -200,8 +199,8 @@ func (r *workerHostRun) Cleanup() error {
 	r.cleanupMu.Unlock()
 
 	var errs []error
-	for i := len(cleanups) - 1; i >= 0; i-- {
-		cleanup := cleanups[i]
+	for _, cleanup := range slices.Backward(cleanups) {
+
 		cleanupCtx, cancel := context.WithTimeout(context.Background(), workerShutdownTimeout)
 		err := cleanup.fn(cleanupCtx)
 		cancel()

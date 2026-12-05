@@ -1,6 +1,7 @@
 package googleworkspace
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/open-sspm/open-sspm/internal/connectors/capabilities"
@@ -45,10 +46,8 @@ func TestGoogleWorkspaceIntegrationCapabilities(t *testing.T) {
 	}
 
 	descriptor := discoveryIntegration.Descriptor()
-	for _, resource := range descriptor.Resources {
-		if resource == records.ResourceDiscoveryEvidence {
-			return
-		}
+	if slices.Contains(descriptor.Resources, records.ResourceDiscoveryEvidence) {
+		return
 	}
 	t.Fatalf("descriptor resources = %+v, want discovery evidence", descriptor.Resources)
 }

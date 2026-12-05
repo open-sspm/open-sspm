@@ -278,10 +278,7 @@ func formatSuccessRate(successes int64, finished int64) string {
 	if successes > finished {
 		successes = finished
 	}
-	percent := max(int((successes*100)/finished), 0)
-	if percent > 100 {
-		percent = 100
-	}
+	percent := min(max(int((successes*100)/finished), 0), 100)
 	return fmt.Sprintf("%d%%", percent)
 }
 

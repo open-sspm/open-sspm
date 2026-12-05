@@ -59,9 +59,9 @@ func TestClientTimesOutOnSlowServer(t *testing.T) {
 func TestClientRetriesOn429(t *testing.T) {
 	t.Parallel()
 
-	var calls int32
+	var calls atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		n := atomic.AddInt32(&calls, 1)
+		n := calls.Add(1)
 		if n == 1 {
 			w.Header().Set("Retry-After", "0")
 			http.Error(w, `{"message":"rate limited"}`, http.StatusTooManyRequests)
@@ -88,7 +88,7 @@ func TestClientRetriesOn429(t *testing.T) {
 	if len(teams) != 0 {
 		t.Fatalf("expected 0 teams, got %d", len(teams))
 	}
-	if got := atomic.LoadInt32(&calls); got < 2 {
+	if got := calls.Load(); got < 2 {
 		t.Fatalf("expected retries, got %d calls", got)
 	}
 }
@@ -96,14 +96,14 @@ func TestClientRetriesOn429(t *testing.T) {
 func TestClientRetriesGraphQLOn502(t *testing.T) {
 	t.Parallel()
 
-	var calls int32
+	var calls atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/api/graphql" {
 			http.NotFound(w, r)
 			return
 		}
 
-		n := atomic.AddInt32(&calls, 1)
+		n := calls.Add(1)
 		if n == 1 {
 			w.Header().Set("Retry-After", "0")
 			http.Error(w, "bad gateway", http.StatusBadGateway)
@@ -127,7 +127,7 @@ func TestClientRetriesGraphQLOn502(t *testing.T) {
 	if len(members) != 0 {
 		t.Fatalf("expected 0 members, got %d", len(members))
 	}
-	if got := atomic.LoadInt32(&calls); got < 2 {
+	if got := calls.Load(); got < 2 {
 		t.Fatalf("expected retries, got %d calls", got)
 	}
 }

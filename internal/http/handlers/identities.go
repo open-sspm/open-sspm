@@ -119,10 +119,7 @@ func (h *Handlers) HandleIdentities(c *echo.Context) error {
 		SourceName:            queryState.Source.Name,
 	}
 
-	requestedPage := page
-	if requestedPage < 1 {
-		requestedPage = 1
-	}
+	requestedPage := max(page, 1)
 	requestedOffset, requestedOffsetOK := pageOffsetInt32(requestedPage, perPage)
 
 	var rows []gen.ListIdentitiesInventoryPageByFiltersRow

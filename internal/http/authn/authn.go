@@ -115,7 +115,7 @@ func addVary(c *echo.Context, value string) {
 
 	header := c.Response().Header()
 	for _, line := range header.Values(echo.HeaderVary) {
-		for _, existing := range strings.Split(line, ",") {
+		for existing := range strings.SplitSeq(line, ",") {
 			if strings.EqualFold(strings.TrimSpace(existing), value) {
 				return
 			}

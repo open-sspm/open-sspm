@@ -26,8 +26,7 @@ func runMain(execute func() error, stderr io.Writer) int {
 }
 
 func exitCodeForError(err error, stderr io.Writer) int {
-	var ee *exitError
-	if errors.As(err, &ee) {
+	if ee, ok := errors.AsType[*exitError](err); ok {
 		if !ee.silent {
 			emitCommandError(resolveErrorForExitError(ee, err), "command failed", ee.code, stderr)
 		}

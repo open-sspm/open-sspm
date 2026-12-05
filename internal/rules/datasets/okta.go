@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"sort"
@@ -200,8 +201,7 @@ func (p *OktaProvider) asDatasetError(datasetKey string, err error) error {
 		return nil
 	}
 
-	var apiErr *oktaapi.APIError
-	if errors.As(err, &apiErr) {
+	if apiErr, ok := errors.AsType[*oktaapi.APIError](err); ok {
 		switch apiErr.StatusCode {
 		case 401, 403:
 			return engine.DatasetError{Kind: engine.DatasetErrorPermissionDenied, Err: err}
@@ -809,9 +809,7 @@ func (p *OktaProvider) loadLogStreams(ctx context.Context) ([]any, error) {
 		}
 		name := strings.TrimSpace(getString(s, "name"))
 		item := make(map[string]any, len(s)+2)
-		for k, v := range s {
-			item[k] = v
-		}
+		maps.Copy(item, s)
 		item["resource_id"] = fmt.Sprintf("okta_log_stream:%s", id)
 		item["display"] = name
 		rows = append(rows, item)

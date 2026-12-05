@@ -54,10 +54,7 @@ func (q BasicListQuery) Href() string {
 }
 
 func (q BasicListQuery) WithPage(page int) BasicListQuery {
-	q.Page = page
-	if q.Page < 1 {
-		q.Page = 1
-	}
+	q.Page = max(page, 1)
 	return q
 }
 

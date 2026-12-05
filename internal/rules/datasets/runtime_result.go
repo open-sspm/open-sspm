@@ -12,8 +12,7 @@ import (
 
 func runtimeResultFromRowsOrError(rows []any, err error) runtimev2.DatasetResult {
 	if err != nil {
-		var de engine.DatasetError
-		if errors.As(err, &de) {
+		if de, ok := errors.AsType[engine.DatasetError](err); ok {
 			msg := ""
 			if de.Err != nil {
 				msg = strings.TrimSpace(de.Err.Error())

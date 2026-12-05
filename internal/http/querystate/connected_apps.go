@@ -72,10 +72,7 @@ func (q ConnectedAppsQuery) Href() string {
 }
 
 func (q ConnectedAppsQuery) WithPage(page int) ConnectedAppsQuery {
-	q.Page = page
-	if q.Page < 1 {
-		q.Page = 1
-	}
+	q.Page = max(page, 1)
 	return q
 }
 

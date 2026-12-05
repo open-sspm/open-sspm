@@ -2,6 +2,7 @@ package querystate
 
 import (
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -30,9 +31,9 @@ func lastValue(values url.Values, key string) string {
 
 func lastNonEmptyValue(values url.Values, key string) string {
 	items := values[key]
-	for index := len(items) - 1; index >= 0; index-- {
-		if strings.TrimSpace(items[index]) != "" {
-			return items[index]
+	for _, item := range slices.Backward(items) {
+		if strings.TrimSpace(item) != "" {
+			return item
 		}
 	}
 	return ""

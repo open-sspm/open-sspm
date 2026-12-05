@@ -1,6 +1,7 @@
 package views
 
 import (
+	"maps"
 	"strconv"
 	"strings"
 
@@ -393,9 +394,7 @@ func CredentialsAskBar(data viewmodels.CredentialsViewData) AskBarConfig {
 		"90d":              {Field: "expires_in_days", Value: "90", Label: "< 90d", Tone: "warn"},
 		"newer-7d":         {Field: "newer_days", Value: "7", Label: "7d"},
 	}
-	for key, sourceKeyword := range programmaticSourceKeywords(data.Sources) {
-		keywords[key] = sourceKeyword
-	}
+	maps.Copy(keywords, programmaticSourceKeywords(data.Sources))
 
 	hints := []AskBarGrammarHint{
 		{
@@ -507,7 +506,7 @@ func credentialKindFilterLabel(value string) string {
 		return "secret"
 	}
 	labels := []string{}
-	for _, part := range strings.Split(value, ",") {
+	for part := range strings.SplitSeq(value, ",") {
 		part = strings.TrimSpace(part)
 		if part == "" {
 			continue
@@ -523,7 +522,7 @@ func credentialKindFilterLabel(value string) string {
 func credentialRiskFilterLabel(value string) string {
 	value = querystate.NormalizeCredentialRiskLevel(value)
 	labels := []string{}
-	for _, part := range strings.Split(value, ",") {
+	for part := range strings.SplitSeq(value, ",") {
 		part = strings.TrimSpace(part)
 		if part == "" {
 			continue
@@ -538,13 +537,13 @@ func credentialRiskFilterLabel(value string) string {
 
 func credentialRiskFilterTone(value string) string {
 	value = querystate.NormalizeCredentialRiskLevel(value)
-	for _, part := range strings.Split(value, ",") {
+	for part := range strings.SplitSeq(value, ",") {
 		switch strings.TrimSpace(part) {
 		case "critical", "high":
 			return "danger"
 		}
 	}
-	for _, part := range strings.Split(value, ",") {
+	for part := range strings.SplitSeq(value, ",") {
 		if strings.TrimSpace(part) == "medium" {
 			return "warn"
 		}

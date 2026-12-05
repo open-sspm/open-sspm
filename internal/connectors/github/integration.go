@@ -332,18 +332,13 @@ func (i *GitHubIntegration) Run(ctx context.Context, q *gen.Queries, pool *pgxpo
 
 		jobs := make(chan Team, len(teams))
 		results := make(chan teamResult, len(teams))
-		var teamsDone int64
+		var teamsDone atomic.Int64
 
-		workers := min(len(teams), i.workers)
-		if workers < 1 {
-			workers = 1
-		}
+		workers := max(min(len(teams), i.workers), 1)
 
 		var wg gosync.WaitGroup
 		for j := 0; j < workers; j++ {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
+			wg.Go(func() {
 				for team := range jobs {
 					if teamCtx.Err() != nil {
 						return
@@ -360,7 +355,7 @@ func (i *GitHubIntegration) Run(ctx context.Context, q *gen.Queries, pool *pgxpo
 						cancel()
 						continue
 					}
-					n := atomic.AddInt64(&teamsDone, 1)
+					n := teamsDone.Add(1)
 					report(registry.Event{
 						Source:  "github",
 						Stage:   "fetch-team-data",
@@ -370,7 +365,7 @@ func (i *GitHubIntegration) Run(ctx context.Context, q *gen.Queries, pool *pgxpo
 					})
 					results <- teamResult{slug: team.Slug, members: members, repos: repos}
 				}
-			}()
+			})
 		}
 
 		for _, team := range teams {

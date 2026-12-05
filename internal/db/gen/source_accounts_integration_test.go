@@ -20,13 +20,13 @@ func TestUpsertSourceAccountsBulkBySourcePreservesExistingEmailWhenIncomingEmail
 		externalID := "user-1"
 
 		initialRunID := insertSyncRun(t, ctx, pool, sourceKind, sourceName)
-		upsertSourceAccountForTest(t, ctx, pool, q, initialRunID, sourceKind, sourceName, externalID, stringPtr("known@example.com"))
+		upsertSourceAccountForTest(t, ctx, pool, q, initialRunID, sourceKind, sourceName, externalID, new("known@example.com"))
 
 		cases := []struct {
 			name  string
 			email *string
 		}{
-			{name: "blank", email: stringPtr("   ")},
+			{name: "blank", email: new("   ")},
 			{name: "null", email: nil},
 		}
 
@@ -54,10 +54,10 @@ func TestUpsertSourceAccountsBulkBySourcePopulatesBlankEmailWhenIncomingEmailPre
 		externalID := "user-2"
 
 		initialRunID := insertSyncRun(t, ctx, pool, sourceKind, sourceName)
-		upsertSourceAccountForTest(t, ctx, pool, q, initialRunID, sourceKind, sourceName, externalID, stringPtr(""))
+		upsertSourceAccountForTest(t, ctx, pool, q, initialRunID, sourceKind, sourceName, externalID, new(""))
 
 		updateRunID := insertSyncRun(t, ctx, pool, sourceKind, sourceName)
-		upsertSourceAccountForTest(t, ctx, pool, q, updateRunID, sourceKind, sourceName, externalID, stringPtr("filled@example.com"))
+		upsertSourceAccountForTest(t, ctx, pool, q, updateRunID, sourceKind, sourceName, externalID, new("filled@example.com"))
 
 		if got := fetchSourceAccountEmail(t, ctx, pool, sourceKind, sourceName, externalID); got != "filled@example.com" {
 			t.Fatalf("email = %q, want %q", got, "filled@example.com")
@@ -76,10 +76,10 @@ func TestUpsertSourceAccountsBulkBySourceOverwritesExistingEmailWhenIncomingEmai
 		externalID := "user-3"
 
 		initialRunID := insertSyncRun(t, ctx, pool, sourceKind, sourceName)
-		upsertSourceAccountForTest(t, ctx, pool, q, initialRunID, sourceKind, sourceName, externalID, stringPtr("old@example.com"))
+		upsertSourceAccountForTest(t, ctx, pool, q, initialRunID, sourceKind, sourceName, externalID, new("old@example.com"))
 
 		updateRunID := insertSyncRun(t, ctx, pool, sourceKind, sourceName)
-		upsertSourceAccountForTest(t, ctx, pool, q, updateRunID, sourceKind, sourceName, externalID, stringPtr("new@example.com"))
+		upsertSourceAccountForTest(t, ctx, pool, q, updateRunID, sourceKind, sourceName, externalID, new("new@example.com"))
 
 		if got := fetchSourceAccountEmail(t, ctx, pool, sourceKind, sourceName, externalID); got != "new@example.com" {
 			t.Fatalf("email = %q, want %q", got, "new@example.com")
@@ -149,6 +149,7 @@ func fetchSourceAccountEmail(t *testing.T, ctx context.Context, pool *pgxpool.Po
 	return email
 }
 
+//go:fix inline
 func stringPtr(s string) *string {
-	return &s
+	return new(s)
 }

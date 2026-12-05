@@ -2,6 +2,7 @@ package querystate
 
 import (
 	"net/url"
+	"slices"
 	"strings"
 )
 
@@ -48,10 +49,8 @@ func (q FindingsRulesQuery) FilterCount() int {
 
 func normalizeEnum(raw string, allowed ...string) string {
 	value := strings.ToLower(strings.TrimSpace(strings.ReplaceAll(raw, "-", "_")))
-	for _, candidate := range allowed {
-		if value == candidate {
-			return value
-		}
+	if slices.Contains(allowed, value) {
+		return value
 	}
 	return ""
 }

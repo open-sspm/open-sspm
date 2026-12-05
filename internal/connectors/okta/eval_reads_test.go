@@ -20,10 +20,10 @@ func TestClient_ListOktaSignOnPolicyRules_SuccessAndPagination(t *testing.T) {
 	const token = "testtoken"
 
 	var baseURL string
-	var requestCount int32
+	var requestCount atomic.Int32
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		atomic.AddInt32(&requestCount, 1)
+		requestCount.Add(1)
 
 		if got := r.Header.Get("Authorization"); got != "SSWS "+token {
 			t.Errorf("Authorization header = %q, want %q", got, "SSWS "+token)
@@ -65,7 +65,7 @@ func TestClient_ListOktaSignOnPolicyRules_SuccessAndPagination(t *testing.T) {
 	if got, want := len(rules), 2; got != want {
 		t.Fatalf("len(rules) = %d, want %d", got, want)
 	}
-	if got := atomic.LoadInt32(&requestCount); got != 2 {
+	if got := requestCount.Load(); got != 2 {
 		t.Fatalf("requestCount = %d, want %d", got, 2)
 	}
 
@@ -106,8 +106,7 @@ func TestClient_ListOktaSignOnPolicyRules_InvalidJSONReturnsNonAPIError(t *testi
 	if err == nil {
 		t.Fatalf("ListOktaSignOnPolicyRules() err = nil, want non-nil")
 	}
-	var apiErr *oktaapi.APIError
-	if errors.As(err, &apiErr) {
+	if _, ok := errors.AsType[*oktaapi.APIError](err); ok {
 		t.Fatalf("err is oktaapi.APIError, want non-API error: %v", err)
 	}
 	if got := err.Error(); got == "" || !strings.Contains(got, "decode okta sign-on policy rules") {

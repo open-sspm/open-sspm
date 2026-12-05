@@ -64,7 +64,7 @@ func addHXTrigger(c *echo.Context, eventName string, detail any) {
 		if strings.HasPrefix(existing, "{") {
 			_ = json.Unmarshal([]byte(existing), &triggers)
 		} else {
-			for _, name := range strings.Split(existing, ",") {
+			for name := range strings.SplitSeq(existing, ",") {
 				name = strings.TrimSpace(name)
 				if name != "" {
 					triggers[name] = struct{}{}

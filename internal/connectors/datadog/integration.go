@@ -86,12 +86,9 @@ func (i *DatadogIntegration) Run(ctx context.Context, q *gen.Queries, pool *pgxp
 
 		jobs := make(chan Role, len(roles))
 		results := make(chan roleMembersResult, len(roles))
-		var rolesDone int64
+		var rolesDone atomic.Int64
 
-		workers := min(len(roles), i.workers)
-		if workers < 1 {
-			workers = 1
-		}
+		workers := max(min(len(roles), i.workers), 1)
 
 		report(registry.Event{
 			Source:  "datadog",
@@ -103,9 +100,7 @@ func (i *DatadogIntegration) Run(ctx context.Context, q *gen.Queries, pool *pgxp
 
 		var wg gosync.WaitGroup
 		for w := 0; w < workers; w++ {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
+			wg.Go(func() {
 				for role := range jobs {
 					if rolesCtx.Err() != nil {
 						return
@@ -116,7 +111,7 @@ func (i *DatadogIntegration) Run(ctx context.Context, q *gen.Queries, pool *pgxp
 						cancel()
 						continue
 					}
-					n := atomic.AddInt64(&rolesDone, 1)
+					n := rolesDone.Add(1)
 					report(registry.Event{
 						Source:  "datadog",
 						Stage:   "fetch-role-members",
@@ -126,7 +121,7 @@ func (i *DatadogIntegration) Run(ctx context.Context, q *gen.Queries, pool *pgxp
 					})
 					results <- roleMembersResult{role: role, accountExternalIDs: accountExternalIDs}
 				}
-			}()
+			})
 		}
 
 		for _, role := range roles {
