@@ -43,10 +43,7 @@ func (q DiscoveryAppsQuery) Href() string {
 }
 
 func (q DiscoveryAppsQuery) WithPage(page int) DiscoveryAppsQuery {
-	q.Page = page
-	if q.Page < 1 {
-		q.Page = 1
-	}
+	q.Page = max(page, 1)
 	return q
 }
 

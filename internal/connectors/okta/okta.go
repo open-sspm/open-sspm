@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	sdk "github.com/okta/okta-sdk-golang/v6/okta"
+	sdk "github.com/okta/okta-sdk-golang/v7/okta"
 )
 
 type Client struct {
@@ -1100,8 +1100,7 @@ func formatOktaError(err error, resp *sdk.APIResponse) error {
 		status = resp.Response.Status
 		statusCode = resp.Response.StatusCode
 	}
-	var apiErr *sdk.GenericOpenAPIError
-	if errors.As(err, &apiErr) {
+	if apiErr, ok := errors.AsType[*sdk.GenericOpenAPIError](err); ok {
 		if statusCode >= 200 && statusCode < 300 {
 			msg := strings.TrimSpace(apiErr.Error())
 			if msg != "" {

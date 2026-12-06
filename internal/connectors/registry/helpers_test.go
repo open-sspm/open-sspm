@@ -14,15 +14,15 @@ type fakeDB struct {
 	execErr error
 }
 
-func (f fakeDB) Exec(context.Context, string, ...interface{}) (pgconn.CommandTag, error) {
+func (f fakeDB) Exec(context.Context, string, ...any) (pgconn.CommandTag, error) {
 	return pgconn.CommandTag{}, f.execErr
 }
 
-func (f fakeDB) Query(context.Context, string, ...interface{}) (pgx.Rows, error) {
+func (f fakeDB) Query(context.Context, string, ...any) (pgx.Rows, error) {
 	panic("unexpected Query call")
 }
 
-func (f fakeDB) QueryRow(context.Context, string, ...interface{}) pgx.Row {
+func (f fakeDB) QueryRow(context.Context, string, ...any) pgx.Row {
 	panic("unexpected QueryRow call")
 }
 

@@ -251,8 +251,8 @@ func oktaGroupBadgeFromEntitlement(entitlement gen.ListEntitlementsForAccountIDs
 
 func oktaGroupExternalIDFromEntitlementResource(resource string) string {
 	resource = strings.TrimSpace(resource)
-	if strings.HasPrefix(resource, "group:") {
-		return strings.TrimSpace(strings.TrimPrefix(resource, "group:"))
+	if after, ok := strings.CutPrefix(resource, "group:"); ok {
+		return strings.TrimSpace(after)
 	}
 	return resource
 }

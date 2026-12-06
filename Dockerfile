@@ -3,11 +3,11 @@
 # ============================================
 # FRONTEND STAGE
 # ============================================
-FROM node:22-alpine AS frontend
+FROM node:26-alpine AS frontend
 WORKDIR /app
 
 # Install dependencies
-RUN npm install --global npm@11.20.0
+RUN npm install --global npm@11.21.3
 COPY package.json package-lock.json ./
 COPY scripts/vendor-sync.mjs ./scripts/vendor-sync.mjs
 RUN npm ci
@@ -20,7 +20,7 @@ RUN npm run build:css
 # ============================================
 # GO BUILDER STAGE
 # ============================================
-FROM golang:1.26.5-alpine AS builder
+FROM golang:1.27.4-alpine AS builder
 
 # Install git (required for fetching some go modules)
 RUN apk add --no-cache git
@@ -47,7 +47,7 @@ RUN --mount=type=cache,target=/go/pkg/mod \
 # ============================================
 # FINAL STAGE
 # ============================================
-FROM alpine:3.24.1 AS runner
+FROM alpine:3.25.0 AS runner
 
 # Install runtime dependencies
 RUN apk add --no-cache ca-certificates wget

@@ -117,8 +117,7 @@ func (h *Handlers) renderSourceAccountsNeedingAnchorError(c *echo.Context, err e
 		return h.RenderPageNotFound(c)
 	}
 
-	var sourceErr sourceAccountNeedsAnchorNameError
-	if errors.As(err, &sourceErr) {
+	if _, ok := errors.AsType[sourceAccountNeedsAnchorNameError](err); ok {
 		return h.RenderPageNotFound(c)
 	}
 

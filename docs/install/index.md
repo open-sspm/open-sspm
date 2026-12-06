@@ -21,7 +21,7 @@ Before you configure connectors, you also need:
 
 For repo-local development you also need:
 
-- **Go 1.26.x**
+- **Go 1.27.x**
 - **Node.js + npm** for building CSS assets
 - **Docker Compose** if you want to use the checked-in local Postgres service
 

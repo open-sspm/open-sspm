@@ -643,7 +643,7 @@ func (c *Client) doAuthorizedJSONRequest(ctx context.Context, method, requestURL
 	statusCode := 0
 	backoff := 500 * time.Millisecond
 
-	for attempt := 0; attempt < googleMaxRetries; attempt++ {
+	for attempt := range googleMaxRetries {
 		if attempt > 0 {
 			select {
 			case <-ctx.Done():

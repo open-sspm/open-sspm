@@ -3,6 +3,7 @@ package identity
 import (
 	"encoding/json"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -411,10 +412,7 @@ func SummarizeAdminByKind(byKind map[string]int) string {
 		}
 		return strings.ToLower(pairs[i].kind) < strings.ToLower(pairs[j].kind)
 	})
-	max := len(pairs)
-	if max > 3 {
-		max = 3
-	}
+	max := min(len(pairs), 3)
 	parts := make([]string, 0, max)
 	for i := 0; i < max; i++ {
 		parts = append(parts, strconv.Itoa(pairs[i].count)+" "+shortKindLabel(pairs[i].kind, pairs[i].count))
@@ -537,12 +535,7 @@ func normalizedRoleText(raw string) string {
 }
 
 func hasToken(tokens []string, want string) bool {
-	for _, token := range tokens {
-		if token == want {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(tokens, want)
 }
 
 func hasAnyToken(tokens []string, wants ...string) bool {

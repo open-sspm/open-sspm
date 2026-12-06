@@ -43,7 +43,6 @@ func TestParseLinkedAccountSortMode(t *testing.T) {
 		"unknown":  IdentityLinkedAccountSortGrants,
 	}
 	for raw, want := range tests {
-		raw, want := raw, want
 		t.Run(raw, func(t *testing.T) {
 			t.Parallel()
 			if got := ParseLinkedAccountSortMode(raw); got != want {

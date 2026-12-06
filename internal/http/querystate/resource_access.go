@@ -60,10 +60,7 @@ func (q ResourceAccessQuery) Href() string {
 }
 
 func (q ResourceAccessQuery) WithPage(page int) ResourceAccessQuery {
-	q.Page = page
-	if q.Page < 1 {
-		q.Page = 1
-	}
+	q.Page = max(page, 1)
 	return q
 }
 

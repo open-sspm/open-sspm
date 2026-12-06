@@ -1178,7 +1178,7 @@ func insertDiscoveryOAuthEvents(t *testing.T, ctx context.Context, q *gen.Querie
 	}
 
 	now := time.Now().UTC()
-	for i := 0; i < actorCount; i++ {
+	for i := range actorCount {
 		suffix := strconv.Itoa(i)
 		signalKinds = append(signalKinds, "oauth_grant")
 		eventExternalIDs = append(eventExternalIDs, sourceAppID+"-event-"+suffix)

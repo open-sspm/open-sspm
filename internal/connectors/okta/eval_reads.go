@@ -10,7 +10,7 @@ import (
 	"net/url"
 	"strings"
 
-	sdk "github.com/okta/okta-sdk-golang/v6/okta"
+	sdk "github.com/okta/okta-sdk-golang/v7/okta"
 	"github.com/open-sspm/open-sspm/internal/connectors/oktaapi"
 )
 
@@ -388,8 +388,7 @@ func oktaAPIErrorFromSDK(err error, resp *sdk.APIResponse) error {
 	}
 
 	summary := ""
-	var apiErr *sdk.GenericOpenAPIError
-	if errors.As(err, &apiErr) {
+	if apiErr, ok := errors.AsType[*sdk.GenericOpenAPIError](err); ok {
 		if model := apiErr.Model(); model != nil {
 			switch v := model.(type) {
 			case sdk.Error:

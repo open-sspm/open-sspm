@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"strconv"
 	"strings"
 	"time"
@@ -31,9 +32,7 @@ func (p *OktaStateProjector) Counts() map[string]int64 {
 	if p == nil {
 		return out
 	}
-	for key, value := range p.counts {
-		out[key] = value
-	}
+	maps.Copy(out, p.counts)
 	return out
 }
 

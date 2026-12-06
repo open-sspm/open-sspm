@@ -137,18 +137,13 @@ func (i *EntraIntegration) collectEntraAppRoleEntitlements(ctx context.Context, 
 
 	jobs := make(chan ServicePrincipal, len(servicePrincipals))
 	results := make(chan entraSPAssignmentsResult, len(servicePrincipals))
-	var assignmentsDone int64
+	var assignmentsDone atomic.Int64
 
-	workers := min(len(servicePrincipals), entraEntitlementWorkers)
-	if workers < 1 {
-		workers = 1
-	}
+	workers := max(min(len(servicePrincipals), entraEntitlementWorkers), 1)
 
 	var wg gosync.WaitGroup
 	for worker := 0; worker < workers; worker++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			for sp := range jobs {
 				if assignmentsCtx.Err() != nil {
 					return
@@ -162,7 +157,7 @@ func (i *EntraIntegration) collectEntraAppRoleEntitlements(ctx context.Context, 
 					cancelAssignments()
 					continue
 				}
-				n := atomic.AddInt64(&assignmentsDone, 1)
+				n := assignmentsDone.Add(1)
 				report(registry.Event{
 					Source:  "entra",
 					Stage:   "list-entitlements",
@@ -172,7 +167,7 @@ func (i *EntraIntegration) collectEntraAppRoleEntitlements(ctx context.Context, 
 				})
 				results <- entraSPAssignmentsResult{ServicePrincipal: sp, Assignments: assignments}
 			}
-		}()
+		})
 	}
 
 	for _, sp := range servicePrincipals {
@@ -257,17 +252,12 @@ func (i *EntraIntegration) collectEntraAppRoleEntitlements(ctx context.Context, 
 
 	groupJobs := make(chan string, len(groupIDs))
 	groupResults := make(chan entraGroupMembersResult, len(groupIDs))
-	var groupsDone int64
+	var groupsDone atomic.Int64
 
-	groupWorkers := min(len(groupIDs), entraEntitlementWorkers)
-	if groupWorkers < 1 {
-		groupWorkers = 1
-	}
+	groupWorkers := max(min(len(groupIDs), entraEntitlementWorkers), 1)
 
 	for worker := 0; worker < groupWorkers; worker++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			for groupID := range groupJobs {
 				if groupCtx.Err() != nil {
 					return
@@ -281,7 +271,7 @@ func (i *EntraIntegration) collectEntraAppRoleEntitlements(ctx context.Context, 
 					cancelGroups()
 					continue
 				}
-				n := atomic.AddInt64(&groupsDone, 1)
+				n := groupsDone.Add(1)
 				report(registry.Event{
 					Source:  "entra",
 					Stage:   "list-entitlements",
@@ -291,7 +281,7 @@ func (i *EntraIntegration) collectEntraAppRoleEntitlements(ctx context.Context, 
 				})
 				groupResults <- entraGroupMembersResult{GroupID: groupID, Users: users}
 			}
-		}()
+		})
 	}
 
 	for _, groupID := range groupIDs {
@@ -455,18 +445,13 @@ func (i *EntraIntegration) collectEntraDirectoryRoleEntitlements(ctx context.Con
 
 	groupJobs := make(chan string, len(groupIDs))
 	groupResults := make(chan entraGroupMembersResult, len(groupIDs))
-	var groupsDone int64
+	var groupsDone atomic.Int64
 
-	groupWorkers := min(len(groupIDs), entraEntitlementWorkers)
-	if groupWorkers < 1 {
-		groupWorkers = 1
-	}
+	groupWorkers := max(min(len(groupIDs), entraEntitlementWorkers), 1)
 
 	var wg gosync.WaitGroup
 	for worker := 0; worker < groupWorkers; worker++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			for groupID := range groupJobs {
 				if groupCtx.Err() != nil {
 					return
@@ -480,7 +465,7 @@ func (i *EntraIntegration) collectEntraDirectoryRoleEntitlements(ctx context.Con
 					cancelGroups()
 					continue
 				}
-				n := atomic.AddInt64(&groupsDone, 1)
+				n := groupsDone.Add(1)
 				report(registry.Event{
 					Source:  "entra",
 					Stage:   "list-entitlements",
@@ -490,7 +475,7 @@ func (i *EntraIntegration) collectEntraDirectoryRoleEntitlements(ctx context.Con
 				})
 				groupResults <- entraGroupMembersResult{GroupID: groupID, Users: users}
 			}
-		}()
+		})
 	}
 
 	for _, groupID := range groupIDs {

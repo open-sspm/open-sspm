@@ -1,6 +1,7 @@
 package entra
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/open-sspm/open-sspm/internal/connectors/capabilities"
@@ -36,10 +37,8 @@ func TestEntraIntegrationCapabilitiesDescribeDiscovery(t *testing.T) {
 	}
 
 	descriptor := integration.Descriptor()
-	for _, resource := range descriptor.Resources {
-		if resource == records.ResourceDiscoveryEvidence {
-			return
-		}
+	if slices.Contains(descriptor.Resources, records.ResourceDiscoveryEvidence) {
+		return
 	}
 	t.Fatalf("descriptor resources = %+v, want discovery evidence", descriptor.Resources)
 }

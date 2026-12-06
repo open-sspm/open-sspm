@@ -137,9 +137,9 @@ func buildAskBarSuggestions(cfg views.AskBarConfig, rawText string, force bool) 
 	}
 
 	var errorText string
-	if colonIdx := strings.Index(t, ":"); colonIdx >= 0 {
-		fieldPart := strings.TrimSpace(t[:colonIdx])
-		valuePart := strings.TrimSpace(t[colonIdx+1:])
+	if before, after, ok := strings.Cut(t, ":"); ok {
+		fieldPart := strings.TrimSpace(before)
+		valuePart := strings.TrimSpace(after)
 		if field := aliases[fieldPart]; field != "" {
 			if valuePart == "" {
 				for kw, tok := range keywords {
@@ -225,10 +225,7 @@ func buildAskBarSuggestions(cfg views.AskBarConfig, rawText string, force bool) 
 		return matches[i].item.Label < matches[j].item.Label
 	})
 
-	limit := len(matches)
-	if limit > 8 {
-		limit = 8
-	}
+	limit := min(len(matches), 8)
 	items := make([]views.AskBarSuggestionItem, 0, limit)
 	for i := 0; i < limit; i++ {
 		items = append(items, matches[i].item)

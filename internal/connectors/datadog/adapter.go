@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
 	"strings"
@@ -191,12 +192,12 @@ func (a *sdkAdapter) ListAuditEvents(ctx context.Context, since time.Time) ([]Au
 	}
 	body := datadogv2.AuditLogsSearchEventsRequest{
 		Filter: &datadogv2.AuditLogsQueryFilter{
-			From: datadogsdk.PtrString(since.UTC().Format(time.RFC3339)),
-			To:   datadogsdk.PtrString("now"),
+			From: new(since.UTC().Format(time.RFC3339)),
+			To:   new("now"),
 		},
 		Options: &datadogv2.AuditLogsQueryOptions{
 			TimeOffset: datadogsdk.PtrInt64(0),
-			Timezone:   datadogsdk.PtrString("GMT"),
+			Timezone:   new("GMT"),
 		},
 		Page: &datadogv2.AuditLogsQueryPageOptions{
 			Limit: datadogsdk.PtrInt32(datadogPageSize),
@@ -455,9 +456,7 @@ func mapDatadogAuditEvent(item datadogv2.AuditLogsEvent) (AuditEvent, error) {
 	message := ""
 	service := ""
 	if attrs != nil {
-		for key, value := range attrs.GetAttributes() {
-			eventAttrs[key] = value
-		}
+		maps.Copy(eventAttrs, attrs.GetAttributes())
 		timestamp = attrs.GetTimestamp()
 		message = strings.TrimSpace(attrs.GetMessage())
 		service = strings.TrimSpace(attrs.GetService())

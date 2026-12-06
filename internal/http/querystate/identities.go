@@ -61,10 +61,7 @@ func (q IdentitiesQuery) Href() string {
 }
 
 func (q IdentitiesQuery) WithPage(page int) IdentitiesQuery {
-	q.Page = page
-	if q.Page < 1 {
-		q.Page = 1
-	}
+	q.Page = max(page, 1)
 	return q
 }
 

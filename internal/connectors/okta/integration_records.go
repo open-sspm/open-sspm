@@ -149,10 +149,7 @@ func (i *OktaIntegration) syncOktaGroupsRecords(ctx context.Context, emitter cap
 		}
 	}
 
-	workers := min(len(groups), i.workers)
-	if workers < 1 {
-		workers = 1
-	}
+	workers := max(min(len(groups), i.workers), 1)
 
 	jobCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -161,7 +158,7 @@ func (i *OktaIntegration) syncOktaGroupsRecords(ctx context.Context, emitter cap
 	var errOnce sync.Once
 	var wg sync.WaitGroup
 	jobs := make(chan Group, len(groups))
-	var done int64
+	var done atomic.Int64
 
 	worker := func() {
 		defer wg.Done()
@@ -205,7 +202,7 @@ func (i *OktaIntegration) syncOktaGroupsRecords(ctx context.Context, emitter cap
 					return
 				}
 			}
-			n := atomic.AddInt64(&done, 1)
+			n := done.Add(1)
 			report(registry.Event{
 				Source:  "okta",
 				Stage:   "sync-groups",
@@ -254,10 +251,7 @@ func (i *OktaIntegration) syncOktaAppAssignmentsRecords(ctx context.Context, emi
 		return appExternalIDs, nil
 	}
 
-	workers := min(len(validApps), i.workers)
-	if workers < 1 {
-		workers = 1
-	}
+	workers := max(min(len(validApps), i.workers), 1)
 
 	jobCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -266,7 +260,7 @@ func (i *OktaIntegration) syncOktaAppAssignmentsRecords(ctx context.Context, emi
 	var errOnce sync.Once
 	var wg sync.WaitGroup
 	jobs := make(chan App, len(validApps))
-	var done int64
+	var done atomic.Int64
 
 	worker := func() {
 		defer wg.Done()
@@ -295,7 +289,7 @@ func (i *OktaIntegration) syncOktaAppAssignmentsRecords(ctx context.Context, emi
 					return
 				}
 			}
-			n := atomic.AddInt64(&done, 1)
+			n := done.Add(1)
 			report(registry.Event{
 				Source:  "okta",
 				Stage:   "sync-app-assignments",
@@ -325,10 +319,7 @@ func (i *OktaIntegration) syncOktaAppGroupAssignmentsRecords(ctx context.Context
 	}
 	report(registry.Event{Source: "okta", Stage: "sync-app-group-assignments", Current: 0, Total: int64(len(appExternalIDs)), Message: fmt.Sprintf("syncing %d apps", len(appExternalIDs))})
 
-	workers := min(len(appExternalIDs), i.workers)
-	if workers < 1 {
-		workers = 1
-	}
+	workers := max(min(len(appExternalIDs), i.workers), 1)
 
 	jobCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -337,7 +328,7 @@ func (i *OktaIntegration) syncOktaAppGroupAssignmentsRecords(ctx context.Context
 	var errOnce sync.Once
 	var wg sync.WaitGroup
 	jobs := make(chan string, len(appExternalIDs))
-	var done int64
+	var done atomic.Int64
 
 	worker := func() {
 		defer wg.Done()
@@ -372,7 +363,7 @@ func (i *OktaIntegration) syncOktaAppGroupAssignmentsRecords(ctx context.Context
 					return
 				}
 			}
-			n := atomic.AddInt64(&done, 1)
+			n := done.Add(1)
 			report(registry.Event{
 				Source:  "okta",
 				Stage:   "sync-app-group-assignments",

@@ -35,10 +35,7 @@ func (q AppsQuery) Href() string {
 }
 
 func (q AppsQuery) WithPage(page int) AppsQuery {
-	q.Page = page
-	if q.Page < 1 {
-		q.Page = 1
-	}
+	q.Page = max(page, 1)
 	return q
 }
 

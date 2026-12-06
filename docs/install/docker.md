@@ -6,7 +6,7 @@ This repository uses Docker for the local PostgreSQL dependency. The checked-in 
 
 - Docker 20.10+
 - Docker Compose 2.0+
-- Go 1.26.x
+- Go 1.27.x
 - Node.js + npm
 
 ## Quick Start

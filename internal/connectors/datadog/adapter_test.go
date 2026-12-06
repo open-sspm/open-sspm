@@ -122,7 +122,6 @@ func TestSDKAdapterAPIErrorsIncludeBodyMessageAndResponseDetails(t *testing.T) {
 	}
 
 	for _, tc := range tests {
-		tc := tc
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
@@ -389,7 +388,7 @@ func newTestSDKAdapter(t *testing.T, handler http.HandlerFunc) *sdkAdapter {
 func datadogUsersResponseJSON(start, count int) string {
 	var body strings.Builder
 	body.WriteString(`{"data":[`)
-	for i := 0; i < count; i++ {
+	for i := range count {
 		if i > 0 {
 			body.WriteByte(',')
 		}

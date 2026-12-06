@@ -1,6 +1,7 @@
 package okta
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/open-sspm/open-sspm/internal/connectors/capabilities"
@@ -126,10 +127,8 @@ func assertDiscoveryCapabilityResource(t *testing.T, cap *capabilities.Discovery
 
 func assertDescriptorResource(t *testing.T, descriptor capabilities.Descriptor, resource records.ResourceName) {
 	t.Helper()
-	for _, got := range descriptor.Resources {
-		if got == resource {
-			return
-		}
+	if slices.Contains(descriptor.Resources, resource) {
+		return
 	}
 	t.Fatalf("descriptor missing resource %s", resource)
 }

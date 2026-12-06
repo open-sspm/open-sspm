@@ -81,16 +81,16 @@ func TestDBRunner_IntegrationSupportsRunModeFromCapabilities(t *testing.T) {
 
 	tailRunner := &DBRunner{mode: registry.RunModeTail}
 	integration := stubCapabilityIntegration{
-		stubIntegration: stubIntegration{kind: "okta", name: "example.okta.com", role: registry.RoleIdP},
-		caps:            capabilities.Capabilities{Tail: &capabilities.TailCapability{}},
+		kind: "okta", name: "example.okta.com", role: registry.RoleIdP,
+		caps: capabilities.Capabilities{Tail: &capabilities.TailCapability{}},
 	}
 	if !tailRunner.integrationSupportsRunMode(integration) {
 		t.Fatalf("capability integration should run in tail mode when tail is declared")
 	}
 
 	fullOnly := stubCapabilityIntegration{
-		stubIntegration: stubIntegration{kind: "okta", name: "example.okta.com", role: registry.RoleIdP},
-		caps:            capabilities.Capabilities{Full: &capabilities.FullCapability{}},
+		kind: "okta", name: "example.okta.com", role: registry.RoleIdP,
+		caps: capabilities.Capabilities{Full: &capabilities.FullCapability{}},
 	}
 	if tailRunner.integrationSupportsRunMode(fullOnly) {
 		t.Fatalf("capability integration without tail should be skipped in tail mode")
@@ -98,8 +98,8 @@ func TestDBRunner_IntegrationSupportsRunModeFromCapabilities(t *testing.T) {
 
 	discoveryRunner := &DBRunner{mode: registry.RunModeDiscovery}
 	discoveryIntegration := stubCapabilityIntegration{
-		stubIntegration: stubIntegration{kind: "okta", name: "example.okta.com", role: registry.RoleIdP},
-		caps:            capabilities.Capabilities{Discovery: &capabilities.DiscoveryCapability{}},
+		kind: "okta", name: "example.okta.com", role: registry.RoleIdP,
+		caps: capabilities.Capabilities{Discovery: &capabilities.DiscoveryCapability{}},
 	}
 	if !discoveryRunner.integrationSupportsRunMode(discoveryIntegration) {
 		t.Fatalf("capability integration should run in discovery mode when discovery is declared")
@@ -120,16 +120,16 @@ func TestDBRunner_DiscoveryModeFiltering(t *testing.T) {
 	}
 
 	modeAwareEnabled := stubModeAwareIntegration{
-		stubIntegration: stubIntegration{kind: "okta", name: "example.okta.com", role: registry.RoleIdP},
-		supported:       map[registry.RunMode]bool{registry.RunModeDiscovery: true},
+		kind: "okta", name: "example.okta.com", role: registry.RoleIdP,
+		supported: map[registry.RunMode]bool{registry.RunModeDiscovery: true},
 	}
 	if !discoveryRunner.integrationSupportsRunMode(modeAwareEnabled) {
 		t.Fatalf("mode-aware integration should run in discovery mode when enabled")
 	}
 
 	modeAwareDisabled := stubModeAwareIntegration{
-		stubIntegration: stubIntegration{kind: "okta", name: "example.okta.com", role: registry.RoleIdP},
-		supported:       map[registry.RunMode]bool{registry.RunModeDiscovery: false},
+		kind: "okta", name: "example.okta.com", role: registry.RoleIdP,
+		supported: map[registry.RunMode]bool{registry.RunModeDiscovery: false},
 	}
 	if discoveryRunner.integrationSupportsRunMode(modeAwareDisabled) {
 		t.Fatalf("mode-aware integration should be skipped in discovery mode when disabled")

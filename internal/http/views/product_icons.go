@@ -252,7 +252,7 @@ func productIconDomainSlugs(value string) []string {
 	}
 
 	labels := make([]string, 0, 3)
-	for _, part := range strings.Split(host, ".") {
+	for part := range strings.SplitSeq(host, ".") {
 		part = strings.TrimSpace(part)
 		if part != "" {
 			labels = append(labels, part)

@@ -10,7 +10,7 @@ import (
 	"net/url"
 	"strings"
 
-	sdk "github.com/okta/okta-sdk-golang/v6/okta"
+	sdk "github.com/okta/okta-sdk-golang/v7/okta"
 	"github.com/open-sspm/open-sspm/internal/connectors/oktaapi"
 )
 

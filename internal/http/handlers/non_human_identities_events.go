@@ -120,8 +120,8 @@ func nonHumanIdentitiesRefererInfo(c *echo.Context) (nonHumanIdentitiesReferer, 
 		path:  path,
 		query: parsed.Query(),
 	}
-	if strings.HasPrefix(path, querystate.NonHumanIdentitiesBasePath()+"/") {
-		info.principalRef = strings.TrimPrefix(path, querystate.NonHumanIdentitiesBasePath()+"/")
+	if after, ok := strings.CutPrefix(path, querystate.NonHumanIdentitiesBasePath()+"/"); ok {
+		info.principalRef = after
 	}
 	return info, true
 }

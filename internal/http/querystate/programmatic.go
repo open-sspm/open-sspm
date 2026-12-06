@@ -41,10 +41,7 @@ func (q AppAssetsQuery) Href() string {
 }
 
 func (q AppAssetsQuery) WithPage(page int) AppAssetsQuery {
-	q.Page = page
-	if q.Page < 1 {
-		q.Page = 1
-	}
+	q.Page = max(page, 1)
 	return q
 }
 
@@ -243,10 +240,7 @@ func (q CredentialsQuery) ExportHref() string {
 }
 
 func (q CredentialsQuery) WithPage(page int) CredentialsQuery {
-	q.Page = page
-	if q.Page < 1 {
-		q.Page = 1
-	}
+	q.Page = max(page, 1)
 	return q
 }
 
@@ -281,10 +275,7 @@ func (q CredentialsQuery) WithExpiryState(expiryState string) CredentialsQuery {
 }
 
 func (q CredentialsQuery) WithExpiresInDays(days int) CredentialsQuery {
-	q.ExpiresInDays = days
-	if q.ExpiresInDays < 0 {
-		q.ExpiresInDays = 0
-	}
+	q.ExpiresInDays = max(days, 0)
 	if q.ExpiresInDays > 3650 {
 		q.ExpiresInDays = 3650
 	}
@@ -305,10 +296,7 @@ func (q CredentialsQuery) WithAsset(asset string) CredentialsQuery {
 }
 
 func (q CredentialsQuery) WithNewerThanDays(days int) CredentialsQuery {
-	q.NewerThanDays = days
-	if q.NewerThanDays < 0 {
-		q.NewerThanDays = 0
-	}
+	q.NewerThanDays = max(days, 0)
 	if q.NewerThanDays > 3650 {
 		q.NewerThanDays = 3650
 	}

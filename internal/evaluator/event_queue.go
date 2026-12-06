@@ -332,10 +332,7 @@ func startEventEvaluationLeaseHeartbeat(ctx context.Context, claim *eventEvaluat
 				return
 			case <-ticker.C:
 			}
-			timeout := interval
-			if timeout < time.Second {
-				timeout = time.Second
-			}
+			timeout := max(interval, time.Second)
 			renewCtx, renewCancel := context.WithTimeout(hbCtx, timeout)
 			err := claim.RenewActive(renewCtx)
 			renewCancel()

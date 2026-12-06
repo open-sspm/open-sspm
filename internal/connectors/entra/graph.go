@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
 	"strings"
@@ -119,7 +120,7 @@ func (c *Client) ListUsers(ctx context.Context) ([]User, error) {
 	result, err := c.graph.Users().Get(ctx, &users.UsersRequestBuilderGetRequestConfiguration{
 		QueryParameters: &users.UsersRequestBuilderGetQueryParameters{
 			Select: []string{"id", "displayName", "mail", "userPrincipalName", "otherMails", "proxyAddresses", "userType", "accountEnabled", "createdDateTime"},
-			Top:    int32Ptr(defaultPageSize),
+			Top:    new(defaultPageSize),
 		},
 	})
 	if err != nil {
@@ -201,7 +202,7 @@ func (c *Client) ListApplications(ctx context.Context) ([]Application, error) {
 	result, err := c.graph.Applications().Get(ctx, &applications.ApplicationsRequestBuilderGetRequestConfiguration{
 		QueryParameters: &applications.ApplicationsRequestBuilderGetQueryParameters{
 			Select: []string{"id", "appId", "displayName", "publisherDomain", "verifiedPublisher", "createdDateTime", "passwordCredentials", "keyCredentials"},
-			Top:    int32Ptr(defaultPageSize),
+			Top:    new(defaultPageSize),
 		},
 	})
 	if err != nil {
@@ -222,7 +223,7 @@ func (c *Client) DeltaApplications(ctx context.Context, deltaLink string) (Delta
 		result, err := c.graph.Applications().Delta().GetAsDeltaGetResponse(ctx, &applications.DeltaRequestBuilderGetRequestConfiguration{
 			QueryParameters: &applications.DeltaRequestBuilderGetQueryParameters{
 				Select: []string{"id", "appId", "displayName", "publisherDomain", "verifiedPublisher", "createdDateTime", "passwordCredentials", "keyCredentials"},
-				Top:    int32Ptr(defaultPageSize),
+				Top:    new(defaultPageSize),
 			},
 		})
 		if err != nil {
@@ -241,7 +242,7 @@ func (c *Client) ListServicePrincipals(ctx context.Context) ([]ServicePrincipal,
 	result, err := c.graph.ServicePrincipals().Get(ctx, &serviceprincipals.ServicePrincipalsRequestBuilderGetRequestConfiguration{
 		QueryParameters: &serviceprincipals.ServicePrincipalsRequestBuilderGetQueryParameters{
 			Select: []string{"id", "appId", "displayName", "publisherName", "verifiedPublisher", "accountEnabled", "servicePrincipalType", "createdDateTime", "appRoles", "passwordCredentials", "keyCredentials"},
-			Top:    int32Ptr(defaultPageSize),
+			Top:    new(defaultPageSize),
 		},
 	})
 	if err != nil {
@@ -262,7 +263,7 @@ func (c *Client) DeltaServicePrincipals(ctx context.Context, deltaLink string) (
 		result, err := c.graph.ServicePrincipals().Delta().GetAsDeltaGetResponse(ctx, &serviceprincipals.DeltaRequestBuilderGetRequestConfiguration{
 			QueryParameters: &serviceprincipals.DeltaRequestBuilderGetQueryParameters{
 				Select: []string{"id", "appId", "displayName", "publisherName", "verifiedPublisher", "accountEnabled", "servicePrincipalType", "createdDateTime", "appRoles", "passwordCredentials", "keyCredentials"},
-				Top:    int32Ptr(defaultPageSize),
+				Top:    new(defaultPageSize),
 			},
 		})
 		if err != nil {
@@ -298,7 +299,7 @@ func (c *Client) ListGroups(ctx context.Context) ([]Group, error) {
 	result, err := c.graph.Groups().Get(ctx, &groups.GroupsRequestBuilderGetRequestConfiguration{
 		QueryParameters: &groups.GroupsRequestBuilderGetQueryParameters{
 			Select: []string{"id", "displayName", "mail", "mailEnabled", "securityEnabled", "groupTypes"},
-			Top:    int32Ptr(defaultPageSize),
+			Top:    new(defaultPageSize),
 		},
 	})
 	if err != nil {
@@ -342,7 +343,7 @@ func (c *Client) ListGroupUserMembers(ctx context.Context, groupID string) ([]Us
 	result, err := c.graph.Groups().ByGroupId(groupID).Members().GraphUser().Get(ctx, &groups.ItemMembersGraphUserRequestBuilderGetRequestConfiguration{
 		QueryParameters: &groups.ItemMembersGraphUserRequestBuilderGetQueryParameters{
 			Select: []string{"id", "displayName", "mail", "userPrincipalName", "otherMails", "proxyAddresses", "userType", "accountEnabled", "createdDateTime"},
-			Top:    int32Ptr(defaultPageSize),
+			Top:    new(defaultPageSize),
 		},
 	})
 	if err != nil {
@@ -363,9 +364,9 @@ func (c *Client) ListGroupTransitiveUserMembers(ctx context.Context, groupID str
 	result, err := c.graph.Groups().ByGroupId(groupID).TransitiveMembers().GraphUser().Get(ctx, &groups.ItemTransitiveMembersGraphUserRequestBuilderGetRequestConfiguration{
 		Headers: headers,
 		QueryParameters: &groups.ItemTransitiveMembersGraphUserRequestBuilderGetQueryParameters{
-			Count:  boolPtr(true),
+			Count:  new(true),
 			Select: []string{"id", "displayName", "mail", "userPrincipalName", "otherMails", "proxyAddresses", "userType", "accountEnabled", "createdDateTime"},
-			Top:    int32Ptr(defaultPageSize),
+			Top:    new(defaultPageSize),
 		},
 	})
 	if err != nil {
@@ -407,7 +408,7 @@ func (c *Client) ListApplicationOwners(ctx context.Context, applicationID string
 	result, err := c.graph.Applications().ByApplicationId(applicationID).Owners().Get(ctx, &applications.ItemOwnersRequestBuilderGetRequestConfiguration{
 		QueryParameters: &applications.ItemOwnersRequestBuilderGetQueryParameters{
 			Select: []string{"id", "displayName", "mail", "userPrincipalName", "appId"},
-			Top:    int32Ptr(defaultPageSize),
+			Top:    new(defaultPageSize),
 		},
 	})
 	if err != nil {
@@ -425,7 +426,7 @@ func (c *Client) ListServicePrincipalOwners(ctx context.Context, servicePrincipa
 	result, err := c.graph.ServicePrincipals().ByServicePrincipalId(servicePrincipalID).Owners().Get(ctx, &serviceprincipals.ItemOwnersRequestBuilderGetRequestConfiguration{
 		QueryParameters: &serviceprincipals.ItemOwnersRequestBuilderGetQueryParameters{
 			Select: []string{"id", "displayName", "mail", "userPrincipalName", "appId"},
-			Top:    int32Ptr(defaultPageSize),
+			Top:    new(defaultPageSize),
 		},
 	})
 	if err != nil {
@@ -438,7 +439,7 @@ func (c *Client) ListDirectoryAudits(ctx context.Context, since *time.Time) ([]D
 	query := &auditlogs.DirectoryAuditsRequestBuilderGetQueryParameters{
 		Orderby: []string{"activityDateTime desc"},
 		Select:  []string{"id", "category", "result", "activityDisplayName", "activityDateTime", "initiatedBy", "targetResources"},
-		Top:     int32Ptr(directoryAuditsTop),
+		Top:     new(directoryAuditsTop),
 	}
 	if since != nil && !since.IsZero() {
 		filter := "activityDateTime ge " + since.UTC().Format(time.RFC3339)
@@ -458,7 +459,7 @@ func (c *Client) ListSignIns(ctx context.Context, since *time.Time) ([]SignInEve
 	query := &auditlogs.SignInsRequestBuilderGetQueryParameters{
 		Orderby: []string{"createdDateTime desc"},
 		Select:  []string{"id", "createdDateTime", "appId", "appDisplayName", "resourceDisplayName", "userId", "userDisplayName", "userPrincipalName"},
-		Top:     int32Ptr(defaultPageSize),
+		Top:     new(defaultPageSize),
 	}
 	if since != nil && !since.IsZero() {
 		filter := "createdDateTime ge " + since.UTC().Format(time.RFC3339)
@@ -478,7 +479,7 @@ func (c *Client) ListOAuth2PermissionGrants(ctx context.Context) ([]OAuth2Permis
 	result, err := c.graph.Oauth2PermissionGrants().Get(ctx, &oauth2permissiongrants.Oauth2PermissionGrantsRequestBuilderGetRequestConfiguration{
 		QueryParameters: &oauth2permissiongrants.Oauth2PermissionGrantsRequestBuilderGetQueryParameters{
 			Select: []string{"id", "clientId", "consentType", "principalId", "resourceId", "scope"},
-			Top:    int32Ptr(defaultPageSize),
+			Top:    new(defaultPageSize),
 		},
 	})
 	if err != nil {
@@ -628,12 +629,14 @@ func distinctNonEmptyStrings(values []string) []string {
 	return out
 }
 
+//go:fix inline
 func int32Ptr(v int32) *int32 {
-	return &v
+	return new(v)
 }
 
+//go:fix inline
 func boolPtr(v bool) *bool {
-	return &v
+	return new(v)
 }
 
 func entityID(entity msgraphmodels.Entityable) string {
@@ -720,9 +723,7 @@ func mergeSerializedSDKModel(model absser.Parsable, extras map[string]any) ([]by
 			return nil, fmt.Errorf("decode serialized graph model %T for merge: %w", model, err)
 		}
 	}
-	for key, value := range extras {
-		payload[key] = value
-	}
+	maps.Copy(payload, extras)
 	merged, err := json.Marshal(payload)
 	if err != nil {
 		return nil, fmt.Errorf("encode merged graph model %T: %w", model, err)
@@ -735,7 +736,7 @@ type entraStaticAccessTokenProvider struct {
 	validator *absauth.AllowedHostsValidator
 }
 
-func (p *entraStaticAccessTokenProvider) GetAuthorizationToken(context.Context, *url.URL, map[string]interface{}) (string, error) {
+func (p *entraStaticAccessTokenProvider) GetAuthorizationToken(context.Context, *url.URL, map[string]any) (string, error) {
 	return p.token, nil
 }
 

@@ -83,10 +83,7 @@ func NonHumanIdentitiesTrackingSignature(values url.Values) string {
 }
 
 func (q NonHumanIdentitiesQuery) WithPage(page int) NonHumanIdentitiesQuery {
-	q.Page = page
-	if q.Page < 1 {
-		q.Page = 1
-	}
+	q.Page = max(page, 1)
 	return q
 }
 

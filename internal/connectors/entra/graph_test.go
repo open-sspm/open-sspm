@@ -412,7 +412,7 @@ func TestLookupUsersByIDsChunksLargeRequests(t *testing.T) {
 	defer srv.Close()
 
 	ids := make([]string, 0, entraUserBatchSize+1)
-	for i := 0; i < entraUserBatchSize+1; i++ {
+	for i := range entraUserBatchSize + 1 {
 		ids = append(ids, "user-"+strconv.Itoa(i))
 	}
 

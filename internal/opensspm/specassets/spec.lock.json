@@ -1,8 +1,8 @@
 {
   "descriptor_hash": "901c061f9a818a1be3b341eb74de342f1404586f35746e1dc7918f5f706e7f29",
   "descriptor_hash_algorithm": "sha256",
-  "updated_at": "2026-07-11T20:45:23Z",
-  "upstream_commit": "2566bf77b07cf6ea5d8bc650d6d2a5d630fb7849",
-  "upstream_ref": "2566bf77b07cf6ea5d8bc650d6d2a5d630fb7849",
+  "updated_at": "2026-12-05T22:37:57Z",
+  "upstream_commit": "5fb571b42a6f5a6c423a84445475bfa4860a510e",
+  "upstream_ref": "5fb571b42a6f5a6c423a84445475bfa4860a510e",
   "upstream_repo": "https://github.com/open-sspm/open-sspm-spec"
 }
