@@ -59,7 +59,7 @@ jobs:
             exit 0
           fi
 
-          mapfile -t files < <(git -c core.quotepath=false diff --name-only HEAD^1 HEAD)
+          mapfile -d '' -t files < <(git diff --no-renames --name-only -z HEAD^1 HEAD)
           if [[ "${#files[@]}" -eq 0 ]]; then
             set_all_true
             exit 0
@@ -77,19 +77,19 @@ jobs:
           # - docs: npm ci runs postinstall -> scripts/vendor-sync.mjs
           for f in "${files[@]}"; do
             case "$f" in
-              .github/workflows/ci.yml|go.mod|go.sum|*.go|cmd/*|internal/*|db/*|demo/*|helm/*|web/static/vendor/*)
+              .github/workflows/ci.yml|go.mod|go.sum|go.work|go.work.sum|*.go|cmd/*|internal/*|db/*|demo/*|helm/*|web/static/vendor/*)
                 go=true
                 ;;
             esac
 
             case "$f" in
-              .github/workflows/ci.yml|package.json|package-lock.json|vitest.config.mjs|web/*|scripts/vendor-*.mjs)
+              .github/workflows/ci.yml|package.json|package-lock.json|.npmrc|vitest.config.mjs|web/*|scripts/vendor-*.mjs)
                 ui=true
                 ;;
             esac
 
             case "$f" in
-              .github/workflows/ci.yml|docs/*|package.json|package-lock.json|scripts/vendor-*.mjs)
+              .github/workflows/ci.yml|docs/*|package.json|package-lock.json|.npmrc|scripts/vendor-*.mjs)
                 docs=true
                 ;;
             esac
@@ -113,7 +113,7 @@ jobs:
                   ;;
               esac
               case "$f" in
-                cmd/*|db/queries/*|internal/*|docs/*|scripts/*|web/*|plans/*|helm/*)
+                docs/*|scripts/*|web/*)
                   case "$f" in
                     *.go|*.sql|*.md|*.ts|*.tsx|*.js|*.mjs|*.templ)
                       if grep -Fq -e "BulkAutoLinkByEmail" -e "bulkAutoLinkByEmail" "$f"; then

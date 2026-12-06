@@ -78,7 +78,7 @@ jobs:
             exit 0
           fi
 
-          mapfile -t files < <(git -c core.quotepath=false diff --name-only HEAD^1 HEAD)
+          mapfile -d '' -t files < <(git diff --no-renames --name-only -z HEAD^1 HEAD)
           if [[ "${#files[@]}" -eq 0 ]]; then
             emit_matrix true true true
             exit 0
@@ -95,19 +95,19 @@ jobs:
                 js=true
                 go=true
                 ;;
-              .github/*)
+              .github/*|action.yml|action.yaml|*/action.yml|*/action.yaml)
                 actions=true
                 ;;
             esac
 
             case "$f" in
-              *.js|*.mjs|*.cjs|*.ts|*.tsx|*.jsx|*.vue|package.json|package-lock.json|vitest.config.mjs|web/*|docs/*|scripts/*)
+              *.js|*.mjs|*.cjs|*.ts|*.mts|*.cts|*.tsx|*.jsx|*.vue|package.json|package-lock.json|vitest.config.mjs|web/*|docs/*|scripts/*)
                 js=true
                 ;;
             esac
 
             case "$f" in
-              go.mod|go.sum|*.go|cmd/*|internal/*|helm/*)
+              go.mod|go.sum|go.work|go.work.sum|*.go|cmd/*|internal/*|helm/*)
                 go=true
                 ;;
             esac
@@ -137,21 +137,11 @@ jobs:
           persist-credentials: false
 
       - name: Setup Go
-        id: setup-go
         if: ${{ matrix.language == 'go' }}
         uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
           cache: false
-
-      - name: Restore Go modules cache
-        if: ${{ matrix.language == 'go' }}
-        uses: actions/cache/restore@v6
-        with:
-          path: ${{ steps.setup-go.outputs.GOMODCACHE }}
-          key: go-mod-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.sum') }}
-          restore-keys: |
-            go-mod-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Initialize CodeQL
         uses: github/codeql-action/init@v4
@@ -163,3 +153,5 @@ jobs:
 
       - name: Analyze
         uses: github/codeql-action/analyze@v4
+        with:
+          category: "/language:${{ matrix.language }}"
