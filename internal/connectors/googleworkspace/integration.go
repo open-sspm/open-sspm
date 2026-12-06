@@ -1377,7 +1377,7 @@ func (i *GoogleWorkspaceIntegration) seedGoogleWorkspaceAutoBindings(ctx context
 		return nil
 	}
 
-	boundCount := 0
+	bindings := make([]gen.UpsertSaaSAppBindingParams, 0, len(appIDs))
 	for _, appID := range appIDs {
 		sources, err := q.ListSaaSAppSourcesBySaaSAppID(ctx, appID)
 		if err != nil {
@@ -1410,7 +1410,7 @@ func (i *GoogleWorkspaceIntegration) seedGoogleWorkspaceAutoBindings(ctx context
 			continue
 		}
 
-		if err := q.UpsertSaaSAppBinding(ctx, gen.UpsertSaaSAppBindingParams{
+		bindings = append(bindings, gen.UpsertSaaSAppBindingParams{
 			SaasAppID:           appID,
 			ConnectorKind:       configstore.KindGoogleWorkspace,
 			ConnectorSourceName: i.customerID,
@@ -1418,18 +1418,10 @@ func (i *GoogleWorkspaceIntegration) seedGoogleWorkspaceAutoBindings(ctx context
 			Confidence:          0.8,
 			IsPrimary:           false,
 			CreatedByAuthUserID: pgtype.Int8{},
-		}); err != nil {
-			return fmt.Errorf("upsert google auto binding for app %d: %w", appID, err)
-		}
-		boundCount++
+		})
 	}
 
-	if boundCount > 0 {
-		if _, err := q.RecomputePrimarySaaSAppBindingsForAll(ctx); err != nil {
-			return fmt.Errorf("recompute primary bindings: %w", err)
-		}
-	}
-	return nil
+	return registry.UpsertAndRecomputeSaaSAppBindings(ctx, q, bindings)
 }
 
 func normalizeEmail(raw string) string {

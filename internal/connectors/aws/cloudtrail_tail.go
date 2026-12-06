@@ -142,9 +142,7 @@ func (i *AWSIntegration) tailCloudTrailWithCursor(ctx context.Context, pool *pgx
 				stats.Duplicates++
 			}
 		}
-		if watermark.IsZero() {
-			watermark = attemptedAt
-		}
+		watermark = tail.NextWatermark(state.Watermark, watermark, attemptedAt)
 		stats.Watermark = watermark
 
 		return updateAWSCloudTrailTailCursorSuccess(lockCtx, qtx, state, runID, attemptedAt, watermark, lastAWSCloudTrailEventID(events), stats)

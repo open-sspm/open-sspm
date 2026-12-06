@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/open-sspm/open-sspm/internal/db/gen"
 )
@@ -116,4 +118,19 @@ func validateCursorKey(key CursorKey) error {
 		return errors.New("cursor resource is required")
 	}
 	return nil
+}
+
+// NextWatermark returns the monotonic watermark to persist after a tail poll.
+// When a batch returns events, it advances to the maximum event timestamp; on
+// empty polls it advances to attemptedAt. In both cases, it never moves behind
+// the previously persisted cursor watermark (e.g. for overlap-only delayed batches).
+func NextWatermark(prev pgtype.Timestamptz, batchMax, attemptedAt time.Time) time.Time {
+	watermark := batchMax.UTC()
+	if batchMax.IsZero() {
+		watermark = attemptedAt.UTC()
+	}
+	if prev.Valid && !prev.Time.IsZero() && prev.Time.UTC().After(watermark) {
+		return prev.Time.UTC()
+	}
+	return watermark
 }

@@ -145,9 +145,7 @@ func (i *GoogleWorkspaceIntegration) tailReportsWithCursor(ctx context.Context, 
 				stats.Duplicates++
 			}
 		}
-		if watermark.IsZero() {
-			watermark = attemptedAt
-		}
+		watermark = tail.NextWatermark(state.Watermark, watermark, attemptedAt)
 		stats.Watermark = watermark
 
 		return updateGoogleWorkspaceReportsTailCursorSuccess(lockCtx, qtx, state, runID, attemptedAt, watermark, lastGoogleWorkspaceActivityID(activities), stats)

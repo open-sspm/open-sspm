@@ -921,7 +921,36 @@ describe("htmx integration wiring", () => {
     expect(document.getElementById("lazy")).toBe(lazy);
     expect(lazy.textContent).toContain("taking longer than expected");
     expect(lazy.querySelector("[data-hx-lazy-retry]")).not.toBeNull();
-    expect(lazy.dataset.hxLazyState).toBeUndefined();
+
+    const retryAgain = new CustomEvent("htmx:beforeRequest", {
+      cancelable: true,
+      detail: { xhr: new XMLHttpRequest(), target: lazy, elt: retry, requestConfig: {} },
+    });
+    document.dispatchEvent(retryAgain);
+    expect(retryAgain.defaultPrevented).toBe(false);
+  });
+
+  it("allows lazy sections to load after restoring a history snapshot captured mid-request", () => {
+    document.body.innerHTML = `<section id="lazy" data-hx-lazy-load></section>`;
+    const lazy = document.getElementById("lazy");
+
+    document.dispatchEvent(
+      new CustomEvent("htmx:beforeRequest", {
+        detail: { xhr: new XMLHttpRequest(), target: lazy, elt: lazy, requestConfig: {} },
+      }),
+    );
+
+    const snapshot = document.body.innerHTML;
+    document.body.innerHTML = snapshot;
+
+    const restored = document.getElementById("lazy");
+    const restoredRequest = new CustomEvent("htmx:beforeRequest", {
+      cancelable: true,
+      detail: { xhr: new XMLHttpRequest(), target: restored, elt: restored, requestConfig: {} },
+    });
+    document.dispatchEvent(restoredRequest);
+
+    expect(restoredRequest.defaultPrevented).toBe(false);
   });
 
   it("marks containing cards as busy for in-card HTMX requests", () => {

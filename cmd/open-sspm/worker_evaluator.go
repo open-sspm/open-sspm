@@ -86,28 +86,27 @@ func processEventEvaluatorBatch(ctx context.Context, host *workerHostRun, proces
 		host.ObserveClaimAttempt()
 	}
 	result, err := processor.ProcessQueued(ctx, batchSize)
+	observeEvaluatorBatchResult(host, result, err)
 	if err != nil {
-		if host != nil {
-			host.ObserveLoopTick()
-		}
 		slog.Warn("event evaluator queue processing failed", "err", err)
 		return
 	}
-	observeEvaluatorBatchResult(host, result)
 	if result.Claimed == 0 {
 		return
 	}
 	slog.Info("event evaluator queue processed", "claimed", result.Claimed, "processed", result.Processed, "signals", result.Signals, "findings", result.Findings, "retried", result.Retried, "dead", result.Dead, "lease_lost", result.LeaseLost)
 }
 
-func observeEvaluatorBatchResult(host *workerHostRun, result evaluator.EventQueueProcessResult) {
+func observeEvaluatorBatchResult(host *workerHostRun, result evaluator.EventQueueProcessResult, err error) {
 	if host == nil {
 		return
 	}
 	for range result.LeaseLost {
 		host.ObserveLeaseLost()
 	}
-	host.ObserveLoopTick()
+	if err == nil {
+		host.ObserveLoopTick()
+	}
 }
 
 func requeueStaleEventEvaluations(ctx context.Context, deps *runtimeDependencies) {

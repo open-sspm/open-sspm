@@ -26,10 +26,14 @@ const INTERACTIVE_ROW_SELECTOR = [
 
 const HX_LAZY_STATE_PENDING = "pending";
 const HX_LAZY_STATE_LOADED = "loaded";
+// Track lazy request state per live element instead of DOM data attributes so
+// HTMX history snapshots taken while a request is in flight never restore a
+// stale pending marker with no active request.
+const lazyHxStates = new WeakMap();
 
 const getLazyHxState = (element) => {
   if (!(element instanceof HTMLElement)) return "";
-  return (element.dataset.hxLazyState || "").trim();
+  return lazyHxStates.get(element) || "";
 };
 
 export const isManagedLazyHx = (element) => element instanceof HTMLElement && element.hasAttribute("data-hx-lazy-load");
@@ -40,18 +44,18 @@ export const isLazyHxLoaded = (element) => isManagedLazyHx(element) && getLazyHx
 
 export const markLazyHxPending = (element) => {
   if (!isManagedLazyHx(element)) return;
-  element.dataset.hxLazyState = HX_LAZY_STATE_PENDING;
+  lazyHxStates.set(element, HX_LAZY_STATE_PENDING);
 };
 
 export const markLazyHxLoaded = (element) => {
   if (!isManagedLazyHx(element)) return;
-  element.dataset.hxLazyState = HX_LAZY_STATE_LOADED;
+  lazyHxStates.set(element, HX_LAZY_STATE_LOADED);
 };
 
 export const clearLazyHxPending = (element) => {
   if (!isManagedLazyHx(element)) return;
   if (!isLazyHxPending(element)) return;
-  delete element.dataset.hxLazyState;
+  lazyHxStates.delete(element);
 };
 
 export const hasLazyHxError = (element) => {

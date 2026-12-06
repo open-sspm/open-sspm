@@ -1446,17 +1446,16 @@ func normalizeEntraDiscovery(signIns []SignInEvent, grants []OAuth2PermissionGra
 		entraAppID := ""
 		if servicePrincipal != nil {
 			entraAppID = stringValue(servicePrincipal.GetAppId())
+		} else if _, ok := appDisplayByAppID[spID]; ok {
+			entraAppID = spID
 		}
+		// Defer grants whose clientId (a service-principal object ID) cannot be
+		// resolved to an application appId yet, avoiding a bogus entra_appid:<sp-id>
+		// canonical identity that would split once the service principal resolves.
 		if entraAppID == "" {
-			entraAppID = stringValue(grant.GetClientId())
-		}
-		sourceAppID := entraAppID
-		if sourceAppID == "" {
-			sourceAppID = stringValue(grant.GetClientId())
-		}
-		if sourceAppID == "" {
 			continue
 		}
+		sourceAppID := entraAppID
 
 		sourceAppName := ""
 		if servicePrincipal != nil {
@@ -1577,8 +1576,9 @@ func (i *EntraIntegration) seedEntraAutoBindings(ctx context.Context, q *gen.Que
 	if err != nil {
 		return fmt.Errorf("list entra discovery auto-bind candidates: %w", err)
 	}
+	bindings := make([]gen.UpsertSaaSAppBindingParams, 0, len(appIDs))
 	for _, appID := range appIDs {
-		if err := q.UpsertSaaSAppBinding(ctx, gen.UpsertSaaSAppBindingParams{
+		bindings = append(bindings, gen.UpsertSaaSAppBindingParams{
 			SaasAppID:           appID,
 			ConnectorKind:       "entra",
 			ConnectorSourceName: i.tenantID,
@@ -1586,16 +1586,9 @@ func (i *EntraIntegration) seedEntraAutoBindings(ctx context.Context, q *gen.Que
 			Confidence:          0.8,
 			IsPrimary:           false,
 			CreatedByAuthUserID: pgtype.Int8{},
-		}); err != nil {
-			return fmt.Errorf("upsert entra auto binding for app %d: %w", appID, err)
-		}
+		})
 	}
-	if len(appIDs) > 0 {
-		if _, err := q.RecomputePrimarySaaSAppBindingsForAll(ctx); err != nil {
-			return fmt.Errorf("recompute primary bindings: %w", err)
-		}
-	}
-	return nil
+	return registry.UpsertAndRecomputeSaaSAppBindings(ctx, q, bindings)
 }
 
 func appAssetRefExternalID(assetKind, externalID string) string {

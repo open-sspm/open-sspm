@@ -223,6 +223,9 @@ func TestProgrammaticGovernanceEndpoints(t *testing.T) {
 	if !parsedTime.Valid || !parsedTime.Time.Equal(time.Date(2026, 1, 12, 0, 0, 0, 0, time.UTC)) {
 		t.Fatalf("parseGitHubTime(%q) = %+v, want 2026-01-12T00:00:00Z", events[0].CreatedAtRaw, parsedTime)
 	}
+	if bareNum := parseGitHubTime("0"); bareNum.Valid {
+		t.Fatalf("parseGitHubTime(\"0\") = %+v, want invalid for non-RFC3339 input", bareNum)
+	}
 }
 
 func TestProgrammaticGovernanceUnavailable(t *testing.T) {

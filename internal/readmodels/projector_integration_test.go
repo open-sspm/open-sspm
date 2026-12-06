@@ -946,6 +946,13 @@ func upsertReadModelsAppAsset(t *testing.T, ctx context.Context, q *gen.Queries,
 	}); err != nil {
 		t.Fatalf("UpsertAppAssetsBulkBySource(): %v", err)
 	}
+	if _, err := q.PromoteAppAssetsSeenInRunBySource(ctx, gen.PromoteAppAssetsSeenInRunBySourceParams{
+		LastObservedRunID: runID,
+		SourceKind:        sourceKind,
+		SourceName:        sourceName,
+	}); err != nil {
+		t.Fatalf("PromoteAppAssetsSeenInRunBySource(): %v", err)
+	}
 
 	appAsset, err := q.GetAppAssetBySourceAndKindAndExternalID(ctx, gen.GetAppAssetBySourceAndKindAndExternalIDParams{
 		SourceKind: sourceKind,

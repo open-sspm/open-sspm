@@ -626,7 +626,7 @@ func parseGitHubAuditLogEvent(raw json.RawMessage) (AuditLogEvent, error) {
 		Action:            asString(payload["action"]),
 		Actor:             asString(payload["actor"]),
 		User:              asString(payload["user"]),
-		CreatedAtRaw:      asString(payload["@timestamp"]),
+		CreatedAtRaw:      formatGitHubAuditTimestamp(payload["@timestamp"]),
 		Repository:        asString(payload["repository"]),
 		Repo:              asString(payload["repo"]),
 		RequestID:         asString(payload["request_id"]),
@@ -640,6 +640,20 @@ func parseGitHubAuditLogEvent(raw json.RawMessage) (AuditLogEvent, error) {
 		ProgrammaticActor: asString(payload["programmatic_access_type"]),
 		RawJSON:           raw,
 	}, nil
+}
+
+func formatGitHubAuditTimestamp(v any) string {
+	raw := asString(v)
+	if raw == "" {
+		return ""
+	}
+	if epoch, err := strconv.ParseInt(raw, 10, 64); err == nil {
+		if epoch >= 1e12 || epoch <= -1e12 {
+			return time.UnixMilli(epoch).UTC().Format(time.RFC3339Nano)
+		}
+		return time.Unix(epoch, 0).UTC().Format(time.RFC3339Nano)
+	}
+	return raw
 }
 
 func parseGitHubPATRequest(raw json.RawMessage) (PersonalAccessTokenRequest, error) {

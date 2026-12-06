@@ -1306,12 +1306,6 @@ func parseGitHubTime(raw string) pgtype.Timestamptz {
 	if parsed, err := time.Parse(time.RFC3339, raw); err == nil {
 		return pgtype.Timestamptz{Time: parsed, Valid: true}
 	}
-	if epoch, err := strconv.ParseInt(raw, 10, 64); err == nil {
-		if epoch >= 1e12 || epoch <= -1e12 {
-			return pgtype.Timestamptz{Time: time.UnixMilli(epoch).UTC(), Valid: true}
-		}
-		return pgtype.Timestamptz{Time: time.Unix(epoch, 0).UTC(), Valid: true}
-	}
 	return pgtype.Timestamptz{}
 }
 

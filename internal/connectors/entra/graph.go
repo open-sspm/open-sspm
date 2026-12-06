@@ -67,6 +67,12 @@ type Client struct {
 	graph *msgraphsdkgo.GraphServiceClient
 }
 
+func init() {
+	// Pre-initialize msgraph-sdk-go-core's lazy error-registry singleton before
+	// concurrent pagination starts: its getInstance() uses non-atomic double-checked locking.
+	_, _ = msgraphcore.GetErrorFactoryFromRegistry(msgraphcore.PageIteratorErrorRegistryKey)
+}
+
 func New(tenantID, clientID, clientSecret string) (*Client, error) {
 	tenantID = normalizeGUID(tenantID)
 	clientID = normalizeGUID(clientID)
@@ -661,7 +667,10 @@ func ensureGraphSerializationRegistered() error {
 			graphSerializationInitErr = fmt.Errorf("create graph request adapter for serialization registration: %w", err)
 			return
 		}
-		_ = msgraphsdkgo.NewGraphServiceClient(adapter)
+		if _, err := newClientFromAdapter(adapter); err != nil {
+			graphSerializationInitErr = fmt.Errorf("register graph serialization factories: %w", err)
+			return
+		}
 	})
 	return graphSerializationInitErr
 }

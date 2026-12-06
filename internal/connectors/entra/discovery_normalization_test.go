@@ -114,22 +114,40 @@ func TestNormalizeEntraDiscovery_GrantActorResolution(t *testing.T) {
 	}
 }
 
-func TestNormalizeEntraDiscoveryHandlesGrantWithMissingServicePrincipal(t *testing.T) {
+func TestNormalizeEntraDiscoveryDefersGrantUntilServicePrincipalResolves(t *testing.T) {
 	t.Parallel()
 
 	now := time.Date(2026, time.February, 10, 12, 0, 0, 0, time.UTC)
+	const spObjectGUID = "11111111-1111-1111-1111-111111111111"
+	const realAppGUID = "22222222-2222-2222-2222-222222222222"
+
 	grants := []OAuth2PermissionGrant{
-		mustParseGrant(t, `{"id":"grant-orphan","clientId":"missing-sp-1","consentType":"Principal","principalId":"user-1","scope":"User.Read"}`),
+		mustParseGrant(t, `{"id":"grant-orphan","clientId":"`+spObjectGUID+`","consentType":"Principal","principalId":"user-1","scope":"User.Read"}`),
 	}
 
+	// First run: service principal not yet available. Must not panic and must not
+	// fabricate an entra_appid:<sp-object-id> canonical identity.
 	sources, events, err := normalizeEntraDiscovery(nil, grants, nil, nil, nil, "tenant-1", now)
 	if err != nil {
-		t.Fatalf("normalizeEntraDiscovery() error = %v", err)
+		t.Fatalf("unresolved normalizeEntraDiscovery() error = %v", err)
 	}
-	if len(sources) != 1 || sources[0].SourceAppID != "missing-sp-1" || sources[0].SourceAppName != "missing-sp-1" {
-		t.Fatalf("sources = %+v, want fallback source app id/name missing-sp-1", sources)
+	if len(sources) != 0 || len(events) != 0 {
+		t.Fatalf("unresolved grant should be deferred: got sources=%+v events=%+v", sources, events)
 	}
-	if len(events) != 1 || events[0].EventExternalID != "grant-orphan" {
-		t.Fatalf("events = %+v, want grant-orphan event", events)
+
+	// Second run: service principal resolves clientId -> realAppGUID.
+	servicePrincipals := []ServicePrincipal{
+		mustParseServicePrincipal(t, `{"id":"`+spObjectGUID+`","appId":"`+realAppGUID+`","displayName":"Resolved App"}`),
+	}
+	sources, events, err = normalizeEntraDiscovery(nil, grants, nil, servicePrincipals, nil, "tenant-1", now.Add(time.Hour))
+	if err != nil {
+		t.Fatalf("resolved normalizeEntraDiscovery() error = %v", err)
+	}
+	wantKey := "entra_appid:" + realAppGUID
+	if len(sources) != 1 || sources[0].CanonicalKey != wantKey || sources[0].SourceAppID != realAppGUID {
+		t.Fatalf("resolved sources = %+v, want single source with key %q", sources, wantKey)
+	}
+	if len(events) != 1 || events[0].CanonicalKey != wantKey || events[0].EventExternalID != "grant-orphan" {
+		t.Fatalf("resolved events = %+v, want single grant-orphan event with key %q", events, wantKey)
 	}
 }

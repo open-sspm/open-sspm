@@ -697,14 +697,14 @@ func (i *OktaIntegration) seedOktaAutoBindings(ctx context.Context, q *gen.Queri
 		}
 	}
 
-	boundCount := 0
+	bindings := make([]gen.UpsertSaaSAppBindingParams, 0, len(rows))
 	for _, row := range rows {
 		connectorKind := strings.ToLower(strings.TrimSpace(row.IntegrationKind))
 		connectorSource := strings.TrimSpace(connectorSourceByKind[connectorKind])
 		if connectorSource == "" {
 			continue
 		}
-		if err := q.UpsertSaaSAppBinding(ctx, gen.UpsertSaaSAppBindingParams{
+		bindings = append(bindings, gen.UpsertSaaSAppBindingParams{
 			SaasAppID:           row.SaasAppID,
 			ConnectorKind:       connectorKind,
 			ConnectorSourceName: connectorSource,
@@ -712,16 +712,8 @@ func (i *OktaIntegration) seedOktaAutoBindings(ctx context.Context, q *gen.Queri
 			Confidence:          0.8,
 			IsPrimary:           false,
 			CreatedByAuthUserID: pgtype.Int8{},
-		}); err != nil {
-			return fmt.Errorf("upsert okta auto binding for app %d: %w", row.SaasAppID, err)
-		}
-		boundCount++
+		})
 	}
 
-	if boundCount > 0 {
-		if _, err := q.RecomputePrimarySaaSAppBindingsForAll(ctx); err != nil {
-			return fmt.Errorf("recompute primary bindings: %w", err)
-		}
-	}
-	return nil
+	return registry.UpsertAndRecomputeSaaSAppBindings(ctx, q, bindings)
 }

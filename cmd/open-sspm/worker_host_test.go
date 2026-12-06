@@ -77,16 +77,29 @@ func TestObserveEvaluatorBatchResultUpdatesHostMetrics(t *testing.T) {
 	run := newWorkerHostRun(runCtx, cancel, lane)
 
 	beforeLeaseLost := testutil.ToFloat64(metrics.WorkerLaneLeaseLostTotal.WithLabelValues(lane))
+	// Error path records partial lease losses without advancing last successful loop tick.
+	observeEvaluatorBatchResult(run, evaluator.EventQueueProcessResult{
+		Claimed:   2,
+		LeaseLost: 1,
+	}, errors.New("db unavailable"))
+	if got := testutil.ToFloat64(metrics.WorkerLaneLastLoopTickTimestamp.WithLabelValues(lane)); got != 0 {
+		t.Fatalf("WorkerLaneLastLoopTickTimestamp on error = %v, want 0", got)
+	}
+	if got := testutil.ToFloat64(metrics.WorkerLaneLeaseLostTotal.WithLabelValues(lane)); got != beforeLeaseLost+1 {
+		t.Fatalf("WorkerLaneLeaseLostTotal on error = %v, want %v", got, beforeLeaseLost+1)
+	}
+
+	// Success path records lease losses and advances last successful loop tick.
 	observeEvaluatorBatchResult(run, evaluator.EventQueueProcessResult{
 		Claimed:   3,
 		Processed: 1,
 		LeaseLost: 2,
-	})
+	}, nil)
 	if got := testutil.ToFloat64(metrics.WorkerLaneLastLoopTickTimestamp.WithLabelValues(lane)); got <= 0 {
-		t.Fatalf("WorkerLaneLastLoopTickTimestamp = %v, want > 0", got)
+		t.Fatalf("WorkerLaneLastLoopTickTimestamp on success = %v, want > 0", got)
 	}
-	if got := testutil.ToFloat64(metrics.WorkerLaneLeaseLostTotal.WithLabelValues(lane)); got != beforeLeaseLost+2 {
-		t.Fatalf("WorkerLaneLeaseLostTotal = %v, want %v", got, beforeLeaseLost+2)
+	if got := testutil.ToFloat64(metrics.WorkerLaneLeaseLostTotal.WithLabelValues(lane)); got != beforeLeaseLost+3 {
+		t.Fatalf("WorkerLaneLeaseLostTotal on success = %v, want %v", got, beforeLeaseLost+3)
 	}
 }
 

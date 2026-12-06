@@ -143,9 +143,7 @@ func (i *DatadogIntegration) tailAuditEventsWithCursor(ctx context.Context, pool
 				stats.Duplicates++
 			}
 		}
-		if watermark.IsZero() {
-			watermark = attemptedAt
-		}
+		watermark = tail.NextWatermark(state.Watermark, watermark, attemptedAt)
 		stats.Watermark = watermark
 
 		return updateDatadogAuditTailCursorSuccess(lockCtx, qtx, state, runID, attemptedAt, watermark, lastDatadogAuditEventID(events), stats)

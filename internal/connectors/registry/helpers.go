@@ -1,12 +1,14 @@
 package registry
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"hash/fnv"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
@@ -597,6 +599,55 @@ func FinalizeDiscoveryRunWithHooks(ctx context.Context, q *gen.Queries, pool *pg
 
 	if err := tx.Commit(ctx); err != nil {
 		return err
+	}
+	return nil
+}
+
+// UpsertAndRecomputeSaaSAppBindings serializes binding upserts and primary
+// binding election per affected saas_app_id inside the caller's transaction.
+// Locking saas_apps rows in ascending ID order with FOR NO KEY UPDATE prevents
+// concurrent discovery runs from racing on idx_saas_app_bindings_primary_per_app
+// or deadlocking while remaining compatible with FOR KEY SHARE foreign-key checks.
+func UpsertAndRecomputeSaaSAppBindings(ctx context.Context, q *gen.Queries, bindings []gen.UpsertSaaSAppBindingParams) error {
+	if len(bindings) == 0 {
+		return nil
+	}
+	sortedBindings := make([]gen.UpsertSaaSAppBindingParams, len(bindings))
+	copy(sortedBindings, bindings)
+	slices.SortStableFunc(sortedBindings, func(a, b gen.UpsertSaaSAppBindingParams) int {
+		if c := cmp.Compare(a.SaasAppID, b.SaasAppID); c != 0 {
+			return c
+		}
+		if c := cmp.Compare(a.ConnectorKind, b.ConnectorKind); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.ConnectorSourceName, b.ConnectorSourceName)
+	})
+
+	appIDs := make([]int64, 0, len(sortedBindings))
+	for _, b := range sortedBindings {
+		if b.SaasAppID > 0 {
+			appIDs = append(appIDs, b.SaasAppID)
+		}
+	}
+	appIDs = slices.Compact(appIDs)
+	if len(appIDs) == 0 {
+		return nil
+	}
+
+	if _, err := q.LockSaaSAppsForBindingElection(ctx, appIDs); err != nil {
+		return fmt.Errorf("lock saas apps for binding election: %w", err)
+	}
+	for _, b := range sortedBindings {
+		if err := q.UpsertSaaSAppBinding(ctx, b); err != nil {
+			return fmt.Errorf("upsert saas app binding for app %d (%s/%s): %w", b.SaasAppID, b.ConnectorKind, b.ConnectorSourceName, err)
+		}
+	}
+	if _, err := q.DemoteNonPrimarySaaSAppBindingsByAppIDs(ctx, appIDs); err != nil {
+		return fmt.Errorf("demote non-primary saas app bindings: %w", err)
+	}
+	if _, err := q.PromotePrimarySaaSAppBindingsByAppIDs(ctx, appIDs); err != nil {
+		return fmt.Errorf("promote primary saas app bindings: %w", err)
 	}
 	return nil
 }

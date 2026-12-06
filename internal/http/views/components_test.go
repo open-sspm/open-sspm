@@ -40,6 +40,12 @@ func TestKPIStripUsesAriaCurrentAndOmitsLeadingBreakdownSeparator(t *testing.T) 
 				{Label: "warning", Count: 3, Tone: "neutral"},
 			},
 		},
+		{
+			Label:  "In scope",
+			Metric: "12",
+			Href:   "/credentials",
+			Active: false,
+		},
 	}).Render(context.Background(), &body)
 	if err != nil {
 		t.Fatalf("render KPIStrip: %v", err)
@@ -49,8 +55,11 @@ func TestKPIStripUsesAriaCurrentAndOmitsLeadingBreakdownSeparator(t *testing.T) 
 	if strings.Contains(html, "aria-pressed=") {
 		t.Fatalf("KPI card link should not emit invalid aria-pressed attribute: %s", html)
 	}
-	if !strings.Contains(html, `aria-current="page"`) {
-		t.Fatalf("active KPI card link missing aria-current=\"page\": %s", html)
+	if got := strings.Count(html, `aria-current="true"`); got != 1 {
+		t.Fatalf("aria-current=\"true\" count = %d, want 1 (active card only): %s", got, html)
+	}
+	if strings.Contains(html, `aria-current=""`) {
+		t.Fatalf("inactive KPI card should omit aria-current: %s", html)
 	}
 
 	legendIdx := strings.Index(html, `class="osspm-kpi-breakdown-legend"`)
