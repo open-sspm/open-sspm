@@ -88,7 +88,7 @@ templ DiscoveryAppShowBody(data viewmodels.DiscoveryAppShowViewData) {
 					<span>{ "Last seen " }{ data.App.LastSeen.Label }</span>
 				</p>
 				<details class="rounded-lg border border-border/60 bg-muted/15">
-					<summary class="flex w-full list-none items-center justify-between gap-4 px-4 py-3 text-left transition-colors hover:bg-muted/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50">
+					<summary class="flex w-full list-none items-center justify-between gap-4 px-4 py-3 text-left transition-colors hover:bg-muted/30 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring/50">
 						<span class="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
 							<span class="text-xs font-medium uppercase tracking-wide text-muted-foreground">Risk score</span>
 							<span class={ templ.Classes("text-sm font-semibold tabular-nums", RiskScoreClass(data.App.RiskLevel)) }>{ FormatInt(int(data.App.RiskScore)) }{ "/100" }</span>

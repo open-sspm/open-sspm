@@ -23,7 +23,7 @@ templ Layout(data viewmodels.LayoutData) {
 				<aside id="app-sidebar" class="sidebar" data-breakpoint="1024" data-initial-open="true" data-initial-mobile-open="false">
 					<nav aria-label="Primary">
 						<header>
-							<a href="/" class="flex min-w-0 flex-1 items-center gap-3 rounded-md p-2 outline-none ring-sidebar-ring hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-2">
+							<a href="/" class="flex min-w-0 flex-1 items-center gap-3 rounded-md p-2 outline-hidden ring-sidebar-ring hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-2">
 								<div class="grid h-9 w-9 place-items-center rounded-lg bg-background ring-1 ring-border">
 									<img src="/static/brand/shield.png" alt="Open-SSPM" class="h-6 w-6"/>
 								</div>
@@ -39,7 +39,7 @@ templ Layout(data viewmodels.LayoutData) {
 					if data.UserEmail != "" {
 						<footer>
 							<div class="popover user-menu w-full" data-keep-mobile-sidebar-open>
-							<button type="button" id="user-menu-trigger" class="flex w-full items-center gap-2 overflow-hidden rounded-md p-2 text-left text-sm outline-none ring-sidebar-ring transition-[width,height,padding] hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-2 cursor-pointer select-none" aria-controls="user-menu-popover" aria-expanded="false">
+							<button type="button" id="user-menu-trigger" class="flex w-full items-center gap-2 overflow-hidden rounded-md p-2 text-left text-sm outline-hidden ring-sidebar-ring transition-[width,height,padding] hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-2 cursor-pointer select-none" aria-controls="user-menu-popover" aria-expanded="false">
 								<span class="flex min-w-0 flex-1 flex-col items-start gap-0.5 cursor-pointer">
 									<span class="truncate font-medium cursor-pointer">{ data.UserEmail }</span>
 									if data.IsAdmin {

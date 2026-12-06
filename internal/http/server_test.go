@@ -3,6 +3,8 @@ package httpapp
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
@@ -18,6 +20,7 @@ import (
 	"github.com/labstack/echo/v5"
 	"github.com/open-sspm/open-sspm/internal/config"
 	"github.com/open-sspm/open-sspm/internal/http/handlers"
+	"github.com/open-sspm/open-sspm/internal/http/views"
 )
 
 func TestNewEchoUsesDefaultLogger(t *testing.T) {
@@ -171,8 +174,15 @@ func TestSecurityHeadersScriptCSPDoesNotAllowUnsafeInline(t *testing.T) {
 	}
 
 	csp := rec.Header().Get("Content-Security-Policy")
-	if !strings.Contains(csp, "script-src 'self' 'sha256-qgfGDKq/rijkXxRFr/5N/gmWkvAuA8vY4XTEtgdMC9w='") {
-		t.Fatalf("CSP missing script-src hash: %q", csp)
+	var rendered strings.Builder
+	if err := views.AppImportMapScript().Render(context.Background(), &rendered); err != nil {
+		t.Fatalf("render import map: %v", err)
+	}
+	script := strings.TrimSuffix(strings.TrimPrefix(rendered.String(), `<script type="importmap">`), `</script>`)
+	sum := sha256.Sum256([]byte(script))
+	want := "script-src 'self' 'sha256-" + base64.StdEncoding.EncodeToString(sum[:]) + "'"
+	if !strings.Contains(csp, want) {
+		t.Fatalf("CSP script-src hash does not match rendered import map: got %q, want %q", csp, want)
 	}
 	if strings.Contains(csp, "script-src 'self' 'unsafe-inline'") {
 		t.Fatalf("CSP still allows unsafe inline scripts: %q", csp)
