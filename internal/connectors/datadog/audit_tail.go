@@ -117,14 +117,14 @@ func (i *DatadogIntegration) tailAuditEventsWithCursor(ctx context.Context, pool
 
 		writer := canonevents.NewWriter(pool)
 		stats.Fetched = len(events)
-		watermark := attemptedAt
+		var watermark time.Time
 		for _, event := range events {
 			if event.Timestamp.IsZero() {
 				tailErr = fmt.Errorf("datadog audit event %q is missing timestamp", event.ID)
 				return updateDatadogAuditTailCursorError(lockCtx, qtx, state, runID, attemptedAt, tailErr)
 			}
 			occurredAt := event.Timestamp.UTC()
-			if occurredAt.After(watermark) || watermark.Equal(attemptedAt) {
+			if occurredAt.After(watermark) {
 				watermark = occurredAt
 			}
 			record, err := datadogCanonicalAuditEventRecord(i.site, datadogAuditTailChannel, event)
@@ -142,6 +142,9 @@ func (i *DatadogIntegration) tailAuditEventsWithCursor(ctx context.Context, pool
 			} else {
 				stats.Duplicates++
 			}
+		}
+		if watermark.IsZero() {
+			watermark = attemptedAt
 		}
 		stats.Watermark = watermark
 

@@ -100,4 +100,4 @@ const init = (el) => {
   });
 };
 
-register("command", ".command:not([data-command-initialized])", init);
+register("command", ".command", init);

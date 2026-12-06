@@ -98,7 +98,7 @@ func TestBuildEntitlementGroupsResourceModeKeepsSourceInstancesSeparate(t *testi
 		}},
 	}
 
-	groups := BuildEntitlementGroups(items, EntitlementGroupResource)
+	groups := BuildEntitlementGroups(items)
 	if len(groups) != 2 {
 		t.Fatalf("groups len = %d, want 2: %+v", len(groups), groups)
 	}
@@ -132,7 +132,7 @@ func TestBuildEntitlementGroupsResourceModeOmitsSourceScopeWhenUnambiguous(t *te
 			ResourceLabel:     "Example App",
 			Permission:        "User",
 		}},
-	}, EntitlementGroupResource)
+	})
 
 	if len(groups) != 1 {
 		t.Fatalf("groups len = %d, want 1", len(groups))
@@ -157,7 +157,7 @@ func TestBuildEntitlementGroupsPreviewOverflow(t *testing.T) {
 		}}
 	}
 
-	groups := BuildEntitlementGroups(items, EntitlementGroupResource)
+	groups := BuildEntitlementGroups(items)
 	if len(groups) != 1 {
 		t.Fatalf("groups len = %d, want 1", len(groups))
 	}

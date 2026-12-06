@@ -14,29 +14,6 @@ WHERE pr.source_kind = sqlc.arg(source_kind)::text
     OR pr.external_id ILIKE ('%' || sqlc.arg(query)::text || '%')
   );
 
--- name: CountAppAssetGovernanceGroupedByState :many
-SELECT
-  pr.governance_state::text AS governance_state,
-  count(*)::bigint AS app_count
-FROM connected_app_read_models_v pr
-WHERE pr.source_kind = sqlc.arg(source_kind)::text
-  AND pr.source_name = sqlc.arg(source_name)::text
-  AND pr.asset_kind = sqlc.arg(asset_kind)::text
-  AND (
-    sqlc.arg(query)::text = ''
-    OR pr.display_name ILIKE ('%' || sqlc.arg(query)::text || '%')
-    OR pr.external_id ILIKE ('%' || sqlc.arg(query)::text || '%')
-  )
-GROUP BY pr.governance_state
-ORDER BY CASE pr.governance_state
-  WHEN 'action_required' THEN 0
-  WHEN 'in_review' THEN 1
-  WHEN 'unreviewed' THEN 2
-  WHEN 'ticketed' THEN 3
-  WHEN 'approved' THEN 4
-  ELSE 5
-END;
-
 -- name: ListAppAssetGovernancePageBySourceAndQueryAndState :many
 SELECT
   pr.id::bigint AS id,

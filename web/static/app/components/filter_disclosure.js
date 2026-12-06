@@ -35,6 +35,6 @@ const init = (el) => {
 
 register(
   "filter_disclosure",
-  ".osspm-filters-disclosure:not([data-filter_disclosure-initialized])",
+  ".osspm-filters-disclosure",
   init,
 );

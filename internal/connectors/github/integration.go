@@ -577,7 +577,7 @@ func (i *GitHubIntegration) Run(ctx context.Context, q *gen.Queries, pool *pgxpo
 		return registry.FailSyncRun(ctx, q, runID, err, errorKind)
 	}
 
-	if err := registry.FinalizeAppRun(ctx, q, pool, runID, "github", i.org, time.Since(started), false); err != nil {
+	if err := registry.FinalizeAppRun(ctx, q, pool, runID, "github", i.org, time.Since(started)); err != nil {
 		return registry.FailSyncRun(ctx, q, runID, err, registry.SyncErrorKindDB)
 	}
 	slog.Info(
@@ -1300,14 +1300,19 @@ func parseGitHubTime(raw string) pgtype.Timestamptz {
 	if raw == "" {
 		return pgtype.Timestamptz{}
 	}
-	parsed, err := time.Parse(time.RFC3339Nano, raw)
-	if err != nil {
-		parsed, err = time.Parse(time.RFC3339, raw)
-		if err != nil {
-			return pgtype.Timestamptz{}
-		}
+	if parsed, err := time.Parse(time.RFC3339Nano, raw); err == nil {
+		return pgtype.Timestamptz{Time: parsed, Valid: true}
 	}
-	return pgtype.Timestamptz{Time: parsed, Valid: true}
+	if parsed, err := time.Parse(time.RFC3339, raw); err == nil {
+		return pgtype.Timestamptz{Time: parsed, Valid: true}
+	}
+	if epoch, err := strconv.ParseInt(raw, 10, 64); err == nil {
+		if epoch >= 1e12 || epoch <= -1e12 {
+			return pgtype.Timestamptz{Time: time.UnixMilli(epoch).UTC(), Valid: true}
+		}
+		return pgtype.Timestamptz{Time: time.Unix(epoch, 0).UTC(), Valid: true}
+	}
+	return pgtype.Timestamptz{}
 }
 
 func (i *GitHubIntegration) upsertProgrammaticAppAssets(ctx context.Context, q *gen.Queries, report func(registry.Event), runID int64, rows []githubAppAssetUpsertRow) error {

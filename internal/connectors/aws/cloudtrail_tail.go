@@ -116,14 +116,14 @@ func (i *AWSIntegration) tailCloudTrailWithCursor(ctx context.Context, pool *pgx
 
 		writer := canonevents.NewWriter(pool)
 		stats.Fetched = len(events)
-		watermark := attemptedAt
+		var watermark time.Time
 		for _, event := range events {
 			if event.Timestamp.IsZero() {
 				tailErr = fmt.Errorf("aws CloudTrail event %q is missing timestamp", event.ID)
 				return updateAWSCloudTrailTailCursorError(lockCtx, qtx, state, runID, attemptedAt, tailErr)
 			}
 			occurredAt := event.Timestamp.UTC()
-			if occurredAt.After(watermark) || watermark.Equal(attemptedAt) {
+			if occurredAt.After(watermark) {
 				watermark = occurredAt
 			}
 			record, err := awsCanonicalCloudTrailEventRecord(i.sourceName, awsCloudTrailTailChannel, event)
@@ -141,6 +141,9 @@ func (i *AWSIntegration) tailCloudTrailWithCursor(ctx context.Context, pool *pgx
 			} else {
 				stats.Duplicates++
 			}
+		}
+		if watermark.IsZero() {
+			watermark = attemptedAt
 		}
 		stats.Watermark = watermark
 

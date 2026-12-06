@@ -18,13 +18,6 @@ type CommandItemView struct {
 	ForceVisible bool
 }
 
-type CommandActionView struct {
-	ID           string
-	Label        string
-	Href         string
-	ForceVisible bool
-}
-
 type CommandSectionView struct {
 	Key   string
 	Title string

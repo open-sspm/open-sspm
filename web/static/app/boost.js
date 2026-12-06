@@ -81,5 +81,5 @@ export const bindBoostScopeOnce = (root = document) => {
   const html = root.documentElement || document.documentElement;
   if (html.dataset.openSspmAppBoostBound === "true") return;
   html.dataset.openSspmAppBoostBound = "true";
-  document.addEventListener("click", handleClickCapture, true);
+  root.addEventListener("click", handleClickCapture, true);
 };

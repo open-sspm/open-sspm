@@ -28,10 +28,6 @@ func SeverityRank(value string) int {
 	}
 }
 
-func ValidSeverity(value string) bool {
-	return SeverityRank(value) > 0
-}
-
 func MaxSeverity(values ...string) string {
 	maxRank := 0
 	maxSeverity := ""

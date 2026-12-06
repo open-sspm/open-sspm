@@ -342,4 +342,4 @@ const init = (el) => {
   };
 };
 
-register("sidebar", ".sidebar:not([data-sidebar-initialized])", init);
+register("sidebar", ".sidebar", init);

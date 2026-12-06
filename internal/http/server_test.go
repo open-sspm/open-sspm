@@ -131,14 +131,24 @@ func TestHTTPErrorHandlerInternalErrorIsGeneric(t *testing.T) {
 
 func TestBrowserMiddlewareMarksBrowserRequests(t *testing.T) {
 	e := echo.New()
+	es := &EchoServer{
+		h: &handlers.Handlers{
+			Cfg: config.Config{AuthCookieSecure: true},
+		},
+		e: e,
+	}
 	req := httptest.NewRequest(http.MethodGet, "http://example.com/test", nil)
 	rec := httptest.NewRecorder()
 	c := e.NewContext(req, rec)
 
-	err := browserRequestMiddleware(func(c *echo.Context) error {
+	err := es.browserRequestMiddleware()(func(c *echo.Context) error {
 		marked, _ := c.Get(handlers.ContextKeyBrowserRequest).(bool)
 		if !marked {
 			t.Fatal("browser request context marker was not set")
+		}
+		cookieSecure, ok := c.Get(handlers.ContextKeyAuthCookieSecure).(bool)
+		if !ok || !cookieSecure {
+			t.Fatalf("auth cookie secure context = (%v, %v), want (true, true)", cookieSecure, ok)
 		}
 		return nil
 	})(c)

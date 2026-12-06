@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
-	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -43,14 +42,6 @@ type workerHostRun struct {
 	errCh    chan error
 
 	wg sync.WaitGroup
-
-	cleanupMu sync.Mutex
-	cleanups  []workerCleanup
-}
-
-type workerCleanup struct {
-	name string
-	fn   func(context.Context) error
 }
 
 func runWorkerHost(lane workerLane) error {
@@ -117,9 +108,7 @@ func runWorkerHostWithOptions(lane workerLane, opts workerHostOptions) error {
 	}
 
 	slog.Info("worker lane started", "lane", lane.Name())
-	runErr := run.Wait()
-	cleanupErr := run.Cleanup()
-	return errors.Join(runErr, cleanupErr)
+	return run.Wait()
 }
 
 func newWorkerHostRun(ctx context.Context, stop context.CancelFunc, laneName string) *workerHostRun {
@@ -157,18 +146,6 @@ func (r *workerHostRun) Go(component string, critical bool, fn func(context.Cont
 	})
 }
 
-// OnShutdown registers cleanup that runs after Wait returns. Lanes should
-// register handlers synchronously during Start; handlers added after Cleanup
-// snapshots the list will not run for that shutdown.
-func (r *workerHostRun) OnShutdown(name string, fn func(context.Context) error) {
-	if r == nil || fn == nil {
-		return
-	}
-	r.cleanupMu.Lock()
-	defer r.cleanupMu.Unlock()
-	r.cleanups = append(r.cleanups, workerCleanup{name: stringsTrimDefault(name, "cleanup"), fn: fn})
-}
-
 func (r *workerHostRun) Wait() error {
 	if r == nil {
 		return nil
@@ -188,27 +165,6 @@ func (r *workerHostRun) Wait() error {
 	}
 	r.wg.Wait()
 	return runErr
-}
-
-func (r *workerHostRun) Cleanup() error {
-	if r == nil {
-		return nil
-	}
-	r.cleanupMu.Lock()
-	cleanups := append([]workerCleanup(nil), r.cleanups...)
-	r.cleanupMu.Unlock()
-
-	var errs []error
-	for _, cleanup := range slices.Backward(cleanups) {
-
-		cleanupCtx, cancel := context.WithTimeout(context.Background(), workerShutdownTimeout)
-		err := cleanup.fn(cleanupCtx)
-		cancel()
-		if err != nil {
-			errs = append(errs, fmt.Errorf("%s cleanup: %w", cleanup.name, err))
-		}
-	}
-	return errors.Join(errs...)
 }
 
 func (r *workerHostRun) ObserveLoopTick() {

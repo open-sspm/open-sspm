@@ -28,10 +28,7 @@ func (h *Handlers) HandleAskBarSuggestions(c *echo.Context) error {
 	}
 
 	data := buildAskBarSuggestions(cfg, c.QueryParam("q"), isTruthyParam(c.QueryParam("force")))
-	if isTruthyParam(c.QueryParam("filters_only")) {
-		data.ShowFreeText = false
-	}
-	if len(data.Items) == 0 && data.Error == "" && !data.ShowFreeText {
+	if len(data.Items) == 0 && data.Error == "" {
 		return c.NoContent(http.StatusNoContent)
 	}
 	return h.RenderComponent(c, views.AskBarSuggestions(data))
@@ -232,10 +229,8 @@ func buildAskBarSuggestions(cfg views.AskBarConfig, rawText string, force bool) 
 	}
 
 	return views.AskBarSuggestionsViewData{
-		Items:        items,
-		DisplayText:  displayText,
-		Error:        errorText,
-		ShowFreeText: displayText != "",
+		Items: items,
+		Error: errorText,
 	}
 }
 

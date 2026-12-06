@@ -268,6 +268,7 @@ SET
 WHERE id = ANY($2::bigint[])
   AND status = 'processing'
   AND claimed_by = $3::text
+  AND lease_until > clock_timestamp()
 `
 
 type RenewEventEvaluationLeaseParams struct {

@@ -87,57 +87,6 @@ func (q NonHumanIdentitiesQuery) WithPage(page int) NonHumanIdentitiesQuery {
 	return q
 }
 
-func (q NonHumanIdentitiesQuery) ClearQuery() NonHumanIdentitiesQuery {
-	q.Q = ""
-	q.Page = 1
-	return q
-}
-
-func (q NonHumanIdentitiesQuery) WithActivityState(state string) NonHumanIdentitiesQuery {
-	q.ActivityState = normalizeIdentityActivityState(state)
-	q.Page = 1
-	return q
-}
-
-func (q NonHumanIdentitiesQuery) WithFreshnessState(state string) NonHumanIdentitiesQuery {
-	q.FreshnessState = normalizeNonHumanIdentitiesFreshnessState(state)
-	q.Page = 1
-	return q
-}
-
-func (q NonHumanIdentitiesQuery) WithOwnerPresence(state string) NonHumanIdentitiesQuery {
-	q.OwnerPresence = normalizeNonHumanIdentitiesOwnerPresence(state)
-	q.Page = 1
-	return q
-}
-
-func (q NonHumanIdentitiesQuery) WithRiskLevel(level string) NonHumanIdentitiesQuery {
-	q.RiskLevel = NormalizeCredentialRiskLevel(level)
-	q.Page = 1
-	return q
-}
-
-func (q NonHumanIdentitiesQuery) ClearFilters() NonHumanIdentitiesQuery {
-	q.Source = SourceSelection{}
-	q.PrincipalType = ""
-	q.OwnerPresence = ""
-	q.GovernanceState = ""
-	q.RiskLevel = ""
-	q.ActivityState = ""
-	q.FreshnessState = ""
-	q.SortBy = ""
-	q.SortDir = ""
-	q.Page = 1
-	return q
-}
-
-func (q NonHumanIdentitiesQuery) HasAdvancedFilters() bool {
-	return q.PrincipalType != "" ||
-		q.GovernanceState != "" ||
-		q.FreshnessState != "" ||
-		q.SortBy != ""
-}
-
 func (q NonHumanIdentitiesQuery) HasFilters() bool {
 	return strings.TrimSpace(q.Q) != "" ||
 		q.Source.Kind != "" ||
@@ -148,38 +97,6 @@ func (q NonHumanIdentitiesQuery) HasFilters() bool {
 		q.RiskLevel != "" ||
 		q.ActivityState != "" ||
 		q.FreshnessState != ""
-}
-
-func (q NonHumanIdentitiesQuery) FilterCount() int {
-	count := 0
-	if q.RiskLevel != "" {
-		count++
-	}
-	if q.OwnerPresence != "" {
-		count++
-	}
-	if q.Source.Kind != "" {
-		count++
-	}
-	if q.Source.Name != "" {
-		count++
-	}
-	if q.ActivityState != "" {
-		count++
-	}
-	if q.PrincipalType != "" {
-		count++
-	}
-	if q.GovernanceState != "" {
-		count++
-	}
-	if q.FreshnessState != "" {
-		count++
-	}
-	if q.SortBy != "" {
-		count++
-	}
-	return count
 }
 
 func normalizeNonHumanIdentitiesPrincipalType(raw string) string {

@@ -7,9 +7,11 @@ import (
 	"os"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/open-sspm/open-sspm/internal/config"
+	"github.com/open-sspm/open-sspm/internal/evaluator"
+	"github.com/open-sspm/open-sspm/internal/metrics"
+	"github.com/prometheus/client_golang/prometheus/testutil"
 )
 
 func TestWorkerHostRunCriticalGoroutineFailureIsObservable(t *testing.T) {
@@ -50,62 +52,41 @@ func TestWorkerHostRunExternalShutdownSuppressesLateComponentError(t *testing.T)
 	}
 }
 
-func TestWorkerHostRunCleanupRunsInReverseOrder(t *testing.T) {
+func TestWorkerHostRunObserveLeaseLostIncrementsMetric(t *testing.T) {
 	t.Parallel()
 
 	runCtx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	run := newWorkerHostRun(runCtx, cancel, "test-lane")
-	var order []string
+	lane := "test-lease-lost-lane"
+	run := newWorkerHostRun(runCtx, cancel, lane)
 
-	run.OnShutdown("first", func(context.Context) error {
-		order = append(order, "first")
-		return nil
-	})
-	run.OnShutdown("second", func(context.Context) error {
-		order = append(order, "second")
-		return nil
-	})
-
-	if err := run.Cleanup(); err != nil {
-		t.Fatalf("Cleanup() err = %v", err)
-	}
-	if got, want := order, []string{"second", "first"}; len(got) != len(want) || got[0] != want[0] || got[1] != want[1] {
-		t.Fatalf("cleanup order = %v, want %v", got, want)
+	before := testutil.ToFloat64(metrics.WorkerLaneLeaseLostTotal.WithLabelValues(lane))
+	run.ObserveLeaseLost()
+	after := testutil.ToFloat64(metrics.WorkerLaneLeaseLostTotal.WithLabelValues(lane))
+	if after != before+1 {
+		t.Fatalf("WorkerLaneLeaseLostTotal = %v, want %v", after, before+1)
 	}
 }
 
-func TestWorkerHostRunCleanupUsesFreshTimeoutPerHandler(t *testing.T) {
+func TestObserveEvaluatorBatchResultUpdatesHostMetrics(t *testing.T) {
 	t.Parallel()
 
 	runCtx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	run := newWorkerHostRun(runCtx, cancel, "test-lane")
-	var firstDeadline, secondDeadline time.Time
+	lane := "test-evaluator-lane"
+	run := newWorkerHostRun(runCtx, cancel, lane)
 
-	run.OnShutdown("first", func(ctx context.Context) error {
-		deadline, ok := ctx.Deadline()
-		if !ok {
-			t.Fatal("first cleanup context has no deadline")
-		}
-		firstDeadline = deadline
-		return nil
+	beforeLeaseLost := testutil.ToFloat64(metrics.WorkerLaneLeaseLostTotal.WithLabelValues(lane))
+	observeEvaluatorBatchResult(run, evaluator.EventQueueProcessResult{
+		Claimed:   3,
+		Processed: 1,
+		LeaseLost: 2,
 	})
-	run.OnShutdown("second", func(ctx context.Context) error {
-		deadline, ok := ctx.Deadline()
-		if !ok {
-			t.Fatal("second cleanup context has no deadline")
-		}
-		secondDeadline = deadline
-		time.Sleep(20 * time.Millisecond)
-		return nil
-	})
-
-	if err := run.Cleanup(); err != nil {
-		t.Fatalf("Cleanup() err = %v", err)
+	if got := testutil.ToFloat64(metrics.WorkerLaneLastLoopTickTimestamp.WithLabelValues(lane)); got <= 0 {
+		t.Fatalf("WorkerLaneLastLoopTickTimestamp = %v, want > 0", got)
 	}
-	if !firstDeadline.After(secondDeadline) {
-		t.Fatalf("first cleanup deadline = %v, want after second cleanup deadline %v", firstDeadline, secondDeadline)
+	if got := testutil.ToFloat64(metrics.WorkerLaneLeaseLostTotal.WithLabelValues(lane)); got != beforeLeaseLost+2 {
+		t.Fatalf("WorkerLaneLeaseLostTotal = %v, want %v", got, beforeLeaseLost+2)
 	}
 }
 

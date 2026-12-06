@@ -60,33 +60,6 @@ func (p StatePresenter) MetricsKV() []viewmodels.GlobalViewKV {
 	}
 }
 
-func (p StatePresenter) HighlightsKV() []viewmodels.GlobalViewKV {
-	if p.state.Metrics == nil {
-		return []viewmodels.GlobalViewKV{
-			{Label: "Connector", Value: p.state.StatusLabel()},
-			{Label: "Explore", Value: "—"},
-		}
-	}
-
-	if p.role() == registry.RoleIdP {
-		domain := strings.TrimSpace(p.state.SourceName)
-		if domain == "" {
-			domain = "—"
-		}
-		return []viewmodels.GlobalViewKV{
-			{Label: "Connector", Value: p.state.StatusLabel()},
-			{Label: "Domain", Value: domain},
-			{Label: "Explore", Value: "Users + Apps"},
-		}
-	}
-
-	return []viewmodels.GlobalViewKV{
-		{Label: "Coverage", Value: fmt.Sprintf("%d%%", p.state.CoverageScore())},
-		{Label: "Anchored", Value: views.FormatInt64(p.state.Metrics.Anchored)},
-		{Label: "Needs anchor", Value: views.FormatInt64(p.state.Metrics.NeedsAnchor)},
-	}
-}
-
 func (p StatePresenter) PrimaryHref() string {
 	if p.state.Configured && p.state.Enabled {
 		if href := connectorBrowseUsersHref(p.kind()); href != "" {

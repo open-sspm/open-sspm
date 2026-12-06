@@ -1187,9 +1187,6 @@ func (r Resolver) refreshIdentityAttributes(ctx context.Context) (int64, error) 
 	for identityID, candidates := range byIdentity {
 		email, displayName := chooseIdentityAttributes(candidates, authoritative)
 		kind := chooseIdentityKind(candidates)
-		if _, hasEmail := firstNonEmptyEmail(candidates); !hasEmail {
-			email = ""
-		}
 		if err := r.Q.UpdateIdentityAttributes(ctx, gen.UpdateIdentityAttributesParams{
 			ID:           identityID,
 			DisplayName:  displayName,
@@ -1239,16 +1236,6 @@ func chooseIdentityAttributes(candidates []gen.ListIdentityAccountAttributesByCo
 	}
 
 	return email, displayName
-}
-
-func firstNonEmptyEmail(candidates []gen.ListIdentityAccountAttributesByConfiguredSourcesRow) (string, bool) {
-	for _, candidate := range candidates {
-		email := normalizeEmail(candidate.Email)
-		if email != "" {
-			return email, true
-		}
-	}
-	return "", false
 }
 
 func chooseIdentityKind(candidates []gen.ListIdentityAccountAttributesByConfiguredSourcesRow) string {

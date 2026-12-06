@@ -101,4 +101,4 @@ const init = (el) => {
   };
 };
 
-register("sidebar-nav", "[data-sidebar-nav]:not([data-sidebar-nav-initialized])", init);
+register("sidebar-nav", "[data-sidebar-nav]", init);

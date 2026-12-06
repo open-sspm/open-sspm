@@ -1,6 +1,6 @@
 @import "tailwindcss";
 @source "../../../internal/http/views/**/*.templ";
-@source "../../../internal/http/views/helpers.go";
+@source "../../../internal/http/views/**/*.go";
 
 @font-face {
   font-family: "Mona Sans";
@@ -506,7 +506,7 @@ html {
       @apply bg-background fixed top-1/2 left-[50%] z-50 flex flex-col w-full max-w-[calc(100%_-_2rem)] -translate-x-1/2 -translate-y-1/2 overflow-hidden rounded-xl border shadow-2xl sm:max-w-[540px] max-h-[min(560px,calc(100%_-_6rem))] transition-all scale-95;
       > button, > form[method='dialog'] { @apply absolute top-4 right-4; }
       > button, > form[method='dialog'] > button {
-        @apply ring-offset-background focus:ring-ring data-[state=open]:bg-accent data-[state=open]:text-muted-foreground rounded-xs opacity-70 transition-opacity hover:opacity-100 focus:ring-2 focus:ring-offset-2 focus:outline-hidden disabled:pointer-events-none [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4;
+        @apply ring-offset-background focus:ring-ring rounded-xs opacity-70 transition-opacity hover:opacity-100 focus:ring-2 focus:ring-offset-2 focus:outline-hidden disabled:pointer-events-none [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4;
       }
     }
     .command {
@@ -764,7 +764,7 @@ html {
       }
       > button, > form[method='dialog'] { @apply absolute top-4 right-4; }
       > button, > form[method='dialog'] > button {
-        @apply ring-offset-background focus:ring-ring data-[state=open]:bg-accent data-[state=open]:text-muted-foreground rounded-xs opacity-70 transition-opacity hover:opacity-100 focus:ring-2 focus:ring-offset-2 focus:outline-hidden disabled:pointer-events-none [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4;
+        @apply ring-offset-background focus:ring-ring rounded-xs opacity-70 transition-opacity hover:opacity-100 focus:ring-2 focus:ring-offset-2 focus:outline-hidden disabled:pointer-events-none [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4;
       }
     }
     &.max-w-2xl > * { @apply sm:max-w-2xl; }
@@ -805,10 +805,6 @@ html {
    --------------------------------------------------------------------------- */
 
 @layer components {
-  .fieldset {
-    @apply flex flex-col gap-6;
-    > legend { @apply text-base font-medium mb-3; }
-  }
   .field {
     @apply flex flex-col w-full gap-3 data-[invalid=true]:text-destructive [&>*]:w-full [&>.sr-only]:w-auto;
 
@@ -822,12 +818,10 @@ html {
       @apply flex-row items-center [&>label]:flex-auto has-[>section]:items-start has-[>section]:[&>[type=checkbox],[type=radio]]:mt-px [&_p]:text-balance;
     }
   }
-  .fieldset legend + p,
   .field > p,
   .field section > p {
     @apply text-muted-foreground text-sm leading-normal font-normal [&>a:hover]:text-primary [&>a]:underline [&>a]:underline-offset-4;
   }
-  .fieldset legend + p { @apply -mt-1.5; }
   .field > p { @apply last:mt-0 nth-last-2:-mt-1; }
 }
 
@@ -1647,10 +1641,6 @@ html {
     @apply font-medium tabular-nums text-foreground;
   }
 
-  .osspm-list-meta-sublabel {
-    @apply text-muted-foreground;
-  }
-
   .osspm-list-meta-actions {
     @apply flex flex-wrap items-center gap-2;
   }
@@ -2069,10 +2059,6 @@ html {
         section {
           h2 { @apply font-medium tracking-tight; }
           p { @apply text-muted-foreground break-all; }
-        }
-        footer {
-          @apply ml-auto flex flex-col gap-2;
-          [data-toast-action], [data-toast-cancel] { @apply h-6 px-2.5 text-xs; }
         }
       }
       &[aria-hidden='true'] {

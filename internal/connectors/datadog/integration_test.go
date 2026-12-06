@@ -85,19 +85,19 @@ func TestDatadogIntegrationRunWritesAccountsAndEntitlements(t *testing.T) {
 			t.Fatalf("Run(): %v", err)
 		}
 
-		rows, err := q.ListSourceAccountsPageBySourceAndQuery(ctx, gen.ListSourceAccountsPageBySourceAndQueryParams{
+		rows, err := q.ListSourceAccountsPageBySourceAndQueryWithEntitlementCounts(ctx, gen.ListSourceAccountsPageBySourceAndQueryWithEntitlementCountsParams{
 			SourceKind: "datadog",
 			SourceName: "datadoghq.com",
 			PageLimit:  20,
 		})
 		if err != nil {
-			t.Fatalf("ListSourceAccountsPageBySourceAndQuery(): %v", err)
+			t.Fatalf("ListSourceAccountsPageBySourceAndQueryWithEntitlementCounts(): %v", err)
 		}
 		if len(rows) != 3 {
 			t.Fatalf("len(rows) = %d, want 3", len(rows))
 		}
 
-		byExternalID := make(map[string]gen.ListSourceAccountsPageBySourceAndQueryRow, len(rows))
+		byExternalID := make(map[string]gen.ListSourceAccountsPageBySourceAndQueryWithEntitlementCountsRow, len(rows))
 		for _, row := range rows {
 			byExternalID[row.ExternalID] = row
 		}
@@ -289,19 +289,19 @@ func TestDatadogIntegrationRunPreservesExistingLinkedAccount(t *testing.T) {
 			t.Fatalf("Run(): %v", err)
 		}
 
-		rows, err := q.ListSourceAccountsPageBySourceAndQuery(ctx, gen.ListSourceAccountsPageBySourceAndQueryParams{
+		rows, err := q.ListSourceAccountsPageBySourceAndQueryWithEntitlementCounts(ctx, gen.ListSourceAccountsPageBySourceAndQueryWithEntitlementCountsParams{
 			SourceKind: "datadog",
 			SourceName: "datadoghq.com",
 			PageLimit:  20,
 		})
 		if err != nil {
-			t.Fatalf("ListSourceAccountsPageBySourceAndQuery(): %v", err)
+			t.Fatalf("ListSourceAccountsPageBySourceAndQueryWithEntitlementCounts(): %v", err)
 		}
 		if len(rows) != 2 {
 			t.Fatalf("len(rows) = %d, want 2", len(rows))
 		}
 
-		byExternalID := make(map[string]gen.ListSourceAccountsPageBySourceAndQueryRow, len(rows))
+		byExternalID := make(map[string]gen.ListSourceAccountsPageBySourceAndQueryWithEntitlementCountsRow, len(rows))
 		for _, row := range rows {
 			byExternalID[row.ExternalID] = row
 		}

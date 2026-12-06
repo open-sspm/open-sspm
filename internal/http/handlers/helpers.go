@@ -19,15 +19,17 @@ func destructiveAlert(title, message string) *viewmodels.AlertViewData {
 }
 
 func redirectWithFlash(c *echo.Context, path string, toast viewmodels.ToastViewData) error {
-	setResponseToast(c, toast)
 	if isHX(c) {
 		if isHXBoosted(c) {
+			setHXToast(c, toast)
 			setHXLocation(c, path)
 			return c.NoContent(http.StatusOK)
 		}
+		setFlashToast(c, toast)
 		setHXRedirect(c, path)
 		return c.NoContent(http.StatusOK)
 	}
+	setFlashToast(c, toast)
 	return c.Redirect(http.StatusSeeOther, path)
 }
 

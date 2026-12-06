@@ -1,6 +1,10 @@
 import { focusElement, scheduleSoon } from "open-sspm-app/dom_focus.js";
 
 const dialogReturnFocus = new WeakMap();
+const boundDialogOpenTriggers = new WeakSet();
+const boundDialogCloseButtons = new WeakSet();
+const boundDialogCloseNavigation = new WeakSet();
+const boundDialogRemoveOnClose = new WeakSet();
 
 const rememberDialogFocus = (dialog) => {
   if (!(dialog instanceof HTMLElement)) return;
@@ -107,7 +111,7 @@ const resolveDialogTarget = (trigger) => {
 export const wireDialogOpenTriggers = (root = document) => {
   root.querySelectorAll("[data-dialog-open]").forEach((element) => {
     if (!(element instanceof HTMLElement)) return;
-    if (element.dataset.dialogOpenBound === "true") return;
+    if (boundDialogOpenTriggers.has(element)) return;
 
     element.addEventListener("click", (event) => {
       const dialog = resolveDialogTarget(element);
@@ -117,28 +121,28 @@ export const wireDialogOpenTriggers = (root = document) => {
       openDialog(dialog);
     });
 
-    element.dataset.dialogOpenBound = "true";
+    boundDialogOpenTriggers.add(element);
   });
 };
 
 export const wireDialogCloseButtons = (root = document) => {
   root.querySelectorAll("[data-dialog-close]").forEach((element) => {
     if (!(element instanceof HTMLElement)) return;
-    if (element.dataset.dialogCloseBound === "true") return;
+    if (boundDialogCloseButtons.has(element)) return;
 
     element.addEventListener("click", () => {
       const dialog = element.closest("dialog");
       closeDialog(dialog);
     });
 
-    element.dataset.dialogCloseBound = "true";
+    boundDialogCloseButtons.add(element);
   });
 };
 
 export const wireDialogCloseNavigation = (root = document) => {
   root.querySelectorAll("dialog[data-close-href]").forEach((dialog) => {
     if (!(dialog instanceof HTMLElement)) return;
-    if (dialog.dataset.closeNavBound === "true") return;
+    if (boundDialogCloseNavigation.has(dialog)) return;
 
     const closeHref = (dialog.getAttribute("data-close-href") || "").trim();
     if (!closeHref) return;
@@ -168,14 +172,14 @@ export const wireDialogCloseNavigation = (root = document) => {
       navigateToCloseHref();
     });
 
-    dialog.dataset.closeNavBound = "true";
+    boundDialogCloseNavigation.add(dialog);
   });
 };
 
 export const wireDialogRemoveOnClose = (root = document) => {
   root.querySelectorAll("dialog[data-remove-on-close]").forEach((dialog) => {
     if (!(dialog instanceof HTMLElement)) return;
-    if (dialog.dataset.removeOnCloseBound === "true") return;
+    if (boundDialogRemoveOnClose.has(dialog)) return;
 
     dialog.addEventListener("close", () => {
       scheduleSoon(() => {
@@ -183,6 +187,6 @@ export const wireDialogRemoveOnClose = (root = document) => {
       });
     });
 
-    dialog.dataset.removeOnCloseBound = "true";
+    boundDialogRemoveOnClose.add(dialog);
   });
 };

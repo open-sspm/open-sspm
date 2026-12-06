@@ -148,13 +148,19 @@ func TestVaultClientAppRoleLogin(t *testing.T) {
 		defer r.Body.Close()
 		var body map[string]any
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-			t.Fatalf("decode login body: %v", err)
+			t.Errorf("decode login body: %v", err)
+			w.WriteHeader(http.StatusBadRequest)
+			return
 		}
 		if strings.TrimSpace(body["role_id"].(string)) != "role-id" {
-			t.Fatalf("unexpected role_id: %v", body["role_id"])
+			t.Errorf("unexpected role_id: %v", body["role_id"])
+			w.WriteHeader(http.StatusBadRequest)
+			return
 		}
 		if strings.TrimSpace(body["secret_id"].(string)) != "secret-id" {
-			t.Fatalf("unexpected secret_id: %v", body["secret_id"])
+			t.Errorf("unexpected secret_id: %v", body["secret_id"])
+			w.WriteHeader(http.StatusBadRequest)
+			return
 		}
 		loginCalled = true
 		writeJSON(t, w, map[string]any{"auth": map[string]any{"client_token": "token-from-approle"}})

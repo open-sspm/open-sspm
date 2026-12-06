@@ -11,14 +11,11 @@ import (
 )
 
 type stubSyncJobStore struct {
-	enqueueManualErr      error
-	enqueueScheduledErr   error
-	enqueueManualCalls    int
-	enqueueScheduledCalls int
-	enqueueLane           string
-	enqueueKind           string
-	enqueueSource         string
-	scheduledRequests     []TriggerRequest
+	enqueueManualErr   error
+	enqueueManualCalls int
+	enqueueLane        string
+	enqueueKind        string
+	enqueueSource      string
 }
 
 type stubManualPlanner struct {
@@ -45,16 +42,8 @@ func (s *stubSyncJobStore) EnqueueManualSyncJob(_ context.Context, lane, connect
 	return s.enqueueManualErr
 }
 
-func (s *stubSyncJobStore) EnqueueScheduledSyncJob(_ context.Context, lane, connectorKind, sourceName string) error {
-	s.enqueueScheduledCalls++
-	s.enqueueLane = lane
-	s.enqueueKind = connectorKind
-	s.enqueueSource = sourceName
-	s.scheduledRequests = append(s.scheduledRequests, TriggerRequest{
-		ConnectorKind: connectorKind,
-		SourceName:    sourceName,
-	}.Normalized())
-	return s.enqueueScheduledErr
+func (s *stubSyncJobStore) EnqueueScheduledSyncJob(context.Context, string, string, string) error {
+	panic("EnqueueScheduledSyncJob should not be called")
 }
 
 func (s *stubSyncJobStore) RequeueStaleSyncJobsByLane(context.Context, string) (int64, error) {

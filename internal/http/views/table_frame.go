@@ -58,12 +58,10 @@ const (
 type TableColumnAlign string
 
 const (
-	TableColumnAlignStart TableColumnAlign = "start"
-	TableColumnAlignEnd   TableColumnAlign = "end"
+	TableColumnAlignEnd TableColumnAlign = "end"
 )
 
 type TableColumnConfig struct {
-	Key      string
 	Label    string
 	Priority TableColumnPriority
 	Align    TableColumnAlign

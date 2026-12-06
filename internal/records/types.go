@@ -68,7 +68,6 @@ const (
 	OutcomeUnknown Outcome = ""
 	OutcomeSuccess Outcome = "success"
 	OutcomeFailure Outcome = "failure"
-	OutcomeSkipped Outcome = "skipped"
 )
 
 type ClientRef struct {
@@ -143,9 +142,7 @@ func (r StateUpsert) Validate() error {
 type DeleteReason string
 
 const (
-	DeleteReasonExplicit       DeleteReason = "explicit_delete"
-	DeleteReasonStaleAbsent    DeleteReason = "stale_absent"
-	DeleteReasonProviderRemove DeleteReason = "provider_removed"
+	DeleteReasonExplicit DeleteReason = "explicit_delete"
 )
 
 type StateDelete struct {
@@ -153,7 +150,6 @@ type StateDelete struct {
 	Resource       ResourceName
 	Key            string
 	ProviderID     string
-	DeletedAt      time.Time
 	Reason         DeleteReason
 	DedupeKeyValue string
 }

@@ -321,7 +321,7 @@ func TestFinalizeAppRunRollsBackSuccessWhenReadModelRefreshFails(t *testing.T) {
 		}
 
 		finalizeCtx := readmodels.WithRefreshConfig(ctx, readmodels.RefreshConfig{})
-		err = FinalizeAppRun(finalizeCtx, q, pool, runID, "github", "acme", 2*time.Second, false)
+		err = FinalizeAppRun(finalizeCtx, q, pool, runID, "github", "acme", 2*time.Second)
 		if err == nil {
 			t.Fatalf("FinalizeAppRun() error = nil, want non-nil")
 		}
@@ -359,7 +359,7 @@ func TestFinalizeAppRunRefreshesNonHumanFreshnessFromCurrentSuccess(t *testing.T
 		appAssetID := insertSyncRunsTestAppAsset(t, ctx, q, runID, configstore.KindGitHub, "acme", "github_app", "github-actions", "GitHub Actions")
 
 		finalizeCtx := readmodels.WithRefreshConfig(ctx, readmodels.RefreshConfig{SyncGitHubInterval: time.Hour})
-		if err := FinalizeAppRun(finalizeCtx, q, pool, runID, configstore.KindGitHub, "acme", 2*time.Second, false); err != nil {
+		if err := FinalizeAppRun(finalizeCtx, q, pool, runID, configstore.KindGitHub, "acme", 2*time.Second); err != nil {
 			t.Fatalf("FinalizeAppRun() err = %v", err)
 		}
 

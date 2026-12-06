@@ -23,8 +23,8 @@ func TestLoadBuiltinPolicies(t *testing.T) {
 	}
 
 	byID := make(map[string]PolicyPack)
-	for _, pack := range registry.Packs() {
-		byID[pack.Metadata.ID] = pack
+	for _, pack := range registry.packs {
+		byID[pack.Policy.Metadata.ID] = pack.Policy
 	}
 	metadataByID := make(map[string]PolicyMetadata)
 	for _, metadata := range registry.PackMetadatas() {
@@ -65,92 +65,41 @@ func TestLoadPolicyPacksRejectsDuplicateNormalizedIDs(t *testing.T) {
 	}
 }
 
-func TestLoadDocumentsRejectsUnknownFields(t *testing.T) {
+func TestLoadPolicyPacksRejectsMissingRego(t *testing.T) {
 	t.Parallel()
 
-	_, err := LoadDocuments(map[string][]byte{
-		"bad.yaml": []byte(`
-kind: opensspm.entity_policy_pack
-schema_version: 2
-entity_policy_pack:
-  metadata:
-    id: bad
-    version: 1.0.0
-    domain: credential
-  spec:
-    inputs:
-      schema: credential_risk_input.v1
-`),
-	})
-	if err == nil {
-		t.Fatal("LoadDocuments() error = nil, want unknown field error")
-	}
-	if !strings.Contains(err.Error(), "field spec not found") {
-		t.Fatalf("LoadDocuments() error = %v, want unknown spec field error", err)
-	}
-}
+	pack := testPolicyPack("bad", DomainCredential, "credential_risk_input.v1")
+	pack.Policy.Rego = ""
 
-func TestLoadDocumentsRejectsMissingRego(t *testing.T) {
-	t.Parallel()
-
-	_, err := LoadDocuments(map[string][]byte{
-		"bad.yaml": []byte(`
-kind: opensspm.entity_policy_pack
-schema_version: 2
-entity_policy_pack:
-  metadata:
-    id: bad
-    version: 1.0.0
-    domain: credential
-  inputs:
-    schema: credential_risk_input.v1
-  policy:
-    engine: rego
-    package: opensspm.entity.bad
-    query: data.opensspm.entity.bad.result
-`),
-	})
+	_, err := LoadPolicyPacks([]PolicyPack{pack})
 	if err == nil {
-		t.Fatal("LoadDocuments() error = nil, want missing rego error")
+		t.Fatal("LoadPolicyPacks() error = nil, want missing rego error")
 	}
 	if !strings.Contains(err.Error(), "policy.rego is required") {
-		t.Fatalf("LoadDocuments() error = %v, want missing rego error", err)
+		t.Fatalf("LoadPolicyPacks() error = %v, want missing rego error", err)
 	}
 }
 
-func TestLoadDocumentsRejectsInvalidRego(t *testing.T) {
+func TestLoadPolicyPacksRejectsInvalidRego(t *testing.T) {
 	t.Parallel()
 
-	_, err := LoadDocuments(map[string][]byte{
-		"bad.yaml": []byte(`
-kind: opensspm.entity_policy_pack
-schema_version: 2
-entity_policy_pack:
-  metadata:
-    id: bad
-    version: 1.0.0
-    domain: credential
-  inputs:
-    schema: credential_risk_input.v1
-  policy:
-    engine: rego
-    package: opensspm.entity.bad
-    query: data.opensspm.entity.bad.result
-    rego: |
-      package opensspm.entity.bad
+	pack := testPolicyPack("bad", DomainCredential, "credential_risk_input.v1")
+	pack.Policy.Package = "opensspm.entity.bad"
+	pack.Policy.Query = "data.opensspm.entity.bad.result"
+	pack.Policy.Rego = `package opensspm.entity.bad
 
-      result := {"risk_level": "low", "signals": [
-`),
-	})
+result := {"risk_level": "low", "signals": [`
+
+	_, err := LoadPolicyPacks([]PolicyPack{pack})
 	if err == nil {
-		t.Fatal("LoadDocuments() error = nil, want invalid rego error")
+		t.Fatal("LoadPolicyPacks() error = nil, want invalid rego error")
 	}
 	if !strings.Contains(err.Error(), "prepare Rego policy") {
-		t.Fatalf("LoadDocuments() error = %v, want prepare Rego policy error", err)
+		t.Fatalf("LoadPolicyPacks() error = %v, want prepare Rego policy error", err)
 	}
 }
 
-func TestLoadDocumentsRejectsNonRegoPolicy(t *testing.T) {
+func TestLoadPolicyPacksRejectsNonRegoPolicy(t *testing.T) {
 	t.Parallel()
 
 	pack := testPolicyPack("bad", DomainCredential, "credential_risk_input.v1")
@@ -180,11 +129,30 @@ func TestSeverityOrdering(t *testing.T) {
 	if got := MaxSeverity("low"); got != "low" {
 		t.Fatalf("MaxSeverity(low) = %q, want low", got)
 	}
-	if ValidSeverity("urgent") {
-		t.Fatal("ValidSeverity(\"urgent\") = true, want false")
+	if got := SeverityRank("urgent"); got != 0 {
+		t.Fatalf("SeverityRank(\"urgent\") = %d, want 0", got)
 	}
 	if got := SeverityRank("HIGH"); got != 3 {
 		t.Fatalf("SeverityRank(\"HIGH\") = %d, want 3", got)
+	}
+}
+
+func TestEntityPolicyEvaluateResultFromMapHandlesMissingKeys(t *testing.T) {
+	t.Parallel()
+
+	got, err := entityPolicyEvaluateResultFromMap(map[string]any{
+		"signals": []any{
+			map[string]any{"id": "sig-1"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("entityPolicyEvaluateResultFromMap() error = %v", err)
+	}
+	if got.RiskLevel != "" {
+		t.Fatalf("RiskLevel = %q, want empty", got.RiskLevel)
+	}
+	if len(got.Signals) != 1 || got.Signals[0].ID != "sig-1" || got.Signals[0].Severity != "" || got.Signals[0].Title != "" {
+		t.Fatalf("Signals = %+v, want empty severity/title without <nil>", got.Signals)
 	}
 }
 
@@ -195,8 +163,8 @@ func testPolicyPack(id string, domain Domain, schema string) PolicyPack {
 			Version: "1.0.0",
 			Domain:  domain,
 		},
-		Inputs: Inputs{Schema: schema},
-		Policy: RegoPolicy{
+		Inputs: osspecv2.EntityPolicyInputs{Schema: schema},
+		Policy: osspecv2.RegoPolicy{
 			Engine:  osspecv2.CheckEngine_REGO,
 			Package: "opensspm.entity.test",
 			Query:   "data.opensspm.entity.test.result",

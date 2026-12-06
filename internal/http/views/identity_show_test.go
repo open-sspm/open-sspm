@@ -22,7 +22,7 @@ func TestIdentityShowLazySectionIncludesTimeoutAndFallback(t *testing.T) {
 
 	html := body.String()
 	for _, want := range []string{
-		`hx-trigger="intersect once, oss-panel-visible"`,
+		`hx-trigger="intersect once"`,
 		`hx-swap="outerHTML"`,
 		`hx-sync="this:drop"`,
 		`hx-request=`,

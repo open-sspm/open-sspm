@@ -8,7 +8,6 @@ import {
   isManagedLazyHx,
   markLazyHxLoaded,
   markLazyHxPending,
-  scheduleVisibleLazyHx,
 } from "open-sspm-app/fragment.js";
 import { showFlashToast } from "open-sspm-app/components/toast.js";
 
@@ -16,6 +15,7 @@ const htmxRequestState = new WeakMap();
 const busyElementCounts = new WeakMap();
 const activeRequests = new Set();
 const reportedFailures = new WeakSet();
+const swappedErrorResponses = new WeakSet();
 const BUSY_INDICATOR_DELAY_MS = 150;
 let busyIndicatorTimer = null;
 
@@ -65,11 +65,7 @@ const resolveManagedLazyElement = (detail) => {
 
 const shouldSkipLazyRequest = (element) => {
   if (!isManagedLazyHx(element)) return false;
-  if (isLazyHxLoaded(element) || isLazyHxPending(element)) return true;
-
-  if (element.dataset.hxLazyOpenOnly !== "true") return false;
-  const details = element.closest("details");
-  return details instanceof HTMLDetailsElement && !details.open;
+  return isLazyHxLoaded(element) || isLazyHxPending(element);
 };
 
 const setGlobalBusyIndicatorsVisible = (isVisible) => {
@@ -167,19 +163,6 @@ const clearStaleBusyState = (root = document.body || document.documentElement) =
 
   maybeClear(root);
   root.querySelectorAll('[aria-busy="true"]').forEach(maybeClear);
-};
-
-const isTextEntryElement = (element) => {
-  if (!(element instanceof HTMLElement)) return false;
-  if (element.isContentEditable) return true;
-  return ["INPUT", "TEXTAREA", "SELECT"].includes(element.tagName);
-};
-
-const focusCommandSearchInput = () => {
-  const searchInput = document.getElementById("command-search-input");
-  if (!(searchInput instanceof HTMLElement)) return false;
-  searchInput.focus();
-  return document.activeElement === searchInput;
 };
 
 const finalizeRequestBusyState = (xhr) => {
@@ -340,14 +323,19 @@ const handleBeforeSwap = (event) => {
     isHTML &&
     Boolean(detail?.requestConfig?.boosted) &&
     errorPageHeader === "1";
-  if (isBoostedErrorPage) {
+  const markSwappedError = () => {
     detail.shouldSwap = true;
     detail.isError = false;
+    if (isRequestHandle(detail?.xhr)) {
+      swappedErrorResponses.add(detail.xhr);
+    }
+  };
+  if (isBoostedErrorPage) {
+    markSwappedError();
     return;
   }
   if ((status === 400 || status === 401 || status === 409 || status === 422) && hasFragment && isHTML) {
-    detail.shouldSwap = true;
-    detail.isError = false;
+    markSwappedError();
     return;
   }
 
@@ -360,8 +348,7 @@ const handleBeforeSwap = (event) => {
     Boolean(state?.lazyElement) &&
     lazyErrorHeader === "1";
   if (isLazyErrorFragment) {
-    detail.shouldSwap = true;
-    detail.isError = false;
+    markSwappedError();
   }
 };
 
@@ -418,11 +405,6 @@ const handleAfterSwap = (event, initGlobal) => {
     }
   }
 };
-
-// Statuses we explicitly swap as content (see handleBeforeSwap). For those, the
-// response body already carries the user-facing error and the generic "Request
-// failed" toast would be a duplicate.
-const swapAllowedErrorStatuses = new Set([400, 401, 409, 422]);
 
 const hxTriggerHasEvent = (triggerHeader, eventName) => {
   const header = (triggerHeader || "").trim();
@@ -539,7 +521,7 @@ const handleFailedRequest = (event) => {
   htmxRequestState.delete(xhr);
 
   const status = Number(xhr.status || 0);
-  if (swapAllowedErrorStatuses.has(status)) return;
+  if (kind === "response" && swappedErrorResponses.has(xhr)) return;
   const triggerHeader = typeof xhr.getResponseHeader === "function" ? xhr.getResponseHeader("HX-Trigger") || "" : "";
   if (hxTriggerHasEvent(triggerHeader, "osspm:toast")) return;
 
@@ -552,30 +534,6 @@ const handleHtmxLoad = (event) => {
   if (!(event.target instanceof HTMLElement)) return;
   clearStaleBusyState(event.target);
   initFragment(event.target);
-};
-
-const handleShortcutKeydown = (event) => {
-  const activeElement = document.activeElement;
-  if (!(activeElement instanceof HTMLElement)) return;
-
-  const isSlashShortcut = event.key === "/" && !event.metaKey && !event.ctrlKey && !event.altKey;
-  const isCommandShortcut =
-    event.key.toLowerCase() === "k" &&
-    (event.metaKey || event.ctrlKey) &&
-    !event.altKey &&
-    !event.shiftKey;
-  if (!isSlashShortcut && !isCommandShortcut) return;
-  if (isSlashShortcut && isTextEntryElement(activeElement)) return;
-  if (isCommandShortcut && isTextEntryElement(activeElement) && activeElement.id !== "command-search-input") return;
-  if (!focusCommandSearchInput()) return;
-
-  event.preventDefault();
-};
-
-const handleDetailsToggle = (event) => {
-  const details = event.target;
-  if (!(details instanceof HTMLDetailsElement) || !details.open) return;
-  scheduleVisibleLazyHx(details);
 };
 
 export const bindGlobalListenersOnce = (options = {}) => {
@@ -599,6 +557,4 @@ export const bindGlobalListenersOnce = (options = {}) => {
   document.addEventListener("htmx:onLoadError", handleFailedRequest);
   document.addEventListener("htmx:swapError", handleFailedRequest);
   document.addEventListener("htmx:load", handleHtmxLoad);
-  document.addEventListener("keydown", handleShortcutKeydown);
-  document.addEventListener("toggle", handleDetailsToggle, true);
 };

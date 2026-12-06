@@ -2,9 +2,6 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   initFragment,
-  markLazyHxLoaded,
-  markLazyHxPending,
-  triggerVisibleLazyHx,
   wireAutosubmit,
   wireDiscoveryGovernanceDisposition,
   wireRowLinks,
@@ -200,39 +197,38 @@ describe("fragment", () => {
     expect(dialog.hasAttribute("data-open")).toBe(false);
   });
 
-  it("triggers visible lazy HTMX panels and skips pending or loaded panels", () => {
+  it("re-binds autosubmit, discovery disposition, and row links on history-restored DOM snapshots", () => {
     document.body.innerHTML = `
-      <section id="visible" data-hx-lazy-load data-hx-lazy-panel="visible"></section>
-      <section id="pending" data-hx-lazy-load data-hx-lazy-panel="pending"></section>
-      <section id="loaded" data-hx-lazy-load data-hx-lazy-panel="loaded"></section>
-      <section id="failed" data-hx-lazy-load data-hx-lazy-panel="failed" data-hx-lazy-error></section>
+      <form id="f">
+        <select id="s" data-autosubmit><option value="1">One</option></select>
+        <select id="disposition" data-discovery-review-disposition>
+          <option value="under_review" selected>Under review</option>
+          <option value="replace">Replace</option>
+        </select>
+        <div id="replacement-fields" data-discovery-replacement-fields hidden></div>
+      </form>
+      <table><tbody><tr id="row" data-row-href="/credentials/42"><td>Credential 42</td></tr></tbody></table>
     `;
-    const visible = document.getElementById("visible");
-    const pending = document.getElementById("pending");
-    const loaded = document.getElementById("loaded");
-    const trigger = vi.fn();
-    window.htmx = { trigger };
 
-    markLazyHxPending(pending);
-    markLazyHxLoaded(loaded);
-    triggerVisibleLazyHx(document);
+    initFragment(document);
+    const snapshot = document.body.innerHTML;
 
-    expect(trigger).toHaveBeenCalledTimes(1);
-    expect(trigger).toHaveBeenCalledWith(visible, "oss-panel-visible");
-  });
+    document.body.innerHTML = snapshot;
+    initFragment(document);
 
-  it("does not trigger open-only lazy panels inside closed details", () => {
-    document.body.innerHTML = `
-      <details>
-        <summary>More</summary>
-        <section id="lazy" data-hx-lazy-load data-hx-lazy-open-only="true" data-hx-lazy-panel="lazy"></section>
-      </details>
-    `;
-    const trigger = vi.fn();
-    window.htmx = { trigger };
+    const form = document.getElementById("f");
+    const requestSubmitSpy = vi.fn();
+    Object.defineProperty(form, "requestSubmit", { value: requestSubmitSpy, configurable: true });
+    document.getElementById("s").dispatchEvent(new Event("change", { bubbles: true }));
+    expect(requestSubmitSpy).toHaveBeenCalledTimes(1);
 
-    triggerVisibleLazyHx(document);
+    const disposition = document.getElementById("disposition");
+    disposition.value = "replace";
+    disposition.dispatchEvent(new Event("change", { bubbles: true }));
+    expect(document.getElementById("replacement-fields").hidden).toBe(false);
 
-    expect(trigger).not.toHaveBeenCalled();
+    const openSpy = vi.spyOn(window, "open").mockImplementation(() => null);
+    document.getElementById("row").dispatchEvent(new MouseEvent("click", { bubbles: true, button: 0, ctrlKey: true }));
+    expect(openSpy).toHaveBeenCalledWith("/credentials/42", "_blank", "noopener");
   });
 });

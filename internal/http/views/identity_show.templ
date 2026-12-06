@@ -226,7 +226,7 @@ templ identityShowGraphFacts(data viewmodels.IdentityShowViewData) {
 
 templ IdentityShowLinkedAccountsSection(data viewmodels.IdentityShowViewData) {
 	if !data.LinkedAccounts.Loaded {
-		<section id="identity-linked-accounts-section" class="osspm-data-section" hx-get={ data.LinkedAccounts.LoadHref } hx-trigger="intersect once, oss-panel-visible" hx-target="this" hx-swap="outerHTML" hx-sync="this:drop" hx-request='{"timeout":15000}' data-hx-lazy-load data-hx-lazy-panel="identity-linked-accounts-section">
+		<section id="identity-linked-accounts-section" class="osspm-data-section" hx-get={ data.LinkedAccounts.LoadHref } hx-trigger="intersect once" hx-target="this" hx-swap="outerHTML" hx-sync="this:drop" hx-request='{"timeout":15000}' data-hx-lazy-load>
 			@identitySectionLoading("identity-linked-accounts-section", "Source accounts", data.LinkedAccounts.LoadHref)
 		</section>
 	} else {
@@ -388,7 +388,7 @@ templ identitySectionLoading(sectionID string, title string, retryHref string) {
 }
 
 templ IdentityShowLazySectionError(sectionID string, title string, retryHref string, description string, reference string) {
-	<section id={ sectionID } class="osspm-data-section" data-hx-lazy-load data-hx-lazy-panel={ sectionID } data-hx-lazy-error role="alert">
+	<section id={ sectionID } class="osspm-data-section" data-hx-lazy-load data-hx-lazy-error role="alert">
 		<div class="osspm-data-section-header">
 			<div class="space-y-1">
 				<h2 class="text-base font-semibold">{ title }</h2>
@@ -513,7 +513,7 @@ templ identityLinkedAccountsToolbar(data viewmodels.IdentityShowViewData) {
 
 templ IdentityShowEntitlementsSection(data viewmodels.IdentityShowViewData) {
 	if !data.Entitlements.Loaded {
-		<section id="identity-entitlements-section" class="osspm-data-section" hx-get={ data.Entitlements.LoadHref } hx-trigger="intersect once, oss-panel-visible" hx-target="this" hx-swap="outerHTML" hx-sync="this:drop" hx-request='{"timeout":15000}' data-hx-lazy-load data-hx-lazy-panel="identity-entitlements-section">
+		<section id="identity-entitlements-section" class="osspm-data-section" hx-get={ data.Entitlements.LoadHref } hx-trigger="intersect once" hx-target="this" hx-swap="outerHTML" hx-sync="this:drop" hx-request='{"timeout":15000}' data-hx-lazy-load>
 			@identitySectionLoading("identity-entitlements-section", "Access grants", data.Entitlements.LoadHref)
 		</section>
 	} else {

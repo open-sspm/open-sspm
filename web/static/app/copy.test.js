@@ -83,4 +83,25 @@ describe("copy", () => {
 
     expect(writeText).toHaveBeenCalledTimes(1);
   });
+
+  it("re-binds copy buttons restored from an HTML snapshot", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+
+    document.body.innerHTML = `<button type="button" data-copy-text="restored-value">Copy</button>`;
+    wireCopyButtons(document);
+    const snapshot = document.body.innerHTML;
+
+    document.body.innerHTML = snapshot;
+    wireCopyButtons(document);
+
+    document.querySelector("button").click();
+    await waitForAsyncWork();
+
+    expect(writeText).toHaveBeenCalledTimes(1);
+    expect(writeText).toHaveBeenCalledWith("restored-value");
+  });
 });

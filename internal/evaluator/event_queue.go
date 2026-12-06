@@ -63,12 +63,6 @@ type EventSignalSink interface {
 	WriteEventSignal(context.Context, EventSignal) (bool, error)
 }
 
-type EventSignalSinkFunc func(context.Context, EventSignal) (bool, error)
-
-func (fn EventSignalSinkFunc) WriteEventSignal(ctx context.Context, signal EventSignal) (bool, error) {
-	return fn(ctx, signal)
-}
-
 func NewEventQueueProcessor(q *gen.Queries, cfg EventQueueProcessorConfig) (*EventQueueProcessor, error) {
 	if q == nil {
 		return nil, errors.New("event evaluator queue processor requires queries")
@@ -166,47 +160,20 @@ func (p *EventQueueProcessor) ProcessQueued(ctx context.Context, limit int32) (E
 	return result, nil
 }
 
-func (p *EventQueueProcessor) markFailedRow(ctx context.Context, row gen.EventEvaluationQueue, cause error) (bool, bool, error) {
-	return p.markFailedRowWithClaim(ctx, nil, row, cause)
-}
-
 func (p *EventQueueProcessor) markFailedRowWithClaim(ctx context.Context, claim *eventEvaluationClaim, row gen.EventEvaluationQueue, cause error) (bool, bool, error) {
 	lastError := truncateQueueError(cause)
 	if row.Attempts >= p.maxAttempts {
-		updated, markErr := p.markEventEvaluationDead(ctx, claim, row.ID, lastError)
+		updated, markErr := claim.MarkDead(ctx, row.ID, lastError)
 		if markErr != nil {
 			return false, false, fmt.Errorf("mark event evaluation dead: %w", markErr)
 		}
 		return true, updated > 0, nil
 	}
-	updated, markErr := p.markEventEvaluationRetry(ctx, claim, row.ID, time.Now().Add(time.Minute), lastError)
+	updated, markErr := claim.MarkRetry(ctx, row.ID, time.Now().Add(time.Minute), lastError)
 	if markErr != nil {
 		return false, false, fmt.Errorf("mark event evaluation retry: %w", markErr)
 	}
 	return false, updated > 0, nil
-}
-
-func (p *EventQueueProcessor) markEventEvaluationDead(ctx context.Context, claim *eventEvaluationClaim, id int64, lastError string) (int64, error) {
-	if claim != nil {
-		return claim.MarkDead(ctx, id, lastError)
-	}
-	return p.q.MarkEventEvaluationDead(ctx, gen.MarkEventEvaluationDeadParams{
-		LastError: lastError,
-		ID:        id,
-		ClaimedBy: p.claimedBy,
-	})
-}
-
-func (p *EventQueueProcessor) markEventEvaluationRetry(ctx context.Context, claim *eventEvaluationClaim, id int64, availableAt time.Time, lastError string) (int64, error) {
-	if claim != nil {
-		return claim.MarkRetry(ctx, id, availableAt, lastError)
-	}
-	return p.q.MarkEventEvaluationRetry(ctx, gen.MarkEventEvaluationRetryParams{
-		AvailableAt: pgtype.Timestamptz{Time: availableAt.UTC(), Valid: true},
-		LastError:   lastError,
-		ID:          id,
-		ClaimedBy:   p.claimedBy,
-	})
 }
 
 type eventEvaluationClaim struct {

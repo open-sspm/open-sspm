@@ -86,7 +86,7 @@ func finalizeOktaRecordSnapshots(ctx context.Context, q *gen.Queries, pool *pgxp
 	return tx.Commit(ctx)
 }
 
-func (i *OktaIntegration) syncOktaAccountsRecords(ctx context.Context, emitter capabilities.RecordEmitter, report func(registry.Event), runID int64, users []User) error {
+func (i *OktaIntegration) syncOktaAccountsRecords(ctx context.Context, emitter capabilities.RecordEmitter, report func(registry.Event), users []User) error {
 	if len(users) == 0 {
 		report(registry.Event{Source: "okta", Stage: "sync-users", Current: 0, Total: 0, Message: "no users to sync"})
 		return nil
@@ -132,7 +132,7 @@ func (i *OktaIntegration) syncOktaAccountsRecords(ctx context.Context, emitter c
 	return nil
 }
 
-func (i *OktaIntegration) syncOktaGroupsRecords(ctx context.Context, emitter capabilities.RecordEmitter, report func(registry.Event), runID int64) error {
+func (i *OktaIntegration) syncOktaGroupsRecords(ctx context.Context, emitter capabilities.RecordEmitter, report func(registry.Event)) error {
 	groups, err := i.client.ListGroups(ctx)
 	if err != nil {
 		return fmt.Errorf("okta list groups: %w", err)
@@ -227,7 +227,7 @@ func (i *OktaIntegration) syncOktaGroupsRecords(ctx context.Context, emitter cap
 	return firstErr
 }
 
-func (i *OktaIntegration) syncOktaAppAssignmentsRecords(ctx context.Context, emitter capabilities.RecordEmitter, report func(registry.Event), runID int64) ([]string, error) {
+func (i *OktaIntegration) syncOktaAppAssignmentsRecords(ctx context.Context, emitter capabilities.RecordEmitter, report func(registry.Event)) ([]string, error) {
 	apps, err := i.client.ListApps(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("okta list apps: %w", err)
@@ -312,7 +312,7 @@ func (i *OktaIntegration) syncOktaAppAssignmentsRecords(ctx context.Context, emi
 	return appExternalIDs, firstErr
 }
 
-func (i *OktaIntegration) syncOktaAppGroupAssignmentsRecords(ctx context.Context, emitter capabilities.RecordEmitter, report func(registry.Event), runID int64, appExternalIDs []string) error {
+func (i *OktaIntegration) syncOktaAppGroupAssignmentsRecords(ctx context.Context, emitter capabilities.RecordEmitter, report func(registry.Event), appExternalIDs []string) error {
 	if len(appExternalIDs) == 0 {
 		report(registry.Event{Source: "okta", Stage: "sync-app-group-assignments", Current: 0, Total: 0, Message: "no apps to sync"})
 		return nil
@@ -388,7 +388,7 @@ func (i *OktaIntegration) syncOktaAppGroupAssignmentsRecords(ctx context.Context
 	return firstErr
 }
 
-func (i *OktaIntegration) syncDiscoveryRecords(ctx context.Context, q *gen.Queries, emitter capabilities.RecordEmitter, report func(registry.Event), runID int64) error {
+func (i *OktaIntegration) syncDiscoveryRecords(ctx context.Context, q *gen.Queries, emitter capabilities.RecordEmitter, report func(registry.Event)) error {
 	report(registry.Event{Source: "okta", Stage: "list-discovery-events", Current: 0, Total: 1, Message: "listing discovery events"})
 
 	now := time.Now().UTC()
@@ -448,11 +448,6 @@ func (i *OktaIntegration) syncDiscoveryRecords(ctx context.Context, q *gen.Queri
 	}
 	report(registry.Event{Source: "okta", Stage: "write-discovery", Current: int64(written), Total: int64(total), Message: fmt.Sprintf("discovery records %d/%d", written, total)})
 	return nil
-}
-
-func DiscoveryEvidenceRecords(sourceName string, events []SystemLogEvent, now time.Time) []records.StateUpsert {
-	sources, normalizedEvents := NormalizeDiscoveryEvents(events, sourceName, now)
-	return DiscoveryEvidenceRecordsFromRows(sourceName, sources, normalizedEvents)
 }
 
 func DiscoveryEvidenceRecordsFromRows(sourceName string, sources []discovery.SourceRow, events []discovery.EventRow) []records.StateUpsert {

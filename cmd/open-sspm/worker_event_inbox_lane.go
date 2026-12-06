@@ -37,7 +37,7 @@ func (eventInboxLane) Start(ctx context.Context, host *workerHostRun, deps *runt
 	if deps == nil {
 		return errors.New("runtime dependencies are not configured")
 	}
-	ingestCfg := eventInboxConfigFromConfig(cfg, host.ObserveLoopTick, host.ObserveClaimAttempt)
+	ingestCfg := eventInboxConfigFromConfig(cfg, host.ObserveLoopTick, host.ObserveClaimAttempt, host.ObserveLeaseLost)
 	handler := oktaingest.NewEventInboxHandler(deps.queries, deps.pool)
 	host.Go("event-inbox-processor", true, func(ctx context.Context) error {
 		return inbox.RunLoop(ctx, deps.queries, handler, ingestCfg)
@@ -45,7 +45,7 @@ func (eventInboxLane) Start(ctx context.Context, host *workerHostRun, deps *runt
 	return nil
 }
 
-func eventInboxConfigFromConfig(cfg config.Config, onLoopTick, onClaimAttempt func()) inbox.Config {
+func eventInboxConfigFromConfig(cfg config.Config, onLoopTick, onClaimAttempt, onLeaseLost func()) inbox.Config {
 	eventInbox := cfg.EventInbox
 	return inbox.Config{
 		BatchSize:               eventInbox.BatchSize,
@@ -60,6 +60,7 @@ func eventInboxConfigFromConfig(cfg config.Config, onLoopTick, onClaimAttempt fu
 		ClaimedBy:               workerClaimedBy(cfg, "event-inbox"),
 		OnLoopTick:              onLoopTick,
 		OnClaimAttempt:          onClaimAttempt,
+		OnLeaseLost:             onLeaseLost,
 	}
 }
 

@@ -159,7 +159,6 @@ func (h *Handlers) HandleResourceShow(c *echo.Context) error {
 		SourceKind:          strings.ToLower(strings.TrimSpace(sourceKind)),
 		SourceName:          sourceName,
 		SourceLabel:         ConnectorDisplayName(sourceKind),
-		SourceHref:          IntegratedAppHref(sourceKind),
 		ResourceKind:        resourceKind,
 		ResourceKindLabel:   resourceKindLabel,
 		ExternalID:          externalID,

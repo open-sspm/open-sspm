@@ -85,7 +85,7 @@ func (h *Handlers) HandleAppAssetGovernanceUpdate(c *echo.Context) error {
 		return h.RenderPageNotFound(c)
 	}
 
-	governanceState := querystate.NormalizeConnectedAppGovernanceState(c.FormValue("governance_state"), false)
+	governanceState := querystate.NormalizeConnectedAppGovernanceState(c.FormValue("governance_state"))
 	if governanceState == "" {
 		return h.renderAppAssetShow(c, appID, connectedAppShowOptions{
 			alert: &viewmodels.AlertViewData{
@@ -448,7 +448,6 @@ func (h *Handlers) buildConnectedAppsViewData(ctx context.Context, layout viewmo
 	sourceName := google.SourceName()
 	if !google.Configured() || !google.Enabled() || sourceName == "" {
 		data.PaginatedListPageData.EmptyStateMsg = connectorUnavailableMessage("Google Workspace", google.Configured(), google.Enabled())
-		data.GovernanceCounts = buildConnectedAppGovernanceCounts(nil, queryState)
 		return data, nil
 	}
 
@@ -462,17 +461,6 @@ func (h *Handlers) buildConnectedAppsViewData(ctx context.Context, layout viewmo
 	if err != nil {
 		return data, err
 	}
-
-	countRows, err := h.Q.CountAppAssetGovernanceGroupedByState(ctx, gen.CountAppAssetGovernanceGroupedByStateParams{
-		SourceKind: configstore.KindGoogleWorkspace,
-		SourceName: sourceName,
-		AssetKind:  connectedAppAssetKindGoogle,
-		Query:      queryState.Q,
-	})
-	if err != nil {
-		return data, err
-	}
-	data.GovernanceCounts = buildConnectedAppGovernanceCounts(countRows, queryState)
 
 	pagination = newPaginatedListState(totalCount, queryState.Page, connectedAppsPerPage)
 	rows, err := h.Q.ListAppAssetGovernancePageBySourceAndQueryAndState(ctx, gen.ListAppAssetGovernancePageBySourceAndQueryAndStateParams{
@@ -680,7 +668,7 @@ func (h *Handlers) buildConnectedAppShowViewData(ctx context.Context, layout vie
 	ticketRefInput := strings.TrimSpace(summary.TicketRef)
 	notesInput := strings.TrimSpace(summary.Notes)
 	if hasFormInput {
-		if normalized := querystate.NormalizeConnectedAppGovernanceState(opts.governanceStateInput, false); normalized != "" {
+		if normalized := querystate.NormalizeConnectedAppGovernanceState(opts.governanceStateInput); normalized != "" {
 			governanceStateInput = normalized
 		}
 		ticketRefInput = strings.TrimSpace(opts.ticketRefInput)
@@ -699,7 +687,6 @@ func (h *Handlers) buildConnectedAppShowViewData(ctx context.Context, layout vie
 			GovernanceState:          strings.TrimSpace(summary.GovernanceState),
 			GovernanceOwner:          governanceOwner,
 			GovernanceOwnerEmail:     fallbackDash(governanceOwnerEmail),
-			GovernanceOwnerKind:      fallbackDash(strings.TrimSpace(summary.GovernanceOwnerKind)),
 			TicketRef:                strings.TrimSpace(summary.TicketRef),
 			Notes:                    strings.TrimSpace(summary.Notes),
 			LikelyOwnerCount:         int(summary.OwnerCount),
@@ -766,38 +753,6 @@ func (h *Handlers) renderAppAssetShow(c *echo.Context, appID int64, opts connect
 		return h.RenderComponent(c, views.ConnectedAppShowBody(oauthData))
 	}
 	return h.RenderComponent(c, views.AppAssetShowPage(data))
-}
-
-func buildConnectedAppGovernanceCounts(rows []gen.CountAppAssetGovernanceGroupedByStateRow, activeQuery querystate.ConnectedAppsQuery) []viewmodels.ConnectedAppsGovernanceCount {
-	countsByState := map[string]int64{}
-	for _, row := range rows {
-		countsByState[strings.TrimSpace(row.GovernanceState)] = row.AppCount
-	}
-
-	states := []string{"", "action_required", "in_review", "unreviewed", "ticketed", "approved"}
-	out := make([]viewmodels.ConnectedAppsGovernanceCount, 0, len(states))
-	for _, state := range states {
-		label := "All states"
-		if state != "" {
-			label = views.HumanizeAppAssetGovernanceState(state)
-		}
-		count := int64(0)
-		if state == "" {
-			for _, c := range countsByState {
-				count += c
-			}
-		} else {
-			count = countsByState[state]
-		}
-		out = append(out, viewmodels.ConnectedAppsGovernanceCount{
-			GovernanceState: state,
-			Label:           label,
-			Count:           count,
-			Href:            activeQuery.WithGovernanceState(state).WithPage(1).Href(),
-			IsActive:        state == activeQuery.GovernanceState,
-		})
-	}
-	return out
 }
 
 func canonicalAppAssetDetailURL(appID int64) string {

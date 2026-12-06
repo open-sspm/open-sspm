@@ -80,7 +80,3 @@ func ConnectorScopeFromContext(ctx context.Context) (connectorKind, sourceName s
 	}
 	return req.ConnectorKind, req.SourceName, true
 }
-
-func ResourceScopeFromContext(ctx context.Context) (string, bool) {
-	return registry.ResourceScopeFromContext(ctx)
-}

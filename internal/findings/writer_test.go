@@ -101,14 +101,14 @@ func TestWriterPreservesActiveSuppressionOnEvaluationUpsert(t *testing.T) {
 
 		q := gen.New(pool)
 		writer := NewWriter(q)
-		evaluatedAt := time.Date(2026, time.May, 20, 12, 0, 0, 0, time.UTC)
+		evaluatedAt := time.Now().UTC().Truncate(time.Second)
 		result := testFindingResult("fail", StatusOpen, evaluatedAt)
 		if err := writer.Write(ctx, result); err != nil {
 			t.Fatalf("Write(open) err = %v", err)
 		}
 
 		suppressedUntil := evaluatedAt.Add(24 * time.Hour)
-		suppressedAt := evaluatedAt.Add(10 * time.Minute)
+		suppressedAt := evaluatedAt.Add(-10 * time.Minute)
 		if _, err := pool.Exec(ctx, `
 			UPDATE findings
 			SET status = 'suppressed',
@@ -147,6 +147,28 @@ func TestWriterPreservesActiveSuppressionOnEvaluationUpsert(t *testing.T) {
 		}
 		if got := countFindingEvents(t, ctx, pool, result.Key); got != 1 {
 			t.Fatalf("finding events after suppressed evaluation = %d, want 1", got)
+		}
+
+		expiredUntil := evaluatedAt.Add(-time.Hour)
+		if _, err := pool.Exec(ctx, `
+			UPDATE findings
+			SET suppressed_until = $2
+			WHERE finding_key = $1
+		`, result.Key, expiredUntil); err != nil {
+			t.Fatalf("expire suppression err = %v", err)
+		}
+
+		reopen := next
+		reopen.EvaluatedAt = evaluatedAt.Add(2 * time.Hour)
+		if err := writer.Write(ctx, reopen); err != nil {
+			t.Fatalf("Write(open after expired suppression) err = %v", err)
+		}
+		row, err = q.GetFindingByKey(ctx, result.Key)
+		if err != nil {
+			t.Fatalf("GetFindingByKey(after expiry) err = %v", err)
+		}
+		if row.Status != string(StatusOpen) {
+			t.Fatalf("status after expired suppression = %q, want %q", row.Status, StatusOpen)
 		}
 	})
 }

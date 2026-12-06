@@ -49,12 +49,12 @@ func (eventEvaluatorLane) Start(ctx context.Context, host *workerHostRun, deps *
 		return err
 	}
 	host.Go("event-evaluator", true, func(ctx context.Context) error {
-		return runEventEvaluatorLoop(ctx, processor, deps, cfg.EventEvaluatorWorker.BatchSize, cfg.EventEvaluatorWorker.PollInterval)
+		return runEventEvaluatorLoop(ctx, host, processor, deps, cfg.EventEvaluatorWorker.BatchSize, cfg.EventEvaluatorWorker.PollInterval)
 	})
 	return nil
 }
 
-func runEventEvaluatorLoop(ctx context.Context, processor *evaluator.EventQueueProcessor, deps *runtimeDependencies, batchSize int32, pollInterval time.Duration) error {
+func runEventEvaluatorLoop(ctx context.Context, host *workerHostRun, processor *evaluator.EventQueueProcessor, deps *runtimeDependencies, batchSize int32, pollInterval time.Duration) error {
 	if batchSize <= 0 {
 		batchSize = 100
 	}
@@ -67,7 +67,7 @@ func runEventEvaluatorLoop(ctx context.Context, processor *evaluator.EventQueueP
 		if ctx.Err() != nil {
 			return nil
 		}
-		processEventEvaluatorBatch(ctx, processor, batchSize)
+		processEventEvaluatorBatch(ctx, host, processor, batchSize)
 
 		now := time.Now()
 		if !now.Before(nextStaleRecovery) {
@@ -81,16 +81,33 @@ func runEventEvaluatorLoop(ctx context.Context, processor *evaluator.EventQueueP
 	}
 }
 
-func processEventEvaluatorBatch(ctx context.Context, processor *evaluator.EventQueueProcessor, batchSize int32) {
+func processEventEvaluatorBatch(ctx context.Context, host *workerHostRun, processor *evaluator.EventQueueProcessor, batchSize int32) {
+	if host != nil {
+		host.ObserveClaimAttempt()
+	}
 	result, err := processor.ProcessQueued(ctx, batchSize)
 	if err != nil {
+		if host != nil {
+			host.ObserveLoopTick()
+		}
 		slog.Warn("event evaluator queue processing failed", "err", err)
 		return
 	}
+	observeEvaluatorBatchResult(host, result)
 	if result.Claimed == 0 {
 		return
 	}
 	slog.Info("event evaluator queue processed", "claimed", result.Claimed, "processed", result.Processed, "signals", result.Signals, "findings", result.Findings, "retried", result.Retried, "dead", result.Dead, "lease_lost", result.LeaseLost)
+}
+
+func observeEvaluatorBatchResult(host *workerHostRun, result evaluator.EventQueueProcessResult) {
+	if host == nil {
+		return
+	}
+	for range result.LeaseLost {
+		host.ObserveLeaseLost()
+	}
+	host.ObserveLoopTick()
 }
 
 func requeueStaleEventEvaluations(ctx context.Context, deps *runtimeDependencies) {

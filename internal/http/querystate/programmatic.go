@@ -45,19 +45,6 @@ func (q AppAssetsQuery) WithPage(page int) AppAssetsQuery {
 	return q
 }
 
-func (q AppAssetsQuery) ClearQuery() AppAssetsQuery {
-	q.Q = ""
-	q.Page = 1
-	return q
-}
-
-func (q AppAssetsQuery) ClearFilters() AppAssetsQuery {
-	q.Source = SourceSelection{}
-	q.AssetKind = ""
-	q.Page = 1
-	return q
-}
-
 func (q AppAssetsQuery) IsConnectedAppsSlice() bool {
 	return normalizeSourceKind(q.Source.Kind) == connectedAppsSourceKey &&
 		strings.TrimSpace(q.AssetKind) == connectedAppsAssetKind
@@ -65,17 +52,6 @@ func (q AppAssetsQuery) IsConnectedAppsSlice() bool {
 
 func (q AppAssetsQuery) HasFilters() bool {
 	return q.Source.Kind != "" || strings.TrimSpace(q.Q) != "" || strings.TrimSpace(q.AssetKind) != ""
-}
-
-func (q AppAssetsQuery) FilterCount() int {
-	count := 0
-	if q.Source.Kind != "" {
-		count++
-	}
-	if q.AssetKind != "" {
-		count++
-	}
-	return count
 }
 
 type CredentialsQuery struct {
@@ -244,41 +220,8 @@ func (q CredentialsQuery) WithPage(page int) CredentialsQuery {
 	return q
 }
 
-func (q CredentialsQuery) ClearQuery() CredentialsQuery {
-	q.Q = ""
-	q.Page = 1
-	return q
-}
-
-func (q CredentialsQuery) WithStatus(status string) CredentialsQuery {
-	q.Status = strings.TrimSpace(status)
-	q.Page = 1
-	return q
-}
-
 func (q CredentialsQuery) WithCredentialKind(kind string) CredentialsQuery {
 	q.CredentialKind = NormalizeCredentialKindFilter(kind)
-	q.Page = 1
-	return q
-}
-
-func (q CredentialsQuery) WithRiskLevel(riskLevel string) CredentialsQuery {
-	q.RiskLevel = NormalizeCredentialRiskLevel(riskLevel)
-	q.Page = 1
-	return q
-}
-
-func (q CredentialsQuery) WithExpiryState(expiryState string) CredentialsQuery {
-	q.ExpiryState = normalizeExpiryState(expiryState)
-	q.Page = 1
-	return q
-}
-
-func (q CredentialsQuery) WithExpiresInDays(days int) CredentialsQuery {
-	q.ExpiresInDays = max(days, 0)
-	if q.ExpiresInDays > 3650 {
-		q.ExpiresInDays = 3650
-	}
 	q.Page = 1
 	return q
 }
@@ -304,26 +247,6 @@ func (q CredentialsQuery) WithNewerThanDays(days int) CredentialsQuery {
 	return q
 }
 
-func (q CredentialsQuery) WithSortBy(sortBy string) CredentialsQuery {
-	q.SortBy = normalizeCredentialsSortBy(sortBy)
-	q.Page = 1
-	return q
-}
-
-func (q CredentialsQuery) ClearFilters() CredentialsQuery {
-	q.Source = SourceSelection{}
-	q.CredentialKind = ""
-	q.Status = ""
-	q.RiskLevel = ""
-	q.ExpiryState = ""
-	q.ExpiresInDays = 0
-	q.Owner = ""
-	q.Asset = ""
-	q.NewerThanDays = 0
-	q.Page = 1
-	return q
-}
-
 // ClearSegments resets the segment-style filters while preserving source,
 // search, credential kind, and pagination intent. It is the building block for
 // the segment chips — each chip clears the others before applying its own.
@@ -339,12 +262,6 @@ func (q CredentialsQuery) ClearSegments() CredentialsQuery {
 func (q CredentialsQuery) SegmentActive() CredentialsQuery {
 	q = q.ClearSegments()
 	q.ExpiryState = "active"
-	return q
-}
-
-func (q CredentialsQuery) SegmentExpired() CredentialsQuery {
-	q = q.ClearSegments()
-	q.ExpiryState = "expired"
 	return q
 }
 
@@ -367,12 +284,6 @@ func (q CredentialsQuery) SegmentPendingApproval() CredentialsQuery {
 	return q
 }
 
-// HasSegment reports whether any segment-style filter is currently active.
-// Used to highlight the "All" chip when no segment is selected.
-func (q CredentialsQuery) HasSegment() bool {
-	return q.Status != "" || q.RiskLevel != "" || q.ExpiryState != "" || q.ExpiresInDays > 0
-}
-
 func (q CredentialsQuery) HasFilters() bool {
 	return q.Source.Kind != "" ||
 		strings.TrimSpace(q.Q) != "" ||
@@ -385,36 +296,4 @@ func (q CredentialsQuery) HasFilters() bool {
 		strings.TrimSpace(q.Asset) != "" ||
 		q.NewerThanDays > 0 ||
 		normalizeCredentialsSortBy(q.SortBy) != "expires_soonest"
-}
-
-func (q CredentialsQuery) FilterCount() int {
-	count := 0
-	if q.Source.Kind != "" {
-		count++
-	}
-	if q.CredentialKind != "" {
-		count++
-	}
-	if q.Status != "" {
-		count++
-	}
-	if q.RiskLevel != "" {
-		count++
-	}
-	if q.ExpiryState != "" {
-		count++
-	}
-	if q.ExpiresInDays > 0 {
-		count++
-	}
-	if q.Owner != "" {
-		count++
-	}
-	if q.Asset != "" {
-		count++
-	}
-	if q.NewerThanDays > 0 {
-		count++
-	}
-	return count
 }

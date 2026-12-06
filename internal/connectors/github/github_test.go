@@ -159,7 +159,7 @@ func TestProgrammaticGovernanceEndpoints(t *testing.T) {
 			return
 		case "/orgs/acme/audit-log":
 			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(`[{"_document_id":"doc-1","action":"repo.deploy_key.create","actor":"alice","@timestamp":"2026-01-12T00:00:00Z","repo":"acme/repo-one","deploy_key_id":"11"}]`))
+			_, _ = w.Write([]byte(`[{"_document_id":"doc-1","action":"repo.deploy_key.create","actor":"alice","@timestamp":1768176000000,"repo":"acme/repo-one","deploy_key_id":11}]`))
 			return
 		default:
 			http.NotFound(w, r)
@@ -216,8 +216,12 @@ func TestProgrammaticGovernanceEndpoints(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListOrgAuditLog: %v", err)
 	}
-	if len(events) != 1 || events[0].Action != "repo.deploy_key.create" {
+	if len(events) != 1 || events[0].Action != "repo.deploy_key.create" || events[0].DeployKeyID != "11" {
 		t.Fatalf("unexpected audit events result: %+v", events)
+	}
+	parsedTime := parseGitHubTime(events[0].CreatedAtRaw)
+	if !parsedTime.Valid || !parsedTime.Time.Equal(time.Date(2026, 1, 12, 0, 0, 0, 0, time.UTC)) {
+		t.Fatalf("parseGitHubTime(%q) = %+v, want 2026-01-12T00:00:00Z", events[0].CreatedAtRaw, parsedTime)
 	}
 }
 

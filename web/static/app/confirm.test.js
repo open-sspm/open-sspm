@@ -107,4 +107,64 @@ describe("confirm dialog", () => {
       ),
     ).toEqual([expectedClass]);
   });
+
+  it("clears pending review notes if the confirmed request is dropped without firing configRequest", () => {
+    renderConfirmShell();
+    bindConfirmListener();
+
+    const trigger = document.getElementById("reject");
+    const droppedIssue = vi.fn(); // Simulates hx-sync drop: never dispatches htmx:configRequest.
+    document.body.dispatchEvent(
+      new CustomEvent("htmx:confirm", {
+        bubbles: true,
+        cancelable: true,
+        detail: { elt: trigger, question: "Reject candidate?", issueRequest: droppedIssue },
+      }),
+    );
+    document.querySelector("[data-osspm-confirm-reason-input]").value = "Stale note";
+    document.querySelector("[data-osspm-confirm-accept]").click();
+
+    const unrelatedDetail = { elt: document.createElement("button"), parameters: {} };
+    document.body.dispatchEvent(
+      new CustomEvent("htmx:configRequest", { bubbles: true, detail: unrelatedDetail }),
+    );
+    expect(unrelatedDetail.parameters).toEqual({});
+  });
+
+  it("stays active across full body replacement and cleans up listeners between openings", () => {
+    renderConfirmShell();
+    bindConfirmListener();
+
+    const firstIssue = vi.fn();
+    const trigger1 = document.getElementById("reject");
+    document.body.dispatchEvent(
+      new CustomEvent("htmx:confirm", {
+        bubbles: true,
+        cancelable: true,
+        detail: { elt: trigger1, question: "First?", issueRequest: firstIssue },
+      }),
+    );
+    document.querySelector("[data-osspm-confirm-cancel]").click();
+    expect(firstIssue).not.toHaveBeenCalled();
+
+    // Replace document.body (as HTMX does on full body swap / history restore).
+    const replacementBody = document.createElement("body");
+    document.documentElement.replaceChild(replacementBody, document.body);
+    renderConfirmShell();
+
+    const secondIssue = vi.fn();
+    const trigger2 = document.getElementById("reject");
+    const confirmEvent = new CustomEvent("htmx:confirm", {
+      bubbles: true,
+      cancelable: true,
+      detail: { elt: trigger2, question: "Second?", issueRequest: secondIssue },
+    });
+    document.body.dispatchEvent(confirmEvent);
+    document.querySelector("[data-osspm-confirm-accept]").click();
+
+    expect(confirmEvent.defaultPrevented).toBe(true);
+    expect(firstIssue).not.toHaveBeenCalled();
+    expect(secondIssue).toHaveBeenCalledTimes(1);
+    expect(secondIssue).toHaveBeenCalledWith(true);
+  });
 });

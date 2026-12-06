@@ -280,7 +280,7 @@ func (i *GoogleWorkspaceIntegration) runFull(ctx context.Context, q *gen.Queries
 		return registry.FailSyncRun(ctx, q, runID, err, registry.SyncErrorKindDB)
 	}
 
-	if err := registry.FinalizeAppRun(ctx, q, pool, runID, configstore.KindGoogleWorkspace, i.customerID, time.Since(started), false); err != nil {
+	if err := registry.FinalizeAppRun(ctx, q, pool, runID, configstore.KindGoogleWorkspace, i.customerID, time.Since(started)); err != nil {
 		return registry.FailSyncRun(ctx, q, runID, err, registry.SyncErrorKindDB)
 	}
 
@@ -307,7 +307,9 @@ func (i *GoogleWorkspaceIntegration) runDiscovery(ctx context.Context, q *gen.Qu
 		report(registry.Event{Source: configstore.KindGoogleWorkspace, Stage: "write-discovery", Message: err.Error(), Err: err})
 		return registry.FailSyncRun(ctx, q, runID, err, registry.SyncErrorKindUnknown)
 	}
-	if err := registry.FinalizeDiscoveryRun(ctx, q, pool, runID, configstore.KindGoogleWorkspace, i.customerID, time.Since(started)); err != nil {
+	if err := registry.FinalizeDiscoveryRunWithHooks(ctx, q, pool, runID, configstore.KindGoogleWorkspace, i.customerID, time.Since(started), nil, func(ctx context.Context, qtx *gen.Queries) error {
+		return i.seedGoogleWorkspaceAutoBindings(ctx, qtx, runID)
+	}); err != nil {
 		return registry.FailSyncRun(ctx, q, runID, err, registry.SyncErrorKindDB)
 	}
 	slog.Info("google workspace discovery sync complete", "customer_id", i.customerID)
@@ -1098,9 +1100,6 @@ func (i *GoogleWorkspaceIntegration) syncDiscovery(ctx context.Context, q *gen.Q
 
 	if err := i.writeDiscoveryRows(ctx, q, report, runID, sources, events); err != nil {
 		metrics.DiscoveryIngestFailuresTotal.WithLabelValues(configstore.KindGoogleWorkspace, discovery.SignalKindIDPSSO, "db_error").Inc()
-		return err
-	}
-	if err := i.seedGoogleWorkspaceAutoBindings(ctx, q, runID); err != nil {
 		return err
 	}
 	return nil

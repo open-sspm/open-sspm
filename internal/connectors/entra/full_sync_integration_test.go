@@ -69,10 +69,6 @@ func (c fullSyncTestClient) ListDirectoryRoleAssignments(context.Context) ([]Dir
 	return c.directoryRoleAssignments, nil
 }
 
-func (c fullSyncTestClient) ListUsers(context.Context) ([]User, error) {
-	return c.users, nil
-}
-
 func (c fullSyncTestClient) DeltaUsers(ctx context.Context, deltaLink string) (DeltaResult[User], error) {
 	if c.deltaUsersFunc != nil {
 		return c.deltaUsersFunc(ctx, deltaLink)
@@ -81,10 +77,6 @@ func (c fullSyncTestClient) DeltaUsers(ctx context.Context, deltaLink string) (D
 		return *c.deltaUsers, nil
 	}
 	return DeltaResult[User]{Items: c.users, DeltaLink: "delta://users"}, nil
-}
-
-func (c fullSyncTestClient) ListGroups(context.Context) ([]Group, error) {
-	return c.groups, nil
 }
 
 func (c fullSyncTestClient) DeltaGroups(ctx context.Context, deltaLink string) (DeltaResult[Group], error) {
@@ -291,7 +283,7 @@ func TestEntraRunFullPersistsEffectiveEntitlements(t *testing.T) {
 			t.Fatalf("runFull() error = %v", err)
 		}
 
-		aliceRows, err := q.ListSourceAccountsPageBySourceAndQuery(ctx, gen.ListSourceAccountsPageBySourceAndQueryParams{
+		aliceRows, err := q.ListSourceAccountsPageBySourceAndQueryWithEntitlementCounts(ctx, gen.ListSourceAccountsPageBySourceAndQueryWithEntitlementCountsParams{
 			SourceKind:     "entra",
 			SourceName:     fullSyncTenantID,
 			EntityCategory: registry.EntityCategoryUser,
@@ -299,7 +291,7 @@ func TestEntraRunFullPersistsEffectiveEntitlements(t *testing.T) {
 			PageLimit:      20,
 		})
 		if err != nil {
-			t.Fatalf("ListSourceAccountsPageBySourceAndQuery(alice): %v", err)
+			t.Fatalf("ListSourceAccountsPageBySourceAndQueryWithEntitlementCounts(alice): %v", err)
 		}
 		if len(aliceRows) != 1 {
 			t.Fatalf("len(aliceRows)=%d want 1", len(aliceRows))
@@ -315,7 +307,7 @@ func TestEntraRunFullPersistsEffectiveEntitlements(t *testing.T) {
 			t.Fatalf("alice raw_json entity_category=%v want %q", got, registry.EntityCategoryUser)
 		}
 
-		groupRowsRaw, err := q.ListSourceAccountsPageBySourceAndQuery(ctx, gen.ListSourceAccountsPageBySourceAndQueryParams{
+		groupRowsRaw, err := q.ListSourceAccountsPageBySourceAndQueryWithEntitlementCounts(ctx, gen.ListSourceAccountsPageBySourceAndQueryWithEntitlementCountsParams{
 			SourceKind:     "entra",
 			SourceName:     fullSyncTenantID,
 			EntityCategory: registry.EntityCategoryGroup,
@@ -323,7 +315,7 @@ func TestEntraRunFullPersistsEffectiveEntitlements(t *testing.T) {
 			PageLimit:      20,
 		})
 		if err != nil {
-			t.Fatalf("ListSourceAccountsPageBySourceAndQuery(group): %v", err)
+			t.Fatalf("ListSourceAccountsPageBySourceAndQueryWithEntitlementCounts(group): %v", err)
 		}
 		if len(groupRowsRaw) != 1 {
 			t.Fatalf("len(groupRowsRaw)=%d want 1", len(groupRowsRaw))
@@ -339,7 +331,7 @@ func TestEntraRunFullPersistsEffectiveEntitlements(t *testing.T) {
 			t.Fatalf("group raw_json entity_category=%v want %q", got, registry.EntityCategoryGroup)
 		}
 
-		servicePrincipalRows, err := q.ListSourceAccountsPageBySourceAndQuery(ctx, gen.ListSourceAccountsPageBySourceAndQueryParams{
+		servicePrincipalRows, err := q.ListSourceAccountsPageBySourceAndQueryWithEntitlementCounts(ctx, gen.ListSourceAccountsPageBySourceAndQueryWithEntitlementCountsParams{
 			SourceKind:     "entra",
 			SourceName:     fullSyncTenantID,
 			EntityCategory: registry.EntityCategoryServicePrincipal,
@@ -347,7 +339,7 @@ func TestEntraRunFullPersistsEffectiveEntitlements(t *testing.T) {
 			PageLimit:      20,
 		})
 		if err != nil {
-			t.Fatalf("ListSourceAccountsPageBySourceAndQuery(service principal): %v", err)
+			t.Fatalf("ListSourceAccountsPageBySourceAndQueryWithEntitlementCounts(service principal): %v", err)
 		}
 		if len(servicePrincipalRows) != 1 {
 			t.Fatalf("len(servicePrincipalRows)=%d want 1", len(servicePrincipalRows))

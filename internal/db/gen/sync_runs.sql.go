@@ -443,7 +443,7 @@ const reclaimRunningSyncRunsBySource = `-- name: ReclaimRunningSyncRunsBySource 
 UPDATE sync_runs
 SET
   status = 'canceled',
-  finished_at = now(),
+  finished_at = started_at,
   message = $1::text,
   error_kind = $2::text
 WHERE source_kind = ANY($3::text[])

@@ -127,14 +127,14 @@ func TestIdentitiesQueryMutations(t *testing.T) {
 		Page:           4,
 	}
 
-	if got := query.ClearQuery(); got.Q != "" || got.Page != 1 {
-		t.Fatalf("ClearQuery() = %#v", got)
-	}
 	if got := query.WithActivityState("recent"); got.ActivityState != "recent" || got.Page != 1 {
 		t.Fatalf("WithActivityState() = %#v", got)
 	}
-	if got := query.TogglePrivilegedOnly(); got.PrivilegedOnly || got.Page != 1 {
-		t.Fatalf("TogglePrivilegedOnly() = %#v", got)
+	if got := query.WithStatus("suspended"); got.Status != "suspended" || got.Page != 1 {
+		t.Fatalf("WithStatus() = %#v", got)
+	}
+	if got := query.ClearSegments().WithPrivilegedOnly(true); !got.PrivilegedOnly || got.ActivityState != "" || got.Page != 1 {
+		t.Fatalf("ClearSegments().WithPrivilegedOnly(true) = %#v", got)
 	}
 	if !query.HasFilters() {
 		t.Fatalf("expected active filters")
@@ -160,11 +160,14 @@ func TestParseCredentialsQuery(t *testing.T) {
 	if query.RiskLevel != "high" || query.ExpiryState != "expired" || query.ExpiresInDays != 3650 || query.Page != 3 {
 		t.Fatalf("query = %#v", query)
 	}
-	if href := query.WithRiskLevel("critical").WithPage(1).Href(); href != "/credentials?expires_in_days=3650&expiry_state=expired&risk_level=critical&source_kind=github" {
-		t.Fatalf("href = %q", href)
+	if href := query.SegmentCritical().Href(); href != "/credentials?risk_level=critical%2Chigh&source_kind=github" {
+		t.Fatalf("SegmentCritical().Href() = %q", href)
 	}
-	if href := query.WithRiskLevel("").WithExpiryState("").WithExpiresInDays(0).WithStatus("pending_approval").WithPage(1).Href(); href != "/credentials?source_kind=github&status=pending_approval" {
-		t.Fatalf("href = %q", href)
+	if href := query.SegmentPendingApproval().Href(); href != "/credentials?source_kind=github&status=pending_approval" {
+		t.Fatalf("SegmentPendingApproval().Href() = %q", href)
+	}
+	if href := query.SegmentExpiringSoon().Href(); href != "/credentials?expires_in_days=30&expiry_state=active&source_kind=github" {
+		t.Fatalf("SegmentExpiringSoon().Href() = %q", href)
 	}
 }
 
@@ -283,7 +286,7 @@ func TestConnectedAppsQuery(t *testing.T) {
 		if query.Href() != want {
 			t.Fatalf("href = %q, want %q", query.Href(), want)
 		}
-		if got := query.WithGovernanceState("").ClearQuery().Href(); got != "/app-assets?asset_kind=google_oauth_client&source_kind=google_workspace" {
+		if got := query.WithPage(1).Href(); got != "/app-assets?asset_kind=google_oauth_client&governance_state=in_review&q=drive&source_kind=google_workspace" {
 			t.Fatalf("href = %q", got)
 		}
 	})
@@ -393,7 +396,7 @@ func TestBasicListQuery(t *testing.T) {
 		if query.Href() != "/accounts/okta?page=2&q=alice&state=active" {
 			t.Fatalf("href = %q", query.Href())
 		}
-		if got := query.ClearQuery().WithPage(1).Href(); got != "/accounts/okta?state=active" {
+		if got := query.WithPage(1).Href(); got != "/accounts/okta?q=alice&state=active" {
 			t.Fatalf("href = %q", got)
 		}
 	})

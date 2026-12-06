@@ -119,14 +119,14 @@ func (i *GoogleWorkspaceIntegration) tailReportsWithCursor(ctx context.Context, 
 
 		writer := canonevents.NewWriter(pool)
 		stats.Fetched = len(activities)
-		watermark := attemptedAt
+		var watermark time.Time
 		for _, activity := range activities {
 			occurredAt, err := googleWorkspaceActivityOccurredAt(activity)
 			if err != nil {
 				tailErr = err
 				return updateGoogleWorkspaceReportsTailCursorError(lockCtx, qtx, state, runID, attemptedAt, tailErr)
 			}
-			if occurredAt.After(watermark) || watermark.Equal(attemptedAt) {
+			if occurredAt.After(watermark) {
 				watermark = occurredAt
 			}
 			record, err := googleWorkspaceCanonicalActivityRecord(i.customerID, googleWorkspaceReportsTailChannel, activity, occurredAt)
@@ -144,6 +144,9 @@ func (i *GoogleWorkspaceIntegration) tailReportsWithCursor(ctx context.Context, 
 			} else {
 				stats.Duplicates++
 			}
+		}
+		if watermark.IsZero() {
+			watermark = attemptedAt
 		}
 		stats.Watermark = watermark
 

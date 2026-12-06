@@ -64,7 +64,7 @@ func (e entityPolicyEvaluator) evaluateRego(input any) (map[string]any, error) {
 
 func entityPolicyEvaluateResultFromMap(result map[string]any) (osspecv2.EntityPolicyEvaluateResult, error) {
 	out := osspecv2.EntityPolicyEvaluateResult{
-		RiskLevel: strings.TrimSpace(fmt.Sprint(result["risk_level"])),
+		RiskLevel: strings.TrimSpace(stringFromAny(result["risk_level"])),
 	}
 	out.RiskScore, _ = intFromAny(result["risk_score"])
 	signals, ok := result["signals"].([]any)
@@ -77,12 +77,19 @@ func entityPolicyEvaluateResultFromMap(result map[string]any) (osspecv2.EntityPo
 			return osspecv2.EntityPolicyEvaluateResult{}, fmt.Errorf("entity policy signal must be object, got %T", raw)
 		}
 		out.Signals = append(out.Signals, osspecv2.EntityPolicyTestSignal{
-			ID:       strings.TrimSpace(fmt.Sprint(signal["id"])),
-			Severity: strings.TrimSpace(fmt.Sprint(signal["severity"])),
-			Title:    strings.TrimSpace(fmt.Sprint(signal["title"])),
+			ID:       strings.TrimSpace(stringFromAny(signal["id"])),
+			Severity: strings.TrimSpace(stringFromAny(signal["severity"])),
+			Title:    strings.TrimSpace(stringFromAny(signal["title"])),
 		})
 	}
 	return out, nil
+}
+
+func stringFromAny(value any) string {
+	if value == nil {
+		return ""
+	}
+	return fmt.Sprint(value)
 }
 
 func intFromAny(value any) (int, bool) {

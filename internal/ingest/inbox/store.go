@@ -15,14 +15,6 @@ import (
 	"github.com/open-sspm/open-sspm/internal/records"
 )
 
-const (
-	StatusQueued     = "queued"
-	StatusProcessing = "processing"
-	StatusIgnored    = "ignored"
-	StatusProcessed  = "processed"
-	StatusDead       = "dead"
-)
-
 var ErrLeaseLost = errors.New("event inbox lease lost")
 
 type Store struct {

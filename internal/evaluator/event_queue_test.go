@@ -269,12 +269,13 @@ func TestEventQueueProcessorDoesNotMarkExpiredLease(t *testing.T) {
 		if err != nil {
 			t.Fatalf("NewEventQueueProcessor() err = %v", err)
 		}
-		_, marked, err := processor.markFailedRow(ctx, rows[0], errors.New("evaluation failed"))
+		claim := newEventEvaluationClaim(q, rows, "test", time.Second)
+		_, marked, err := processor.markFailedRowWithClaim(ctx, claim, rows[0], errors.New("evaluation failed"))
 		if err != nil {
-			t.Fatalf("markFailedRow() err = %v", err)
+			t.Fatalf("markFailedRowWithClaim() err = %v", err)
 		}
 		if marked {
-			t.Fatal("markFailedRow() marked an expired lease")
+			t.Fatal("markFailedRowWithClaim() marked an expired lease")
 		}
 	})
 }

@@ -25,7 +25,7 @@ func (r *capturingRunner) RunOnce(ctx context.Context) error {
 	if kind, name, ok := ConnectorScopeFromContext(ctx); ok {
 		r.scope = TriggerRequest{ConnectorKind: kind, SourceName: name}
 	}
-	if resource, ok := ResourceScopeFromContext(ctx); ok {
+	if resource, ok := registry.ResourceScopeFromContext(ctx); ok {
 		r.resource = resource
 	}
 	return r.err

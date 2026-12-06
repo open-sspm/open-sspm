@@ -145,7 +145,7 @@ func ReportAndFailSyncRun(ctx context.Context, q *gen.Queries, runID int64, repo
 	return FailSyncRun(ctx, q, runID, err, errorKind)
 }
 
-func FinalizeAppRun(ctx context.Context, q *gen.Queries, pool *pgxpool.Pool, runID int64, sourceKind, sourceName string, duration time.Duration, finalizeDiscovery bool) error {
+func FinalizeAppRun(ctx context.Context, q *gen.Queries, pool *pgxpool.Pool, runID int64, sourceKind, sourceName string, duration time.Duration) error {
 	tx, err := pool.Begin(ctx)
 	if err != nil {
 		return err
@@ -257,48 +257,6 @@ func FinalizeAppRun(ctx context.Context, q *gen.Queries, pool *pgxpool.Pool, run
 		return err
 	}
 	counts["credential_artifacts_expired"] = expired
-
-	if finalizeDiscovery {
-		observed, err = qtx.PromoteSaaSAppSourcesSeenInRunBySource(ctx, gen.PromoteSaaSAppSourcesSeenInRunBySourceParams{
-			LastObservedRunID: runID,
-			SourceKind:        sourceKind,
-			SourceName:        sourceName,
-		})
-		if err != nil {
-			return err
-		}
-		counts["saas_app_sources_observed"] = observed
-
-		expired, err = qtx.ExpireSaaSAppSourcesNotSeenInRunBySource(ctx, gen.ExpireSaaSAppSourcesNotSeenInRunBySourceParams{
-			ExpiredRunID: runID,
-			SourceKind:   sourceKind,
-			SourceName:   sourceName,
-		})
-		if err != nil {
-			return err
-		}
-		counts["saas_app_sources_expired"] = expired
-
-		observed, err = qtx.PromoteSaaSAppEventsSeenInRunBySource(ctx, gen.PromoteSaaSAppEventsSeenInRunBySourceParams{
-			LastObservedRunID: runID,
-			SourceKind:        sourceKind,
-			SourceName:        sourceName,
-		})
-		if err != nil {
-			return err
-		}
-		counts["saas_app_events_observed"] = observed
-
-		expired, err = qtx.ExpireSaaSAppEventsNotSeenInRunBySource(ctx, gen.ExpireSaaSAppEventsNotSeenInRunBySourceParams{
-			ExpiredRunID: runID,
-			SourceKind:   sourceKind,
-			SourceName:   sourceName,
-		})
-		if err != nil {
-			return err
-		}
-		counts["saas_app_events_expired"] = expired
-	}
 
 	if err := finalizeRunCountsInTx(ctx, qtx, runID, counts, duration, sourceKind, sourceName); err != nil {
 		return err
@@ -566,10 +524,14 @@ func FinalizeAppDeltaRun(ctx context.Context, q *gen.Queries, pool *pgxpool.Pool
 }
 
 func FinalizeDiscoveryRun(ctx context.Context, q *gen.Queries, pool *pgxpool.Pool, runID int64, sourceKind, sourceName string, duration time.Duration) error {
-	return FinalizeDiscoveryRunWithCounts(ctx, q, pool, runID, sourceKind, sourceName, duration, nil)
+	return FinalizeDiscoveryRunWithHooks(ctx, q, pool, runID, sourceKind, sourceName, duration, nil, nil)
 }
 
 func FinalizeDiscoveryRunWithCounts(ctx context.Context, q *gen.Queries, pool *pgxpool.Pool, runID int64, sourceKind, sourceName string, duration time.Duration, extraCounts map[string]int64) error {
+	return FinalizeDiscoveryRunWithHooks(ctx, q, pool, runID, sourceKind, sourceName, duration, extraCounts, nil)
+}
+
+func FinalizeDiscoveryRunWithHooks(ctx context.Context, q *gen.Queries, pool *pgxpool.Pool, runID int64, sourceKind, sourceName string, duration time.Duration, extraCounts map[string]int64, onPromoted func(context.Context, *gen.Queries) error) error {
 	tx, err := pool.Begin(ctx)
 	if err != nil {
 		return err
@@ -618,6 +580,12 @@ func FinalizeDiscoveryRunWithCounts(ctx context.Context, q *gen.Queries, pool *p
 		return err
 	}
 	counts["saas_app_events_expired"] = expired
+
+	if onPromoted != nil {
+		if err := onPromoted(ctx, qtx); err != nil {
+			return err
+		}
+	}
 
 	for key, count := range extraCounts {
 		counts[key] += count

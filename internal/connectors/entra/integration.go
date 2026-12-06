@@ -42,8 +42,6 @@ type entraClient interface {
 	ListDirectoryAudits(context.Context, *time.Time) ([]DirectoryAuditEvent, error)
 	ListDirectoryRoles(context.Context) ([]DirectoryRole, error)
 	ListDirectoryRoleAssignments(context.Context) ([]DirectoryRoleAssignment, error)
-	ListUsers(context.Context) ([]User, error)
-	ListGroups(context.Context) ([]Group, error)
 	ListGroupUserMembers(context.Context, string) ([]User, error)
 	ListGroupTransitiveUserMembers(context.Context, string) ([]User, error)
 	ListApplicationOwners(context.Context, string) ([]DirectoryOwner, error)
@@ -199,7 +197,9 @@ func (i *EntraIntegration) runDiscovery(ctx context.Context, q *gen.Queries, poo
 		report(registry.Event{Source: "entra", Stage: "write-discovery", Message: err.Error(), Err: err})
 		return registry.FailSyncRun(ctx, q, runID, err, registry.SyncErrorKindUnknown)
 	}
-	if err := registry.FinalizeDiscoveryRun(ctx, q, pool, runID, "entra", i.tenantID, time.Since(started)); err != nil {
+	if err := registry.FinalizeDiscoveryRunWithHooks(ctx, q, pool, runID, "entra", i.tenantID, time.Since(started), nil, func(ctx context.Context, qtx *gen.Queries) error {
+		return i.seedEntraAutoBindings(ctx, qtx)
+	}); err != nil {
 		return registry.FailSyncRun(ctx, q, runID, err, registry.SyncErrorKindDB)
 	}
 	slog.Info("entra discovery sync complete", "tenant", i.tenantID)
@@ -1264,9 +1264,6 @@ func (i *EntraIntegration) syncDiscovery(ctx context.Context, q *gen.Queries, re
 		metrics.DiscoveryIngestFailuresTotal.WithLabelValues("entra", "idp_sso", "db_error").Inc()
 		return err
 	}
-	if err := i.seedEntraAutoBindings(ctx, q); err != nil {
-		return err
-	}
 	return nil
 }
 
@@ -1446,7 +1443,10 @@ func normalizeEntraDiscovery(signIns []SignInEvent, grants []OAuth2PermissionGra
 		spID := stringValue(grant.GetClientId())
 		servicePrincipal := servicePrincipalByID[spID]
 
-		entraAppID := stringValue(servicePrincipal.GetAppId())
+		entraAppID := ""
+		if servicePrincipal != nil {
+			entraAppID = stringValue(servicePrincipal.GetAppId())
+		}
 		if entraAppID == "" {
 			entraAppID = stringValue(grant.GetClientId())
 		}
@@ -1458,7 +1458,10 @@ func normalizeEntraDiscovery(signIns []SignInEvent, grants []OAuth2PermissionGra
 			continue
 		}
 
-		sourceAppName := stringValue(servicePrincipal.GetDisplayName())
+		sourceAppName := ""
+		if servicePrincipal != nil {
+			sourceAppName = stringValue(servicePrincipal.GetDisplayName())
+		}
 		if sourceAppName == "" {
 			sourceAppName = appDisplayByAppID[entraAppID]
 		}

@@ -21,11 +21,9 @@ const (
 	syncJobTriggerKindManual    = "manual"
 	syncJobTriggerKindScheduled = "scheduled"
 
-	syncJobStatusPending   = "pending"
-	syncJobStatusClaimed   = "claimed"
-	syncJobStatusRunning   = "running"
-	syncJobStatusSucceeded = "succeeded"
-	syncJobStatusFailed    = "failed"
+	syncJobStatusPending = "pending"
+	syncJobStatusClaimed = "claimed"
+	syncJobStatusRunning = "running"
 
 	syncJobConsumerScopeKind          = "sync_jobs"
 	syncJobConsumerScopeNameFull      = "consume_full"

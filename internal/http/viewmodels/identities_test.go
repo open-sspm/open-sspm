@@ -6,7 +6,6 @@ func TestBuildIdentityShowHrefOmitsDefaults(t *testing.T) {
 	t.Parallel()
 
 	got := BuildIdentityShowHref("/identities/42", IdentityShowQuery{
-		Group:       IdentityEntitlementGroupResource,
 		AccountSort: IdentityLinkedAccountSortGrants,
 	})
 	if got != "/identities/42" {
@@ -18,7 +17,6 @@ func TestBuildIdentityShowHrefRoundTripsFilters(t *testing.T) {
 	t.Parallel()
 
 	got := BuildIdentityShowHref("/identities/42", IdentityShowQuery{
-		Group:              IdentityEntitlementGroupKind,
 		AccountQuery:       "alice@example.com",
 		EntitlementQuery:   "admin role",
 		AccountSort:        IdentityLinkedAccountSortActivity,
@@ -26,7 +24,7 @@ func TestBuildIdentityShowHrefRoundTripsFilters(t *testing.T) {
 		EntitlementDormant: true,
 		EntitlementSource:  "entra",
 	})
-	want := "/identities/42?account_q=alice%40example.com&account_sort=activity&admin=1&dormant=1&entitlement_q=admin+role&group=kind&source_kind=entra"
+	want := "/identities/42?account_q=alice%40example.com&account_sort=activity&admin=1&dormant=1&entitlement_q=admin+role&source_kind=entra"
 	if got != want {
 		t.Fatalf("href = %q, want %q", got, want)
 	}

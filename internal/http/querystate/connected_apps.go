@@ -26,12 +26,9 @@ func ParseConnectedAppsQuery(values url.Values) ConnectedAppsQuery {
 	}
 }
 
-func NormalizeConnectedAppGovernanceState(raw string, allowBlank bool) string {
+func NormalizeConnectedAppGovernanceState(raw string) string {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
 	case "":
-		if allowBlank {
-			return ""
-		}
 		return ""
 	case "unreviewed":
 		return "unreviewed"
@@ -50,7 +47,7 @@ func NormalizeConnectedAppGovernanceState(raw string, allowBlank bool) string {
 
 func parseConnectedAppsGovernanceState(values url.Values) string {
 	for _, key := range []string{"governance_state", "review_state"} {
-		if normalized := NormalizeConnectedAppGovernanceState(values.Get(key), true); normalized != "" {
+		if normalized := NormalizeConnectedAppGovernanceState(values.Get(key)); normalized != "" {
 			return normalized
 		}
 	}
@@ -73,18 +70,6 @@ func (q ConnectedAppsQuery) Href() string {
 
 func (q ConnectedAppsQuery) WithPage(page int) ConnectedAppsQuery {
 	q.Page = max(page, 1)
-	return q
-}
-
-func (q ConnectedAppsQuery) ClearQuery() ConnectedAppsQuery {
-	q.Q = ""
-	q.Page = 1
-	return q
-}
-
-func (q ConnectedAppsQuery) WithGovernanceState(governanceState string) ConnectedAppsQuery {
-	q.GovernanceState = NormalizeConnectedAppGovernanceState(governanceState, true)
-	q.Page = 1
 	return q
 }
 

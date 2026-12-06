@@ -53,7 +53,6 @@ type syncRunHistory struct {
 type preparedDBRun struct {
 	orchestrator *Orchestrator
 	postRunErr   error
-	planned      []TriggerRequest
 }
 
 func NewDBRunner(pool *pgxpool.Pool, reg *registry.ConnectorRegistry) *DBRunner {
@@ -99,17 +98,6 @@ func (r *DBRunner) EnableDiscoveryMetricsRefresh() {
 func (r *DBRunner) Prepare(ctx context.Context) error {
 	_, err := r.prepareRun(ctx)
 	return err
-}
-
-func (r *DBRunner) PlannedConnectorScopes(ctx context.Context) ([]TriggerRequest, error) {
-	planned, err := r.prepareRun(ctx)
-	if err != nil {
-		return nil, err
-	}
-
-	scopes := make([]TriggerRequest, len(planned.planned))
-	copy(scopes, planned.planned)
-	return scopes, nil
 }
 
 func (r *DBRunner) RunOnce(ctx context.Context) error {
@@ -312,10 +300,6 @@ func (r *DBRunner) prepareRun(ctx context.Context) (*preparedDBRun, error) {
 		}
 		integrationCount++
 		planned = append(planned, candidate.runKind+"/"+candidate.runName)
-		prepared.planned = append(prepared.planned, TriggerRequest{
-			ConnectorKind: candidate.kind,
-			SourceName:    candidate.runName,
-		}.Normalized())
 	}
 
 	if r.reporter != nil {

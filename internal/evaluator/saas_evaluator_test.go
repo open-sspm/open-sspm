@@ -119,64 +119,39 @@ func TestEvaluateSaaSStoredRiskMatchesDiscoveryReadModelView(t *testing.T) {
 func TestEvaluateSaaSAggregatesMultipleRegoPacks(t *testing.T) {
 	t.Parallel()
 
-	registry, err := LoadDocuments(map[string][]byte{
-		"a.yaml": []byte(`
-kind: opensspm.entity_policy_pack
-schema_version: 2
-entity_policy_pack:
-  metadata:
-    id: a
-    version: 1.0.0
-    domain: saas
-  inputs:
-    schema: saas_app_risk_input.v1
-  policy:
-    engine: rego
-    package: opensspm.entity.test_a
-    query: data.opensspm.entity.test_a.result
-    rego: |
-      package opensspm.entity.test_a
+	packA := testPolicyPack("a", DomainSaaS, "saas_app_risk_input.v1")
+	packA.Policy.Package = "opensspm.entity.test_a"
+	packA.Policy.Query = "data.opensspm.entity.test_a.result"
+	packA.Policy.Rego = `package opensspm.entity.test_a
 
-      result := {
-        "risk_level": "low",
-        "risk_score": 5,
-        "signals": [{"id": "owner_a", "severity": "medium", "title": "Owner signal A"}],
-      } if { input.entity.owner_identity_id == 0 }
+result := {
+  "risk_level": "low",
+  "risk_score": 5,
+  "signals": [{"id": "owner_a", "severity": "medium", "title": "Owner signal A"}],
+} if { input.entity.owner_identity_id == 0 }
 
-      result := {"risk_level": "low", "risk_score": 0, "signals": []} if {
-        input.entity.owner_identity_id != 0
-      }
-`),
-		"b.yaml": []byte(`
-kind: opensspm.entity_policy_pack
-schema_version: 2
-entity_policy_pack:
-  metadata:
-    id: b
-    version: 1.0.0
-    domain: saas
-  inputs:
-    schema: saas_app_risk_input.v1
-  policy:
-    engine: rego
-    package: opensspm.entity.test_b
-    query: data.opensspm.entity.test_b.result
-    rego: |
-      package opensspm.entity.test_b
+result := {"risk_level": "low", "risk_score": 0, "signals": []} if {
+  input.entity.owner_identity_id != 0
+}`
 
-      result := {
-        "risk_level": "low",
-        "risk_score": 7,
-        "signals": [{"id": "owner_b", "severity": "medium", "title": "Owner signal B"}],
-      } if { input.entity.owner_identity_id == 0 }
+	packB := testPolicyPack("b", DomainSaaS, "saas_app_risk_input.v1")
+	packB.Policy.Package = "opensspm.entity.test_b"
+	packB.Policy.Query = "data.opensspm.entity.test_b.result"
+	packB.Policy.Rego = `package opensspm.entity.test_b
 
-      result := {"risk_level": "low", "risk_score": 0, "signals": []} if {
-        input.entity.owner_identity_id != 0
-      }
-`),
-	})
+result := {
+  "risk_level": "low",
+  "risk_score": 7,
+  "signals": [{"id": "owner_b", "severity": "medium", "title": "Owner signal B"}],
+} if { input.entity.owner_identity_id == 0 }
+
+result := {"risk_level": "low", "risk_score": 0, "signals": []} if {
+  input.entity.owner_identity_id != 0
+}`
+
+	registry, err := LoadPolicyPacks([]PolicyPack{packA, packB})
 	if err != nil {
-		t.Fatalf("LoadDocuments() error = %v", err)
+		t.Fatalf("LoadPolicyPacks() error = %v", err)
 	}
 
 	result, err := registry.EvaluateSaaS(SaaSInput{OwnerIdentityID: 0})
@@ -197,43 +172,30 @@ entity_policy_pack:
 func TestEvaluateSaaSUsesCatalogAndConfiguredFields(t *testing.T) {
 	t.Parallel()
 
-	registry, err := LoadDocuments(map[string][]byte{
-		"global.yaml": []byte(`
-kind: opensspm.entity_policy_pack
-schema_version: 2
-entity_policy_pack:
-  metadata:
-    id: global
-    version: 1.0.0
-    domain: saas
-  inputs:
-    schema: saas_app_risk_input.v1
-  policy:
-    engine: rego
-    package: opensspm.entity.configured_fields
-    query: data.opensspm.entity.configured_fields.result
-    rego: |
-      package opensspm.entity.configured_fields
+	pack := testPolicyPack("global", DomainSaaS, "saas_app_risk_input.v1")
+	pack.Policy.Package = "opensspm.entity.configured_fields"
+	pack.Policy.Query = "data.opensspm.entity.configured_fields.result"
+	pack.Policy.Rego = `package opensspm.entity.configured_fields
 
-      configured_high_finance if {
-        input.entity.category == "finance"
-        input.entity.configured_business_criticality == "high"
-        input.entity.configured_data_classification == "restricted"
-      }
+configured_high_finance if {
+  input.entity.category == "finance"
+  input.entity.configured_business_criticality == "high"
+  input.entity.configured_data_classification == "restricted"
+}
 
-      result := {
-        "risk_level": "medium",
-        "risk_score": 35,
-        "signals": [{"id": "configured_high_finance", "severity": "high", "title": "Finance app has configured high criticality and restricted data"}],
-      } if { configured_high_finance }
+result := {
+  "risk_level": "medium",
+  "risk_score": 35,
+  "signals": [{"id": "configured_high_finance", "severity": "high", "title": "Finance app has configured high criticality and restricted data"}],
+} if { configured_high_finance }
 
-      result := {"risk_level": "low", "risk_score": 0, "signals": []} if {
-        not configured_high_finance
-      }
-`),
-	})
+result := {"risk_level": "low", "risk_score": 0, "signals": []} if {
+  not configured_high_finance
+}`
+
+	registry, err := LoadPolicyPacks([]PolicyPack{pack})
 	if err != nil {
-		t.Fatalf("LoadDocuments() error = %v", err)
+		t.Fatalf("LoadPolicyPacks() error = %v", err)
 	}
 
 	result, err := registry.EvaluateSaaS(SaaSInput{
@@ -255,37 +217,24 @@ entity_policy_pack:
 func TestEvaluateSaaSNormalizesAWSIdentityCenterSourceKindForPolicies(t *testing.T) {
 	t.Parallel()
 
-	registry, err := LoadDocuments(map[string][]byte{
-		"global.yaml": []byte(`
-kind: opensspm.entity_policy_pack
-schema_version: 2
-entity_policy_pack:
-  metadata:
-    id: global
-    version: 1.0.0
-    domain: saas
-  inputs:
-    schema: saas_app_risk_input.v1
-  policy:
-    engine: rego
-    package: opensspm.entity.aws_source
-    query: data.opensspm.entity.aws_source.result
-    rego: |
-      package opensspm.entity.aws_source
+	pack := testPolicyPack("global", DomainSaaS, "saas_app_risk_input.v1")
+	pack.Policy.Package = "opensspm.entity.aws_source"
+	pack.Policy.Query = "data.opensspm.entity.aws_source.result"
+	pack.Policy.Rego = `package opensspm.entity.aws_source
 
-      result := {
-        "risk_level": "low",
-        "risk_score": 11,
-        "signals": [{"id": "aws_source_signal", "severity": "medium", "title": "AWS app matched source policy"}],
-      } if { input.entity.source_kind == "aws" }
+result := {
+  "risk_level": "low",
+  "risk_score": 11,
+  "signals": [{"id": "aws_source_signal", "severity": "medium", "title": "AWS app matched source policy"}],
+} if { input.entity.source_kind == "aws" }
 
-      result := {"risk_level": "low", "risk_score": 0, "signals": []} if {
-        input.entity.source_kind != "aws"
-      }
-`),
-	})
+result := {"risk_level": "low", "risk_score": 0, "signals": []} if {
+  input.entity.source_kind != "aws"
+}`
+
+	registry, err := LoadPolicyPacks([]PolicyPack{pack})
 	if err != nil {
-		t.Fatalf("LoadDocuments() error = %v", err)
+		t.Fatalf("LoadPolicyPacks() error = %v", err)
 	}
 
 	result, err := registry.EvaluateSaaS(SaaSInput{

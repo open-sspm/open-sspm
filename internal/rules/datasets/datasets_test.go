@@ -22,9 +22,6 @@ func (s stubOktaClient) ListOktaSignOnPolicyRules(ctx context.Context, policyID 
 func (s stubOktaClient) ListAccessPolicyRules(ctx context.Context, policyID string) ([]oktaapi.AccessPolicyRule, error) {
 	return nil, errors.New("unexpected call")
 }
-func (s stubOktaClient) SearchApplications(ctx context.Context, query string) ([]oktaapi.Application, error) {
-	return nil, errors.New("unexpected call")
-}
 func (s stubOktaClient) ListPasswordPolicies(ctx context.Context) ([]oktaapi.PasswordPolicy, error) {
 	return nil, errors.New("unexpected call")
 }

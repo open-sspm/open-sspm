@@ -17,7 +17,6 @@ type GlobalViewAppCard struct {
 	ScoreLabel     string
 	ScoreValue     int
 	Metrics        []GlobalViewKV
-	Highlights     []GlobalViewKV
 	PrimaryHref    string
 	PrimaryLabel   string
 	SecondaryHref  string

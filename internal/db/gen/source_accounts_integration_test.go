@@ -148,8 +148,3 @@ func fetchSourceAccountEmail(t *testing.T, ctx context.Context, pool *pgxpool.Po
 	}
 	return email
 }
-
-//go:fix inline
-func stringPtr(s string) *string {
-	return new(s)
-}

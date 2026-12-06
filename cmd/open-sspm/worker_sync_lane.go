@@ -195,6 +195,7 @@ func (l syncWorkerLane) Start(ctx context.Context, host *workerHostRun, deps *ru
 		Wakeups:           wakeups,
 		OnLoopTick:        func(string) { host.ObserveLoopTick() },
 		OnClaimAttempt:    func(string) { host.ObserveClaimAttempt() },
+		OnLeaseLost:       func(string) { host.ObserveLeaseLost() },
 	})
 
 	slog.Info("sync worker lane configured", "lane", l.name, "interval", interval, "mode", string(l.mode))

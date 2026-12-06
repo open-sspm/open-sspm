@@ -53,15 +53,6 @@ func (r *ConnectorRegistry) Get(kind string) (ConnectorDefinition, bool) {
 	return def, ok
 }
 
-// All returns all registered connector definitions in order.
-func (r *ConnectorRegistry) All() []ConnectorDefinition {
-	defs := make([]ConnectorDefinition, 0, len(r.order))
-	for _, kind := range r.order {
-		defs = append(defs, r.definitions[kind])
-	}
-	return defs
-}
-
 // LoadStates loads the state of all connectors from the database.
 func (r *ConnectorRegistry) LoadStates(ctx context.Context, q *gen.Queries) ([]ConnectorState, error) {
 	return r.loadStatesInternal(ctx, q, false)

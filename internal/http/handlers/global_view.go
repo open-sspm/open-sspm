@@ -53,7 +53,6 @@ func (h *Handlers) buildGlobalViewCard(state registry.ConnectorState) viewmodels
 		ScoreLabel:     state.ScoreLabel(),
 		ScoreValue:     state.CoverageScore(),
 		Metrics:        filterStatusKV(presenter.MetricsKV()),
-		Highlights:     filterStatusKV(presenter.HighlightsKV()),
 		PrimaryHref:    presenter.PrimaryHref(),
 		PrimaryLabel:   presenter.PrimaryLabel(),
 		SecondaryHref:  presenter.SecondaryHref(),
@@ -77,7 +76,7 @@ func filterStatusKV(items []viewmodels.GlobalViewKV) []viewmodels.GlobalViewKV {
 	for _, kv := range items {
 		label := strings.ToLower(strings.TrimSpace(kv.Label))
 		value := strings.TrimSpace(kv.Value)
-		if label == "status" || label == "connector" {
+		if label == "status" {
 			continue
 		}
 		if value == "" || value == "—" || value == "-" {

@@ -141,11 +141,14 @@ func TestCursorStoreInitializesAndLocksCursorState(t *testing.T) {
 			if state.SourceKind != "okta" || state.SourceName != "example.okta.com" || state.Resource != "system_log" {
 				t.Fatalf("state = %+v, want okta/example/system_log", state)
 			}
-			return q.MarkConnectorCursorNeedsFullResync(ctx, gen.MarkConnectorCursorNeedsFullResyncParams{
-				LastError:  "test",
-				SourceKind: state.SourceKind,
-				SourceName: state.SourceName,
-				Resource:   state.Resource,
+			return q.UpsertConnectorCursorState(ctx, gen.UpsertConnectorCursorStateParams{
+				SourceKind:      state.SourceKind,
+				SourceName:      state.SourceName,
+				Resource:        state.Resource,
+				CursorKind:      state.CursorKind,
+				CursorJson:      []byte(`{}`),
+				LastError:       "test",
+				NeedsFullResync: true,
 			})
 		})
 		if err != nil {

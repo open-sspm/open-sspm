@@ -384,54 +384,6 @@ ORDER BY imc.created_at ASC, imc.id ASC
 LIMIT sqlc.arg(page_limit)::int
 OFFSET sqlc.arg(page_offset)::int;
 
--- name: GetIdentityMatchCandidateDetailByID :one
-SELECT
-  imc.id,
-  imc.account_id,
-  imc.candidate_identity_id,
-  imc.provisional_identity_id,
-  imc.status,
-  imc.confidence_band,
-  imc.score,
-  imc.match_reason,
-  imc.ambiguity_key,
-  imc.resolver_version,
-  imc.resolver_fingerprint,
-  imc.created_at,
-  imc.updated_at,
-  a.source_kind AS account_source_kind,
-  a.source_name AS account_source_name,
-  a.external_id AS account_external_id,
-  a.email AS account_email,
-  a.display_name AS account_display_name,
-  a.account_kind,
-  a.entity_category,
-  link.identity_id AS current_identity_id,
-  link.link_state AS current_link_state,
-  link.link_reason AS current_link_reason,
-  current_identity.display_name AS current_identity_display_name,
-  current_identity.primary_email AS current_identity_primary_email,
-  candidate.display_name AS candidate_display_name,
-  candidate.primary_email AS candidate_primary_email,
-  candidate.kind AS candidate_kind,
-  candidate.resolution_state AS candidate_resolution_state,
-  candidate.identity_kind AS candidate_identity_kind,
-  provisional.display_name AS provisional_display_name,
-  provisional.primary_email AS provisional_primary_email,
-  provisional.resolution_state AS provisional_resolution_state,
-  (
-    SELECT count(*)::bigint
-    FROM identity_link_evidence evidence
-    WHERE evidence.candidate_id = imc.id
-  ) AS evidence_count
-FROM identity_match_candidates imc
-JOIN accounts a ON a.id = imc.account_id
-JOIN identities candidate ON candidate.id = imc.candidate_identity_id
-LEFT JOIN identity_accounts link ON link.account_id = imc.account_id
-LEFT JOIN identities current_identity ON current_identity.id = link.identity_id
-LEFT JOIN identities provisional ON provisional.id = imc.provisional_identity_id
-WHERE imc.id = $1;
-
 -- name: GetIdentityMatchCandidate :one
 SELECT *
 FROM identity_match_candidates
@@ -626,12 +578,6 @@ DO UPDATE SET
   metadata      = EXCLUDED.metadata,
   observed_at   = EXCLUDED.observed_at
 RETURNING *;
-
--- name: ListIdentityLinkEvidenceForCandidate :many
-SELECT *
-FROM identity_link_evidence
-WHERE candidate_id = $1
-ORDER BY created_at ASC, id ASC;
 
 -- name: ListIdentityLinkEvidenceForCandidateIDs :many
 SELECT *

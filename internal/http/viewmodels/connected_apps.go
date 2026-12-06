@@ -2,14 +2,6 @@ package viewmodels
 
 import "github.com/open-sspm/open-sspm/internal/http/querystate"
 
-type ConnectedAppsGovernanceCount struct {
-	GovernanceState string
-	Label           string
-	Count           int64
-	Href            string
-	IsActive        bool
-}
-
 type ConnectedAppListItem struct {
 	ID                       int64
 	DisplayName              string
@@ -31,10 +23,9 @@ type ConnectedAppListItem struct {
 
 type ConnectedAppsViewData struct {
 	PaginatedListPageData
-	Query            querystate.ConnectedAppsQuery
-	GovernanceCounts []ConnectedAppsGovernanceCount
-	Items            []ConnectedAppListItem
-	HasItems         bool
+	Query    querystate.ConnectedAppsQuery
+	Items    []ConnectedAppListItem
+	HasItems bool
 }
 
 type ConnectedAppSummaryView struct {
@@ -47,7 +38,6 @@ type ConnectedAppSummaryView struct {
 	GovernanceState          string
 	GovernanceOwner          string
 	GovernanceOwnerEmail     string
-	GovernanceOwnerKind      string
 	TicketRef                string
 	Notes                    string
 	LikelyOwnerCount         int

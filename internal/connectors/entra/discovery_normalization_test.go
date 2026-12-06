@@ -113,3 +113,23 @@ func TestNormalizeEntraDiscovery_GrantActorResolution(t *testing.T) {
 		t.Fatalf("grant fallback actor display name = %q want %q", got, "missing-user-1")
 	}
 }
+
+func TestNormalizeEntraDiscoveryHandlesGrantWithMissingServicePrincipal(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, time.February, 10, 12, 0, 0, 0, time.UTC)
+	grants := []OAuth2PermissionGrant{
+		mustParseGrant(t, `{"id":"grant-orphan","clientId":"missing-sp-1","consentType":"Principal","principalId":"user-1","scope":"User.Read"}`),
+	}
+
+	sources, events, err := normalizeEntraDiscovery(nil, grants, nil, nil, nil, "tenant-1", now)
+	if err != nil {
+		t.Fatalf("normalizeEntraDiscovery() error = %v", err)
+	}
+	if len(sources) != 1 || sources[0].SourceAppID != "missing-sp-1" || sources[0].SourceAppName != "missing-sp-1" {
+		t.Fatalf("sources = %+v, want fallback source app id/name missing-sp-1", sources)
+	}
+	if len(events) != 1 || events[0].EventExternalID != "grant-orphan" {
+		t.Fatalf("events = %+v, want grant-orphan event", events)
+	}
+}

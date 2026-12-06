@@ -24,7 +24,6 @@ type ResourceShowViewData struct {
 	SourceKind  string
 	SourceName  string
 	SourceLabel string
-	SourceHref  string
 
 	ResourceKind      string
 	ResourceKindLabel string

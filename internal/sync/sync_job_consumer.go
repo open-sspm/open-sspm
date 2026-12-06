@@ -30,6 +30,7 @@ type SyncJobConsumerConfig struct {
 	Wakeups           <-chan struct{}
 	OnLoopTick        func(lane string)
 	OnClaimAttempt    func(lane string)
+	OnLeaseLost       func(lane string)
 }
 
 type SyncJobConsumer struct {
@@ -47,6 +48,7 @@ type SyncJobConsumer struct {
 	wakeups           <-chan struct{}
 	onLoopTick        func(lane string)
 	onClaimAttempt    func(lane string)
+	onLeaseLost       func(lane string)
 }
 
 func NewSyncJobConsumer(store syncJobStore, locks LockManager, runner Runner, cfg SyncJobConsumerConfig) *SyncJobConsumer {
@@ -104,6 +106,7 @@ func NewSyncJobConsumer(store syncJobStore, locks LockManager, runner Runner, cf
 		wakeups:           cfg.Wakeups,
 		onLoopTick:        cfg.OnLoopTick,
 		onClaimAttempt:    cfg.OnClaimAttempt,
+		onLeaseLost:       cfg.OnLeaseLost,
 	}
 }
 
@@ -134,6 +137,7 @@ func (c *SyncJobConsumer) Run(ctx context.Context) error {
 
 		runErr, lost := runWithManagedLock(ctx, lock, c.consumeLoop)
 		if lost != nil {
+			c.observeLeaseLost()
 			slog.Error("sync job consumer lost lane lock", "lane", c.lane, "err", lost)
 		}
 		if runErr != nil && !errors.Is(runErr, context.Canceled) && !errors.Is(runErr, context.DeadlineExceeded) {
@@ -172,6 +176,9 @@ func (c *SyncJobConsumer) consumeLoop(ctx context.Context) error {
 		}
 
 		if err := c.processJob(ctx, job); err != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
+			if errors.Is(err, errSyncJobLeaseLost) {
+				c.observeLeaseLost()
+			}
 			slog.Error("sync job processing failed", "lane", c.lane, "job_id", job.ID.String(), "err", err)
 		}
 	}
@@ -389,5 +396,11 @@ func (c *SyncJobConsumer) observeLoopTick() {
 func (c *SyncJobConsumer) observeClaimAttempt() {
 	if c != nil && c.onClaimAttempt != nil {
 		c.onClaimAttempt(c.lane)
+	}
+}
+
+func (c *SyncJobConsumer) observeLeaseLost() {
+	if c != nil && c.onLeaseLost != nil {
+		c.onLeaseLost(c.lane)
 	}
 }

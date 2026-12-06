@@ -98,8 +98,8 @@ func TestProcessorCountsDeadLetterAfterMaxAttempts(t *testing.T) {
 		`).Scan(&status, &lastError); err != nil {
 			t.Fatalf("select dead-lettered inbox row: %v", err)
 		}
-		if status != StatusDead {
-			t.Fatalf("status = %q, want %q", status, StatusDead)
+		if status != string(ProcessStatusDead) {
+			t.Fatalf("status = %q, want %q", status, ProcessStatusDead)
 		}
 		if lastError != "processor failed" {
 			t.Fatalf("last_error = %q, want processor failed", lastError)

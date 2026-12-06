@@ -8,7 +8,11 @@ import (
 func TestEvaluateEventProducesEventSignal(t *testing.T) {
 	t.Parallel()
 
-	result, err := EvaluateEvent(EventInput{
+	eval, err := NewEventEvaluator(nil)
+	if err != nil {
+		t.Fatalf("NewEventEvaluator() err = %v", err)
+	}
+	result, err := eval.Evaluate(EventInput{
 		SourceKind:      "okta",
 		SourceName:      "example.okta.com",
 		ProviderEventID: "evt-1",
@@ -19,7 +23,7 @@ func TestEvaluateEventProducesEventSignal(t *testing.T) {
 		OccurredAt:      time.Date(2026, time.May, 16, 12, 0, 0, 0, time.UTC),
 	})
 	if err != nil {
-		t.Fatalf("EvaluateEvent() err = %v", err)
+		t.Fatalf("Evaluate() err = %v", err)
 	}
 	if len(result.Signals) != 1 {
 		t.Fatalf("signals = %+v, want one signal", result.Signals)

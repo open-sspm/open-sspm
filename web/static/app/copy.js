@@ -1,3 +1,5 @@
+const boundCopyButtons = new WeakSet();
+
 const emitCopyToast = (category, title, description = "") => {
   document.dispatchEvent(
     new CustomEvent("osspm:toast", {
@@ -32,7 +34,7 @@ const copyLabel = (element) => {
 export const wireCopyButtons = (root = document) => {
   root.querySelectorAll("[data-copy-text]").forEach((element) => {
     if (!(element instanceof HTMLButtonElement)) return;
-    if (element.dataset.copyBound === "true") return;
+    if (boundCopyButtons.has(element)) return;
 
     element.addEventListener("click", async (event) => {
       event.preventDefault();
@@ -49,6 +51,6 @@ export const wireCopyButtons = (root = document) => {
       }
     });
 
-    element.dataset.copyBound = "true";
+    boundCopyButtons.add(element);
   });
 };

@@ -54,54 +54,29 @@ func TestEvaluateIdentityGoldenCases(t *testing.T) {
 func TestEvaluateIdentityAggregatesMultipleRegoPacks(t *testing.T) {
 	t.Parallel()
 
-	registry, err := LoadDocuments(map[string][]byte{
-		"a.yaml": []byte(`
-kind: opensspm.entity_policy_pack
-schema_version: 2
-entity_policy_pack:
-  metadata:
-    id: a
-    version: 1.0.0
-    domain: identity
-  inputs:
-    schema: identity_risk_input.v1
-  policy:
-    engine: rego
-    package: opensspm.entity.identity_a
-    query: data.opensspm.entity.identity_a.result
-    rego: |
-      package opensspm.entity.identity_a
+	packA := testPolicyPack("a", DomainIdentity, "identity_risk_input.v1")
+	packA.Policy.Package = "opensspm.entity.identity_a"
+	packA.Policy.Query = "data.opensspm.entity.identity_a.result"
+	packA.Policy.Rego = `package opensspm.entity.identity_a
 
-      result := {
-        "risk_level": "high",
-        "signals": [{"id": "owner_a", "severity": "high", "title": "Owner signal A"}],
-      }
-`),
-		"b.yaml": []byte(`
-kind: opensspm.entity_policy_pack
-schema_version: 2
-entity_policy_pack:
-  metadata:
-    id: b
-    version: 1.0.0
-    domain: identity
-  inputs:
-    schema: identity_risk_input.v1
-  policy:
-    engine: rego
-    package: opensspm.entity.identity_b
-    query: data.opensspm.entity.identity_b.result
-    rego: |
-      package opensspm.entity.identity_b
+result := {
+  "risk_level": "high",
+  "signals": [{"id": "owner_a", "severity": "high", "title": "Owner signal A"}],
+}`
 
-      result := {
-        "risk_level": "medium",
-        "signals": [{"id": "owner_b", "severity": "medium", "title": "Owner signal B"}],
-      }
-`),
-	})
+	packB := testPolicyPack("b", DomainIdentity, "identity_risk_input.v1")
+	packB.Policy.Package = "opensspm.entity.identity_b"
+	packB.Policy.Query = "data.opensspm.entity.identity_b.result"
+	packB.Policy.Rego = `package opensspm.entity.identity_b
+
+result := {
+  "risk_level": "medium",
+  "signals": [{"id": "owner_b", "severity": "medium", "title": "Owner signal B"}],
+}`
+
+	registry, err := LoadPolicyPacks([]PolicyPack{packA, packB})
 	if err != nil {
-		t.Fatalf("LoadDocuments() error = %v", err)
+		t.Fatalf("LoadPolicyPacks() error = %v", err)
 	}
 
 	result, err := registry.EvaluateIdentity(IdentityInput{})

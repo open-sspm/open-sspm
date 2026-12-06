@@ -49,67 +49,6 @@ func (q *Queries) CountAppAssetGovernanceBySourceAndQueryAndState(ctx context.Co
 	return count, err
 }
 
-const countAppAssetGovernanceGroupedByState = `-- name: CountAppAssetGovernanceGroupedByState :many
-SELECT
-  pr.governance_state::text AS governance_state,
-  count(*)::bigint AS app_count
-FROM connected_app_read_models_v pr
-WHERE pr.source_kind = $1::text
-  AND pr.source_name = $2::text
-  AND pr.asset_kind = $3::text
-  AND (
-    $4::text = ''
-    OR pr.display_name ILIKE ('%' || $4::text || '%')
-    OR pr.external_id ILIKE ('%' || $4::text || '%')
-  )
-GROUP BY pr.governance_state
-ORDER BY CASE pr.governance_state
-  WHEN 'action_required' THEN 0
-  WHEN 'in_review' THEN 1
-  WHEN 'unreviewed' THEN 2
-  WHEN 'ticketed' THEN 3
-  WHEN 'approved' THEN 4
-  ELSE 5
-END
-`
-
-type CountAppAssetGovernanceGroupedByStateParams struct {
-	SourceKind string `json:"source_kind"`
-	SourceName string `json:"source_name"`
-	AssetKind  string `json:"asset_kind"`
-	Query      string `json:"query"`
-}
-
-type CountAppAssetGovernanceGroupedByStateRow struct {
-	GovernanceState string `json:"governance_state"`
-	AppCount        int64  `json:"app_count"`
-}
-
-func (q *Queries) CountAppAssetGovernanceGroupedByState(ctx context.Context, arg CountAppAssetGovernanceGroupedByStateParams) ([]CountAppAssetGovernanceGroupedByStateRow, error) {
-	rows, err := q.db.Query(ctx, countAppAssetGovernanceGroupedByState,
-		arg.SourceKind,
-		arg.SourceName,
-		arg.AssetKind,
-		arg.Query,
-	)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []CountAppAssetGovernanceGroupedByStateRow
-	for rows.Next() {
-		var i CountAppAssetGovernanceGroupedByStateRow
-		if err := rows.Scan(&i.GovernanceState, &i.AppCount); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const getAppAssetPostureByID = `-- name: GetAppAssetPostureByID :one
 SELECT
   pr.id::bigint AS id,

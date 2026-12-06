@@ -533,13 +533,37 @@ func TestCredentialArtifactStoredRiskLevelConsistentAcrossQueries(t *testing.T) 
 	})
 }
 
+func insertCredentialRiskReadModel(t *testing.T, ctx context.Context, pool *pgxpool.Pool, credentialID int64, riskLevel string, riskRank int) {
+	t.Helper()
+
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO credential_artifact_risk_read_models (
+			credential_artifact_id,
+			risk_level,
+			risk_rank,
+			risk_signals_json,
+			policy_packs_json,
+			projection_refreshed_at
+		)
+		VALUES ($1, $2, $3, '[]'::jsonb, '[{"id":"builtin.credential.risk","version":"1.0.0"}]'::jsonb, now())
+		ON CONFLICT (credential_artifact_id) DO UPDATE SET
+			risk_level = EXCLUDED.risk_level,
+			risk_rank = EXCLUDED.risk_rank,
+			risk_signals_json = EXCLUDED.risk_signals_json,
+			policy_packs_json = EXCLUDED.policy_packs_json,
+			projection_refreshed_at = now()
+	`, credentialID, riskLevel, riskRank); err != nil {
+		t.Fatalf("insert credential risk read model %d: %v", credentialID, err)
+	}
+}
+
 func TestConnectedAppReadModelDerivesEvidenceBuckets(t *testing.T) {
 	t.Parallel()
 
 	withEntityCategoryTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, q *Queries, migrator *migrate.Migrate) {
 		migrateUp(t, migrator)
 
-		evaluatedAtTime := time.Date(2026, 4, 1, 12, 0, 0, 0, time.UTC)
+		evaluatedAtTime := time.Now().UTC().Truncate(time.Second)
 		runID := insertSyncRun(t, ctx, pool, "google_workspace", "C0123")
 		ownerID := insertIdentity(t, ctx, pool, "human", "owner@example.com", "Owner Example")
 
@@ -911,7 +935,7 @@ func TestSearchManagedReplacementSaaSAppsFiltersManagedAlternatives(t *testing.T
 	withEntityCategoryTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, q *Queries, migrator *migrate.Migrate) {
 		migrateUp(t, migrator)
 
-		evaluatedAt := time.Date(2026, 4, 1, 12, 0, 0, 0, time.UTC)
+		evaluatedAt := time.Now().UTC().Truncate(time.Second)
 		runID := insertSyncRun(t, ctx, pool, "github", "acme")
 
 		currentID := insertSaaSApp(t, ctx, pool, "current-shadow-app", "Current Shadow App", "current.example.com", "Example", evaluatedAt.Add(-48*time.Hour), evaluatedAt.Add(-24*time.Hour))
@@ -998,7 +1022,7 @@ func TestGetSaaSAppReplacementCandidateByIDFiltersManagedDiscoveryScopedAlternat
 	withEntityCategoryTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, q *Queries, migrator *migrate.Migrate) {
 		migrateUp(t, migrator)
 
-		evaluatedAt := time.Date(2026, 4, 1, 12, 0, 0, 0, time.UTC)
+		evaluatedAt := time.Now().UTC().Truncate(time.Second)
 		runID := insertSyncRun(t, ctx, pool, "github", "acme")
 		hiddenRunID := insertSyncRun(t, ctx, pool, "datadog", "datadoghq.com")
 

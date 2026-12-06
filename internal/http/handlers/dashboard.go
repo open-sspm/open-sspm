@@ -52,15 +52,11 @@ func (h *Handlers) HandleDashboard(c *echo.Context) error {
 		return h.RenderError(c, err)
 	}
 
-	sourceNameByKind := map[string]string{}
 	var connectorStates []connregistry.ConnectorState
 	if h.Registry != nil {
 		connectorStates, err = h.Registry.LoadStates(ctx, h.Q)
 		if err != nil {
 			return h.RenderError(c, err)
-		}
-		for _, st := range connectorStates {
-			sourceNameByKind[strings.ToLower(strings.TrimSpace(st.Definition.Kind()))] = strings.TrimSpace(st.SourceName)
 		}
 	}
 
@@ -82,7 +78,7 @@ func (h *Handlers) HandleDashboard(c *echo.Context) error {
 		}
 
 		scopeKind := strings.TrimSpace(rs.ScopeKind)
-		var sourceKind, sourceName string
+		var sourceKind string
 		switch scopeKind {
 		case "global":
 		case "connector_instance":
@@ -92,7 +88,6 @@ func (h *Handlers) HandleDashboard(c *echo.Context) error {
 			if sourceKind == "" {
 				continue
 			}
-			sourceName = sourceNameByKind[strings.ToLower(sourceKind)]
 		default:
 			continue
 		}
@@ -100,7 +95,7 @@ func (h *Handlers) HandleDashboard(c *echo.Context) error {
 		rows, err := h.Q.ListFindingRulesetCurrentByRulesetKey(ctx, gen.ListFindingRulesetCurrentByRulesetKeyParams{
 			ScopeKind:  scopeKind,
 			SourceKind: sourceKind,
-			SourceName: sourceName,
+			SourceName: "",
 			Key:        strings.TrimSpace(rs.Key),
 		})
 		if err != nil {
