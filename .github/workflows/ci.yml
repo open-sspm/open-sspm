@@ -6,8 +6,138 @@ on:
     branches:
       - main
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
+  changes:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      go: ${{ steps.filter.outputs.go }}
+      ui: ${{ steps.filter.outputs.ui }}
+      docs: ${{ steps.filter.outputs.docs }}
+      helm: ${{ steps.filter.outputs.helm }}
+
+    steps:
+      - name: Checkout
+        if: github.event_name == 'pull_request'
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Detect changed areas
+        id: filter
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+
+          set_all_true() {
+            echo "Changed areas: go=true ui=true docs=true helm=true (full run)"
+            {
+              echo "go=true"
+              echo "ui=true"
+              echo "docs=true"
+              echo "helm=true"
+            } >> "$GITHUB_OUTPUT"
+          }
+
+          if [[ "$EVENT_NAME" != "pull_request" ]]; then
+            set_all_true
+            exit 0
+          fi
+
+          # On pull_request, checkout uses the merge commit (HEAD^1=base, HEAD^2=head).
+          # Fail open to a full run if HEAD is not a merge commit.
+          if ! git rev-parse --verify HEAD^2 >/dev/null 2>&1; then
+            set_all_true
+            exit 0
+          fi
+
+          mapfile -d '' -t files < <(git diff --no-renames --name-only -z HEAD^1 HEAD)
+          if [[ "${#files[@]}" -eq 0 ]]; then
+            set_all_true
+            exit 0
+          fi
+
+          go=false
+          ui=false
+          docs=false
+          helm=false
+
+          # Cross-area test dependencies:
+          # - go: helm/open-sspm/helm_template_test.go (helm/*),
+          #       secret_store_test.go & demo_seed_contract_integration_test.go (demo/*),
+          #       internal/http/views/product_icons.go (web/static/vendor/*)
+          # - docs: npm ci runs postinstall -> scripts/vendor-sync.mjs
+          for f in "${files[@]}"; do
+            case "$f" in
+              .github/workflows/ci.yml|go.mod|go.sum|go.work|go.work.sum|*.go|cmd/*|internal/*|db/*|demo/*|helm/*|web/static/vendor/*)
+                go=true
+                ;;
+            esac
+
+            case "$f" in
+              .github/workflows/ci.yml|package.json|package-lock.json|.npmrc|vitest.config.mjs|web/*|scripts/vendor-*.mjs)
+                ui=true
+                ;;
+            esac
+
+            case "$f" in
+              .github/workflows/ci.yml|docs/*|package.json|package-lock.json|.npmrc|scripts/vendor-*.mjs)
+                docs=true
+                ;;
+            esac
+
+            case "$f" in
+              .github/workflows/ci.yml|helm/*)
+                helm=true
+                ;;
+            esac
+          done
+
+          # Mirror internal/identity/bulk_autolink_regression_test.go for non-Go PRs
+          # touching docs/scripts/web/plans so we preserve PR-level enforcement without
+          # running the full Go test suite on docs/UI-only PRs.
+          if [[ "$go" == "false" ]]; then
+            for f in "${files[@]}"; do
+              [[ -f "$f" ]] || continue
+              case "$f" in
+                internal/db/gen/*|internal/identity/bulk_autolink_regression_test.go)
+                  continue
+                  ;;
+              esac
+              case "$f" in
+                docs/*|scripts/*|web/*)
+                  case "$f" in
+                    *.go|*.sql|*.md|*.ts|*.tsx|*.js|*.mjs|*.templ)
+                      if grep -Fq -e "BulkAutoLinkByEmail" -e "bulkAutoLinkByEmail" "$f"; then
+                        echo "::error file=${f}::obsolete BulkAutoLinkByEmail reference found in ${f}"
+                        exit 1
+                      fi
+                      ;;
+                  esac
+                  ;;
+              esac
+            done
+          fi
+
+          echo "Changed areas: go=${go} ui=${ui} docs=${docs} helm=${helm}"
+          {
+            echo "go=${go}"
+            echo "ui=${ui}"
+            echo "docs=${docs}"
+            echo "helm=${helm}"
+          } >> "$GITHUB_OUTPUT"
+
   ui:
+    needs: changes
+    if: needs.changes.outputs.ui == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -15,6 +145,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Setup Node.js
         uses: actions/setup-node@v7
@@ -32,6 +164,8 @@ jobs:
         run: npm run test:js
 
   docs:
+    needs: changes
+    if: needs.changes.outputs.docs == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -39,6 +173,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Setup Node.js
         uses: actions/setup-node@v7
@@ -56,27 +192,69 @@ jobs:
         run: npm run docs:build
 
   go:
+    needs: changes
+    if: needs.changes.outputs.go == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read
+    env:
+      CGO_ENABLED: "0"
 
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Setup Go
+        id: setup-go
         uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-          cache: true
+          cache: false
+
+      - name: Restore Go modules cache
+        id: go-mod-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ steps.setup-go.outputs.GOMODCACHE }}
+          key: go-mod-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.sum') }}
+          restore-keys: |
+            go-mod-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Restore Go build cache
+        id: go-build-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ steps.setup-go.outputs.GOCACHE }}
+          key: go-ci-build-${{ runner.os }}-${{ runner.arch }}-go${{ steps.setup-go.outputs.go-version }}-cgo0-${{ hashFiles('go.sum') }}-${{ github.sha }}
+          restore-keys: |
+            go-ci-build-${{ runner.os }}-${{ runner.arch }}-go${{ steps.setup-go.outputs.go-version }}-cgo0-${{ hashFiles('go.sum') }}-
+            go-ci-build-${{ runner.os }}-${{ runner.arch }}-go${{ steps.setup-go.outputs.go-version }}-cgo0-
 
       - name: Go vet
         run: go vet ./...
 
       - name: Test
-        run: go test ./...
+        run: go test -vet=off ./...
+
+      - name: Save Go modules cache
+        if: github.event_name == 'push' && steps.go-mod-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ steps.setup-go.outputs.GOMODCACHE }}
+          key: ${{ steps.go-mod-cache.outputs.cache-primary-key }}
+
+      - name: Save Go build cache
+        if: github.event_name == 'push' && steps.go-build-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ steps.setup-go.outputs.GOCACHE }}
+          key: ${{ steps.go-build-cache.outputs.cache-primary-key }}
 
   helm:
+    needs: changes
+    if: needs.changes.outputs.helm == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -84,6 +262,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Setup Helm
         uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
@@ -93,3 +273,39 @@ jobs:
 
       - name: Helm template
         run: helm template open-sspm ./helm/open-sspm --set database.existingSecret.name=dummy >/dev/null
+
+  ci-ok:
+    needs: [changes, ui, docs, go, helm]
+    if: always()
+    runs-on: ubuntu-latest
+    permissions: {}
+
+    steps:
+      - name: Check required job outcomes
+        shell: bash
+        env:
+          CHANGES_RESULT: ${{ needs.changes.result }}
+          UI_RESULT: ${{ needs.ui.result }}
+          DOCS_RESULT: ${{ needs.docs.result }}
+          GO_RESULT: ${{ needs.go.result }}
+          HELM_RESULT: ${{ needs.helm.result }}
+        run: |
+          set -euo pipefail
+          for pair in \
+            "changes:${CHANGES_RESULT}" \
+            "ui:${UI_RESULT}" \
+            "docs:${DOCS_RESULT}" \
+            "go:${GO_RESULT}" \
+            "helm:${HELM_RESULT}"; do
+            name="${pair%%:*}"
+            result="${pair#*:}"
+            echo "${name}: ${result}"
+            if [[ "$name" == "changes" && "$result" != "success" ]]; then
+              echo "::error::changes job did not succeed (result=${result})"
+              exit 1
+            fi
+            if [[ "$result" != "success" && "$result" != "skipped" ]]; then
+              echo "::error::Job ${name} did not succeed (result=${result})"
+              exit 1
+            fi
+          done

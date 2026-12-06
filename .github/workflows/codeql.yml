@@ -8,9 +8,117 @@ on:
   schedule:
     - cron: "24 3 * * 0"
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
+  changes:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      matrix: ${{ steps.filter.outputs.matrix }}
+      has_languages: ${{ steps.filter.outputs.has_languages }}
+
+    steps:
+      - name: Checkout
+        if: github.event_name == 'pull_request'
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Detect changed languages
+        id: filter
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+
+          emit_matrix() {
+            local actions="$1" js="$2" go="$3"
+            local items=()
+            if [[ "$actions" == "true" ]]; then
+              items+=('{"language":"actions","build_mode":"none"}')
+            fi
+            if [[ "$js" == "true" ]]; then
+              items+=('{"language":"javascript-typescript","build_mode":"none"}')
+            fi
+            if [[ "$go" == "true" ]]; then
+              items+=('{"language":"go","build_mode":"autobuild"}')
+            fi
+            if [[ "${#items[@]}" -eq 0 ]]; then
+              echo "CodeQL languages: none"
+              {
+                echo "has_languages=false"
+                echo 'matrix=[{"language":"none","build_mode":"none"}]'
+              } >> "$GITHUB_OUTPUT"
+              return 0
+            fi
+            local IFS=","
+            local json="[${items[*]}]"
+            echo "CodeQL languages: ${json}"
+            {
+              echo "has_languages=true"
+              echo "matrix=${json}"
+            } >> "$GITHUB_OUTPUT"
+          }
+
+          if [[ "$EVENT_NAME" != "pull_request" ]]; then
+            emit_matrix true true true
+            exit 0
+          fi
+
+          # On pull_request, checkout uses the merge commit (HEAD^1=base, HEAD^2=head).
+          # Fail open to all languages if HEAD is not a merge commit.
+          if ! git rev-parse --verify HEAD^2 >/dev/null 2>&1; then
+            emit_matrix true true true
+            exit 0
+          fi
+
+          mapfile -d '' -t files < <(git diff --no-renames --name-only -z HEAD^1 HEAD)
+          if [[ "${#files[@]}" -eq 0 ]]; then
+            emit_matrix true true true
+            exit 0
+          fi
+
+          actions=false
+          js=false
+          go=false
+
+          for f in "${files[@]}"; do
+            case "$f" in
+              .github/workflows/codeql.yml|.github/codeql/*)
+                actions=true
+                js=true
+                go=true
+                ;;
+              .github/*|action.yml|action.yaml|*/action.yml|*/action.yaml)
+                actions=true
+                ;;
+            esac
+
+            case "$f" in
+              *.js|*.mjs|*.cjs|*.ts|*.mts|*.cts|*.tsx|*.jsx|*.vue|package.json|package-lock.json|vitest.config.mjs|web/*|docs/*|scripts/*)
+                js=true
+                ;;
+            esac
+
+            case "$f" in
+              go.mod|go.sum|go.work|go.work.sum|*.go|cmd/*|internal/*|helm/*)
+                go=true
+                ;;
+            esac
+          done
+
+          emit_matrix "$actions" "$js" "$go"
+
   analyze:
     name: Analyze (${{ matrix.language }})
+    needs: changes
+    if: needs.changes.outputs.has_languages == 'true'
     runs-on: ubuntu-latest
     permissions:
       actions: read
@@ -20,24 +128,20 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - language: actions
-            build_mode: none
-          - language: javascript-typescript
-            build_mode: none
-          - language: go
-            build_mode: manual
+        include: ${{ fromJson(needs.changes.outputs.matrix) }}
 
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Setup Go
         if: ${{ matrix.language == 'go' }}
         uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-          cache: true
+          cache: false
 
       - name: Initialize CodeQL
         uses: github/codeql-action/init@v4
@@ -47,21 +151,7 @@ jobs:
           config-file: ./.github/codeql/codeql-config.yml
           build-mode: ${{ matrix.build_mode }}
 
-      - name: Build Go packages for CodeQL
-        if: ${{ matrix.language == 'go' }}
-        run: |
-          set -euo pipefail
-          go list -f '{{if or .GoFiles .CgoFiles}}{{.ImportPath}}{{end}}' ./... \
-            | awk 'NF' \
-            | grep -Ev '(^github.com/open-sspm/open-sspm/cmd/open-sspm$|^github.com/open-sspm/open-sspm/internal/http($|/))' \
-            | while read -r pkg; do
-                if go list -deps "$pkg" | grep -Eq '^github.com/open-sspm/open-sspm/internal/http($|/)'; then
-                  echo "Skipping $pkg for CodeQL (depends on internal/http)" >&2
-                  continue
-                fi
-                echo "$pkg"
-              done \
-            | xargs -r go build
-
       - name: Analyze
         uses: github/codeql-action/analyze@v4
+        with:
+          category: "/language:${{ matrix.language }}"
