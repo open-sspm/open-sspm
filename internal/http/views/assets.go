@@ -1,6 +1,8 @@
 package views
 
 import (
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"net/url"
 
@@ -27,6 +29,13 @@ func StaticAssetURL(path string) string {
 
 func AppImportMapScript() templ.Component {
 	return templ.Raw(`<script type="importmap">` + appImportMap() + `</script>`)
+}
+
+// AppImportMapCSPSource returns the CSP script-src hash source for the inline
+// import map, so the policy always matches the rendered script.
+func AppImportMapCSPSource() string {
+	sum := sha256.Sum256([]byte(appImportMap()))
+	return "'sha256-" + base64.StdEncoding.EncodeToString(sum[:]) + "'"
 }
 
 // appImportMap relies on json.Marshal escaping <, >, and & so the payload

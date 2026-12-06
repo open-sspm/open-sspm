@@ -24,6 +24,7 @@ import (
 	"github.com/open-sspm/open-sspm/internal/db/gen"
 	"github.com/open-sspm/open-sspm/internal/evaluator"
 	"github.com/open-sspm/open-sspm/internal/http/handlers"
+	"github.com/open-sspm/open-sspm/internal/http/views"
 )
 
 // EchoServer is the HTTP server wrapper.
@@ -85,6 +86,8 @@ func NewEchoServer(
 	return es, nil
 }
 
+var appImportMapCSPSource = views.AppImportMapCSPSource()
+
 // securityHeadersMiddleware emits the security-related response headers that
 // every page should carry. The CSP is tuned to match the htmx-config settings
 // in views/layout.templ (allowEval:false, allowScriptTags:false, selfRequestsOnly:true)
@@ -95,7 +98,7 @@ func securityHeadersMiddleware(next echo.HandlerFunc) echo.HandlerFunc {
 		if h.Get("Content-Security-Policy") == "" {
 			h.Set("Content-Security-Policy",
 				"default-src 'self'; "+
-					"script-src 'self' 'sha256-qgfGDKq/rijkXxRFr/5N/gmWkvAuA8vY4XTEtgdMC9w='; "+
+					"script-src 'self' "+appImportMapCSPSource+"; "+
 					"style-src 'self' 'unsafe-inline'; "+
 					"img-src 'self' data:; "+
 					"font-src 'self' data:; "+

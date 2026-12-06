@@ -345,7 +345,7 @@ html {
   .btn-sm, .btn-sm-primary, .btn-sm-outline, .btn-sm-ghost, .btn-sm-link,
   .btn-icon-outline, .btn-icon-ghost,
   .btn-sm-icon-ghost {
-    @apply inline-flex items-center justify-center whitespace-nowrap text-sm font-medium transition-all disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg:not([class*='size-'])]:size-4 shrink-0 [&_svg]:shrink-0 outline-none focus-visible:border-ring focus-visible:ring-ring/50 focus-visible:ring-[3px] aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive cursor-pointer rounded-md;
+    @apply inline-flex items-center justify-center whitespace-nowrap text-sm font-medium transition-all disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg:not([class*='size-'])]:size-4 shrink-0 [&_svg]:shrink-0 outline-hidden focus-visible:border-ring focus-visible:ring-ring/50 focus-visible:ring-[3px] aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive cursor-pointer rounded-md;
   }
 
   /* Size: default */
@@ -455,7 +455,7 @@ html {
 @layer components {
   :is(.form, .field) input[type='checkbox']:not([role='switch']),
   .input[type='checkbox']:not([role='switch']) {
-    @apply appearance-none border-input dark:bg-input/30 checked:bg-primary dark:checked:bg-primary checked:border-primary focus-visible:border-ring focus-visible:ring-ring/50 aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive size-4 shrink-0 rounded-[4px] border shadow-xs transition-shadow outline-none focus-visible:ring-[3px] disabled:cursor-not-allowed disabled:opacity-50;
+    @apply appearance-none border-input dark:bg-input/30 checked:bg-primary dark:checked:bg-primary checked:border-primary focus-visible:border-ring focus-visible:ring-ring/50 aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive size-4 shrink-0 rounded-[4px] border shadow-xs transition-shadow outline-hidden focus-visible:ring-[3px] disabled:cursor-not-allowed disabled:opacity-50;
 
     &:checked:after {
       @apply content-[''] block size-3.5 bg-primary-foreground;
@@ -581,8 +581,8 @@ html {
     border: 1px solid transparent;
     background: var(--color-background);
     box-shadow:
-      inset 0 0 0 1px rgb(from var(--color-border) r g b / 0.88),
-      0 1px 2px rgb(from var(--color-foreground) r g b / 0.03);
+      inset 0 0 0 1px color-mix(in oklab, var(--color-border) 88%, transparent),
+      0 1px 2px color-mix(in oklab, var(--color-foreground) 3%, transparent);
     color: var(--color-foreground);
     font-size: 0.8125rem;
     font-weight: 500;
@@ -594,8 +594,8 @@ html {
     &:hover {
       background: var(--color-muted);
       box-shadow:
-        inset 0 0 0 1px rgb(from var(--color-border) r g b / 1),
-        0 8px 18px rgb(from var(--color-foreground) r g b / 0.06);
+        inset 0 0 0 1px var(--color-border),
+        0 8px 18px color-mix(in oklab, var(--color-foreground) 6%, transparent);
 
       .command-trigger__icon,
       kbd {
@@ -605,10 +605,10 @@ html {
     }
 
     &:focus-visible {
-      outline: none;
+      outline: 2px solid transparent;
       box-shadow:
         inset 0 0 0 1px var(--color-ring),
-        0 0 0 3px rgb(from var(--color-ring) r g b / 0.2);
+        0 0 0 3px color-mix(in oklab, var(--color-ring) 20%, transparent);
     }
 
     .command-trigger__lead {
@@ -846,7 +846,7 @@ html {
   .input[type='text'], .input[type='email'], .input[type='password'], .input[type='number'],
   .input[type='file'], .input[type='tel'], .input[type='url'], .input[type='search'],
   .input[type='date'], .input[type='datetime-local'], .input[type='month'], .input[type='week'], .input[type='time'] {
-    @apply appearance-none file:text-foreground placeholder:text-muted-foreground selection:bg-primary selection:text-primary-foreground dark:bg-input/30 border-input flex h-9 w-full min-w-0 rounded-md border bg-transparent px-3 py-1 text-base shadow-xs transition-[color,box-shadow] outline-none file:inline-flex file:h-7 file:border-0 file:bg-transparent file:text-sm file:font-medium disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50 md:text-sm;
+    @apply appearance-none file:text-foreground placeholder:text-muted-foreground selection:bg-primary selection:text-primary-foreground dark:bg-input/30 border-input flex h-9 w-full min-w-0 rounded-md border bg-transparent px-3 py-1 text-base shadow-xs transition-[color,box-shadow] outline-hidden file:inline-flex file:h-7 file:border-0 file:bg-transparent file:text-sm file:font-medium disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50 md:text-sm;
     @apply focus-visible:border-ring focus-visible:ring-ring/50 focus-visible:ring-[3px];
     @apply aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive;
   }
@@ -907,7 +907,7 @@ html {
 @layer components {
   :is(.form, .field) select,
   select.select {
-    @apply appearance-none border-input focus-visible:border-ring focus-visible:ring-ring/50 aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive dark:bg-input/30 dark:hover:bg-input/50 flex w-fit items-center justify-between gap-2 rounded-md border bg-transparent pl-3 pr-9 py-2 text-sm whitespace-nowrap shadow-xs transition-[color,box-shadow] outline-none focus-visible:ring-[3px] disabled:cursor-not-allowed disabled:opacity-50 h-9;
+    @apply appearance-none border-input focus-visible:border-ring focus-visible:ring-ring/50 aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive dark:bg-input/30 dark:hover:bg-input/50 flex w-fit items-center justify-between gap-2 rounded-md border bg-transparent pl-3 pr-9 py-2 text-sm whitespace-nowrap shadow-xs transition-[color,box-shadow] outline-hidden focus-visible:ring-[3px] disabled:cursor-not-allowed disabled:opacity-50 h-9;
     @apply bg-[image:var(--chevron-down-icon-50)] bg-no-repeat bg-position-[center_right_0.75rem] bg-size-[1rem];
     option, optgroup { @apply bg-popover text-popover-foreground; }
   }
@@ -1050,7 +1050,7 @@ html {
 @layer components {
   :is(.form, .field) input[type='checkbox'][role='switch'],
   .input[type='checkbox'][role='switch'] {
-    @apply appearance-none focus-visible:border-ring focus-visible:ring-ring/50 inline-flex h-[1.15rem] w-8 shrink-0 items-center rounded-full border border-transparent shadow-xs transition-all outline-none focus-visible:ring-[3px] disabled:cursor-not-allowed disabled:opacity-50;
+    @apply appearance-none focus-visible:border-ring focus-visible:ring-ring/50 inline-flex h-[1.15rem] w-8 shrink-0 items-center rounded-full border border-transparent shadow-xs transition-all outline-hidden focus-visible:ring-[3px] disabled:cursor-not-allowed disabled:opacity-50;
     @apply bg-input dark:bg-input/80 checked:bg-primary dark:checked:bg-primary;
     @apply before:content-[''] before:pointer-events-none before:block before:size-4 before:rounded-full before:ring-0 before:transition-all;
     @apply before:bg-background dark:before:bg-foreground;
@@ -1162,7 +1162,7 @@ html {
   }
 
   .osspm-table-sort-link {
-    @apply inline-flex items-center gap-1.5 text-inherit no-underline hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50;
+    @apply inline-flex items-center gap-1.5 text-inherit no-underline hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring/50;
   }
 
   .osspm-table-sort-indicator {
@@ -1368,7 +1368,7 @@ html {
   }
 
   .osspm-active-filter-chip {
-    @apply inline-flex items-center gap-1 rounded-full border border-border bg-muted/35 px-2 py-1 text-foreground no-underline transition-colors hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40;
+    @apply inline-flex items-center gap-1 rounded-full border border-border bg-muted/35 px-2 py-1 text-foreground no-underline transition-colors hover:bg-muted/60 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring/40;
   }
 
   .osspm-active-filter-clear {
@@ -1527,7 +1527,7 @@ html {
   }
 
   .osspm-kpi-card-clickable {
-    @apply cursor-pointer transition-colors hover:border-border hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40;
+    @apply cursor-pointer transition-colors hover:border-border hover:bg-muted/40 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring/40;
   }
 
   .osspm-kpi-card-active {
@@ -1699,7 +1699,7 @@ html {
   }
 
   .osspm-askbar-input {
-    @apply min-w-0 flex-1 border-0 bg-transparent py-2 text-sm text-foreground outline-none ring-0 placeholder:text-muted-foreground;
+    @apply min-w-0 flex-1 border-0 bg-transparent py-2 text-sm text-foreground outline-hidden ring-0 placeholder:text-muted-foreground;
   }
 
   .osspm-askbar-input::-webkit-search-cancel-button {
@@ -1711,7 +1711,7 @@ html {
   }
 
   .osspm-askbar-clear {
-    @apply inline-flex h-7 w-7 items-center justify-center rounded-md border-0 bg-transparent text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40;
+    @apply inline-flex h-7 w-7 items-center justify-center rounded-md border-0 bg-transparent text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring/40;
   }
 
   .osspm-askbar-clear[hidden] {
@@ -1719,7 +1719,7 @@ html {
   }
 
   .osspm-askbar-filter-add {
-    @apply inline-flex h-8 items-center gap-1 rounded-md border-0 bg-transparent px-2 text-sm font-medium text-foreground transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40;
+    @apply inline-flex h-8 items-center gap-1 rounded-md border-0 bg-transparent px-2 text-sm font-medium text-foreground transition-colors hover:bg-muted focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring/40;
   }
 
   .osspm-askbar-shortcut {
@@ -1739,7 +1739,7 @@ html {
   }
 
   .osspm-askbar-action-select {
-    @apply min-w-0 cursor-pointer border-0 bg-transparent text-sm font-medium text-foreground outline-none focus:ring-0 disabled:cursor-not-allowed disabled:opacity-80;
+    @apply min-w-0 cursor-pointer border-0 bg-transparent text-sm font-medium text-foreground outline-hidden focus:ring-0 disabled:cursor-not-allowed disabled:opacity-80;
   }
 
   .osspm-askbar-chip {
@@ -1798,7 +1798,7 @@ html {
   }
 
   .osspm-askbar-chip-remove {
-    @apply ml-0.5 inline-flex h-6 w-6 items-center justify-center rounded-full leading-none opacity-60 hover:bg-background/80 hover:opacity-100 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring;
+    @apply ml-0.5 inline-flex h-6 w-6 items-center justify-center rounded-full leading-none opacity-60 hover:bg-background/80 hover:opacity-100 focus-visible:opacity-100 focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring;
     background: transparent;
     border: 0;
     cursor: pointer;
@@ -1814,7 +1814,7 @@ html {
   }
 
   .osspm-askbar-hint {
-    @apply inline-flex min-h-7 items-center rounded-full border border-border/60 bg-background px-3 py-1 font-mono text-[11px] text-muted-foreground no-underline transition-colors hover:border-foreground/30 hover:bg-muted/60 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40;
+    @apply inline-flex min-h-7 items-center rounded-full border border-border/60 bg-background px-3 py-1 font-mono text-[11px] text-muted-foreground no-underline transition-colors hover:border-foreground/30 hover:bg-muted/60 hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring/40;
   }
 
   .osspm-askbar-hint[aria-current="page"] {
@@ -1841,7 +1841,7 @@ html {
 
   .osspm-askbar-suggest-back,
   .osspm-askbar-suggest-close {
-    @apply inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border-0 bg-transparent text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40;
+    @apply inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border-0 bg-transparent text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring/40;
   }
 
   .osspm-askbar-suggest-back[hidden] {
@@ -1857,7 +1857,7 @@ html {
   }
 
   .osspm-askbar-filter-search {
-    @apply min-w-0 flex-1 border-0 bg-transparent py-2 text-sm text-foreground outline-none placeholder:text-muted-foreground;
+    @apply min-w-0 flex-1 border-0 bg-transparent py-2 text-sm text-foreground outline-hidden placeholder:text-muted-foreground;
   }
 
   .osspm-askbar-filter-groups {
@@ -1872,7 +1872,7 @@ html {
   .osspm-askbar-filter-group:hover,
   .osspm-askbar-filter-group:focus-visible,
   .osspm-askbar-filter-group.is-hl {
-    @apply bg-muted outline-none;
+    @apply bg-muted outline-hidden;
   }
 
   .osspm-askbar-filter-group-icon {
@@ -2004,7 +2004,7 @@ html {
   }
 
   .osspm-identity-card {
-    @apply block py-4 no-underline text-foreground transition-colors hover:bg-muted/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40;
+    @apply block py-4 no-underline text-foreground transition-colors hover:bg-muted/20 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring/40;
   }
 
   .osspm-filter-summary {
@@ -2033,7 +2033,7 @@ html {
 @layer components {
   :is(.form, .field) textarea,
   .textarea {
-    @apply border-input placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-ring/50 aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive dark:bg-input/30 flex field-sizing-content min-h-16 w-full rounded-md border bg-transparent px-3 py-2 text-base shadow-xs transition-[color,box-shadow] outline-none focus-visible:ring-[3px] disabled:cursor-not-allowed disabled:opacity-50 md:text-sm;
+    @apply border-input placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-ring/50 aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive dark:bg-input/30 flex field-sizing-content min-h-16 w-full rounded-md border bg-transparent px-3 py-2 text-base shadow-xs transition-[color,box-shadow] outline-hidden focus-visible:ring-[3px] disabled:cursor-not-allowed disabled:opacity-50 md:text-sm;
   }
 }
 
@@ -2053,7 +2053,7 @@ html {
       .toast-content {
         @apply text-popover-foreground text-[13px] bg-popover border shadow-lg rounded-lg overflow-hidden flex gap-2.5 p-3 items-center;
         [data-toast-dismiss] {
-          @apply -m-2 grid size-8 shrink-0 cursor-pointer place-items-center rounded-md text-current transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50;
+          @apply -m-2 grid size-8 shrink-0 cursor-pointer place-items-center rounded-md text-current transition-colors hover:bg-muted focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring/50;
           svg { @apply size-4; }
         }
         section {
@@ -2134,11 +2134,11 @@ html {
     vertical-align: bottom;
   }
   .osspm-table-list tbody tr {
-    border-bottom: 1px solid rgb(from var(--color-border) r g b / 0.35);
+    border-bottom: 1px solid color-mix(in oklab, var(--color-border) 35%, transparent);
     transition: background-color 120ms ease;
   }
   .osspm-table-list tbody tr:last-child { border-bottom: 0; }
-  .osspm-table-list tbody tr:hover td { background: rgb(from var(--color-muted) r g b / 0.2); }
+  .osspm-table-list tbody tr:hover td { background: color-mix(in oklab, var(--color-muted) 20%, transparent); }
   .osspm-table-list tbody tr[data-row-href] { cursor: pointer; }
 
   .osspm-col-id-wide { width: 16rem; }
@@ -2247,7 +2247,7 @@ html {
     position: absolute;
     inset: 0;
     border-radius: inherit;
-    background: rgb(from var(--color-background) r g b / 0.55);
+    background: color-mix(in oklab, var(--color-background) 55%, transparent);
     backdrop-filter: blur(1px);
     pointer-events: none;
     z-index: 10;
@@ -2354,8 +2354,8 @@ html {
     margin-left: calc(var(--spacing) * -2.5);
     margin-top: calc(var(--spacing) * -2.5);
     border-radius: 9999px;
-    border: 2px solid rgb(from var(--color-foreground) r g b / 0.2);
-    border-top-color: rgb(from var(--color-foreground) r g b / 0.75);
+    border: 2px solid color-mix(in oklab, var(--color-foreground) 20%, transparent);
+    border-top-color: color-mix(in oklab, var(--color-foreground) 75%, transparent);
     animation: open-sspm-busy-spin 0.8s linear infinite;
     pointer-events: none;
     z-index: 11;

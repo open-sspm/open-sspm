@@ -663,7 +663,7 @@ func DiscoveryAppShowBody(data viewmodels.DiscoveryAppShowViewData) templ.Compon
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 42, "</span></p><details class=\"rounded-lg border border-border/60 bg-muted/15\"><summary class=\"flex w-full list-none items-center justify-between gap-4 px-4 py-3 text-left transition-colors hover:bg-muted/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50\"><span class=\"flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1\"><span class=\"text-xs font-medium uppercase tracking-wide text-muted-foreground\">Risk score</span> ")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 42, "</span></p><details class=\"rounded-lg border border-border/60 bg-muted/15\"><summary class=\"flex w-full list-none items-center justify-between gap-4 px-4 py-3 text-left transition-colors hover:bg-muted/30 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring/50\"><span class=\"flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1\"><span class=\"text-xs font-medium uppercase tracking-wide text-muted-foreground\">Risk score</span> ")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
