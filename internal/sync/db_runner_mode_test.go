@@ -135,7 +135,7 @@ func TestDBRunner_DiscoveryModeFiltering(t *testing.T) {
 		t.Fatalf("mode-aware integration should be skipped in discovery mode when disabled")
 	}
 
-	oktaDiscoveryDisabled := okta.NewOktaIntegration(nil, "example.okta.com", 1, false)
+	oktaDiscoveryDisabled := okta.NewOktaIntegrationWithDiscoveryPolling(nil, "example.okta.com", 1, false, true)
 	if discoveryRunner.integrationSupportsRunMode(oktaDiscoveryDisabled) {
 		t.Fatalf("okta integration with discovery disabled should be skipped")
 	}

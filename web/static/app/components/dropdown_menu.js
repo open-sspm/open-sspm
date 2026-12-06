@@ -153,6 +153,6 @@ const init = (el) => {
 
 register(
   "dropdown-menu",
-  ".dropdown-menu:not([data-dropdown-menu-initialized])",
+  ".dropdown-menu",
   init,
 );

@@ -19,6 +19,7 @@ import (
 	absser "github.com/microsoft/kiota-abstractions-go/serialization"
 	msgraphsdkgo "github.com/microsoftgraph/msgraph-sdk-go"
 	msgraphcore "github.com/microsoftgraph/msgraph-sdk-go-core"
+	msgraphauth "github.com/microsoftgraph/msgraph-sdk-go-core/authentication"
 	"github.com/microsoftgraph/msgraph-sdk-go/applications"
 	"github.com/microsoftgraph/msgraph-sdk-go/auditlogs"
 	"github.com/microsoftgraph/msgraph-sdk-go/directoryobjects"
@@ -32,7 +33,6 @@ import (
 )
 
 const (
-	defaultGraphBase   = "https://graph.microsoft.com/v1.0"
 	defaultTokenScope  = "https://graph.microsoft.com/.default"
 	directoryAuditsTop = int32(200)
 	defaultPageSize    = int32(999)
@@ -44,12 +44,10 @@ type PasswordCredential = msgraphmodels.PasswordCredentialable
 type KeyCredential = msgraphmodels.KeyCredentialable
 type Application = msgraphmodels.Applicationable
 type ServicePrincipal = msgraphmodels.ServicePrincipalable
-type AppRole = msgraphmodels.AppRoleable
 type Group = msgraphmodels.Groupable
 type DirectoryOwner = msgraphmodels.DirectoryObjectable
 type DirectoryAuditInitiatedBy = msgraphmodels.AuditActivityInitiatorable
 type DirectoryAuditTargetResource = msgraphmodels.TargetResourceable
-type DirectoryAuditModifiedProperty = msgraphmodels.ModifiedPropertyable
 type DirectoryAuditEvent = msgraphmodels.DirectoryAuditable
 type SignInEvent = msgraphmodels.SignInable
 type OAuth2PermissionGrant = msgraphmodels.OAuth2PermissionGrantable
@@ -65,23 +63,17 @@ type DeltaResult[T msgraphmodels.Entityable] struct {
 	DeltaLink  string
 }
 
-type Options struct {
-	RequestAdapter abstractions.RequestAdapter
-}
-
 type Client struct {
 	graph *msgraphsdkgo.GraphServiceClient
 }
 
-func New(tenantID, clientID, clientSecret string) (*Client, error) {
-	return NewWithOptions(tenantID, clientID, clientSecret, Options{})
+func init() {
+	// Pre-initialize msgraph-sdk-go-core's lazy error-registry singleton before
+	// concurrent pagination starts: its getInstance() uses non-atomic double-checked locking.
+	_, _ = msgraphcore.GetErrorFactoryFromRegistry(msgraphcore.PageIteratorErrorRegistryKey)
 }
 
-func NewWithOptions(tenantID, clientID, clientSecret string, opts Options) (*Client, error) {
-	if opts.RequestAdapter != nil {
-		return newClientFromAdapter(opts.RequestAdapter)
-	}
-
+func New(tenantID, clientID, clientSecret string) (*Client, error) {
 	tenantID = normalizeGUID(tenantID)
 	clientID = normalizeGUID(clientID)
 	clientSecret = strings.TrimSpace(clientSecret)
@@ -101,32 +93,41 @@ func NewWithOptions(tenantID, clientID, clientSecret string, opts Options) (*Cli
 		return nil, fmt.Errorf("create entra credential: %w", err)
 	}
 
-	graph, err := msgraphsdkgo.NewGraphServiceClientWithCredentials(credential, []string{defaultTokenScope})
+	auth, err := msgraphauth.NewAzureIdentityAuthenticationProviderWithScopesAndValidHosts(
+		credential,
+		[]string{defaultTokenScope},
+		[]string{
+			"graph.microsoft.com",
+			"graph.microsoft.us",
+			"dod-graph.microsoft.us",
+			"graph.microsoft.de",
+			"microsoftgraph.chinacloudapi.cn",
+			"canary.graph.microsoft.com",
+		},
+	)
 	if err != nil {
-		return nil, fmt.Errorf("create entra graph client: %w", err)
+		return nil, fmt.Errorf("create entra auth provider: %w", err)
 	}
 
-	return &Client{graph: graph}, nil
+	adapter, err := msgraphsdkgo.NewGraphRequestAdapter(auth)
+	if err != nil {
+		return nil, fmt.Errorf("create entra graph adapter: %w", err)
+	}
+
+	return newClientFromAdapter(adapter)
 }
 
 func newClientFromAdapter(adapter abstractions.RequestAdapter) (*Client, error) {
 	if adapter == nil {
 		return nil, errors.New("entra request adapter is required")
 	}
-	return &Client{graph: msgraphsdkgo.NewGraphServiceClient(adapter)}, nil
-}
-
-func (c *Client) ListUsers(ctx context.Context) ([]User, error) {
-	result, err := c.graph.Users().Get(ctx, &users.UsersRequestBuilderGetRequestConfiguration{
-		QueryParameters: &users.UsersRequestBuilderGetQueryParameters{
-			Select: []string{"id", "displayName", "mail", "userPrincipalName", "otherMails", "proxyAddresses", "userType", "accountEnabled", "createdDateTime"},
-			Top:    new(defaultPageSize),
-		},
-	})
-	if err != nil {
-		return nil, fmt.Errorf("list entra users: %w", err)
-	}
-	return collectPagedItems[User](ctx, result, c.graph.GetAdapter(), msgraphmodels.CreateUserCollectionResponseFromDiscriminatorValue)
+	// Pass nil for backingStore instead of calling msgraphsdkgo.NewGraphServiceClient:
+	// store.BackingStoreFactoryInstance is already initialized at package init, whereas
+	// NetHttpRequestAdapter.EnableBackingStore performs an unsynchronized write to that
+	// package global whenever a non-nil factory is passed, racing with concurrent Graph
+	// model creation/deserialization.
+	base := msgraphsdkgo.NewGraphBaseServiceClient(adapter, nil)
+	return &Client{graph: &msgraphsdkgo.GraphServiceClient{GraphBaseServiceClient: *base}}, nil
 }
 
 func (c *Client) DeltaUsers(ctx context.Context, deltaLink string) (DeltaResult[User], error) {
@@ -293,19 +294,6 @@ func (c *Client) ListServicePrincipalAssignedTo(ctx context.Context, servicePrin
 		return nil, fmt.Errorf("list entra service principal assignments %s: %w", servicePrincipalID, err)
 	}
 	return collectPagedItems[ServicePrincipalAppRoleAssignment](ctx, result, c.graph.GetAdapter(), msgraphmodels.CreateAppRoleAssignmentCollectionResponseFromDiscriminatorValue)
-}
-
-func (c *Client) ListGroups(ctx context.Context) ([]Group, error) {
-	result, err := c.graph.Groups().Get(ctx, &groups.GroupsRequestBuilderGetRequestConfiguration{
-		QueryParameters: &groups.GroupsRequestBuilderGetQueryParameters{
-			Select: []string{"id", "displayName", "mail", "mailEnabled", "securityEnabled", "groupTypes"},
-			Top:    new(defaultPageSize),
-		},
-	})
-	if err != nil {
-		return nil, fmt.Errorf("list entra groups: %w", err)
-	}
-	return collectPagedItems[Group](ctx, result, c.graph.GetAdapter(), msgraphmodels.CreateGroupCollectionResponseFromDiscriminatorValue)
 }
 
 func (c *Client) DeltaGroups(ctx context.Context, deltaLink string) (DeltaResult[Group], error) {
@@ -629,16 +617,6 @@ func distinctNonEmptyStrings(values []string) []string {
 	return out
 }
 
-//go:fix inline
-func int32Ptr(v int32) *int32 {
-	return new(v)
-}
-
-//go:fix inline
-func boolPtr(v bool) *bool {
-	return new(v)
-}
-
 func entityID(entity msgraphmodels.Entityable) string {
 	if entity == nil || entity.GetId() == nil {
 		return ""
@@ -689,7 +667,10 @@ func ensureGraphSerializationRegistered() error {
 			graphSerializationInitErr = fmt.Errorf("create graph request adapter for serialization registration: %w", err)
 			return
 		}
-		_ = msgraphsdkgo.NewGraphServiceClient(adapter)
+		if _, err := newClientFromAdapter(adapter); err != nil {
+			graphSerializationInitErr = fmt.Errorf("register graph serialization factories: %w", err)
+			return
+		}
 	})
 	return graphSerializationInitErr
 }

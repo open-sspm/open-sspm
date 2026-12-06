@@ -164,11 +164,11 @@ func ConnectorHealthTableConfig(data viewmodels.ConnectorHealthViewData) TableFr
 
 func ResourceAccessColumns() []TableColumnConfig {
 	return []TableColumnConfig{
-		{Key: "identity", Label: "Identity", Priority: TableColumnPrimary, SortKey: "identity"},
-		{Key: "account", Label: "Account", Priority: TableColumnPrimary, SortKey: "account"},
-		{Key: "permission", Label: "Permission", Priority: TableColumnSecondary, SortKey: "permission"},
-		{Key: "kind", Label: "Kind", Priority: TableColumnSecondary, SortKey: "kind"},
-		{Key: "link", Label: "Link", Priority: TableColumnOptional},
+		{Label: "Identity", Priority: TableColumnPrimary, SortKey: "identity"},
+		{Label: "Account", Priority: TableColumnPrimary, SortKey: "account"},
+		{Label: "Permission", Priority: TableColumnSecondary, SortKey: "permission"},
+		{Label: "Kind", Priority: TableColumnSecondary, SortKey: "kind"},
+		{Label: "Link", Priority: TableColumnOptional},
 	}
 }
 
@@ -185,50 +185,50 @@ func ResourceAccessSortConfig(data viewmodels.ResourceShowViewData) TableSortCon
 
 func FindingsRulesColumns() []TableColumnConfig {
 	return []TableColumnConfig{
-		{Key: "rule", Label: "Rule", Priority: TableColumnPrimary},
-		{Key: "severity", Label: "Severity", Priority: TableColumnSecondary},
-		{Key: "monitoring", Label: "Monitoring", Priority: TableColumnSecondary},
-		{Key: "status", Label: "Status", Priority: TableColumnPrimary},
+		{Label: "Rule", Priority: TableColumnPrimary},
+		{Label: "Severity", Priority: TableColumnSecondary},
+		{Label: "Monitoring", Priority: TableColumnSecondary},
+		{Label: "Status", Priority: TableColumnPrimary},
 	}
 }
 
 func AppAssetsColumns() []TableColumnConfig {
 	return []TableColumnConfig{
-		{Key: "asset", Label: "Asset", Priority: TableColumnPrimary, Class: "w-[55%]"},
-		{Key: "owners", Label: "Owners", Priority: TableColumnSecondary, Align: TableColumnAlignEnd, Class: "w-[12%]"},
-		{Key: "credentials", Label: "Credentials", Priority: TableColumnSecondary, Align: TableColumnAlignEnd, Class: "w-[15%]"},
-		{Key: "last_seen", Label: "Last seen", Priority: TableColumnSecondary, Align: TableColumnAlignEnd, Class: "w-[18%]"},
+		{Label: "Asset", Priority: TableColumnPrimary, Class: "w-[55%]"},
+		{Label: "Owners", Priority: TableColumnSecondary, Align: TableColumnAlignEnd, Class: "w-[12%]"},
+		{Label: "Credentials", Priority: TableColumnSecondary, Align: TableColumnAlignEnd, Class: "w-[15%]"},
+		{Label: "Last seen", Priority: TableColumnSecondary, Align: TableColumnAlignEnd, Class: "w-[18%]"},
 	}
 }
 
 func NonHumanIdentitiesColumns() []TableColumnConfig {
 	return []TableColumnConfig{
-		{Key: "principal", Label: "Principal", Priority: TableColumnPrimary},
-		{Key: "owner", Label: "Owner", Priority: TableColumnSecondary},
-		{Key: "risk", Label: "Risk", Priority: TableColumnPrimary},
-		{Key: "activity", Label: "Activity", Priority: TableColumnSecondary},
-		{Key: "links", Label: "Links", Priority: TableColumnOptional, Align: TableColumnAlignEnd},
+		{Label: "Principal", Priority: TableColumnPrimary},
+		{Label: "Owner", Priority: TableColumnSecondary},
+		{Label: "Risk", Priority: TableColumnPrimary},
+		{Label: "Activity", Priority: TableColumnSecondary},
+		{Label: "Links", Priority: TableColumnOptional, Align: TableColumnAlignEnd},
 	}
 }
 
 func ConnectorsColumns() []TableColumnConfig {
 	return []TableColumnConfig{
-		{Key: "connector", Label: "Connector", Priority: TableColumnPrimary},
-		{Key: "configured", Label: "Configured", Priority: TableColumnSecondary},
-		{Key: "enabled", Label: "Enabled", Priority: TableColumnPrimary},
-		{Key: "identity_source", Label: "Identity source", Priority: TableColumnSecondary},
-		{Key: "actions", Label: "Actions", Priority: TableColumnPrimary, Align: TableColumnAlignEnd},
+		{Label: "Connector", Priority: TableColumnPrimary},
+		{Label: "Configured", Priority: TableColumnSecondary},
+		{Label: "Enabled", Priority: TableColumnPrimary},
+		{Label: "Identity source", Priority: TableColumnSecondary},
+		{Label: "Actions", Priority: TableColumnPrimary, Align: TableColumnAlignEnd},
 	}
 }
 
 func ConnectorHealthColumns(lookback string) []TableColumnConfig {
 	return []TableColumnConfig{
-		{Key: "connector", Label: "Connector", Priority: TableColumnPrimary},
-		{Key: "health", Label: "Health", Priority: TableColumnPrimary},
-		{Key: "last_success", Label: "Last success", Priority: TableColumnSecondary},
-		{Key: "last_run", Label: "Last run", Priority: TableColumnSecondary},
-		{Key: "success_rate", Label: lookback + " success", Priority: TableColumnOptional},
-		{Key: "duration", Label: lookback + " avg (success)", Priority: TableColumnOptional},
-		{Key: "actions", Label: "Actions", Priority: TableColumnPrimary, Align: TableColumnAlignEnd},
+		{Label: "Connector", Priority: TableColumnPrimary},
+		{Label: "Health", Priority: TableColumnPrimary},
+		{Label: "Last success", Priority: TableColumnSecondary},
+		{Label: "Last run", Priority: TableColumnSecondary},
+		{Label: lookback + " success", Priority: TableColumnOptional},
+		{Label: lookback + " avg (success)", Priority: TableColumnOptional},
+		{Label: "Actions", Priority: TableColumnPrimary, Align: TableColumnAlignEnd},
 	}
 }

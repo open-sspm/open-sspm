@@ -41,9 +41,6 @@ func TestBuildAskBarSuggestionsRendersGrammarError(t *testing.T) {
 	if len(data.Items) != 0 {
 		t.Fatalf("Items = %d, want 0 for unknown non-free-text value", len(data.Items))
 	}
-	if !data.ShowFreeText {
-		t.Fatalf("ShowFreeText = false, want true")
-	}
 }
 
 func TestBuildAskBarSuggestionsReturnsFieldValueToken(t *testing.T) {

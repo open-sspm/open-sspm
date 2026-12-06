@@ -7,10 +7,8 @@ type FindingsRulesetViewData struct {
 
 	Ruleset FindingsRulesetItem
 
-	SourceName        string
-	ConnectorHintHref string
+	SourceName string
 
-	OverrideExists  bool
 	OverrideEnabled bool
 
 	Query querystate.FindingsRulesQuery

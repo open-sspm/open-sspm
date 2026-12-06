@@ -11,7 +11,6 @@ type Client interface {
 	ListPolicies(ctx context.Context, policyType string) ([]Policy, error)
 	ListOktaSignOnPolicyRules(ctx context.Context, policyID string) ([]SignOnPolicyRule, error)
 	ListAccessPolicyRules(ctx context.Context, policyID string) ([]AccessPolicyRule, error)
-	SearchApplications(ctx context.Context, query string) ([]Application, error)
 	ListPasswordPolicies(ctx context.Context) ([]PasswordPolicy, error)
 	ListAuthenticators(ctx context.Context) ([]Authenticator, error)
 	GetAdminConsoleSettings(ctx context.Context) (AdminConsoleSettings, error)
@@ -54,13 +53,6 @@ type Policy struct {
 	Status   string
 	Priority *int32
 	System   *bool
-}
-
-type Application struct {
-	ID             string
-	Label          string
-	Name           string
-	AccessPolicyID string
 }
 
 type SignOnPolicyRuleSession struct {

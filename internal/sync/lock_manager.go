@@ -273,6 +273,9 @@ func (l *leaseLock) StartHeartbeat(ctx context.Context, onLost func(error)) (sto
 				HolderToken:  l.token,
 			})
 			cancel()
+			if hbCtx.Err() != nil {
+				return
+			}
 			if err != nil {
 				onLost(err)
 				return

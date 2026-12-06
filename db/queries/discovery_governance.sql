@@ -46,32 +46,6 @@ ON CONFLICT (subject_kind, subject_id) DO UPDATE SET
   updated_at = now()
 RETURNING *;
 
--- name: InsertSaaSAppReviewDecision :exec
-INSERT INTO saas_app_review_decisions (
-  saas_app_id,
-  owner_identity_id,
-  review_owner_identity_id,
-  review_disposition,
-  ticket_ref,
-  notes,
-  follow_up_due_date,
-  replacement_saas_app_id,
-  changed_by_auth_user_id,
-  changed_at
-)
-VALUES (
-  sqlc.arg(saas_app_id)::bigint,
-  sqlc.narg(owner_identity_id)::bigint,
-  sqlc.narg(review_owner_identity_id)::bigint,
-  sqlc.arg(review_disposition)::text,
-  sqlc.arg(ticket_ref)::text,
-  sqlc.arg(notes)::text,
-  sqlc.narg(follow_up_due_date)::date,
-  sqlc.narg(replacement_saas_app_id)::bigint,
-  sqlc.narg(changed_by_auth_user_id)::bigint,
-  now()
-);
-
 -- name: LockSaaSAppForGovernanceUpdate :one
 SELECT id
 FROM saas_apps

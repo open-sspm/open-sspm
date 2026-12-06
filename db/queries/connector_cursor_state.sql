@@ -76,17 +76,6 @@ ON CONFLICT (source_kind, source_name, resource) DO UPDATE SET
   version = connector_cursor_state.version + 1,
   updated_at = now();
 
--- name: MarkConnectorCursorNeedsFullResync :exec
-UPDATE connector_cursor_state
-SET
-  needs_full_resync = true,
-  last_error_at = now(),
-  last_error = sqlc.arg(last_error)::text,
-  updated_at = now()
-WHERE source_kind = sqlc.arg(source_kind)::text
-  AND source_name = sqlc.arg(source_name)::text
-  AND resource = sqlc.arg(resource)::text;
-
 -- name: DeleteConnectorCursorStatesBySourceAndKind :exec
 DELETE FROM connector_cursor_state
 WHERE source_kind = sqlc.arg(source_kind)::text

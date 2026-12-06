@@ -30,11 +30,17 @@ WHERE NOT (
   AND EXCLUDED.binding_source = 'auto'
 );
 
--- name: RecomputePrimarySaaSAppBindingsForAll :execrows
+-- name: LockSaaSAppsForBindingElection :many
+SELECT id
+FROM saas_apps
+WHERE id = ANY(sqlc.arg(saas_app_ids)::bigint[])
+ORDER BY id ASC
+FOR NO KEY UPDATE;
+
+-- name: DemoteNonPrimarySaaSAppBindingsByAppIDs :execrows
 WITH ranked AS (
   SELECT
     id,
-    saas_app_id,
     row_number() OVER (
       PARTITION BY saas_app_id
       ORDER BY
@@ -43,11 +49,36 @@ WITH ranked AS (
         id ASC
     ) AS rn
   FROM saas_app_bindings
+  WHERE saas_app_id = ANY(sqlc.arg(saas_app_ids)::bigint[])
 )
 UPDATE saas_app_bindings b
 SET
-  is_primary = (r.rn = 1),
+  is_primary = false,
   updated_at = now()
 FROM ranked r
 WHERE b.id = r.id
-  AND b.is_primary IS DISTINCT FROM (r.rn = 1);
+  AND r.rn > 1
+  AND b.is_primary = true;
+
+-- name: PromotePrimarySaaSAppBindingsByAppIDs :execrows
+WITH ranked AS (
+  SELECT
+    id,
+    row_number() OVER (
+      PARTITION BY saas_app_id
+      ORDER BY
+        CASE WHEN binding_source = 'manual' THEN 0 ELSE 1 END,
+        confidence DESC,
+        id ASC
+    ) AS rn
+  FROM saas_app_bindings
+  WHERE saas_app_id = ANY(sqlc.arg(saas_app_ids)::bigint[])
+)
+UPDATE saas_app_bindings b
+SET
+  is_primary = true,
+  updated_at = now()
+FROM ranked r
+WHERE b.id = r.id
+  AND r.rn = 1
+  AND b.is_primary = false;

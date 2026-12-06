@@ -460,7 +460,11 @@ func TestOktaStateProjectorSnapshotExpirationIsScopedToSource(t *testing.T) {
 			  AND a.source_name = $1
 			  AND e.expired_at IS NULL
 		`, 1, sourceB.Name)
-		assertCount(t, ctx, pool, "active okta apps", `SELECT count(*) FROM okta_apps WHERE expired_at IS NULL`, 2)
+		assertCount(t, ctx, pool, "sourceA active okta apps", `SELECT count(*) FROM okta_apps WHERE source_name = $1 AND expired_at IS NULL`, 0, sourceA.Name)
+		assertCount(t, ctx, pool, "sourceB active okta apps", `SELECT count(*) FROM okta_apps WHERE source_name = $1 AND expired_at IS NULL`, 1, sourceB.Name)
+		assertCount(t, ctx, pool, "active okta apps", `SELECT count(*) FROM okta_apps WHERE expired_at IS NULL`, 1)
+		assertCount(t, ctx, pool, "sourceA active okta groups", `SELECT count(*) FROM okta_groups WHERE source_name = $1 AND expired_at IS NULL`, 0, sourceA.Name)
+		assertCount(t, ctx, pool, "sourceB active okta groups", `SELECT count(*) FROM okta_groups WHERE source_name = $1 AND expired_at IS NULL`, 1, sourceB.Name)
 	})
 }
 

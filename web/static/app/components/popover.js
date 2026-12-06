@@ -64,4 +64,4 @@ const init = (el) => {
   };
 };
 
-register("popover", ".popover:not([data-popover-initialized])", init);
+register("popover", ".popover", init);

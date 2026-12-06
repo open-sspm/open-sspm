@@ -66,14 +66,6 @@ func NewEventEvaluator(rules []EventRule) (*EventEvaluator, error) {
 	return &EventEvaluator{rules: normalized}, nil
 }
 
-func EvaluateEvent(input EventInput) (EventResult, error) {
-	evaluator, err := NewEventEvaluator(nil)
-	if err != nil {
-		return EventResult{}, err
-	}
-	return evaluator.Evaluate(input)
-}
-
 func (e *EventEvaluator) Evaluate(input EventInput) (EventResult, error) {
 	if e == nil {
 		return EventResult{}, errors.New("event evaluator is nil")

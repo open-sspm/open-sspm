@@ -203,4 +203,4 @@ const init = (el) => {
   };
 };
 
-register("toaster", ".toaster:not([data-toaster-initialized])", init);
+register("toaster", ".toaster", init);

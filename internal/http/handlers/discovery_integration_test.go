@@ -967,14 +967,14 @@ func TestHandleDiscoveryAppShowRendersGovernanceForAdminAndViewer(t *testing.T) 
 		}); err != nil {
 			t.Fatalf("UpsertSaaSAppReviewGovernance(): %v", err)
 		}
-		if err := q.InsertSaaSAppReviewDecision(ctx, gen.InsertSaaSAppReviewDecisionParams{
+		if _, err := q.InsertSaaSAppReviewDecisionIfChanged(ctx, gen.InsertSaaSAppReviewDecisionIfChangedParams{
 			SaasAppID:           appID,
 			ReviewDisposition:   "under_review",
 			TicketRef:           "SEC-999",
 			Notes:               "Escalated to app owner",
 			ChangedByAuthUserID: pgtype.Int8{Int64: adminUserID, Valid: true},
 		}); err != nil {
-			t.Fatalf("InsertSaaSAppReviewDecision(): %v", err)
+			t.Fatalf("InsertSaaSAppReviewDecisionIfChanged(): %v", err)
 		}
 
 		viewerBody := renderDiscoveryAppShow(t, h, appID)
@@ -997,13 +997,13 @@ func TestHandleDiscoveryAppShowDoesNotMarkHistoricalFollowUpAsOverdue(t *testing
 		appID := insertCommandSearchDiscoveryApp(t, ctx, pool, q, runID, configstore.KindEntra, "tenant-1", "shadow-app", "Shadow App", "shadow.example.com", "Example", "shadow-app")
 
 		adminUserID := insertDiscoveryAuthUser(t, ctx, pool, "admin@example.com", "admin")
-		if err := q.InsertSaaSAppReviewDecision(ctx, gen.InsertSaaSAppReviewDecisionParams{
+		if _, err := q.InsertSaaSAppReviewDecisionIfChanged(ctx, gen.InsertSaaSAppReviewDecisionIfChangedParams{
 			SaasAppID:           appID,
 			ReviewDisposition:   "sanctioned",
 			FollowUpDueDate:     pgtype.Date{Time: time.Date(2020, time.January, 2, 0, 0, 0, 0, time.UTC), Valid: true},
 			ChangedByAuthUserID: pgtype.Int8{Int64: adminUserID, Valid: true},
 		}); err != nil {
-			t.Fatalf("InsertSaaSAppReviewDecision(): %v", err)
+			t.Fatalf("InsertSaaSAppReviewDecisionIfChanged(): %v", err)
 		}
 
 		body := renderDiscoveryAppShow(t, h, appID)

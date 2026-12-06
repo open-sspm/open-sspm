@@ -40,14 +40,11 @@ type AskBarSuggestionItem struct {
 	Label      string
 	Tone       string
 	FieldLabel string
-	Active     bool
 }
 
 type AskBarSuggestionsViewData struct {
-	Items        []AskBarSuggestionItem
-	DisplayText  string
-	Error        string
-	ShowFreeText bool
+	Items []AskBarSuggestionItem
+	Error string
 }
 
 // AskBarGrammarHint is one code-token suggestion in the "Try" row below the
@@ -86,7 +83,6 @@ type AskBarConfig struct {
 	FieldLabel      map[string]string
 	KeywordTokens   map[string]AskBarKeyword
 	FieldAliases    map[string]string
-	Stopwords       []string
 	SingletonFields []string
 	FreeTextFields  []string
 	GrammarHints    []AskBarGrammarHint
@@ -120,9 +116,7 @@ func AskBarConfigJSON(cfg AskBarConfig) string {
 		"fieldLabel":      ensureMapString(cfg.FieldLabel),
 		"keywordTokens":   ensureKeywords(cfg.KeywordTokens),
 		"fieldAliases":    ensureMapString(cfg.FieldAliases),
-		"stopwords":       ensureSlice(cfg.Stopwords),
 		"singletonFields": ensureSlice(cfg.SingletonFields),
-		"freeTextFields":  ensureSlice(cfg.FreeTextFields),
 		"staticHidden":    ensureHiddenSlice(cfg.StaticHidden),
 		"suggestEndpoint": askBarSuggestEndpoint(cfg.SuggestionScope),
 	}

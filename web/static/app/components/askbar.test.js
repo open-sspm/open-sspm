@@ -33,7 +33,6 @@ const config = {
   },
   fieldAliases: { status: "status", owner: "owner" },
   singletonFields: ["status", "owner"],
-  freeTextFields: ["owner"],
   staticHidden: [{ name: "source_kind", value: "github" }],
 };
 
@@ -345,7 +344,9 @@ describe("askbar", () => {
     expect(fetchSpy).toHaveBeenCalledTimes(2);
     expect(signals[0].aborted).toBe(true);
     const requested = new URL(fetchSpy.mock.calls[1][0]);
-    expect(requested.searchParams.get("filters_only")).toBe("1");
+    expect(requested.pathname).toBe("/askbar/suggestions");
+    expect(requested.searchParams.get("scope")).toBe("state");
+    expect(requested.searchParams.get("force")).toBe("1");
     expect(requested.searchParams.get("q")).toBe("rev");
   });
 

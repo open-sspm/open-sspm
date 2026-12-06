@@ -1,10 +1,6 @@
 package okta
 
-import (
-	"strings"
-
-	"github.com/open-sspm/open-sspm/internal/connectors/registry"
-)
+import "github.com/open-sspm/open-sspm/internal/connectors/registry"
 
 func oktaAccountKind(user User) string {
 	signal := registry.ClassifyKindFromSignals(user.DisplayName, user.Email)
@@ -14,12 +10,4 @@ func oktaAccountKind(user User) string {
 	default:
 		return registry.AccountKindHuman
 	}
-}
-
-func oktaGroupExternalID(groupID string) string {
-	groupID = strings.TrimSpace(groupID)
-	if groupID == "" {
-		return ""
-	}
-	return "group:" + groupID
 }

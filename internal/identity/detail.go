@@ -13,16 +13,6 @@ import (
 	"github.com/open-sspm/open-sspm/internal/connectordisplay"
 )
 
-// EntitlementGroupMode selects how identity detail entitlements are bucketed.
-type EntitlementGroupMode string
-
-const (
-	EntitlementGroupSource   EntitlementGroupMode = "source"
-	EntitlementGroupKind     EntitlementGroupMode = "kind"
-	EntitlementGroupResource EntitlementGroupMode = "resource"
-	EntitlementGroupNone     EntitlementGroupMode = "none"
-)
-
 // LinkedAccountSortMode selects the sort order for linked source accounts.
 type LinkedAccountSortMode string
 
@@ -33,7 +23,6 @@ const (
 )
 
 type ShowQuery struct {
-	Group              EntitlementGroupMode
 	AccountQuery       string
 	EntitlementQuery   string
 	AccountSort        LinkedAccountSortMode
@@ -44,9 +33,6 @@ type ShowQuery struct {
 
 func BuildShowHref(basePath string, q ShowQuery) string {
 	values := url.Values{}
-	if q.Group != "" && q.Group != EntitlementGroupResource {
-		values.Set("group", string(q.Group))
-	}
 	if accountQuery := strings.TrimSpace(q.AccountQuery); accountQuery != "" {
 		values.Set("account_q", accountQuery)
 	}
@@ -103,26 +89,11 @@ type EntitlementGroup[T EntitlementGroupItem] struct {
 	OverflowCount int
 }
 
-func BuildEntitlementGroups[T EntitlementGroupItem](items []T, mode EntitlementGroupMode) []EntitlementGroup[T] {
+func BuildEntitlementGroups[T EntitlementGroupItem](items []T) []EntitlementGroup[T] {
 	if len(items) == 0 {
 		return nil
 	}
 	const previewLimit = 10
-	if mode == EntitlementGroupNone {
-		sorted := append([]T(nil), items...)
-		sort.SliceStable(sorted, func(i, j int) bool {
-			return entitlementItemLess(sorted[i].EntitlementGroupFields(), sorted[j].EntitlementGroupFields())
-		})
-		preview, overflow := splitEntitlementPreview(sorted, previewLimit)
-		return []EntitlementGroup[T]{{
-			Key:           "all",
-			Count:         len(sorted),
-			Items:         sorted,
-			PreviewItems:  preview,
-			OverflowItems: overflow,
-			OverflowCount: len(overflow),
-		}}
-	}
 
 	type bucket struct {
 		key        string
@@ -134,12 +105,12 @@ func BuildEntitlementGroups[T EntitlementGroupItem](items []T, mode EntitlementG
 	}
 	bucketByKey := map[string]*bucket{}
 	keyOrder := []string{}
-	ambiguousResources := ambiguousResourceKeys(items, mode)
+	ambiguousResources := ambiguousResourceKeys(items)
 
 	for _, item := range items {
 		fields := item.EntitlementGroupFields()
 		showSourceScope := ambiguousResources[resourceBaseKey(fields)]
-		key, title, titleHref, subtitle, sourceKind := entitlementGroupDescriptor(fields, mode, showSourceScope)
+		key, title, titleHref, subtitle, sourceKind := entitlementGroupDescriptor(fields, showSourceScope)
 
 		b, ok := bucketByKey[key]
 		if !ok {
@@ -186,10 +157,7 @@ func BuildEntitlementGroups[T EntitlementGroupItem](items []T, mode EntitlementG
 	return out
 }
 
-func ambiguousResourceKeys[T EntitlementGroupItem](items []T, mode EntitlementGroupMode) map[string]bool {
-	if mode != EntitlementGroupResource {
-		return nil
-	}
+func ambiguousResourceKeys[T EntitlementGroupItem](items []T) map[string]bool {
 	sourcesByResource := map[string]map[string]struct{}{}
 	for _, item := range items {
 		fields := item.EntitlementGroupFields()
@@ -223,41 +191,20 @@ func resourceBaseKey(fields EntitlementGroupFields) string {
 	return strings.ToLower(strings.TrimSpace(fields.ResourceKind)) + "\x00" + rid
 }
 
-func entitlementGroupDescriptor(fields EntitlementGroupFields, mode EntitlementGroupMode, showSourceScope bool) (key, title, titleHref, subtitle, sourceKind string) {
-	switch mode {
-	case EntitlementGroupKind:
-		key = strings.ToLower(strings.TrimSpace(fields.Kind))
-		if key == "" {
-			return "_unknown_kind", "Unknown kind", "", "", ""
-		}
-		return key, fields.Kind, "", "", ""
-	case EntitlementGroupResource:
-		rid := strings.TrimSpace(fields.ResourceID)
-		if rid == "" {
-			rid = strings.TrimSpace(fields.ResourceLabel)
-		}
-		sourceKindKey := strings.ToLower(strings.TrimSpace(fields.AccountSourceKind))
-		sourceNameKey := strings.ToLower(strings.TrimSpace(fields.AccountSourceName))
-		resourceKindKey := strings.ToLower(strings.TrimSpace(fields.ResourceKind))
-		key = sourceKindKey + "\x00" + sourceNameKey + "\x00" + resourceKindKey + "\x00" + rid
-		title = strings.TrimSpace(fields.ResourceLabel)
-		if title == "" {
-			title = "(unknown resource)"
-		}
-		return key, title, fields.ResourceHref, resourceSubtitle(fields, showSourceScope), strings.TrimSpace(fields.AccountSourceKind)
-	case EntitlementGroupSource:
-		fallthrough
-	default:
-		key = strings.ToLower(strings.TrimSpace(fields.AccountSourceKind)) + "\x00" + strings.ToLower(strings.TrimSpace(fields.AccountSourceName))
-		sourceKind = strings.TrimSpace(fields.AccountSourceKind)
-		title = ConnectorKindLabel(fields.AccountSourceKind)
-		if scope := ConnectorScopeLabel(fields.AccountSourceKind); scope != "" && strings.TrimSpace(fields.AccountSourceName) != "" {
-			subtitle = scope + ": " + strings.TrimSpace(fields.AccountSourceName)
-		} else if name := strings.TrimSpace(fields.AccountSourceName); name != "" {
-			subtitle = name
-		}
-		return key, title, "", subtitle, sourceKind
+func entitlementGroupDescriptor(fields EntitlementGroupFields, showSourceScope bool) (key, title, titleHref, subtitle, sourceKind string) {
+	rid := strings.TrimSpace(fields.ResourceID)
+	if rid == "" {
+		rid = strings.TrimSpace(fields.ResourceLabel)
 	}
+	sourceKindKey := strings.ToLower(strings.TrimSpace(fields.AccountSourceKind))
+	sourceNameKey := strings.ToLower(strings.TrimSpace(fields.AccountSourceName))
+	resourceKindKey := strings.ToLower(strings.TrimSpace(fields.ResourceKind))
+	key = sourceKindKey + "\x00" + sourceNameKey + "\x00" + resourceKindKey + "\x00" + rid
+	title = strings.TrimSpace(fields.ResourceLabel)
+	if title == "" {
+		title = "(unknown resource)"
+	}
+	return key, title, fields.ResourceHref, resourceSubtitle(fields, showSourceScope), strings.TrimSpace(fields.AccountSourceKind)
 }
 
 func resourceSubtitle(fields EntitlementGroupFields, showSourceScope bool) string {

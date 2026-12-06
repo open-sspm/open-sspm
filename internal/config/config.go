@@ -390,38 +390,18 @@ func getenvIntDefault(key string, def int) int {
 	return n
 }
 
-func getenvRequiredPositiveIntDefault(key string, def int) (int, error) {
-	v := strings.TrimSpace(os.Getenv(key))
-	if v == "" {
-		return def, nil
-	}
-	n, err := strconv.Atoi(v)
-	if err != nil {
-		return 0, fmt.Errorf("%s must be a whole number", key)
-	}
-	if n < 1 {
-		return 0, fmt.Errorf("%s must be greater than zero", key)
-	}
-	return n, nil
-}
-
 func getenvBoolDefault(key string, def bool) bool {
-	value, _ := getenvBoolDefaultWithLookup(key, def)
-	return value
-}
-
-func getenvBoolDefaultWithLookup(key string, def bool) (bool, bool) {
 	v := strings.TrimSpace(os.Getenv(key))
 	if v == "" {
-		return def, false
+		return def
 	}
 	switch v {
 	case "1":
-		return true, true
+		return true
 	case "0":
-		return false, true
+		return false
 	default:
-		return def, true
+		return def
 	}
 }
 

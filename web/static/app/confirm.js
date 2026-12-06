@@ -111,20 +111,28 @@ const dispatchConfirm = (event) => {
   const reason = setupReason(dialog, elt);
 
   let resolved = false;
+  const controller = new AbortController();
+  const cleanup = () => {
+    controller.abort();
+  };
   const accept = () => {
     if (resolved) return;
     resolved = true;
+    cleanup();
     if (reason?.input && reason.input.value !== "") {
-      pendingReasonOverride = { name: reason.name, value: reason.input.value };
+      pendingReasonOverride = { elt, name: reason.name, value: reason.input.value };
+    }
+    try {
       detail.issueRequest(true);
-    } else {
-      detail.issueRequest(true);
+    } finally {
+      pendingReasonOverride = null;
     }
     closeDialog(dialog);
   };
   const cancel = () => {
     if (resolved) return;
     resolved = true;
+    cleanup();
     closeDialog(dialog);
   };
 
@@ -139,9 +147,9 @@ const dispatchConfirm = (event) => {
     cancel();
   };
   const onClose = () => cancel();
-  acceptBtn?.addEventListener("click", onAcceptClick, { once: true });
-  cancelBtns.forEach((b) => b.addEventListener("click", onCancelClick, { once: true }));
-  dialog.addEventListener("close", onClose, { once: true });
+  acceptBtn?.addEventListener("click", onAcceptClick, { signal: controller.signal });
+  cancelBtns.forEach((b) => b.addEventListener("click", onCancelClick, { signal: controller.signal }));
+  dialog.addEventListener("close", onClose, { signal: controller.signal });
 
   openDialog(dialog);
   // Focus the reason input when shown, else the accept button.
@@ -151,22 +159,26 @@ const dispatchConfirm = (event) => {
   }, 0);
 };
 
-// issueRequest accepts an optional parameters object (htmx 2.x): we extend the
-// FormData with our reason field. If running an older htmx that doesn't accept
-// the second arg, the form's reason input is still present as a normal field
-// only when a form posts; for non-form confirms we add it via configRequest.
+// Inject the confirmation reason field into the confirmed HTMX request's
+// parameters. Cleared in finally around issueRequest so dropped requests never
+// leak their reason onto a later request.
 let pendingReasonOverride = null;
 const stashReasonForNextRequest = (event) => {
   if (!pendingReasonOverride) return;
   const detail = event?.detail;
   if (!detail?.parameters) return;
-  detail.parameters[pendingReasonOverride.name] = pendingReasonOverride.value;
+  if (detail.elt && pendingReasonOverride.elt && detail.elt !== pendingReasonOverride.elt) return;
+  if (typeof detail.parameters.set === "function") {
+    detail.parameters.set(pendingReasonOverride.name, pendingReasonOverride.value);
+  } else {
+    detail.parameters[pendingReasonOverride.name] = pendingReasonOverride.value;
+  }
   pendingReasonOverride = null;
 };
 
 export const bindConfirmListener = () => {
   if (document.documentElement.dataset.osspmConfirmBound === "true") return;
   document.documentElement.dataset.osspmConfirmBound = "true";
-  document.body.addEventListener("htmx:confirm", dispatchConfirm);
-  document.body.addEventListener("htmx:configRequest", stashReasonForNextRequest);
+  document.addEventListener("htmx:confirm", dispatchConfirm);
+  document.addEventListener("htmx:configRequest", stashReasonForNextRequest);
 };

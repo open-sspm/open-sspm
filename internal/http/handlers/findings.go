@@ -15,7 +15,6 @@ import (
 	"github.com/labstack/echo/v5"
 	osspecv2 "github.com/open-sspm/open-sspm-spec/gen/go/opensspm/spec/v2"
 	"github.com/open-sspm/open-sspm/internal/db/gen"
-	"github.com/open-sspm/open-sspm/internal/http/connectorui"
 	"github.com/open-sspm/open-sspm/internal/http/events"
 	"github.com/open-sspm/open-sspm/internal/http/querystate"
 	"github.com/open-sspm/open-sspm/internal/http/viewmodels"
@@ -139,7 +138,7 @@ func (h *Handlers) buildFindingsRulesetViewData(ctx context.Context, c *echo.Con
 		return viewmodels.FindingsRulesetViewData{}, err
 	}
 
-	overrideEnabled, overrideExists, err := h.getRulesetOverride(ctx, rs.ID, overrideScope)
+	overrideEnabled, err := h.getRulesetOverride(ctx, rs.ID, overrideScope)
 	if err != nil {
 		return viewmodels.FindingsRulesetViewData{}, err
 	}
@@ -219,23 +218,20 @@ func (h *Handlers) buildFindingsRulesetViewData(ctx context.Context, c *echo.Con
 			SourceVersion: strings.TrimSpace(rs.SourceVersion),
 			Href:          "/findings/rulesets/" + strings.TrimSpace(rs.Key),
 		},
-		SourceName:        scope.SourceName,
-		ConnectorHintHref: scope.ConnectorHintHref,
-		OverrideExists:    overrideExists,
-		OverrideEnabled:   overrideEnabled,
-		Query:             rulesQuery,
-		Rules:             items,
-		HasRules:          len(items) > 0,
-		Alert:             alert,
+		SourceName:      scope.SourceName,
+		OverrideEnabled: overrideEnabled,
+		Query:           rulesQuery,
+		Rules:           items,
+		HasRules:        len(items) > 0,
+		Alert:           alert,
 	}
 	return data, nil
 }
 
 type findingsScope struct {
-	ScopeKind         string
-	SourceKind        string
-	SourceName        string
-	ConnectorHintHref string
+	ScopeKind  string
+	SourceKind string
+	SourceName string
 }
 
 func (h *Handlers) findingsScopeForRuleset(ctx context.Context, rs gen.Ruleset) (findingsScope, error) {
@@ -260,7 +256,6 @@ func (h *Handlers) findingsScopeForRulesetMode(ctx context.Context, rs gen.Rules
 			return findingsScope{ScopeKind: "connector_instance"}, nil
 		}
 
-		hintHref := connectorui.SettingsHrefForKind(connectorKind)
 		sourceName := ""
 
 		if h.Registry != nil {
@@ -296,17 +291,16 @@ func (h *Handlers) findingsScopeForRulesetMode(ctx context.Context, rs gen.Rules
 		}
 
 		return findingsScope{
-			ScopeKind:         "connector_instance",
-			SourceKind:        connectorKind,
-			SourceName:        sourceName,
-			ConnectorHintHref: hintHref,
+			ScopeKind:  "connector_instance",
+			SourceKind: connectorKind,
+			SourceName: sourceName,
 		}, nil
 	default:
 		return findingsScope{}, fmt.Errorf("unsupported ruleset scope_kind %q", scopeKind)
 	}
 }
 
-func (h *Handlers) getRulesetOverride(ctx context.Context, rulesetID int64, scope findingsScope) (enabled bool, exists bool, err error) {
+func (h *Handlers) getRulesetOverride(ctx context.Context, rulesetID int64, scope findingsScope) (enabled bool, err error) {
 	row, err := h.Q.GetRulesetOverride(ctx, gen.GetRulesetOverrideParams{
 		RulesetID:  rulesetID,
 		ScopeKind:  scope.ScopeKind,
@@ -315,11 +309,11 @@ func (h *Handlers) getRulesetOverride(ctx context.Context, rulesetID int64, scop
 	})
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return true, false, nil
+			return true, nil
 		}
-		return false, false, err
+		return false, err
 	}
-	return row.Enabled, true, nil
+	return row.Enabled, nil
 }
 
 func (h *Handlers) HandleFindingsRulesetOverride(c *echo.Context) error {
@@ -885,7 +879,7 @@ func (h *Handlers) buildFindingsRuleViewData(ctx context.Context, c *echo.Contex
 		return viewmodels.FindingsRuleViewData{}, err
 	}
 
-	rulesetOverrideEnabled, _, err := h.getRulesetOverride(ctx, rs.ID, scope)
+	rulesetOverrideEnabled, err := h.getRulesetOverride(ctx, rs.ID, scope)
 	if err != nil {
 		return viewmodels.FindingsRuleViewData{}, err
 	}

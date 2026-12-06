@@ -10,7 +10,6 @@ import (
 
 type IdentityListItem struct {
 	ID                int64
-	Initials          string
 	NamePrimary       string
 	NameSecondary     string
 	IdentityType      string
@@ -20,9 +19,7 @@ type IdentityListItem struct {
 	IntegrationsCount int64
 	PrivilegedRoles   int64
 	Status            string
-	ActivityState     string
 	LastSeen          TimeDisplay
-	FirstSeen         TimeDisplay
 	RowState          string
 }
 
@@ -32,31 +29,25 @@ type IdentityListItem struct {
 // stat strip and segment chips can show the shape of the population a user is
 // actually looking at, independent of which segment they have clicked.
 type IdentitiesSummary struct {
-	Total           int64
-	ActionRequired  int64
-	Review          int64
-	Privileged      int64
-	StalePrivileged int64
-	MissingAnchor   int64
-	Suspended       int64
-	Stale           int64
+	Total          int64
+	ActionRequired int64
+	Privileged     int64
+	MissingAnchor  int64
+	Suspended      int64
 }
 
 type IdentitiesViewData struct {
 	PaginatedListPageData
-	Items             []IdentityListItem
-	Sources           []ProgrammaticSourceOption
-	SourceNameOptions []ProgrammaticSourceOption
-	Query             querystate.IdentitiesQuery
-	Summary           IdentitiesSummary
-	HasIdentities     bool
+	Items         []IdentityListItem
+	Query         querystate.IdentitiesQuery
+	Summary       IdentitiesSummary
+	HasIdentities bool
 }
 
 type IdentityLinkedAccountView struct {
 	Account          gen.Account
 	EntitlementCount int
 	DetailHref       string
-	StatusActive     bool
 	LastSignIn       TimeDisplay
 	LastSignInUnix   int64
 	Dormant          bool
@@ -94,17 +85,6 @@ func (v IdentityEntitlementView) EntitlementGroupFields() identitydomain.Entitle
 		Dormant:           v.Dormant,
 	}
 }
-
-// IdentityEntitlementGroupMode selects how entitlements are bucketed in the
-// identity detail page. It is bound to the ?group= query param.
-type IdentityEntitlementGroupMode = identitydomain.EntitlementGroupMode
-
-const (
-	IdentityEntitlementGroupSource   = identitydomain.EntitlementGroupSource
-	IdentityEntitlementGroupKind     = identitydomain.EntitlementGroupKind
-	IdentityEntitlementGroupResource = identitydomain.EntitlementGroupResource
-	IdentityEntitlementGroupNone     = identitydomain.EntitlementGroupNone
-)
 
 // IdentityLinkedAccountSortMode selects the sort order for the linked-account
 // table on the identity detail page.
@@ -157,7 +137,6 @@ type IdentityShowBreadcrumb struct {
 	RootHref  string
 	KindLabel string
 	KindHref  string
-	Current   string
 }
 
 type IdentityShowProfile struct {
@@ -173,8 +152,6 @@ type IdentityShowProfile struct {
 	AdminScopeSummary      string
 	ReviewSummary          IdentityReviewSummary
 	Facts                  []IdentityProfileFact
-	CreatedOn              TimeDisplay
-	UpdatedOn              TimeDisplay
 	NonHumanIdentitiesHref string
 }
 
@@ -206,7 +183,6 @@ type IdentityGraphAnchorView struct {
 	ID                    int64
 	AnchorKind            string
 	Issuer                string
-	AnchorValue           string
 	NormalizedAnchorValue string
 	TrustLevel            string
 	LifecycleState        string

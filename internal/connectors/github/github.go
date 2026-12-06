@@ -600,11 +600,10 @@ func (c *Client) ListOrgAuditLog(ctx context.Context, org string) ([]AuditLogEve
 			return nil, err
 		}
 		for _, raw := range rawItems {
-			var event AuditLogEvent
-			if err := json.Unmarshal(raw, &event); err != nil {
+			event, err := parseGitHubAuditLogEvent(raw)
+			if err != nil {
 				return nil, err
 			}
-			event.RawJSON = raw
 			out = append(out, event)
 		}
 
@@ -612,6 +611,49 @@ func (c *Client) ListOrgAuditLog(ctx context.Context, org string) ([]AuditLogEve
 	}
 
 	return out, nil
+}
+
+func parseGitHubAuditLogEvent(raw json.RawMessage) (AuditLogEvent, error) {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	var payload map[string]any
+	if err := dec.Decode(&payload); err != nil {
+		return AuditLogEvent{}, err
+	}
+	return AuditLogEvent{
+		DocumentID:        asString(payload["_document_id"]),
+		ID:                asString(payload["id"]),
+		Action:            asString(payload["action"]),
+		Actor:             asString(payload["actor"]),
+		User:              asString(payload["user"]),
+		CreatedAtRaw:      formatGitHubAuditTimestamp(payload["@timestamp"]),
+		Repository:        asString(payload["repository"]),
+		Repo:              asString(payload["repo"]),
+		RequestID:         asString(payload["request_id"]),
+		PATRequestID:      asString(payload["pat_request_id"]),
+		PersonalTokenID:   asString(payload["personal_access_token_id"]),
+		KeyID:             asString(payload["key_id"]),
+		DeployKeyID:       asString(payload["deploy_key_id"]),
+		TokenID:           asString(payload["token_id"]),
+		Fingerprint:       asString(payload["fingerprint"]),
+		OperationType:     asString(payload["operation_type"]),
+		ProgrammaticActor: asString(payload["programmatic_access_type"]),
+		RawJSON:           raw,
+	}, nil
+}
+
+func formatGitHubAuditTimestamp(v any) string {
+	raw := asString(v)
+	if raw == "" {
+		return ""
+	}
+	if epoch, err := strconv.ParseInt(raw, 10, 64); err == nil {
+		if epoch >= 1e12 || epoch <= -1e12 {
+			return time.UnixMilli(epoch).UTC().Format(time.RFC3339Nano)
+		}
+		return time.Unix(epoch, 0).UTC().Format(time.RFC3339Nano)
+	}
+	return raw
 }
 
 func parseGitHubPATRequest(raw json.RawMessage) (PersonalAccessTokenRequest, error) {

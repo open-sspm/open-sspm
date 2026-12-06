@@ -36,14 +36,6 @@ type IdentityResult struct {
 	Signals         []RiskSignal
 }
 
-func EvaluateIdentity(input IdentityInput) (IdentityResult, error) {
-	registry, err := BuiltinRegistry()
-	if err != nil {
-		return IdentityResult{}, err
-	}
-	return registry.EvaluateIdentity(input)
-}
-
 func (r *Registry) EvaluateIdentity(input IdentityInput) (IdentityResult, error) {
 	if r == nil {
 		return IdentityResult{}, errors.New("policy registry is nil")

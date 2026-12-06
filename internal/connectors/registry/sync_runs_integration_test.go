@@ -2,8 +2,10 @@ package registry
 
 import (
 	"context"
+	"errors"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -321,7 +323,7 @@ func TestFinalizeAppRunRollsBackSuccessWhenReadModelRefreshFails(t *testing.T) {
 		}
 
 		finalizeCtx := readmodels.WithRefreshConfig(ctx, readmodels.RefreshConfig{})
-		err = FinalizeAppRun(finalizeCtx, q, pool, runID, "github", "acme", 2*time.Second, false)
+		err = FinalizeAppRun(finalizeCtx, q, pool, runID, "github", "acme", 2*time.Second)
 		if err == nil {
 			t.Fatalf("FinalizeAppRun() error = nil, want non-nil")
 		}
@@ -356,10 +358,10 @@ func TestFinalizeAppRunRefreshesNonHumanFreshnessFromCurrentSuccess(t *testing.T
 			t.Fatalf("StartSyncRun() err = %v", err)
 		}
 
-		appAssetID := insertSyncRunsTestAppAsset(t, ctx, q, runID, configstore.KindGitHub, "acme", "github_app", "github-actions", "GitHub Actions")
+		appAssetID := insertSyncRunsTestAppAsset(t, ctx, pool, q, runID, configstore.KindGitHub, "acme", "github_app", "github-actions", "GitHub Actions")
 
 		finalizeCtx := readmodels.WithRefreshConfig(ctx, readmodels.RefreshConfig{SyncGitHubInterval: time.Hour})
-		if err := FinalizeAppRun(finalizeCtx, q, pool, runID, configstore.KindGitHub, "acme", 2*time.Second, false); err != nil {
+		if err := FinalizeAppRun(finalizeCtx, q, pool, runID, configstore.KindGitHub, "acme", 2*time.Second); err != nil {
 			t.Fatalf("FinalizeAppRun() err = %v", err)
 		}
 
@@ -379,6 +381,184 @@ func TestFinalizeAppRunRefreshesNonHumanFreshnessFromCurrentSuccess(t *testing.T
 		}
 		if hasStaleEvidence {
 			t.Fatalf("has_stale_evidence = true, want false")
+		}
+	})
+}
+
+func TestFinalizeDiscoveryRunWithHooksRollsBackOnHookError(t *testing.T) {
+	t.Parallel()
+
+	withSyncRunsTestDB(t, func(ctx context.Context, pool *pgxpool.Pool, q *gen.Queries, migrator *migrate.Migrate) {
+		migrateUp(t, migrator)
+
+		runID, err := StartSyncRunWithMode(ctx, q, "okta", "acme", RunModeDiscovery)
+		if err != nil {
+			t.Fatalf("StartSyncRunWithMode() err = %v", err)
+		}
+		appID := seedSyncRunsTestDiscoveryRow(t, ctx, pool, runID, "domain:slack.com", "okta", "acme", "okta-slack-1", "evt-1")
+
+		hookErr := errors.New("auto-binding boom")
+		err = FinalizeDiscoveryRunWithHooks(ctx, q, pool, runID, "okta", "acme", time.Second, nil, func(context.Context, *gen.Queries) error {
+			return hookErr
+		})
+		if !errors.Is(err, hookErr) {
+			t.Fatalf("FinalizeDiscoveryRunWithHooks() err = %v, want %v", err, hookErr)
+		}
+
+		state := fetchSyncRunState(t, ctx, pool, runID)
+		if state.Status != "running" {
+			t.Fatalf("sync run status = %q, want running after rollback", state.Status)
+		}
+
+		var promotedSources, promotedEvents int
+		if err := pool.QueryRow(ctx, `SELECT count(*) FROM saas_app_sources WHERE saas_app_id = $1 AND last_observed_run_id IS NOT NULL`, appID).Scan(&promotedSources); err != nil {
+			t.Fatalf("count promoted sources: %v", err)
+		}
+		if err := pool.QueryRow(ctx, `SELECT count(*) FROM saas_app_events WHERE saas_app_id = $1 AND last_observed_run_id IS NOT NULL`, appID).Scan(&promotedEvents); err != nil {
+			t.Fatalf("count promoted events: %v", err)
+		}
+		if promotedSources != 0 || promotedEvents != 0 {
+			t.Fatalf("promoted rows after hook error = (%d sources, %d events), want (0, 0)", promotedSources, promotedEvents)
+		}
+	})
+}
+
+func TestFinalizeDiscoveryRunWithHooksPromotesBeforeHookAndCommitsBindings(t *testing.T) {
+	t.Parallel()
+
+	withSyncRunsTestDB(t, func(ctx context.Context, pool *pgxpool.Pool, q *gen.Queries, migrator *migrate.Migrate) {
+		migrateUp(t, migrator)
+
+		runID, err := StartSyncRunWithMode(ctx, q, "entra", "tenant-a", RunModeDiscovery)
+		if err != nil {
+			t.Fatalf("StartSyncRunWithMode() err = %v", err)
+		}
+		appID := seedSyncRunsTestDiscoveryRow(t, ctx, pool, runID, "domain:slack.com", "entra", "tenant-a", "sp-slack-1", "evt-entra-1")
+
+		hookSawPromotedSource := false
+		err = FinalizeDiscoveryRunWithHooks(ctx, q, pool, runID, "entra", "tenant-a", time.Second, nil, func(hookCtx context.Context, qtx *gen.Queries) error {
+			sources, err := qtx.ListSaaSAppSourcesBySaaSAppID(hookCtx, appID)
+			if err != nil {
+				return err
+			}
+			hookSawPromotedSource = len(sources) == 1 && sources[0].SourceAppID == "sp-slack-1"
+			return UpsertAndRecomputeSaaSAppBindings(hookCtx, qtx, []gen.UpsertSaaSAppBindingParams{{
+				SaasAppID:           appID,
+				ConnectorKind:       "entra",
+				ConnectorSourceName: "tenant-a",
+				BindingSource:       "auto",
+				Confidence:          0.8,
+				IsPrimary:           false,
+			}})
+		})
+		if err != nil {
+			t.Fatalf("FinalizeDiscoveryRunWithHooks() err = %v", err)
+		}
+		if !hookSawPromotedSource {
+			t.Fatalf("onPromoted hook did not observe promoted first-run source")
+		}
+
+		state := fetchSyncRunState(t, ctx, pool, runID)
+		if state.Status != "success" {
+			t.Fatalf("sync run status = %q, want success", state.Status)
+		}
+
+		var bindingCount, primaryCount int
+		if err := pool.QueryRow(ctx, `
+			SELECT count(*), count(*) FILTER (WHERE is_primary)
+			FROM saas_app_bindings
+			WHERE saas_app_id = $1
+		`, appID).Scan(&bindingCount, &primaryCount); err != nil {
+			t.Fatalf("count bindings: %v", err)
+		}
+		if bindingCount != 1 || primaryCount != 1 {
+			t.Fatalf("bindings = (%d total, %d primary), want (1, 1)", bindingCount, primaryCount)
+		}
+	})
+}
+
+func TestFinalizeDiscoveryRunWithHooksConcurrentBindingElectionCommitsBothRuns(t *testing.T) {
+	t.Parallel()
+
+	withSyncRunsTestDB(t, func(ctx context.Context, pool *pgxpool.Pool, q *gen.Queries, migrator *migrate.Migrate) {
+		migrateUp(t, migrator)
+
+		entraRunID, err := StartSyncRunWithMode(ctx, q, "entra", "tenant-a", RunModeDiscovery)
+		if err != nil {
+			t.Fatalf("StartSyncRunWithMode(entra) err = %v", err)
+		}
+		googleRunID, err := StartSyncRunWithMode(ctx, q, configstore.KindGoogleWorkspace, "cust-a", RunModeDiscovery)
+		if err != nil {
+			t.Fatalf("StartSyncRunWithMode(google) err = %v", err)
+		}
+
+		appID := seedSyncRunsTestDiscoveryRow(t, ctx, pool, entraRunID, "domain:notion.so", "entra", "tenant-a", "entra-notion", "evt-entra-notion")
+		appID2 := seedSyncRunsTestDiscoveryRow(t, ctx, pool, googleRunID, "domain:notion.so", configstore.KindGoogleWorkspace, "cust-a", "google-notion", "evt-google-notion")
+		if appID != appID2 {
+			t.Fatalf("expected shared saas_app_id, got %d vs %d", appID, appID2)
+		}
+
+		bothAtHook := make(chan struct{})
+		var arrived sync.WaitGroup
+		arrived.Add(2)
+		go func() {
+			arrived.Wait()
+			close(bothAtHook)
+		}()
+
+		type runSpec struct {
+			runID      int64
+			sourceKind string
+			sourceName string
+		}
+		specs := []runSpec{
+			{runID: entraRunID, sourceKind: "entra", sourceName: "tenant-a"},
+			{runID: googleRunID, sourceKind: configstore.KindGoogleWorkspace, sourceName: "cust-a"},
+		}
+		errs := make([]error, len(specs))
+		var wg sync.WaitGroup
+		for idx, spec := range specs {
+			wg.Add(1)
+			go func(idx int, spec runSpec) {
+				defer wg.Done()
+				errs[idx] = FinalizeDiscoveryRunWithHooks(ctx, q, pool, spec.runID, spec.sourceKind, spec.sourceName, time.Second, nil, func(hookCtx context.Context, qtx *gen.Queries) error {
+					arrived.Done()
+					<-bothAtHook
+					return UpsertAndRecomputeSaaSAppBindings(hookCtx, qtx, []gen.UpsertSaaSAppBindingParams{{
+						SaasAppID:           appID,
+						ConnectorKind:       spec.sourceKind,
+						ConnectorSourceName: spec.sourceName,
+						BindingSource:       "auto",
+						Confidence:          0.8,
+						IsPrimary:           false,
+					}})
+				})
+			}(idx, spec)
+		}
+		wg.Wait()
+
+		for idx, err := range errs {
+			if err != nil {
+				t.Fatalf("concurrent FinalizeDiscoveryRunWithHooks(%s) err = %v", specs[idx].sourceKind, err)
+			}
+		}
+
+		for _, spec := range specs {
+			if got := fetchSyncRunState(t, ctx, pool, spec.runID).Status; got != "success" {
+				t.Fatalf("run %s status = %q, want success", spec.sourceKind, got)
+			}
+		}
+
+		var bindingCount, primaryCount int
+		if err := pool.QueryRow(ctx, `
+			SELECT count(*), count(*) FILTER (WHERE is_primary)
+			FROM saas_app_bindings
+			WHERE saas_app_id = $1
+		`, appID).Scan(&bindingCount, &primaryCount); err != nil {
+			t.Fatalf("count concurrent bindings: %v", err)
+		}
+		if bindingCount != 2 || primaryCount != 1 {
+			t.Fatalf("concurrent bindings = (%d total, %d primary), want (2, 1)", bindingCount, primaryCount)
 		}
 	})
 }
@@ -489,7 +669,34 @@ func upsertSyncRunsTestConnectorConfig(t *testing.T, ctx context.Context, pool *
 	}
 }
 
-func insertSyncRunsTestAppAsset(t *testing.T, ctx context.Context, q *gen.Queries, runID int64, sourceKind, sourceName, assetKind, externalID, displayName string) int64 {
+func seedSyncRunsTestDiscoveryRow(t *testing.T, ctx context.Context, pool *pgxpool.Pool, runID int64, canonicalKey, sourceKind, sourceName, sourceAppID, eventExternalID string) int64 {
+	t.Helper()
+
+	var appID int64
+	if err := pool.QueryRow(ctx, `
+		INSERT INTO saas_apps (canonical_key, display_name)
+		VALUES ($1, $1)
+		ON CONFLICT (canonical_key) DO UPDATE SET updated_at = now()
+		RETURNING id
+	`, canonicalKey).Scan(&appID); err != nil {
+		t.Fatalf("upsert saas_app %s: %v", canonicalKey, err)
+	}
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO saas_app_sources (saas_app_id, source_kind, source_name, source_app_id, source_app_name, seen_in_run_id, seen_at)
+		VALUES ($1, $2, $3, $4, $4, $5, now())
+	`, appID, sourceKind, sourceName, sourceAppID, runID); err != nil {
+		t.Fatalf("insert saas_app_sources: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO saas_app_events (saas_app_id, source_kind, source_name, signal_kind, event_external_id, source_app_id, observed_at, seen_in_run_id, seen_at)
+		VALUES ($1, $2, $3, 'oauth_grant', $4, $5, now(), $6, now())
+	`, appID, sourceKind, sourceName, eventExternalID, sourceAppID, runID); err != nil {
+		t.Fatalf("insert saas_app_events: %v", err)
+	}
+	return appID
+}
+
+func insertSyncRunsTestAppAsset(t *testing.T, ctx context.Context, pool *pgxpool.Pool, q *gen.Queries, runID int64, sourceKind, sourceName, assetKind, externalID, displayName string) int64 {
 	t.Helper()
 
 	now := pgtype.Timestamptz{Time: time.Now().UTC(), Valid: true}
@@ -509,15 +716,18 @@ func insertSyncRunsTestAppAsset(t *testing.T, ctx context.Context, q *gen.Querie
 		t.Fatalf("UpsertAppAssetsBulkBySource(%s/%s): %v", sourceKind, externalID, err)
 	}
 
-	appAsset, err := q.GetAppAssetBySourceAndKindAndExternalID(ctx, gen.GetAppAssetBySourceAndKindAndExternalIDParams{
-		SourceKind: sourceKind,
-		SourceName: sourceName,
-		AssetKind:  assetKind,
-		ExternalID: externalID,
-	})
-	if err != nil {
-		t.Fatalf("GetAppAssetBySourceAndKindAndExternalID(%s/%s): %v", sourceKind, externalID, err)
+	var id int64
+	if err := pool.QueryRow(ctx, `
+		SELECT id
+		FROM app_assets
+		WHERE source_kind = $1
+		  AND source_name = $2
+		  AND asset_kind = $3
+		  AND external_id = $4
+		  AND seen_in_run_id = $5
+	`, sourceKind, sourceName, assetKind, externalID, runID).Scan(&id); err != nil {
+		t.Fatalf("select unpromoted app_asset (%s/%s): %v", sourceKind, externalID, err)
 	}
 
-	return appAsset.ID
+	return id
 }

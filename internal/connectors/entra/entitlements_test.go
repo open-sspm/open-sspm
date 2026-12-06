@@ -52,14 +52,6 @@ func (c entitlementsTestClient) ListDirectoryRoleAssignments(context.Context) ([
 	return c.directoryRoleAssignments, nil
 }
 
-func (c entitlementsTestClient) ListUsers(context.Context) ([]User, error) {
-	panic("unexpected call")
-}
-
-func (c entitlementsTestClient) ListGroups(context.Context) ([]Group, error) {
-	panic("unexpected call")
-}
-
 func (c entitlementsTestClient) ListGroupUserMembers(_ context.Context, groupID string) ([]User, error) {
 	return c.groupMembersByID[groupID], nil
 }

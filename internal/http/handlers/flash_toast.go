@@ -32,6 +32,7 @@ func setFlashToast(c *echo.Context, toast viewmodels.ToastViewData) {
 		Path:     "/",
 		MaxAge:   30,
 		HttpOnly: true,
+		Secure:   flashToastCookieSecure(c),
 		SameSite: http.SameSiteLaxMode,
 	})
 }
@@ -49,6 +50,7 @@ func popFlashToast(c *echo.Context) *viewmodels.ToastViewData {
 		MaxAge:   -1,
 		Expires:  time.Unix(0, 0),
 		HttpOnly: true,
+		Secure:   flashToastCookieSecure(c),
 		SameSite: http.SameSiteLaxMode,
 	})
 
@@ -79,4 +81,18 @@ func normalizeToastCategory(category string) string {
 	default:
 		return "info"
 	}
+}
+
+func flashToastCookieSecure(c *echo.Context) bool {
+	if c == nil {
+		return false
+	}
+	if secure, ok := c.Get(ContextKeyAuthCookieSecure).(bool); ok {
+		return secure
+	}
+	req := c.Request()
+	if req == nil {
+		return false
+	}
+	return req.TLS != nil || strings.EqualFold(strings.TrimSpace(req.Header.Get("X-Forwarded-Proto")), "https")
 }

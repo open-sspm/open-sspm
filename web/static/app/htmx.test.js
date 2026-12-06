@@ -263,12 +263,12 @@ describe("htmx integration wiring", () => {
 
   it("swaps marked server errors into managed lazy sections", () => {
     document.body.innerHTML = `
-      <section id="lazy" data-hx-lazy-load data-hx-lazy-panel="lazy"></section>
+      <section id="lazy" data-hx-lazy-load></section>
     `;
     const lazy = document.getElementById("lazy");
     const xhr = {
       status: 500,
-      responseText: `<section id="lazy" data-hx-lazy-load data-hx-lazy-panel="lazy" data-hx-lazy-error role="alert">Try again</section>`,
+      responseText: `<section id="lazy" data-hx-lazy-load data-hx-lazy-error role="alert">Try again</section>`,
       getResponseHeader: (name) => {
         if (name === "Content-Type") return "text/html; charset=utf-8";
         if (name === "X-Lazy-Error") return "1";
@@ -296,7 +296,7 @@ describe("htmx integration wiring", () => {
 
   it("does not infer lazy errors from response text", () => {
     document.body.innerHTML = `
-      <section id="lazy" data-hx-lazy-load data-hx-lazy-panel="lazy"></section>
+      <section id="lazy" data-hx-lazy-load></section>
     `;
     const lazy = document.getElementById("lazy");
     const xhr = {
@@ -795,8 +795,38 @@ describe("htmx integration wiring", () => {
     document.removeEventListener("osspm:toast", listener);
   });
 
+  it("shows a failure toast for non-swapped 4xx responses while suppressing duplicates for swapped validation fragments", () => {
+    const listener = vi.fn();
+    document.addEventListener("osspm:toast", listener);
+
+    const plain400 = {
+      status: 400,
+      responseText: "Bad Request",
+      getResponseHeader: (name) => (name === "Content-Type" ? "text/plain; charset=utf-8" : ""),
+    };
+    const plainSwapDetail = { shouldSwap: false, isError: true, xhr: plain400 };
+    document.dispatchEvent(new CustomEvent("htmx:beforeSwap", { detail: plainSwapDetail }));
+    expect(plainSwapDetail.shouldSwap).toBe(false);
+    document.dispatchEvent(new CustomEvent("htmx:responseError", { detail: { xhr: plain400 } }));
+    expect(listener).toHaveBeenCalledTimes(1);
+
+    listener.mockClear();
+    const swapped422 = {
+      status: 422,
+      responseText: `<div role="alert">Fix this field</div>`,
+      getResponseHeader: (name) => (name === "Content-Type" ? "text/html; charset=utf-8" : ""),
+    };
+    const htmlSwapDetail = { shouldSwap: false, isError: true, xhr: swapped422 };
+    document.dispatchEvent(new CustomEvent("htmx:beforeSwap", { detail: htmlSwapDetail }));
+    expect(htmlSwapDetail.shouldSwap).toBe(true);
+    document.dispatchEvent(new CustomEvent("htmx:responseError", { detail: { xhr: swapped422 } }));
+    expect(listener).not.toHaveBeenCalled();
+
+    document.removeEventListener("osspm:toast", listener);
+  });
+
   it("deduplicates managed lazy requests while one is pending", () => {
-    document.body.innerHTML = `<section id="lazy" data-hx-lazy-load data-hx-lazy-panel="lazy"></section>`;
+    document.body.innerHTML = `<section id="lazy" data-hx-lazy-load></section>`;
     const lazy = document.getElementById("lazy");
 
     document.dispatchEvent(
@@ -826,10 +856,10 @@ describe("htmx integration wiring", () => {
 
   it("replaces a failed managed lazy request with an inline retry state", async () => {
     document.body.innerHTML = `
-      <section id="lazy" data-hx-lazy-load data-hx-lazy-panel="lazy">
+      <section id="lazy" data-hx-lazy-load>
         <p>Loading...</p>
         <template data-hx-lazy-error-template>
-          <section id="lazy" data-hx-lazy-load data-hx-lazy-panel="lazy" data-hx-lazy-error role="alert">
+          <section id="lazy" data-hx-lazy-load data-hx-lazy-error role="alert">
             <p data-hx-lazy-error-description>Fallback error</p>
             <a href="/lazy" hx-get="/lazy" hx-target="closest section" hx-swap="outerHTML" data-hx-lazy-retry>Retry</a>
           </section>
@@ -837,9 +867,8 @@ describe("htmx integration wiring", () => {
       </section>
     `;
     const lazy = document.getElementById("lazy");
-    const trigger = vi.fn();
     const process = vi.fn();
-    window.htmx = { trigger, process };
+    window.htmx = { process };
     const xhr = new XMLHttpRequest();
 
     document.dispatchEvent(
@@ -868,13 +897,12 @@ describe("htmx integration wiring", () => {
     expect(failed.textContent).toContain("Open SSPM couldn't be reached");
     expect(failed.querySelector("[data-hx-lazy-retry]")).not.toBeNull();
     expect(process).toHaveBeenCalledWith(failed);
-    expect(trigger).not.toHaveBeenCalledWith(failed, "oss-panel-visible");
     delete window.htmx;
   });
 
   it("keeps the inline retry state when a retry times out", () => {
     document.body.innerHTML = `
-      <section id="lazy" data-hx-lazy-load data-hx-lazy-panel="lazy" data-hx-lazy-error role="alert">
+      <section id="lazy" data-hx-lazy-load data-hx-lazy-error role="alert">
         <p data-hx-lazy-error-description>Previous error</p>
         <a id="retry" href="/lazy" data-hx-lazy-retry>Retry</a>
       </section>
@@ -893,40 +921,36 @@ describe("htmx integration wiring", () => {
     expect(document.getElementById("lazy")).toBe(lazy);
     expect(lazy.textContent).toContain("taking longer than expected");
     expect(lazy.querySelector("[data-hx-lazy-retry]")).not.toBeNull();
-    expect(lazy.dataset.hxLazyState).toBeUndefined();
+
+    const retryAgain = new CustomEvent("htmx:beforeRequest", {
+      cancelable: true,
+      detail: { xhr: new XMLHttpRequest(), target: lazy, elt: retry, requestConfig: {} },
+    });
+    document.dispatchEvent(retryAgain);
+    expect(retryAgain.defaultPrevented).toBe(false);
   });
 
-  it("keeps open-only lazy panels dormant until their details panel opens", async () => {
-    document.body.innerHTML = `
-      <details id="panel">
-        <summary>More</summary>
-        <section id="lazy" data-hx-lazy-load data-hx-lazy-open-only="true" data-hx-lazy-panel="lazy"></section>
-      </details>
-    `;
-    const details = document.getElementById("panel");
+  it("allows lazy sections to load after restoring a history snapshot captured mid-request", () => {
+    document.body.innerHTML = `<section id="lazy" data-hx-lazy-load></section>`;
     const lazy = document.getElementById("lazy");
-    const trigger = vi.fn();
-    window.htmx = { trigger };
 
-    const closedRequest = new CustomEvent("htmx:beforeRequest", {
+    document.dispatchEvent(
+      new CustomEvent("htmx:beforeRequest", {
+        detail: { xhr: new XMLHttpRequest(), target: lazy, elt: lazy, requestConfig: {} },
+      }),
+    );
+
+    const snapshot = document.body.innerHTML;
+    document.body.innerHTML = snapshot;
+
+    const restored = document.getElementById("lazy");
+    const restoredRequest = new CustomEvent("htmx:beforeRequest", {
       cancelable: true,
-      detail: {
-        xhr: new XMLHttpRequest(),
-        target: lazy,
-        elt: lazy,
-        requestConfig: {},
-      },
+      detail: { xhr: new XMLHttpRequest(), target: restored, elt: restored, requestConfig: {} },
     });
-    document.dispatchEvent(closedRequest);
+    document.dispatchEvent(restoredRequest);
 
-    expect(closedRequest.defaultPrevented).toBe(true);
-
-    details.open = true;
-    details.dispatchEvent(new Event("toggle", { bubbles: true }));
-    await waitForAsyncWork();
-
-    expect(trigger).toHaveBeenCalledWith(lazy, "oss-panel-visible");
-    delete window.htmx;
+    expect(restoredRequest.defaultPrevented).toBe(false);
   });
 
   it("marks containing cards as busy for in-card HTMX requests", () => {
@@ -963,92 +987,6 @@ describe("htmx integration wiring", () => {
     );
 
     expect(card.getAttribute("aria-busy")).toBe("false");
-  });
-
-  it("focuses command search when pressing Ctrl+K or Cmd+K", () => {
-    document.body.innerHTML = `
-      <button id="trigger" type="button">Trigger</button>
-      <input id="command-search-input" type="text" />
-    `;
-
-    const trigger = document.getElementById("trigger");
-    const searchInput = document.getElementById("command-search-input");
-    trigger.focus();
-
-    const ctrlKEvent = new KeyboardEvent("keydown", {
-      key: "k",
-      ctrlKey: true,
-      cancelable: true,
-    });
-    document.dispatchEvent(ctrlKEvent);
-
-    expect(ctrlKEvent.defaultPrevented).toBe(true);
-    expect(document.activeElement).toBe(searchInput);
-
-    trigger.focus();
-
-    const cmdKEvent = new KeyboardEvent("keydown", {
-      key: "k",
-      metaKey: true,
-      cancelable: true,
-    });
-    document.dispatchEvent(cmdKEvent);
-
-    expect(cmdKEvent.defaultPrevented).toBe(true);
-    expect(document.activeElement).toBe(searchInput);
-  });
-
-  it("does not intercept Ctrl+K while focused in text entry fields", () => {
-    document.body.innerHTML = `
-      <input id="editor" type="text" />
-      <input id="command-search-input" type="text" />
-    `;
-
-    const editor = document.getElementById("editor");
-    editor.focus();
-
-    const ctrlKEvent = new KeyboardEvent("keydown", {
-      key: "k",
-      ctrlKey: true,
-      cancelable: true,
-    });
-    document.dispatchEvent(ctrlKEvent);
-
-    expect(ctrlKEvent.defaultPrevented).toBe(false);
-    expect(document.activeElement).toBe(editor);
-  });
-
-  it("does not intercept slash while focused in command search input", () => {
-    document.body.innerHTML = `<input id="command-search-input" type="text" />`;
-
-    const searchInput = document.getElementById("command-search-input");
-    searchInput.focus();
-
-    const slashEvent = new KeyboardEvent("keydown", {
-      key: "/",
-      cancelable: true,
-    });
-    document.dispatchEvent(slashEvent);
-
-    expect(slashEvent.defaultPrevented).toBe(false);
-    expect(document.activeElement).toBe(searchInput);
-  });
-
-  it("does not intercept Ctrl+K when command search is unavailable", () => {
-    document.body.innerHTML = `<button id="trigger" type="button">Trigger</button>`;
-
-    const trigger = document.getElementById("trigger");
-    trigger.focus();
-
-    const ctrlKEvent = new KeyboardEvent("keydown", {
-      key: "k",
-      ctrlKey: true,
-      cancelable: true,
-    });
-    document.dispatchEvent(ctrlKEvent);
-
-    expect(ctrlKEvent.defaultPrevented).toBe(false);
-    expect(document.activeElement).toBe(trigger);
   });
 
   it("applies main-content focus strategy after page-level swap", async () => {
@@ -1178,7 +1116,7 @@ describe("htmx integration wiring", () => {
     document.body.innerHTML = `
       <main data-main-content data-busy-region>
         <section id="command-root" data-command-root>
-          <div class="command header-command">
+          <div class="command">
             <header>
               <input id="command-search-input" name="q" type="text" value="azure" />
             </header>
@@ -1209,7 +1147,7 @@ describe("htmx integration wiring", () => {
 
     target.outerHTML = `
       <section id="command-root" data-command-root>
-        <div class="command header-command">
+        <div class="command">
           <header>
             <input id="command-search-input" name="q" type="text" value="azure" />
           </header>

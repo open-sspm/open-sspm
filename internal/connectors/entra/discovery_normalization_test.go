@@ -113,3 +113,41 @@ func TestNormalizeEntraDiscovery_GrantActorResolution(t *testing.T) {
 		t.Fatalf("grant fallback actor display name = %q want %q", got, "missing-user-1")
 	}
 }
+
+func TestNormalizeEntraDiscoveryDefersGrantUntilServicePrincipalResolves(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, time.February, 10, 12, 0, 0, 0, time.UTC)
+	const spObjectGUID = "11111111-1111-1111-1111-111111111111"
+	const realAppGUID = "22222222-2222-2222-2222-222222222222"
+
+	grants := []OAuth2PermissionGrant{
+		mustParseGrant(t, `{"id":"grant-orphan","clientId":"`+spObjectGUID+`","consentType":"Principal","principalId":"user-1","scope":"User.Read"}`),
+	}
+
+	// First run: service principal not yet available. Must not panic and must not
+	// fabricate an entra_appid:<sp-object-id> canonical identity.
+	sources, events, err := normalizeEntraDiscovery(nil, grants, nil, nil, nil, "tenant-1", now)
+	if err != nil {
+		t.Fatalf("unresolved normalizeEntraDiscovery() error = %v", err)
+	}
+	if len(sources) != 0 || len(events) != 0 {
+		t.Fatalf("unresolved grant should be deferred: got sources=%+v events=%+v", sources, events)
+	}
+
+	// Second run: service principal resolves clientId -> realAppGUID.
+	servicePrincipals := []ServicePrincipal{
+		mustParseServicePrincipal(t, `{"id":"`+spObjectGUID+`","appId":"`+realAppGUID+`","displayName":"Resolved App"}`),
+	}
+	sources, events, err = normalizeEntraDiscovery(nil, grants, nil, servicePrincipals, nil, "tenant-1", now.Add(time.Hour))
+	if err != nil {
+		t.Fatalf("resolved normalizeEntraDiscovery() error = %v", err)
+	}
+	wantKey := "entra_appid:" + realAppGUID
+	if len(sources) != 1 || sources[0].CanonicalKey != wantKey || sources[0].SourceAppID != realAppGUID {
+		t.Fatalf("resolved sources = %+v, want single source with key %q", sources, wantKey)
+	}
+	if len(events) != 1 || events[0].CanonicalKey != wantKey || events[0].EventExternalID != "grant-orphan" {
+		t.Fatalf("resolved events = %+v, want single grant-orphan event with key %q", events, wantKey)
+	}
+}

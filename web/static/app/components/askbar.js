@@ -10,7 +10,6 @@ const DEFAULTS = {
   keywordTokens: {},
   fieldAliases: {},
   singletonFields: [],
-  freeTextFields: [],
   staticHidden: [],
   suggestEndpoint: "",
 };
@@ -366,7 +365,6 @@ export const initAskbar = (el) => {
       const url = new URL(cfg.suggestEndpoint, win.location.href);
       url.searchParams.set("q", query);
       url.searchParams.set("force", "1");
-      url.searchParams.set("filters_only", "1");
       try {
         const response = await win.fetch(url, {
           headers: { "HX-Request": "true" },

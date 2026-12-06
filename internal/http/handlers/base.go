@@ -31,6 +31,8 @@ const (
 	ContextKeyRequestID = "request_id"
 	// ContextKeyBrowserRequest marks routes served by the browser application.
 	ContextKeyBrowserRequest = "browser_request"
+	// ContextKeyAuthCookieSecure stores whether browser cookies must set Secure.
+	ContextKeyAuthCookieSecure = "auth_cookie_secure"
 
 	// InternalErrorCode is a stable error code safe to return to clients.
 	InternalErrorCode = "INTERNAL_ERROR"

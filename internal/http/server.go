@@ -270,16 +270,20 @@ func (es *EchoServer) registerRoutes() {
 
 func (es *EchoServer) browserMiddleware() []echo.MiddlewareFunc {
 	return []echo.MiddlewareFunc{
-		browserRequestMiddleware,
+		es.browserRequestMiddleware(),
 		echo.WrapMiddleware(es.h.Sessions.LoadAndSave),
 		es.browserCSRFMiddleware(),
 	}
 }
 
-func browserRequestMiddleware(next echo.HandlerFunc) echo.HandlerFunc {
-	return func(c *echo.Context) error {
-		c.Set(handlers.ContextKeyBrowserRequest, true)
-		return next(c)
+func (es *EchoServer) browserRequestMiddleware() echo.MiddlewareFunc {
+	cookieSecure := es.h.Cfg.AuthCookieSecure
+	return func(next echo.HandlerFunc) echo.HandlerFunc {
+		return func(c *echo.Context) error {
+			c.Set(handlers.ContextKeyBrowserRequest, true)
+			c.Set(handlers.ContextKeyAuthCookieSecure, cookieSecure)
+			return next(c)
+		}
 	}
 }
 

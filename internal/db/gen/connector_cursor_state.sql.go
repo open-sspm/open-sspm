@@ -161,35 +161,6 @@ func (q *Queries) ListConnectorCursorStatesBySourceAndKind(ctx context.Context, 
 	return items, nil
 }
 
-const markConnectorCursorNeedsFullResync = `-- name: MarkConnectorCursorNeedsFullResync :exec
-UPDATE connector_cursor_state
-SET
-  needs_full_resync = true,
-  last_error_at = now(),
-  last_error = $1::text,
-  updated_at = now()
-WHERE source_kind = $2::text
-  AND source_name = $3::text
-  AND resource = $4::text
-`
-
-type MarkConnectorCursorNeedsFullResyncParams struct {
-	LastError  string `json:"last_error"`
-	SourceKind string `json:"source_kind"`
-	SourceName string `json:"source_name"`
-	Resource   string `json:"resource"`
-}
-
-func (q *Queries) MarkConnectorCursorNeedsFullResync(ctx context.Context, arg MarkConnectorCursorNeedsFullResyncParams) error {
-	_, err := q.db.Exec(ctx, markConnectorCursorNeedsFullResync,
-		arg.LastError,
-		arg.SourceKind,
-		arg.SourceName,
-		arg.Resource,
-	)
-	return err
-}
-
 const upsertConnectorCursorState = `-- name: UpsertConnectorCursorState :exec
 INSERT INTO connector_cursor_state (
   source_kind,

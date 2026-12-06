@@ -13,14 +13,20 @@ const fireClick = (target, opts = {}) => {
   return event;
 };
 
+const preventNavigation = (event) => {
+  event.preventDefault();
+};
+
 describe("boost link scope", () => {
   beforeEach(() => {
     document.documentElement.dataset.openSspmAppBoostBound = "";
     document.body.innerHTML = "";
+    document.addEventListener("click", preventNavigation);
     bindBoostScopeOnce();
   });
 
   afterEach(() => {
+    document.removeEventListener("click", preventNavigation);
     delete document.documentElement.dataset.openSspmAppBoostBound;
   });
 
@@ -110,17 +116,20 @@ describe("boost link scope", () => {
     expect(document.getElementById("dl").getAttribute("hx-target")).toBe(null);
   });
 
-  it("decorates links nested inside other elements via event delegation", () => {
-    document.body.innerHTML = `<div><span><a id="link" href="/nested">nested</a></span></div>`;
-    const inner = document.querySelector("span");
+  it("decorates links when clicking a descendant element via event delegation", () => {
+    document.body.innerHTML = `
+      <div>
+        <span id="outside">outside</span>
+        <a id="link" href="/nested"><span id="inner">nested</span></a>
+      </div>
+    `;
+    const link = document.getElementById("link");
 
-    // Click bubbles up through inner, but our capture handler walks via closest()
-    fireClick(inner);
-    // No link clicked directly — verify nothing happens
-    expect(document.getElementById("link").getAttribute("hx-target")).toBe(null);
+    fireClick(document.getElementById("outside"));
+    expect(link.getAttribute("hx-target")).toBe(null);
 
-    // Click the link itself, even if event.target is a descendant
-    fireClick(document.getElementById("link"));
-    expect(document.getElementById("link").getAttribute("hx-target")).toBe("#main");
+    fireClick(document.getElementById("inner"));
+    expect(link.getAttribute("hx-target")).toBe("#main");
+    expect(link.getAttribute("hx-select")).toBe("#main");
   });
 });

@@ -216,4 +216,41 @@ describe("dialogs", () => {
 
     expect(window.location.href).toBe(startHref);
   });
+
+  it("re-binds dialog open and close controls restored from an HTML snapshot", () => {
+    document.body.innerHTML = `
+      <button type="button" data-dialog-open="#snapshot-dialog">Open</button>
+      <dialog id="snapshot-dialog">
+        <button type="button" data-dialog-close>Close</button>
+      </dialog>
+    `;
+
+    wireDialogOpenTriggers(document);
+    wireDialogCloseButtons(document);
+    const snapshot = document.body.innerHTML;
+
+    document.body.innerHTML = snapshot;
+    wireDialogOpenTriggers(document);
+    wireDialogCloseButtons(document);
+
+    const dialog = document.getElementById("snapshot-dialog");
+    Object.defineProperty(dialog, "showModal", {
+      value: function showModalStub() {
+        this.setAttribute("open", "");
+      },
+      configurable: true,
+    });
+    Object.defineProperty(dialog, "close", {
+      value: function closeStub() {
+        this.removeAttribute("open");
+      },
+      configurable: true,
+    });
+
+    document.querySelector("[data-dialog-open]").click();
+    expect(dialog.hasAttribute("open")).toBe(true);
+
+    document.querySelector("[data-dialog-close]").click();
+    expect(dialog.hasAttribute("open")).toBe(false);
+  });
 });

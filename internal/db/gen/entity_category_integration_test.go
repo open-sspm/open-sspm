@@ -58,21 +58,21 @@ func TestGenericAccountQueriesFilterEntityCategory(t *testing.T) {
 				t.Fatalf("CountSourceAccountsBySourceAndQuery(%s)=%d want %d", tc.sourceKind, count, tc.wantCount)
 			}
 
-			rows, err := q.ListSourceAccountsPageBySourceAndQuery(ctx, ListSourceAccountsPageBySourceAndQueryParams{
+			rows, err := q.ListSourceAccountsPageBySourceAndQueryWithEntitlementCounts(ctx, ListSourceAccountsPageBySourceAndQueryWithEntitlementCountsParams{
 				SourceKind:     tc.sourceKind,
 				SourceName:     tc.sourceName,
 				EntityCategory: "user",
 				PageLimit:      20,
 			})
 			if err != nil {
-				t.Fatalf("ListSourceAccountsPageBySourceAndQuery(%s): %v", tc.sourceKind, err)
+				t.Fatalf("ListSourceAccountsPageBySourceAndQueryWithEntitlementCounts(%s): %v", tc.sourceKind, err)
 			}
 			if len(rows) != int(tc.wantCount) {
-				t.Fatalf("ListSourceAccountsPageBySourceAndQuery(%s) len=%d want %d", tc.sourceKind, len(rows), tc.wantCount)
+				t.Fatalf("ListSourceAccountsPageBySourceAndQueryWithEntitlementCounts(%s) len=%d want %d", tc.sourceKind, len(rows), tc.wantCount)
 			}
 			for _, row := range rows {
 				if row.EntityCategory != "user" {
-					t.Fatalf("ListSourceAccountsPageBySourceAndQuery(%s) included %s entity_category=%q", tc.sourceKind, row.ExternalID, row.EntityCategory)
+					t.Fatalf("ListSourceAccountsPageBySourceAndQueryWithEntitlementCounts(%s) included %s entity_category=%q", tc.sourceKind, row.ExternalID, row.EntityCategory)
 				}
 			}
 		}
@@ -300,17 +300,17 @@ func TestGoogleWorkspaceQueriesUseEntityCategoryColumn(t *testing.T) {
 			t.Fatalf("CountSourceAccountsBySourceAndQuery(google workspace users)=%d want 1", userCount)
 		}
 
-		userRows, err := q.ListSourceAccountsPageBySourceAndQuery(ctx, ListSourceAccountsPageBySourceAndQueryParams{
+		userRows, err := q.ListSourceAccountsPageBySourceAndQueryWithEntitlementCounts(ctx, ListSourceAccountsPageBySourceAndQueryWithEntitlementCountsParams{
 			SourceKind:     "google_workspace",
 			SourceName:     "C0123",
 			EntityCategory: "user",
 			PageLimit:      20,
 		})
 		if err != nil {
-			t.Fatalf("ListSourceAccountsPageBySourceAndQuery(google workspace users): %v", err)
+			t.Fatalf("ListSourceAccountsPageBySourceAndQueryWithEntitlementCounts(google workspace users): %v", err)
 		}
 		if len(userRows) != 1 || userRows[0].ExternalID != "gw-user-1" {
-			t.Fatalf("ListSourceAccountsPageBySourceAndQuery(google workspace users)=%v want [gw-user-1]", linkedExternalIDs(userRows))
+			t.Fatalf("ListSourceAccountsPageBySourceAndQueryWithEntitlementCounts(google workspace users)=%v want [gw-user-1]", linkedExternalIDs(userRows))
 		}
 		if userRows[0].EntityCategory != "user" {
 			t.Fatalf("google workspace user row entity_category=%q want user", userRows[0].EntityCategory)
@@ -620,7 +620,7 @@ func insertEntitlement(t *testing.T, ctx context.Context, pool *pgxpool.Pool, ru
 	}
 }
 
-func linkedExternalIDs(rows []ListSourceAccountsPageBySourceAndQueryRow) []string {
+func linkedExternalIDs(rows []ListSourceAccountsPageBySourceAndQueryWithEntitlementCountsRow) []string {
 	ids := make([]string, 0, len(rows))
 	for _, row := range rows {
 		ids = append(ids, row.ExternalID)

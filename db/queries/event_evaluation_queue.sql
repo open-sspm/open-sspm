@@ -43,7 +43,8 @@ SET
   updated_at = clock_timestamp()
 WHERE id = ANY(sqlc.arg(ids)::bigint[])
   AND status = 'processing'
-  AND claimed_by = sqlc.arg(claimed_by)::text;
+  AND claimed_by = sqlc.arg(claimed_by)::text
+  AND lease_until > clock_timestamp();
 
 -- name: RequeueStaleEventEvaluations :execrows
 UPDATE event_evaluation_queue

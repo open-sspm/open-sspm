@@ -56,14 +56,6 @@ var (
 	maxRegoRFC3339NanoTime = time.Unix(0, math.MaxInt64).UTC()
 )
 
-func EvaluateCredential(input CredentialInput) (CredentialResult, error) {
-	registry, err := BuiltinRegistry()
-	if err != nil {
-		return CredentialResult{}, err
-	}
-	return registry.EvaluateCredential(input)
-}
-
 func (r *Registry) EvaluateCredential(input CredentialInput) (CredentialResult, error) {
 	if r == nil {
 		return CredentialResult{}, errors.New("policy registry is nil")

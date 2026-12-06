@@ -146,14 +146,6 @@ func (s stubEntraClient) ListDirectoryRoleAssignments(context.Context) ([]Direct
 	panic("unexpected call")
 }
 
-func (s stubEntraClient) ListUsers(context.Context) ([]User, error) {
-	panic("unexpected call")
-}
-
-func (s stubEntraClient) ListGroups(context.Context) ([]Group, error) {
-	panic("unexpected call")
-}
-
 func (s stubEntraClient) ListGroupUserMembers(context.Context, string) ([]User, error) {
 	panic("unexpected call")
 }

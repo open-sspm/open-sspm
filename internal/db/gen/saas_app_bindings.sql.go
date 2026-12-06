@@ -11,11 +11,10 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-const recomputePrimarySaaSAppBindingsForAll = `-- name: RecomputePrimarySaaSAppBindingsForAll :execrows
+const demoteNonPrimarySaaSAppBindingsByAppIDs = `-- name: DemoteNonPrimarySaaSAppBindingsByAppIDs :execrows
 WITH ranked AS (
   SELECT
     id,
-    saas_app_id,
     row_number() OVER (
       PARTITION BY saas_app_id
       ORDER BY
@@ -24,18 +23,80 @@ WITH ranked AS (
         id ASC
     ) AS rn
   FROM saas_app_bindings
+  WHERE saas_app_id = ANY($1::bigint[])
 )
 UPDATE saas_app_bindings b
 SET
-  is_primary = (r.rn = 1),
+  is_primary = false,
   updated_at = now()
 FROM ranked r
 WHERE b.id = r.id
-  AND b.is_primary IS DISTINCT FROM (r.rn = 1)
+  AND r.rn > 1
+  AND b.is_primary = true
 `
 
-func (q *Queries) RecomputePrimarySaaSAppBindingsForAll(ctx context.Context) (int64, error) {
-	result, err := q.db.Exec(ctx, recomputePrimarySaaSAppBindingsForAll)
+func (q *Queries) DemoteNonPrimarySaaSAppBindingsByAppIDs(ctx context.Context, saasAppIds []int64) (int64, error) {
+	result, err := q.db.Exec(ctx, demoteNonPrimarySaaSAppBindingsByAppIDs, saasAppIds)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const lockSaaSAppsForBindingElection = `-- name: LockSaaSAppsForBindingElection :many
+SELECT id
+FROM saas_apps
+WHERE id = ANY($1::bigint[])
+ORDER BY id ASC
+FOR NO KEY UPDATE
+`
+
+func (q *Queries) LockSaaSAppsForBindingElection(ctx context.Context, saasAppIds []int64) ([]int64, error) {
+	rows, err := q.db.Query(ctx, lockSaaSAppsForBindingElection, saasAppIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const promotePrimarySaaSAppBindingsByAppIDs = `-- name: PromotePrimarySaaSAppBindingsByAppIDs :execrows
+WITH ranked AS (
+  SELECT
+    id,
+    row_number() OVER (
+      PARTITION BY saas_app_id
+      ORDER BY
+        CASE WHEN binding_source = 'manual' THEN 0 ELSE 1 END,
+        confidence DESC,
+        id ASC
+    ) AS rn
+  FROM saas_app_bindings
+  WHERE saas_app_id = ANY($1::bigint[])
+)
+UPDATE saas_app_bindings b
+SET
+  is_primary = true,
+  updated_at = now()
+FROM ranked r
+WHERE b.id = r.id
+  AND r.rn = 1
+  AND b.is_primary = false
+`
+
+func (q *Queries) PromotePrimarySaaSAppBindingsByAppIDs(ctx context.Context, saasAppIds []int64) (int64, error) {
+	result, err := q.db.Exec(ctx, promotePrimarySaaSAppBindingsByAppIDs, saasAppIds)
 	if err != nil {
 		return 0, err
 	}

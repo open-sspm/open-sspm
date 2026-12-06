@@ -42,8 +42,6 @@ type entraClient interface {
 	ListDirectoryAudits(context.Context, *time.Time) ([]DirectoryAuditEvent, error)
 	ListDirectoryRoles(context.Context) ([]DirectoryRole, error)
 	ListDirectoryRoleAssignments(context.Context) ([]DirectoryRoleAssignment, error)
-	ListUsers(context.Context) ([]User, error)
-	ListGroups(context.Context) ([]Group, error)
 	ListGroupUserMembers(context.Context, string) ([]User, error)
 	ListGroupTransitiveUserMembers(context.Context, string) ([]User, error)
 	ListApplicationOwners(context.Context, string) ([]DirectoryOwner, error)
@@ -199,7 +197,9 @@ func (i *EntraIntegration) runDiscovery(ctx context.Context, q *gen.Queries, poo
 		report(registry.Event{Source: "entra", Stage: "write-discovery", Message: err.Error(), Err: err})
 		return registry.FailSyncRun(ctx, q, runID, err, registry.SyncErrorKindUnknown)
 	}
-	if err := registry.FinalizeDiscoveryRun(ctx, q, pool, runID, "entra", i.tenantID, time.Since(started)); err != nil {
+	if err := registry.FinalizeDiscoveryRunWithHooks(ctx, q, pool, runID, "entra", i.tenantID, time.Since(started), nil, func(ctx context.Context, qtx *gen.Queries) error {
+		return i.seedEntraAutoBindings(ctx, qtx)
+	}); err != nil {
 		return registry.FailSyncRun(ctx, q, runID, err, registry.SyncErrorKindDB)
 	}
 	slog.Info("entra discovery sync complete", "tenant", i.tenantID)
@@ -1264,9 +1264,6 @@ func (i *EntraIntegration) syncDiscovery(ctx context.Context, q *gen.Queries, re
 		metrics.DiscoveryIngestFailuresTotal.WithLabelValues("entra", "idp_sso", "db_error").Inc()
 		return err
 	}
-	if err := i.seedEntraAutoBindings(ctx, q); err != nil {
-		return err
-	}
 	return nil
 }
 
@@ -1446,19 +1443,24 @@ func normalizeEntraDiscovery(signIns []SignInEvent, grants []OAuth2PermissionGra
 		spID := stringValue(grant.GetClientId())
 		servicePrincipal := servicePrincipalByID[spID]
 
-		entraAppID := stringValue(servicePrincipal.GetAppId())
+		entraAppID := ""
+		if servicePrincipal != nil {
+			entraAppID = stringValue(servicePrincipal.GetAppId())
+		} else if _, ok := appDisplayByAppID[spID]; ok {
+			entraAppID = spID
+		}
+		// Defer grants whose clientId (a service-principal object ID) cannot be
+		// resolved to an application appId yet, avoiding a bogus entra_appid:<sp-id>
+		// canonical identity that would split once the service principal resolves.
 		if entraAppID == "" {
-			entraAppID = stringValue(grant.GetClientId())
-		}
-		sourceAppID := entraAppID
-		if sourceAppID == "" {
-			sourceAppID = stringValue(grant.GetClientId())
-		}
-		if sourceAppID == "" {
 			continue
 		}
+		sourceAppID := entraAppID
 
-		sourceAppName := stringValue(servicePrincipal.GetDisplayName())
+		sourceAppName := ""
+		if servicePrincipal != nil {
+			sourceAppName = stringValue(servicePrincipal.GetDisplayName())
+		}
 		if sourceAppName == "" {
 			sourceAppName = appDisplayByAppID[entraAppID]
 		}
@@ -1574,8 +1576,9 @@ func (i *EntraIntegration) seedEntraAutoBindings(ctx context.Context, q *gen.Que
 	if err != nil {
 		return fmt.Errorf("list entra discovery auto-bind candidates: %w", err)
 	}
+	bindings := make([]gen.UpsertSaaSAppBindingParams, 0, len(appIDs))
 	for _, appID := range appIDs {
-		if err := q.UpsertSaaSAppBinding(ctx, gen.UpsertSaaSAppBindingParams{
+		bindings = append(bindings, gen.UpsertSaaSAppBindingParams{
 			SaasAppID:           appID,
 			ConnectorKind:       "entra",
 			ConnectorSourceName: i.tenantID,
@@ -1583,16 +1586,9 @@ func (i *EntraIntegration) seedEntraAutoBindings(ctx context.Context, q *gen.Que
 			Confidence:          0.8,
 			IsPrimary:           false,
 			CreatedByAuthUserID: pgtype.Int8{},
-		}); err != nil {
-			return fmt.Errorf("upsert entra auto binding for app %d: %w", appID, err)
-		}
+		})
 	}
-	if len(appIDs) > 0 {
-		if _, err := q.RecomputePrimarySaaSAppBindingsForAll(ctx); err != nil {
-			return fmt.Errorf("recompute primary bindings: %w", err)
-		}
-	}
-	return nil
+	return registry.UpsertAndRecomputeSaaSAppBindings(ctx, q, bindings)
 }
 
 func appAssetRefExternalID(assetKind, externalID string) string {

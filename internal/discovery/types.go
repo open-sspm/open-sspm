@@ -6,12 +6,6 @@ const (
 	SignalKindAssignment  = "app_assignment"
 	ManagedStateManaged   = "managed"
 	ManagedStateUnmanaged = "unmanaged"
-
-	ManagedReasonActiveBindingFreshSync = "active_binding_fresh_sync"
-	ManagedReasonNoBinding              = "no_binding"
-	ManagedReasonConnectorDisabled      = "connector_disabled"
-	ManagedReasonConnectorNotConfigured = "connector_not_configured"
-	ManagedReasonStaleSync              = "stale_sync"
 )
 
 type CanonicalInput struct {

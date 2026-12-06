@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import "open-sspm-app/components/dropdown_menu.js";
 import { register, start, stop } from "open-sspm-app/components/registry.js";
 
 const waitForObserver = async () => {
@@ -14,7 +15,7 @@ const registerTestComponent = (baseName = "dropdown-menu") => {
   const name = `${baseName}-${componentId}`;
   const init = vi.fn();
 
-  register(name, `.${name}:not([data-${name}-initialized])`, init);
+  register(name, `.${name}`, init);
 
   return { name, init };
 };
@@ -25,7 +26,7 @@ const registerCleanupComponent = (baseName = "popover") => {
   const cleanup = vi.fn();
   const init = vi.fn(() => cleanup);
 
-  register(name, `.${name}:not([data-${name}-initialized])`, init);
+  register(name, `.${name}`, init);
 
   return { name, init, cleanup };
 };
@@ -34,6 +35,7 @@ describe("component registry", () => {
   beforeEach(() => {
     stop();
     document.body.innerHTML = "";
+    HTMLElement.prototype.scrollIntoView ??= () => {};
   });
 
   afterEach(() => {
@@ -110,5 +112,32 @@ describe("component registry", () => {
     expect(init).toHaveBeenCalledTimes(1);
     expect(cleanup).toHaveBeenCalledTimes(1);
     expect(el.hasAttribute(`data-${name}-initialized`)).toBe(false);
+  });
+
+  it("re-initializes registered components after restoring an HTMX history snapshot", async () => {
+    document.body.innerHTML = `
+      <div class="dropdown-menu">
+        <button id="menu-trigger" type="button" aria-haspopup="menu" aria-controls="menu-list" aria-expanded="false">Actions</button>
+        <div data-popover aria-hidden="true">
+          <div id="menu-list" role="menu">
+            <a role="menuitem" href="/edit">Edit</a>
+          </div>
+        </div>
+      </div>
+    `;
+
+    start();
+    expect(document.querySelector(".dropdown-menu").getAttribute("data-dropdown-menu-initialized")).toBe("true");
+
+    const snapshot = document.body.innerHTML;
+    document.body.innerHTML = snapshot;
+    await waitForObserver();
+
+    const trigger = document.getElementById("menu-trigger");
+    const popover = document.querySelector("[data-popover]");
+    trigger.click();
+
+    expect(trigger.getAttribute("aria-expanded")).toBe("true");
+    expect(popover.getAttribute("aria-hidden")).toBe("false");
   });
 });

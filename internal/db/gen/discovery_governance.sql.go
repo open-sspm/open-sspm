@@ -59,60 +59,6 @@ func (q *Queries) GetSaaSAppReplacementCandidateByID(ctx context.Context, id int
 	return i, err
 }
 
-const insertSaaSAppReviewDecision = `-- name: InsertSaaSAppReviewDecision :exec
-INSERT INTO saas_app_review_decisions (
-  saas_app_id,
-  owner_identity_id,
-  review_owner_identity_id,
-  review_disposition,
-  ticket_ref,
-  notes,
-  follow_up_due_date,
-  replacement_saas_app_id,
-  changed_by_auth_user_id,
-  changed_at
-)
-VALUES (
-  $1::bigint,
-  $2::bigint,
-  $3::bigint,
-  $4::text,
-  $5::text,
-  $6::text,
-  $7::date,
-  $8::bigint,
-  $9::bigint,
-  now()
-)
-`
-
-type InsertSaaSAppReviewDecisionParams struct {
-	SaasAppID             int64       `json:"saas_app_id"`
-	OwnerIdentityID       pgtype.Int8 `json:"owner_identity_id"`
-	ReviewOwnerIdentityID pgtype.Int8 `json:"review_owner_identity_id"`
-	ReviewDisposition     string      `json:"review_disposition"`
-	TicketRef             string      `json:"ticket_ref"`
-	Notes                 string      `json:"notes"`
-	FollowUpDueDate       pgtype.Date `json:"follow_up_due_date"`
-	ReplacementSaasAppID  pgtype.Int8 `json:"replacement_saas_app_id"`
-	ChangedByAuthUserID   pgtype.Int8 `json:"changed_by_auth_user_id"`
-}
-
-func (q *Queries) InsertSaaSAppReviewDecision(ctx context.Context, arg InsertSaaSAppReviewDecisionParams) error {
-	_, err := q.db.Exec(ctx, insertSaaSAppReviewDecision,
-		arg.SaasAppID,
-		arg.OwnerIdentityID,
-		arg.ReviewOwnerIdentityID,
-		arg.ReviewDisposition,
-		arg.TicketRef,
-		arg.Notes,
-		arg.FollowUpDueDate,
-		arg.ReplacementSaasAppID,
-		arg.ChangedByAuthUserID,
-	)
-	return err
-}
-
 const insertSaaSAppReviewDecisionIfChanged = `-- name: InsertSaaSAppReviewDecisionIfChanged :execrows
 INSERT INTO saas_app_review_decisions (
   saas_app_id,

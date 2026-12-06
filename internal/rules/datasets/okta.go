@@ -138,10 +138,8 @@ func (p *OktaProvider) getDatasetRows(ctx context.Context, datasetKey string, da
 		return p.signOnRowsOrErr("okta:policies/app-signin", p.appSignInRows, p.appSignInErr)
 
 	case "okta:apps":
-		p.appsOnce.Do(func() {
-			p.appsRows, p.appsErr = p.loadApps(ctx)
-		})
-		return p.signOnRowsOrErr("okta:apps", p.appsRows, p.appsErr)
+		rows, err := p.cachedApps(ctx)
+		return p.signOnRowsOrErr("okta:apps", rows, err)
 
 	case "okta:authenticators":
 		p.authenticatorsOnce.Do(func() {
@@ -444,7 +442,7 @@ func (p *OktaProvider) loadAccessPolicyRules(ctx context.Context, policyID strin
 
 func (p *OktaProvider) loadAppSignInPolicies(ctx context.Context) ([]any, error) {
 	appLabelsByPolicy := make(map[string][]any)
-	if apps, err := p.loadApps(ctx); err == nil {
+	if apps, err := p.cachedApps(ctx); err == nil {
 		for _, row := range apps {
 			m, ok := row.(map[string]any)
 			if !ok {
@@ -568,6 +566,13 @@ func (p *OktaProvider) loadAppSignInPolicies(ctx context.Context) ([]any, error)
 	})
 
 	return rows, nil
+}
+
+func (p *OktaProvider) cachedApps(ctx context.Context) ([]any, error) {
+	p.appsOnce.Do(func() {
+		p.appsRows, p.appsErr = p.loadApps(ctx)
+	})
+	return p.appsRows, p.appsErr
 }
 
 func (p *OktaProvider) loadApps(ctx context.Context) ([]any, error) {

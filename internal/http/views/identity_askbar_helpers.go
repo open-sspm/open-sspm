@@ -20,7 +20,6 @@ func IdentitiesAskBar(q querystate.IdentitiesQuery) AskBarConfig {
 		FieldLabel:      identitiesFieldLabel(),
 		KeywordTokens:   identitiesKeywordTokens(),
 		FieldAliases:    identitiesFieldAliases(),
-		Stopwords:       identitiesStopwords(),
 		SingletonFields: identitiesSingletonFields(),
 		GrammarHints:    identitiesGrammarHints(q),
 		FilterGroups:    identitiesFilterGroups(),
@@ -272,10 +271,6 @@ func identitiesFieldAliases() map[string]string {
 		"privileged":      "privileged_only",
 		"privileged_only": "privileged_only",
 	}
-}
-
-func identitiesStopwords() []string {
-	return []string{"accounts", "account", "identities", "identity", "in", "a", "an", "the", "and", "with", "are"}
 }
 
 func identitiesSingletonFields() []string {

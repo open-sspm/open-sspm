@@ -65,12 +65,6 @@ func (q IdentitiesQuery) WithPage(page int) IdentitiesQuery {
 	return q
 }
 
-func (q IdentitiesQuery) ClearQuery() IdentitiesQuery {
-	q.Q = ""
-	q.Page = 1
-	return q
-}
-
 func (q IdentitiesQuery) WithActivityState(state string) IdentitiesQuery {
 	q.ActivityState = normalizeIdentityActivityState(state)
 	q.Page = 1
@@ -79,18 +73,6 @@ func (q IdentitiesQuery) WithActivityState(state string) IdentitiesQuery {
 
 func (q IdentitiesQuery) WithStatus(status string) IdentitiesQuery {
 	q.Status = normalizeIdentityStatus(status)
-	q.Page = 1
-	return q
-}
-
-func (q IdentitiesQuery) WithAnchorState(state string) IdentitiesQuery {
-	q.AnchorState = normalizeIdentityAnchorState(state)
-	q.Page = 1
-	return q
-}
-
-func (q IdentitiesQuery) WithRowState(state string) IdentitiesQuery {
-	q.RowState = normalizeIdentityRowState(state)
 	q.Page = 1
 	return q
 }
@@ -107,34 +89,8 @@ func (q IdentitiesQuery) ClearSegments() IdentitiesQuery {
 	return q
 }
 
-// HasSegment reports whether any segment-style filter is currently active.
-// Used to highlight the "All" chip when no segment is selected.
-func (q IdentitiesQuery) HasSegment() bool {
-	return q.ActivityState != "" || q.Status != "" || q.AnchorState != "" || q.PrivilegedOnly || q.RowState != ""
-}
-
-func (q IdentitiesQuery) TogglePrivilegedOnly() IdentitiesQuery {
-	q.PrivilegedOnly = !q.PrivilegedOnly
-	q.Page = 1
-	return q
-}
-
 func (q IdentitiesQuery) WithPrivilegedOnly(enabled bool) IdentitiesQuery {
 	q.PrivilegedOnly = enabled
-	q.Page = 1
-	return q
-}
-
-func (q IdentitiesQuery) ClearFilters() IdentitiesQuery {
-	q.Source = SourceSelection{}
-	q.IdentityType = ""
-	q.AnchorState = ""
-	q.PrivilegedOnly = false
-	q.Status = ""
-	q.ActivityState = ""
-	q.RowState = ""
-	q.SortBy = ""
-	q.SortDir = ""
 	q.Page = 1
 	return q
 }
@@ -149,38 +105,6 @@ func (q IdentitiesQuery) HasFilters() bool {
 		q.RowState != "" ||
 		q.Source.Kind != "" ||
 		q.Source.Name != ""
-}
-
-func (q IdentitiesQuery) FilterCount() int {
-	count := 0
-	if q.ActivityState != "" {
-		count++
-	}
-	if q.RowState != "" {
-		count++
-	}
-	if q.PrivilegedOnly {
-		count++
-	}
-	if q.Status != "" {
-		count++
-	}
-	if q.Source.Kind != "" {
-		count++
-	}
-	if q.Source.Name != "" {
-		count++
-	}
-	if q.IdentityType != "" {
-		count++
-	}
-	if q.AnchorState != "" {
-		count++
-	}
-	if q.SortBy != "" {
-		count++
-	}
-	return count
 }
 
 func parseIdentitySourceSelection(values url.Values, sources []SourceSelection) SourceSelection {

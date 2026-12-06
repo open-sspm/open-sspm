@@ -72,59 +72,6 @@ func assertTestBearer(t *testing.T, r *http.Request) {
 	}
 }
 
-func TestListUsersPaging(t *testing.T) {
-	t.Parallel()
-
-	var userRequests int
-
-	var srv *httptest.Server
-	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		assertTestBearer(t, r)
-
-		switch {
-		case strings.HasPrefix(r.URL.Path, "/graph/v1.0/users"):
-			userRequests++
-			w.Header().Set("Content-Type", "application/json")
-			if r.URL.Query().Get("page") == "2" {
-				_, _ = w.Write([]byte(`{"value":[{"id":"u2","displayName":"Two","mail":"two@example.com"}]}`))
-				return
-			}
-
-			next := srv.URL + "/graph/v1.0/users?page=2"
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"value": []map[string]any{
-					{"id": "u1", "displayName": "One", "mail": "one@example.com"},
-				},
-				"@odata.nextLink": next,
-			})
-			return
-		default:
-			http.NotFound(w, r)
-		}
-	}))
-	defer srv.Close()
-
-	users, err := newGraphTestClient(t, srv).ListUsers(context.Background())
-	if err != nil {
-		t.Fatalf("ListUsers() error = %v", err)
-	}
-	if len(users) != 2 {
-		t.Fatalf("len(users)=%d want 2", len(users))
-	}
-	if entityID(users[0]) != "u1" || stringValue(users[0].GetDisplayName()) != "One" {
-		t.Fatalf("unexpected first user id=%q display_name=%q", entityID(users[0]), stringValue(users[0].GetDisplayName()))
-	}
-	if entityID(users[1]) != "u2" || stringValue(users[1].GetDisplayName()) != "Two" {
-		t.Fatalf("unexpected second user id=%q display_name=%q", entityID(users[1]), stringValue(users[1].GetDisplayName()))
-	}
-	if len(mustSerializeSDKModel(t, users[1])) == 0 {
-		t.Fatalf("expected serialized user payload")
-	}
-	if userRequests != 2 {
-		t.Fatalf("userRequests=%d want 2", userRequests)
-	}
-}
-
 func TestDeltaUsersPagingRemovedAndDeltaLink(t *testing.T) {
 	t.Parallel()
 
@@ -451,7 +398,6 @@ func TestListApplicationsOwnersAndServicePrincipals(t *testing.T) {
 
 	var applicationRequests int
 	var servicePrincipalRequests int
-	var groupRequests int
 	var appOwnerRequests int
 	var spOwnerRequests int
 	var sawServicePrincipalVerifiedPublisherSelect bool
@@ -488,11 +434,6 @@ func TestListApplicationsOwnersAndServicePrincipals(t *testing.T) {
 			}
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`{"value":[{"id":"sp-1","appId":"client-app-1","displayName":"Service Principal One","publisherName":"Publisher One","verifiedPublisher":{"displayName":"Publisher One"},"accountEnabled":true,"servicePrincipalType":"Application","createdDateTime":"2025-01-02T00:00:00Z","appRoles":[{"id":"` + appRoleID + `","displayName":"Reader","value":"Reader","isEnabled":true,"allowedMemberTypes":["User"]}],"passwordCredentials":[],"keyCredentials":[]}]}`))
-			return
-		case strings.HasPrefix(r.URL.Path, "/graph/v1.0/groups"):
-			groupRequests++
-			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(`{"value":[{"id":"group-1","displayName":"Engineering","mail":"engineering@example.com","mailEnabled":true,"securityEnabled":true,"groupTypes":[]}]}`))
 			return
 		default:
 			http.NotFound(w, r)
@@ -536,17 +477,6 @@ func TestListApplicationsOwnersAndServicePrincipals(t *testing.T) {
 		t.Fatalf("unexpected service principal app roles count=%d", len(roles))
 	}
 
-	groups, err := client.ListGroups(context.Background())
-	if err != nil {
-		t.Fatalf("ListGroups() error = %v", err)
-	}
-	if len(groups) != 1 {
-		t.Fatalf("len(groups)=%d want 1", len(groups))
-	}
-	if got := stringValue(groups[0].GetDisplayName()); got != "Engineering" {
-		t.Fatalf("displayName=%q want %q", got, "Engineering")
-	}
-
 	appOwners, err := client.ListApplicationOwners(context.Background(), "app-1")
 	if err != nil {
 		t.Fatalf("ListApplicationOwners() error = %v", err)
@@ -574,9 +504,6 @@ func TestListApplicationsOwnersAndServicePrincipals(t *testing.T) {
 	}
 	if !sawServicePrincipalVerifiedPublisherSelect {
 		t.Fatalf("expected verifiedPublisher in service principal select")
-	}
-	if groupRequests != 1 {
-		t.Fatalf("groupRequests=%d want 1", groupRequests)
 	}
 	if appOwnerRequests != 1 {
 		t.Fatalf("appOwnerRequests=%d want 1", appOwnerRequests)
@@ -625,48 +552,6 @@ func TestListServicePrincipalsPaging(t *testing.T) {
 	}
 	if servicePrincipalRequests != 2 {
 		t.Fatalf("servicePrincipalRequests=%d want 2", servicePrincipalRequests)
-	}
-}
-
-func TestListGroupsPaging(t *testing.T) {
-	t.Parallel()
-
-	var groupRequests int
-
-	var srv *httptest.Server
-	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		assertTestBearer(t, r)
-
-		switch {
-		case strings.HasPrefix(r.URL.Path, "/graph/v1.0/groups"):
-			groupRequests++
-			w.Header().Set("Content-Type", "application/json")
-			if r.URL.Query().Get("page") == "2" {
-				_, _ = w.Write([]byte(`{"value":[{"id":"group-2","displayName":"Security"}]}`))
-				return
-			}
-
-			next := srv.URL + "/graph/v1.0/groups?page=2"
-			_, _ = w.Write([]byte(`{"value":[{"id":"group-1","displayName":"Engineering"}],"@odata.nextLink":"` + next + `"}`))
-			return
-		default:
-			http.NotFound(w, r)
-		}
-	}))
-	defer srv.Close()
-
-	groups, err := newGraphTestClient(t, srv).ListGroups(context.Background())
-	if err != nil {
-		t.Fatalf("ListGroups() error = %v", err)
-	}
-	if len(groups) != 2 {
-		t.Fatalf("len(groups)=%d want 2", len(groups))
-	}
-	if entityID(groups[0]) != "group-1" || entityID(groups[1]) != "group-2" {
-		t.Fatalf("unexpected group ids [%q %q]", entityID(groups[0]), entityID(groups[1]))
-	}
-	if groupRequests != 2 {
-		t.Fatalf("groupRequests=%d want 2", groupRequests)
 	}
 }
 

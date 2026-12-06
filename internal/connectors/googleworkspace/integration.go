@@ -280,7 +280,7 @@ func (i *GoogleWorkspaceIntegration) runFull(ctx context.Context, q *gen.Queries
 		return registry.FailSyncRun(ctx, q, runID, err, registry.SyncErrorKindDB)
 	}
 
-	if err := registry.FinalizeAppRun(ctx, q, pool, runID, configstore.KindGoogleWorkspace, i.customerID, time.Since(started), false); err != nil {
+	if err := registry.FinalizeAppRun(ctx, q, pool, runID, configstore.KindGoogleWorkspace, i.customerID, time.Since(started)); err != nil {
 		return registry.FailSyncRun(ctx, q, runID, err, registry.SyncErrorKindDB)
 	}
 
@@ -307,7 +307,9 @@ func (i *GoogleWorkspaceIntegration) runDiscovery(ctx context.Context, q *gen.Qu
 		report(registry.Event{Source: configstore.KindGoogleWorkspace, Stage: "write-discovery", Message: err.Error(), Err: err})
 		return registry.FailSyncRun(ctx, q, runID, err, registry.SyncErrorKindUnknown)
 	}
-	if err := registry.FinalizeDiscoveryRun(ctx, q, pool, runID, configstore.KindGoogleWorkspace, i.customerID, time.Since(started)); err != nil {
+	if err := registry.FinalizeDiscoveryRunWithHooks(ctx, q, pool, runID, configstore.KindGoogleWorkspace, i.customerID, time.Since(started), nil, func(ctx context.Context, qtx *gen.Queries) error {
+		return i.seedGoogleWorkspaceAutoBindings(ctx, qtx, runID)
+	}); err != nil {
 		return registry.FailSyncRun(ctx, q, runID, err, registry.SyncErrorKindDB)
 	}
 	slog.Info("google workspace discovery sync complete", "customer_id", i.customerID)
@@ -1100,9 +1102,6 @@ func (i *GoogleWorkspaceIntegration) syncDiscovery(ctx context.Context, q *gen.Q
 		metrics.DiscoveryIngestFailuresTotal.WithLabelValues(configstore.KindGoogleWorkspace, discovery.SignalKindIDPSSO, "db_error").Inc()
 		return err
 	}
-	if err := i.seedGoogleWorkspaceAutoBindings(ctx, q, runID); err != nil {
-		return err
-	}
 	return nil
 }
 
@@ -1378,7 +1377,7 @@ func (i *GoogleWorkspaceIntegration) seedGoogleWorkspaceAutoBindings(ctx context
 		return nil
 	}
 
-	boundCount := 0
+	bindings := make([]gen.UpsertSaaSAppBindingParams, 0, len(appIDs))
 	for _, appID := range appIDs {
 		sources, err := q.ListSaaSAppSourcesBySaaSAppID(ctx, appID)
 		if err != nil {
@@ -1411,7 +1410,7 @@ func (i *GoogleWorkspaceIntegration) seedGoogleWorkspaceAutoBindings(ctx context
 			continue
 		}
 
-		if err := q.UpsertSaaSAppBinding(ctx, gen.UpsertSaaSAppBindingParams{
+		bindings = append(bindings, gen.UpsertSaaSAppBindingParams{
 			SaasAppID:           appID,
 			ConnectorKind:       configstore.KindGoogleWorkspace,
 			ConnectorSourceName: i.customerID,
@@ -1419,18 +1418,10 @@ func (i *GoogleWorkspaceIntegration) seedGoogleWorkspaceAutoBindings(ctx context
 			Confidence:          0.8,
 			IsPrimary:           false,
 			CreatedByAuthUserID: pgtype.Int8{},
-		}); err != nil {
-			return fmt.Errorf("upsert google auto binding for app %d: %w", appID, err)
-		}
-		boundCount++
+		})
 	}
 
-	if boundCount > 0 {
-		if _, err := q.RecomputePrimarySaaSAppBindingsForAll(ctx); err != nil {
-			return fmt.Errorf("recompute primary bindings: %w", err)
-		}
-	}
-	return nil
+	return registry.UpsertAndRecomputeSaaSAppBindings(ctx, q, bindings)
 }
 
 func normalizeEmail(raw string) string {

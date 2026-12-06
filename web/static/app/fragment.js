@@ -6,7 +6,10 @@ import {
   wireDialogRemoveOnClose,
 } from "open-sspm-app/dialogs.js";
 import { wireCopyButtons } from "open-sspm-app/copy.js";
-import { scheduleSoon } from "open-sspm-app/dom_focus.js";
+
+const boundAutosubmit = new WeakSet();
+const boundDiscoveryDispositions = new WeakSet();
+const boundRowLinks = new WeakSet();
 
 const INTERACTIVE_ROW_SELECTOR = [
   "a[href]",
@@ -18,16 +21,19 @@ const INTERACTIVE_ROW_SELECTOR = [
   "summary",
   "[role='button']",
   "[role='link']",
-  "[data-row-link-ignore]",
   "[contenteditable='true']",
 ].join(",");
 
 const HX_LAZY_STATE_PENDING = "pending";
 const HX_LAZY_STATE_LOADED = "loaded";
+// Track lazy request state per live element instead of DOM data attributes so
+// HTMX history snapshots taken while a request is in flight never restore a
+// stale pending marker with no active request.
+const lazyHxStates = new WeakMap();
 
 const getLazyHxState = (element) => {
   if (!(element instanceof HTMLElement)) return "";
-  return (element.dataset.hxLazyState || "").trim();
+  return lazyHxStates.get(element) || "";
 };
 
 export const isManagedLazyHx = (element) => element instanceof HTMLElement && element.hasAttribute("data-hx-lazy-load");
@@ -38,18 +44,18 @@ export const isLazyHxLoaded = (element) => isManagedLazyHx(element) && getLazyHx
 
 export const markLazyHxPending = (element) => {
   if (!isManagedLazyHx(element)) return;
-  element.dataset.hxLazyState = HX_LAZY_STATE_PENDING;
+  lazyHxStates.set(element, HX_LAZY_STATE_PENDING);
 };
 
 export const markLazyHxLoaded = (element) => {
   if (!isManagedLazyHx(element)) return;
-  element.dataset.hxLazyState = HX_LAZY_STATE_LOADED;
+  lazyHxStates.set(element, HX_LAZY_STATE_LOADED);
 };
 
 export const clearLazyHxPending = (element) => {
   if (!isManagedLazyHx(element)) return;
   if (!isLazyHxPending(element)) return;
-  delete element.dataset.hxLazyState;
+  lazyHxStates.delete(element);
 };
 
 export const hasLazyHxError = (element) => {
@@ -61,7 +67,7 @@ export const hasLazyHxError = (element) => {
 export const wireAutosubmit = (root = document) => {
   root.querySelectorAll("[data-autosubmit]").forEach((element) => {
     if (!(element instanceof HTMLElement)) return;
-    if (element.dataset.autosubmitBound === "true") return;
+    if (boundAutosubmit.has(element)) return;
     element.addEventListener("change", () => {
       const form = element.closest("form");
       if (form instanceof HTMLFormElement) {
@@ -72,7 +78,7 @@ export const wireAutosubmit = (root = document) => {
         }
       }
     });
-    element.dataset.autosubmitBound = "true";
+    boundAutosubmit.add(element);
   });
 };
 
@@ -90,7 +96,7 @@ const syncDiscoveryReplacementFields = (select) => {
 export const wireDiscoveryGovernanceDisposition = (root = document) => {
   root.querySelectorAll("select[data-discovery-review-disposition]").forEach((element) => {
     if (!(element instanceof HTMLSelectElement)) return;
-    if (element.dataset.discoveryReviewDispositionBound === "true") {
+    if (boundDiscoveryDispositions.has(element)) {
       syncDiscoveryReplacementFields(element);
       return;
     }
@@ -98,37 +104,8 @@ export const wireDiscoveryGovernanceDisposition = (root = document) => {
     element.addEventListener("change", () => {
       syncDiscoveryReplacementFields(element);
     });
-    element.dataset.discoveryReviewDispositionBound = "true";
+    boundDiscoveryDispositions.add(element);
     syncDiscoveryReplacementFields(element);
-  });
-};
-
-export const triggerVisibleLazyHx = (root = document) => {
-  const htmxApi = window.htmx;
-  if (!htmxApi || typeof htmxApi.trigger !== "function") return;
-
-  root.querySelectorAll("[data-hx-lazy-load][data-hx-lazy-panel]").forEach((element) => {
-    if (!(element instanceof HTMLElement)) return;
-    if (isLazyHxPending(element) || isLazyHxLoaded(element) || hasLazyHxError(element)) return;
-
-    if (element.dataset.hxLazyOpenOnly === "true") {
-      const details = element.closest("details");
-      if (details instanceof HTMLDetailsElement && !details.open) return;
-    }
-
-    const panelID = (element.dataset.hxLazyPanel || "").trim();
-    if (!panelID) return;
-
-    const panel = document.getElementById(panelID);
-    if (!(panel instanceof HTMLElement) || panel.hidden) return;
-
-    htmxApi.trigger(element, "oss-panel-visible");
-  });
-};
-
-export const scheduleVisibleLazyHx = (root = document) => {
-  scheduleSoon(() => {
-    triggerVisibleLazyHx(root);
   });
 };
 
@@ -180,7 +157,7 @@ const navigateToRowHref = (row, openInNewTab = false) => {
 export const wireRowLinks = (root = document) => {
   root.querySelectorAll("tr[data-row-href]").forEach((row) => {
     if (!(row instanceof HTMLTableRowElement)) return;
-    if (row.dataset.rowLinkBound === "true") return;
+    if (boundRowLinks.has(row)) return;
     if (!rowHref(row)) return;
 
     const hasPrimaryAnchor = primaryRowAnchor(row) instanceof HTMLAnchorElement;
@@ -222,7 +199,7 @@ export const wireRowLinks = (root = document) => {
       });
     }
 
-    row.dataset.rowLinkBound = "true";
+    boundRowLinks.add(row);
   });
 };
 

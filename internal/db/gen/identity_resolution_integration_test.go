@@ -256,9 +256,9 @@ func TestIdentityResolutionCandidatesAndEvidenceAreIdempotent(t *testing.T) {
 			t.Fatalf("evidence strength after replay = %d, want -75", replayed.Strength)
 		}
 
-		rows, err := q.ListIdentityLinkEvidenceForCandidate(ctx, pgtype.Int8{Int64: first.ID, Valid: true})
+		rows, err := q.ListIdentityLinkEvidenceForCandidateIDs(ctx, []int64{first.ID})
 		if err != nil {
-			t.Fatalf("ListIdentityLinkEvidenceForCandidate(): %v", err)
+			t.Fatalf("ListIdentityLinkEvidenceForCandidateIDs(): %v", err)
 		}
 		if len(rows) != 1 {
 			t.Fatalf("evidence row count = %d, want 1 (upsert should not duplicate)", len(rows))

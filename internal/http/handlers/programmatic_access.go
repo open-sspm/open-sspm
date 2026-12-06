@@ -408,7 +408,6 @@ func (h *Handlers) HandleCredentials(c *echo.Context) error {
 	ownerFilter := credentialOwnerFilter(queryState.Owner, layout.UserEmail)
 	credentialKinds := credentialFilterValues(queryState.CredentialKind)
 	riskLevels := credentialFilterValues(queryState.RiskLevel)
-	linkResolver := newIdentityLinkResolver(h, ctx, stateView)
 	var totalCount int64
 	var items []viewmodels.CredentialArtifactListItem
 
@@ -456,7 +455,7 @@ func (h *Handlers) HandleCredentials(c *echo.Context) error {
 
 		items = make([]viewmodels.CredentialArtifactListItem, 0, len(rows))
 		for _, row := range rows {
-			items = append(items, buildCredentialListItem(now, credentialListRowFromBySource(row), linkResolver))
+			items = append(items, buildCredentialListItem(now, credentialListRowFromBySource(row)))
 		}
 
 		summary, err := h.Q.SummarizeCredentialsBySourceAndQuery(ctx, gen.SummarizeCredentialsBySourceAndQueryParams{
@@ -475,13 +474,10 @@ func (h *Handlers) HandleCredentials(c *echo.Context) error {
 		data.Summary = viewmodels.CredentialsSummary{
 			Total:           summary.Total,
 			Active:          summary.Active,
-			Expired:         summary.Expired,
-			ExpiringSoon:    summary.ExpiringSoon,
 			Critical:        summary.Critical,
 			High:            summary.High,
 			Warning:         summary.Warning,
 			PendingApproval: summary.PendingApproval,
-			Revoked:         summary.Revoked,
 			AssetCount:      summary.AssetCount,
 		}
 	} else {
@@ -527,7 +523,7 @@ func (h *Handlers) HandleCredentials(c *echo.Context) error {
 
 		items = make([]viewmodels.CredentialArtifactListItem, 0, len(rows))
 		for _, row := range rows {
-			items = append(items, buildCredentialListItem(now, credentialListRowFromBySources(row), linkResolver))
+			items = append(items, buildCredentialListItem(now, credentialListRowFromBySources(row)))
 		}
 
 		summary, err := h.Q.SummarizeCredentialsBySourcesAndQuery(ctx, gen.SummarizeCredentialsBySourcesAndQueryParams{
@@ -546,13 +542,10 @@ func (h *Handlers) HandleCredentials(c *echo.Context) error {
 		data.Summary = viewmodels.CredentialsSummary{
 			Total:           summary.Total,
 			Active:          summary.Active,
-			Expired:         summary.Expired,
-			ExpiringSoon:    summary.ExpiringSoon,
 			Critical:        summary.Critical,
 			High:            summary.High,
 			Warning:         summary.Warning,
 			PendingApproval: summary.PendingApproval,
-			Revoked:         summary.Revoked,
 			AssetCount:      summary.AssetCount,
 		}
 	}
@@ -794,58 +787,35 @@ func credentialFilterValues(filter string) []string {
 	return out
 }
 
-func buildCredentialListItem(now time.Time, row credentialListRow, linkResolver *identityLinkResolver) viewmodels.CredentialArtifactListItem {
+func buildCredentialListItem(now time.Time, row credentialListRow) viewmodels.CredentialArtifactListItem {
 	rawDisplay := strings.TrimSpace(row.DisplayName)
 	if rawDisplay == "" {
 		rawDisplay = strings.TrimSpace(row.ExternalID)
 	}
-	assetRefKind := strings.TrimSpace(row.AssetRefKind)
 	assetRefExternalID := strings.TrimSpace(row.AssetRefExternalID)
-	assetRef := ""
-	switch {
-	case assetRefKind != "" && assetRefExternalID != "":
-		assetRef = assetRefKind + ":" + assetRefExternalID
-	case assetRefKind != "":
-		assetRef = assetRefKind
-	case assetRefExternalID != "":
-		assetRef = assetRefExternalID
-	}
 	cleanAssetName := strings.TrimSpace(row.AssetName)
 	namePrimary, nameSecondary := views.CredentialDisplayName(rawDisplay, cleanAssetName)
 
 	rowState := views.ComputeCredentialRowState(now, row.Status, row.RiskLevel, expiresAtTime(row.ExpiresAtSource), row.ExpiresAtSource.Valid)
 	expiryTone := views.CredentialExpiryTextClass(now, expiresAtTime(row.ExpiresAtSource), row.ExpiresAtSource.Valid)
 
-	createdBy := fallbackDash(actorDisplayName(row.CreatedByDisplayName, row.CreatedByExternalID))
-	approvedBy := fallbackDash(actorDisplayName(row.ApprovedByDisplayName, row.ApprovedByExternalID))
-
 	sourceKind := strings.TrimSpace(row.SourceKind)
-	sourceName := strings.TrimSpace(row.SourceName)
 
 	return viewmodels.CredentialArtifactListItem{
 		ID:             row.ID,
 		SourceKind:     sourceKind,
-		SourceName:     sourceName,
 		CredentialKind: fallbackDash(strings.TrimSpace(row.CredentialKind)),
 		DisplayName:    fallbackDash(rawDisplay),
 		NamePrimary:    namePrimary,
 		NameSecondary:  nameSecondary,
-		ExternalID:     fallbackDash(strings.TrimSpace(row.ExternalID)),
-		AssetRef:       fallbackDash(assetRef),
-		AssetRefKind:   fallbackDash(assetRefKind),
 		AssetRefID:     fallbackDash(assetRefExternalID),
 		AssetName:      cleanAssetName,
 		Status:         fallbackDash(strings.TrimSpace(row.Status)),
-		RiskLevel:      strings.TrimSpace(row.RiskLevel),
 		RowStateTone:   rowState.Tone,
 		RowStateLabel:  rowState.Label,
 		ExpiresAt:      calendarDateWithRelativeDisplay(row.ExpiresAtSource),
 		ExpiresTone:    expiryTone,
 		LastUsedAt:     calendarDateWithRelativeDisplay(row.LastUsedAtSource),
-		CreatedBy:      createdBy,
-		CreatedByHref:  linkResolver.Resolve(sourceKind, sourceName, row.CreatedByExternalID, "", row.CreatedByDisplayName),
-		ApprovedBy:     approvedBy,
-		ApprovedByHref: linkResolver.Resolve(sourceKind, sourceName, row.ApprovedByExternalID, "", row.ApprovedByDisplayName),
 		VersionCount:   row.VersionCount,
 	}
 }

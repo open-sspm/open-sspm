@@ -90,27 +90,18 @@ type AppAssetShowViewData struct {
 type CredentialArtifactListItem struct {
 	ID             int64
 	SourceKind     string
-	SourceName     string
 	CredentialKind string
 	DisplayName    string
 	NamePrimary    string
 	NameSecondary  string
-	ExternalID     string
-	AssetRef       string
-	AssetRefKind   string
 	AssetRefID     string
 	AssetName      string
 	Status         string
-	RiskLevel      string
 	RowStateTone   string
 	RowStateLabel  string
 	ExpiresAt      TimeDisplay
 	ExpiresTone    string
 	LastUsedAt     TimeDisplay
-	CreatedBy      string
-	CreatedByHref  string
-	ApprovedBy     string
-	ApprovedByHref string
 	VersionCount   int64
 }
 
@@ -120,13 +111,10 @@ type CredentialArtifactListItem struct {
 type CredentialsSummary struct {
 	Total           int64
 	Active          int64
-	Expired         int64
-	ExpiringSoon    int64
 	Critical        int64
 	High            int64
 	Warning         int64
 	PendingApproval int64
-	Revoked         int64
 	AssetCount      int64
 }
 

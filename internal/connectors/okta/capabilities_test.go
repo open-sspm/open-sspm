@@ -12,7 +12,7 @@ import (
 func TestOktaIntegrationCapabilitiesDescribePushTailAndFull(t *testing.T) {
 	t.Parallel()
 
-	integration := NewOktaIntegration(&Client{BaseURL: "https://example.okta.com", Token: "token"}, "example.okta.com", 1, false)
+	integration := NewOktaIntegrationWithDiscoveryPolling(&Client{BaseURL: "https://example.okta.com", Token: "token"}, "example.okta.com", 1, false, true)
 	caps := integration.Capabilities()
 	if caps.Push == nil || len(caps.Push.Channels) != 2 {
 		t.Fatalf("push capability = %+v, want two channels", caps.Push)
@@ -33,7 +33,7 @@ func TestOktaIntegrationCapabilitiesDescribePushTailAndFull(t *testing.T) {
 		t.Fatalf("tail support = %v/%v, want declared supported", supported, declared)
 	}
 
-	discoveryIntegration := NewOktaIntegration(&Client{BaseURL: "https://example.okta.com", Token: "token"}, "example.okta.com", 1, true)
+	discoveryIntegration := NewOktaIntegrationWithDiscoveryPolling(&Client{BaseURL: "https://example.okta.com", Token: "token"}, "example.okta.com", 1, true, true)
 	discoveryCaps := discoveryIntegration.Capabilities()
 	assertDiscoveryCapabilityResource(t, discoveryCaps.Discovery, records.ResourceDiscoveryEvidence)
 	if supported, declared := capabilities.SupportsRunMode(discoveryIntegration, registry.RunModeDiscovery); !declared || !supported {
@@ -48,7 +48,7 @@ func TestOktaIntegrationCapabilitiesDescribePushTailAndFull(t *testing.T) {
 func TestOktaIntegrationCapabilitiesKeepPushWithoutAPIClient(t *testing.T) {
 	t.Parallel()
 
-	integration := NewOktaIntegration(nil, "example.okta.com", 1, false)
+	integration := NewOktaIntegrationWithDiscoveryPolling(nil, "example.okta.com", 1, false, true)
 	caps := integration.Capabilities()
 	if caps.Push == nil {
 		t.Fatalf("push capability = nil, want configured")

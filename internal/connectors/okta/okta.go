@@ -26,12 +26,6 @@ type User struct {
 	RawJSON     []byte
 }
 
-type LastLogin struct {
-	At     *time.Time
-	IP     string
-	Region string
-}
-
 type Group struct {
 	ID      string
 	Name    string
@@ -46,13 +40,6 @@ type App struct {
 	Status     string
 	SignOnMode string
 	RawJSON    []byte
-}
-
-type UserAppAssignment struct {
-	App         App
-	Scope       string
-	ProfileJSON []byte
-	RawJSON     []byte
 }
 
 type AppAccountAssignment struct {
@@ -196,46 +183,6 @@ func MapSystemLogEventJSON(raw []byte) (SystemLogEvent, error) {
 	}, nil
 }
 
-func (c *Client) GetLastLogin(ctx context.Context, userID string) (LastLogin, error) {
-	if err := c.ensureClient(); err != nil {
-		return LastLogin{}, err
-	}
-	userID = strings.TrimSpace(userID)
-	if userID == "" {
-		return LastLogin{}, errors.New("okta user id is required")
-	}
-
-	filter := fmt.Sprintf(`eventType eq "user.session.start" and actor.id eq "%s"`, userID)
-	req := c.api.SystemLogAPI.ListLogEvents(ctx).
-		Filter(filter).
-		Limit(1).
-		SortOrder("DESCENDING")
-	events, resp, err := req.Execute()
-	if err != nil {
-		return LastLogin{}, formatOktaError(err, resp)
-	}
-	if len(events) == 0 {
-		return LastLogin{}, nil
-	}
-
-	event := events[0]
-
-	var at *time.Time
-	if event.Published != nil && !event.Published.IsZero() {
-		at = event.Published
-	}
-
-	ip := ""
-	region := ""
-	if event.Client != nil {
-		ip = strings.TrimSpace(event.Client.GetIpAddress())
-		geo := event.Client.GetGeographicalContext()
-		region = formatOktaRegion(geo)
-	}
-
-	return LastLogin{At: at, IP: ip, Region: region}, nil
-}
-
 func (c *Client) ListSystemLogEventsSince(ctx context.Context, since time.Time) ([]SystemLogEvent, error) {
 	if err := c.ensureClient(); err != nil {
 		return nil, err
@@ -276,21 +223,6 @@ func (c *Client) ListSystemLogEventsSince(ctx context.Context, since time.Time) 
 	}
 
 	return out, nil
-}
-
-func formatOktaRegion(geo sdk.LogGeographicalContext) string {
-	state := strings.TrimSpace(geo.GetState())
-	country := strings.TrimSpace(geo.GetCountry())
-	if state != "" && country != "" {
-		return state + ", " + country
-	}
-	if state != "" {
-		return state
-	}
-	if country != "" {
-		return country
-	}
-	return ""
 }
 
 func (c *Client) ListUsers(ctx context.Context) ([]User, error) {
@@ -466,74 +398,6 @@ func (c *Client) ListApplicationAccounts(ctx context.Context, appID string) ([]A
 			return nil, formatOktaError(err, resp)
 		}
 		users = next
-	}
-	return out, nil
-}
-
-func (c *Client) ListUserGroups(ctx context.Context, userID string) ([]Group, error) {
-	if err := c.ensureClient(); err != nil {
-		return nil, err
-	}
-	req := c.api.UserResourcesAPI.ListUserGroups(ctx, userID)
-	groups, resp, err := req.Execute()
-	if err != nil {
-		return nil, formatOktaError(err, resp)
-	}
-	var out []Group
-	for {
-		for _, g := range groups {
-			mapped, err := mapOktaGroup(g)
-			if err != nil {
-				return nil, err
-			}
-			out = append(out, mapped)
-		}
-		if resp == nil || !resp.HasNextPage() {
-			break
-		}
-		var next []sdk.Group
-		resp, err = resp.Next(&next)
-		if err != nil {
-			return nil, formatOktaError(err, resp)
-		}
-		groups = next
-	}
-	return out, nil
-}
-
-func (c *Client) ListAppsAssignedToUser(ctx context.Context, userID string) ([]UserAppAssignment, error) {
-	if err := c.ensureClient(); err != nil {
-		return nil, err
-	}
-	filter := fmt.Sprintf("user.id eq \"%s\"", userID)
-	expand := fmt.Sprintf("user/%s", userID)
-	req := c.api.ApplicationAPI.ListApplications(ctx).Filter(filter).Expand(expand).Limit(200)
-	apps, resp, err := req.Execute()
-	var out []UserAppAssignment
-	if err != nil {
-		out, err := listAppsAssignedToUserFromRaw(resp, err)
-		if err != nil {
-			return nil, err
-		}
-		return out, nil
-	}
-	for {
-		for _, app := range apps {
-			assignment, err := mapOktaUserAssignment(app)
-			if err != nil {
-				return nil, err
-			}
-			out = append(out, assignment)
-		}
-		if resp == nil || !resp.HasNextPage() {
-			break
-		}
-		var next []sdk.ListApplications200ResponseInner
-		resp, err = resp.Next(&next)
-		if err != nil {
-			return nil, formatOktaError(err, resp)
-		}
-		apps = next
 	}
 	return out, nil
 }
@@ -834,40 +698,6 @@ func mapOktaAppAccountAssignment(appUser sdk.AppUser) (AppAccountAssignment, err
 	}, nil
 }
 
-func mapOktaUserAssignment(app sdk.ListApplications200ResponseInner) (UserAppAssignment, error) {
-	raw, err := json.Marshal(app)
-	if err != nil {
-		return UserAppAssignment{}, err
-	}
-	return mapOktaUserAssignmentPayload(raw)
-}
-
-func mapOktaUserAssignmentRaw(raw []byte) (UserAppAssignment, error) {
-	return mapOktaUserAssignmentPayload(raw)
-}
-
-func mapOktaUserAssignmentPayload(raw []byte) (UserAppAssignment, error) {
-	var payload map[string]any
-	if err := json.Unmarshal(raw, &payload); err != nil {
-		return UserAppAssignment{}, err
-	}
-	appInfo := App{
-		ID:         getStringValue(payload["id"]),
-		Label:      getStringValue(payload["label"]),
-		Name:       getStringValue(payload["name"]),
-		Status:     getStringValue(payload["status"]),
-		SignOnMode: getStringValue(payload["signOnMode"]),
-		RawJSON:    raw,
-	}
-	scope, profile, assignmentRaw := extractEmbeddedUserAssignment(payload)
-	return UserAppAssignment{
-		App:         appInfo,
-		Scope:       scope,
-		ProfileJSON: encodeJSON(profile),
-		RawJSON:     assignmentRaw,
-	}, nil
-}
-
 func mapOktaAppGroupAssignment(appID string, assignment sdk.ApplicationGroupAssignment) (AppGroupAssignment, error) {
 	raw, err := json.Marshal(assignment)
 	if err != nil {
@@ -881,45 +711,6 @@ func mapOktaAppGroupAssignment(appID string, assignment sdk.ApplicationGroupAssi
 		ProfileJSON: encodeJSON(assignment.GetProfile()),
 		RawJSON:     raw,
 	}, nil
-}
-
-func extractEmbeddedUserAssignment(payload map[string]any) (string, map[string]any, []byte) {
-	embedded, _ := payload["_embedded"].(map[string]any)
-	if embedded == nil {
-		return "", nil, []byte("{}")
-	}
-	userObj, ok := embedded["user"]
-	if !ok {
-		return "", nil, []byte("{}")
-	}
-	userMap, _ := userObj.(map[string]any)
-	if userMap == nil {
-		return "", nil, []byte("{}")
-	}
-	userMap = normalizeEmbeddedUser(userMap)
-	scope, _ := userMap["scope"].(string)
-	profile, _ := userMap["profile"].(map[string]any)
-	return scope, profile, encodeJSON(userMap)
-}
-
-func normalizeEmbeddedUser(user map[string]any) map[string]any {
-	if user == nil {
-		return nil
-	}
-	if _, ok := user["profile"]; ok {
-		return user
-	}
-	if _, ok := user["scope"]; ok {
-		return user
-	}
-	if len(user) == 1 {
-		for _, v := range user {
-			if nested, ok := v.(map[string]any); ok {
-				return nested
-			}
-		}
-	}
-	return user
 }
 
 func mapEmbeddedGroup(assignment sdk.ApplicationGroupAssignment, fallbackID string) Group {
@@ -971,44 +762,6 @@ func encodeJSON(v any) []byte {
 		return []byte("{}")
 	}
 	return b
-}
-
-func listAppsAssignedToUserFromRaw(resp *sdk.APIResponse, err error) ([]UserAppAssignment, error) {
-	var apiErr *sdk.GenericOpenAPIError
-	if !errors.As(err, &apiErr) {
-		return nil, formatOktaError(err, resp)
-	}
-	if resp == nil || resp.Response == nil {
-		return nil, formatOktaError(err, resp)
-	}
-	statusCode := resp.Response.StatusCode
-	if statusCode < 200 || statusCode >= 300 {
-		return nil, formatOktaError(err, resp)
-	}
-
-	rawItems, parseErr := parseListApplicationsRaw(apiErr.Body())
-	if parseErr != nil {
-		return nil, formatOktaError(err, resp)
-	}
-	out, mapErr := mapOktaUserAssignmentsFromRaw(rawItems)
-	if mapErr != nil {
-		return nil, mapErr
-	}
-
-	for resp != nil && resp.HasNextPage() {
-		var nextRaw []json.RawMessage
-		resp, err = resp.Next(&nextRaw)
-		if err != nil {
-			return nil, formatOktaError(err, resp)
-		}
-		page, mapErr := mapOktaUserAssignmentsFromRaw(nextRaw)
-		if mapErr != nil {
-			return nil, mapErr
-		}
-		out = append(out, page...)
-	}
-
-	return out, nil
 }
 
 func parseListApplicationsRaw(body []byte) ([]json.RawMessage, error) {
@@ -1071,21 +824,6 @@ func mapOktaAppsFromRaw(rawItems []json.RawMessage) ([]App, error) {
 			return nil, err
 		}
 		out = append(out, app)
-	}
-	return out, nil
-}
-
-func mapOktaUserAssignmentsFromRaw(rawItems []json.RawMessage) ([]UserAppAssignment, error) {
-	if len(rawItems) == 0 {
-		return nil, nil
-	}
-	out := make([]UserAppAssignment, 0, len(rawItems))
-	for _, raw := range rawItems {
-		assignment, err := mapOktaUserAssignmentRaw(raw)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, assignment)
 	}
 	return out, nil
 }

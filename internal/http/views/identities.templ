@@ -119,17 +119,10 @@ templ IdentitiesPageResults(data viewmodels.IdentitiesViewData) {
 // numbers. Uses typographic hierarchy only — no cards, no tiles, no borders
 // between stats. Each number is tabular so they align vertically across syncs.
 templ identitiesStatStrip(data viewmodels.IdentitiesViewData) {
-	@identitiesStatStripWithOOB(data, false)
-}
-
-templ identitiesStatStripWithOOB(data viewmodels.IdentitiesViewData, oob bool) {
 	<section
 		id="identities-stats"
 		class="osspm-stat-strip"
 		aria-label="Identity inventory summary"
-		if oob {
-			hx-swap-oob="morph:outerHTML"
-		}
 	>
 		@identityStat(FormatInt64(data.Summary.Total), "identities in scope", "")
 		@identityStat(FormatInt64(data.Summary.ActionRequired), "need action", identityStatTone(data.Summary.ActionRequired, "danger"))

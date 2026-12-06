@@ -64,7 +64,9 @@ func TestListUsersPaginates(t *testing.T) {
 		case "/admin/directory/v1/users":
 			usersCalls.Add(1)
 			if got := strings.TrimSpace(r.Header.Get("Authorization")); got != "Bearer access-token" {
-				t.Fatalf("authorization header = %q, want %q", got, "Bearer access-token")
+				t.Errorf("authorization header = %q, want %q", got, "Bearer access-token")
+				http.Error(w, "unauthorized", http.StatusUnauthorized)
+				return
 			}
 			switch strings.TrimSpace(r.URL.Query().Get("pageToken")) {
 			case "":
@@ -74,10 +76,14 @@ func TestListUsersPaginates(t *testing.T) {
 				w.Header().Set("Content-Type", "application/json")
 				_, _ = io.WriteString(w, `{"users":[{"id":"u-2","primaryEmail":"Bob@example.com","name":{"fullName":"Bob B"}}]}`)
 			default:
-				t.Fatalf("unexpected pageToken %q", r.URL.Query().Get("pageToken"))
+				t.Errorf("unexpected pageToken %q", r.URL.Query().Get("pageToken"))
+				http.Error(w, "unexpected pageToken", http.StatusBadRequest)
+				return
 			}
 		default:
-			t.Fatalf("unexpected path %q", r.URL.Path)
+			t.Errorf("unexpected path %q", r.URL.Path)
+			http.NotFound(w, r)
+			return
 		}
 	}))
 	defer server.Close()
@@ -128,7 +134,9 @@ func TestDoAuthorizedJSONRequestRetries429(t *testing.T) {
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = io.WriteString(w, `{"ok":true}`)
 		default:
-			t.Fatalf("unexpected path %q", r.URL.Path)
+			t.Errorf("unexpected path %q", r.URL.Path)
+			http.NotFound(w, r)
+			return
 		}
 	}))
 	defer server.Close()
@@ -168,14 +176,20 @@ func TestDeleteOAuthTokenGrantUsesDeleteEndpoint(t *testing.T) {
 		case "/admin/directory/v1/users/user-1/tokens/client-1":
 			deleteCalls.Add(1)
 			if r.Method != http.MethodDelete {
-				t.Fatalf("method = %q, want %q", r.Method, http.MethodDelete)
+				t.Errorf("method = %q, want %q", r.Method, http.MethodDelete)
+				http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+				return
 			}
 			if got := strings.TrimSpace(r.Header.Get("Authorization")); got != "Bearer access-token" {
-				t.Fatalf("authorization header = %q, want %q", got, "Bearer access-token")
+				t.Errorf("authorization header = %q, want %q", got, "Bearer access-token")
+				http.Error(w, "unauthorized", http.StatusUnauthorized)
+				return
 			}
 			w.WriteHeader(http.StatusNoContent)
 		default:
-			t.Fatalf("unexpected path %q", r.URL.Path)
+			t.Errorf("unexpected path %q", r.URL.Path)
+			http.NotFound(w, r)
+			return
 		}
 	}))
 	defer server.Close()
@@ -234,18 +248,24 @@ func TestSignedAssertionADCUsesSignJWT(t *testing.T) {
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !strings.HasSuffix(r.URL.Path, ":signJwt") {
-			t.Fatalf("unexpected path %q", r.URL.Path)
+			t.Errorf("unexpected path %q", r.URL.Path)
+			http.NotFound(w, r)
+			return
 		}
 		authHeader = strings.TrimSpace(r.Header.Get("Authorization"))
 		body, err := io.ReadAll(r.Body)
 		if err != nil {
-			t.Fatalf("read request body: %v", err)
+			t.Errorf("read request body: %v", err)
+			http.Error(w, "read body failed", http.StatusBadRequest)
+			return
 		}
 		var req struct {
 			Payload string `json:"payload"`
 		}
 		if err := json.Unmarshal(body, &req); err != nil {
-			t.Fatalf("decode signJwt request: %v", err)
+			t.Errorf("decode signJwt request: %v", err)
+			http.Error(w, "invalid json", http.StatusBadRequest)
+			return
 		}
 		claimsPayload = req.Payload
 		w.Header().Set("Content-Type", "application/json")
@@ -299,7 +319,9 @@ func TestFetchAccessTokenFailsOnExchangeError(t *testing.T) {
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/token" {
-			t.Fatalf("unexpected path %q", r.URL.Path)
+			t.Errorf("unexpected path %q", r.URL.Path)
+			http.NotFound(w, r)
+			return
 		}
 		w.WriteHeader(http.StatusInternalServerError)
 		_, _ = io.WriteString(w, `{"error":"internal"}`)
@@ -335,7 +357,9 @@ func TestListGroupMembersReturnsEmptyOnNotFound(t *testing.T) {
 			w.WriteHeader(http.StatusNotFound)
 			_, _ = io.WriteString(w, `{"error":"not_found"}`)
 		default:
-			t.Fatalf("unexpected path %q", r.URL.Path)
+			t.Errorf("unexpected path %q", r.URL.Path)
+			http.NotFound(w, r)
+			return
 		}
 	}))
 	defer server.Close()

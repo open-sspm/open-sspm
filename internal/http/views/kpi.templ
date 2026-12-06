@@ -21,7 +21,9 @@ templ kpiCard(card KPICard) {
 			hx-get={ card.Href }
 			hx-target={ card.HxTarget }
 			hx-push-url="true"
-			aria-pressed={ AriaCurrentBool(card.Active) }
+			if card.Active {
+				aria-current="true"
+			}
 		>
 			@kpiCardBody(card)
 		</a>
@@ -68,15 +70,17 @@ templ kpiBreakdown(segments []KPIBreakdownSegment) {
 			}
 		</div>
 		<div class="osspm-kpi-breakdown-legend">
-			for i, seg := range segments {
+			{{ rendered := 0 }}
+			for _, seg := range segments {
 				if seg.Count > 0 {
-					if i > 0 {
+					if rendered > 0 {
 						<span class="osspm-kpi-breakdown-legend-sep">·</span>
 					}
 					<span class="osspm-kpi-breakdown-legend-item">
 						<strong class={ kpiLegendCountClass(seg.Tone) }>{ FormatInt64(seg.Count) }</strong>
 						{ " " }{ seg.Label }
 					</span>
+					{{ rendered++ }}
 				}
 			}
 		</div>

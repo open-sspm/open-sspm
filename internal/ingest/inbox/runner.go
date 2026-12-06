@@ -2,6 +2,7 @@ package inbox
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"strings"
 	"sync"
@@ -37,6 +38,7 @@ type Config struct {
 	ClaimedBy               string
 	OnLoopTick              func()
 	OnClaimAttempt          func()
+	OnLeaseLost             func()
 }
 
 func DefaultConfig() Config {
@@ -106,6 +108,9 @@ func ProcessQueued(ctx context.Context, q *gen.Queries, handler Handler, limit i
 	})
 	cfg.observeClaimAttempt()
 	result, err := processor.RunOnce(ctx)
+	if errors.Is(err, ErrLeaseLost) {
+		cfg.observeLeaseLost()
+	}
 	cfg.observeLoopTick()
 	return result, err
 }
@@ -231,6 +236,12 @@ func (cfg Config) observeLoopTick() {
 func (cfg Config) observeClaimAttempt() {
 	if cfg.OnClaimAttempt != nil {
 		cfg.OnClaimAttempt()
+	}
+}
+
+func (cfg Config) observeLeaseLost() {
+	if cfg.OnLeaseLost != nil {
+		cfg.OnLeaseLost()
 	}
 }
 

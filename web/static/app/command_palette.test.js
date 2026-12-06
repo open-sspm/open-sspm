@@ -2,6 +2,32 @@ import { beforeEach, describe, expect, it } from "vitest";
 
 import { wireCommandPalette } from "open-sspm-app/command_palette.js";
 
+const renderPalette = ({ open = false } = {}) => {
+  document.body.innerHTML = `
+    <button id="trigger" data-command-palette-trigger>Search</button>
+    <input id="editor" type="text" />
+    <dialog id="command-palette" ${open ? "open" : ""}>
+      <div>
+        <div class="command">
+          <header><input id="command-search-input" /></header>
+          <div role="menu">
+            <a role="menuitem" href="/settings">Settings</a>
+          </div>
+        </div>
+      </div>
+    </dialog>
+  `;
+  const dialog = document.getElementById("command-palette");
+  dialog.showModal = () => {
+    dialog.setAttribute("open", "");
+  };
+  dialog.close = () => {
+    dialog.removeAttribute("open");
+    dialog.dispatchEvent(new Event("close"));
+  };
+  return dialog;
+};
+
 describe("command palette", () => {
   beforeEach(() => {
     document.documentElement.dataset.commandPaletteListenersBound = "";
@@ -9,26 +35,7 @@ describe("command palette", () => {
   });
 
   it("closes explicitly on Escape", () => {
-    document.body.innerHTML = `
-      <button data-command-palette-trigger>Search</button>
-      <dialog id="command-palette" open>
-        <div>
-          <div class="command">
-            <header><input id="command-search-input" /></header>
-            <div role="menu">
-              <a role="menuitem" href="/settings">Settings</a>
-            </div>
-          </div>
-        </div>
-      </dialog>
-    `;
-
-    const dialog = document.getElementById("command-palette");
-    dialog.close = () => {
-      dialog.removeAttribute("open");
-      dialog.dispatchEvent(new Event("close"));
-    };
-
+    const dialog = renderPalette({ open: true });
     wireCommandPalette();
 
     const event = new KeyboardEvent("keydown", {
@@ -40,5 +47,58 @@ describe("command palette", () => {
 
     expect(event.defaultPrevented).toBe(true);
     expect(dialog.hasAttribute("open")).toBe(false);
+  });
+
+  it("opens and toggles closed with Ctrl+K and Cmd+K and focuses its search input", () => {
+    const dialog = renderPalette();
+    const trigger = document.getElementById("trigger");
+    const input = document.getElementById("command-search-input");
+    wireCommandPalette();
+    trigger.focus();
+
+    const ctrlK = new KeyboardEvent("keydown", { key: "k", ctrlKey: true, cancelable: true });
+    document.dispatchEvent(ctrlK);
+    expect(ctrlK.defaultPrevented).toBe(true);
+    expect(dialog.hasAttribute("open")).toBe(true);
+    expect(document.activeElement).toBe(input);
+
+    const cmdK = new KeyboardEvent("keydown", { key: "k", metaKey: true, cancelable: true });
+    document.dispatchEvent(cmdK);
+    expect(cmdK.defaultPrevented).toBe(true);
+    expect(dialog.hasAttribute("open")).toBe(false);
+  });
+
+  it("does not hijack Ctrl+K while focused in unrelated text entry controls", () => {
+    const dialog = renderPalette();
+    const editor = document.getElementById("editor");
+    wireCommandPalette();
+    editor.focus();
+
+    const ctrlK = new KeyboardEvent("keydown", { key: "k", ctrlKey: true, cancelable: true });
+    document.dispatchEvent(ctrlK);
+
+    expect(ctrlK.defaultPrevented).toBe(false);
+    expect(dialog.hasAttribute("open")).toBe(false);
+    expect(document.activeElement).toBe(editor);
+  });
+
+  it("keeps Escape dismissal working after restoring a cached HTML snapshot", () => {
+    renderPalette({ open: true });
+    wireCommandPalette();
+    const snapshot = document.body.innerHTML;
+
+    document.body.innerHTML = snapshot;
+    const restored = document.getElementById("command-palette");
+    restored.close = () => {
+      restored.removeAttribute("open");
+      restored.dispatchEvent(new Event("close"));
+    };
+    wireCommandPalette();
+
+    const event = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+    restored.dispatchEvent(event);
+
+    expect(event.defaultPrevented).toBe(true);
+    expect(restored.hasAttribute("open")).toBe(false);
   });
 });

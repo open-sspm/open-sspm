@@ -68,7 +68,6 @@ func (h *Handlers) HandleDiscoveryApps(c *echo.Context) error {
 
 	sourceOptions := discoverySourceOptions(stateView)
 	queryState := querystate.ParseDiscoveryAppsQuery(c.Request().URL.Query(), discoveryQuerySources(sourceOptions))
-	sourceNameOptions := discoverySourceNameOptions(queryState.Source.Kind, sourceOptions)
 	page := queryState.Page
 
 	totalCount, err := h.Q.CountSaaSAppsByFilters(ctx, gen.CountSaaSAppsByFiltersParams{
@@ -131,7 +130,6 @@ func (h *Handlers) HandleDiscoveryApps(c *echo.Context) error {
 	data := viewmodels.DiscoveryAppsViewData{
 		PaginatedListPageData: pagination.PageData(layout, len(items), "No discovered SaaS apps match the current filters.", ""),
 		SourceOptions:         sourceKindOptions(sourceOptions),
-		SourceNameOptions:     sourceNameOptions,
 		Query:                 queryState,
 		Items:                 items,
 		HasItems:              len(items) > 0,
@@ -157,7 +155,6 @@ func (h *Handlers) HandleDiscoveryHotspots(c *echo.Context) error {
 
 	sourceOptions := discoverySourceOptions(stateView)
 	queryState := querystate.ParseDiscoveryHotspotsQuery(c.Request().URL.Query(), discoveryQuerySources(sourceOptions))
-	sourceNameOptions := discoverySourceNameOptions(queryState.Source.Kind, sourceOptions)
 
 	rows, err := h.Q.ListSaaSAppHotspots(ctx, gen.ListSaaSAppHotspotsParams{
 		LimitRows:  discoveryHotspotsLimit,
@@ -194,13 +191,12 @@ func (h *Handlers) HandleDiscoveryHotspots(c *echo.Context) error {
 	}
 
 	data := viewmodels.DiscoveryHotspotsViewData{
-		Layout:            layout,
-		SourceOptions:     sourceKindOptions(sourceOptions),
-		SourceNameOptions: sourceNameOptions,
-		Query:             queryState,
-		Items:             items,
-		HasItems:          len(items) > 0,
-		EmptyStateMsg:     "No discovery hotspots are currently above the high-risk threshold.",
+		Layout:        layout,
+		SourceOptions: sourceKindOptions(sourceOptions),
+		Query:         queryState,
+		Items:         items,
+		HasItems:      len(items) > 0,
+		EmptyStateMsg: "No discovery hotspots are currently above the high-risk threshold.",
 	}
 
 	if isHX(c) && isHXTarget(c, "discovery-hotspots-results") {
@@ -813,17 +809,6 @@ func sourceKindOptions(sourceOptions []viewmodels.DiscoverySourceOption) []viewm
 			SourceKind: kind,
 			Label:      sourcePrimaryLabel(kind),
 		})
-	}
-	return out
-}
-
-func discoverySourceNameOptions(selectedSourceKind string, sourceOptions []viewmodels.DiscoverySourceOption) []viewmodels.DiscoverySourceOption {
-	out := make([]viewmodels.DiscoverySourceOption, 0, len(sourceOptions))
-	for _, option := range sourceOptions {
-		if selectedSourceKind != "" && option.SourceKind != selectedSourceKind {
-			continue
-		}
-		out = append(out, option)
 	}
 	return out
 }

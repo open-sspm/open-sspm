@@ -203,7 +203,11 @@ func TestProjectorRefreshAllNonHumanPrincipalReadModelsEvaluatesAndStoresPolicy(
 		if err != nil {
 			t.Fatalf("GetNonHumanPrincipalByRef(): %v", err)
 		}
-		expected, err := evaluator.EvaluateIdentity(evaluator.IdentityInput{
+		registry, err := evaluator.BuiltinRegistry()
+		if err != nil {
+			t.Fatalf("BuiltinRegistry(): %v", err)
+		}
+		expected, err := registry.EvaluateIdentity(evaluator.IdentityInput{
 			IdentityID:             principal.IdentityID,
 			PrincipalRef:           principal.PrincipalRef,
 			PrincipalType:          principal.PrincipalType,
@@ -249,6 +253,163 @@ func TestProjectorRefreshAllNonHumanPrincipalReadModelsEvaluatesAndStoresPolicy(
 		}
 		if len(packs) != len(expected.PolicyPacks) || packs[0].ID != expected.PolicyPacks[0].ID {
 			t.Fatalf("policy_packs_json = %+v, want %+v", packs, expected.PolicyPacks)
+		}
+	})
+}
+
+func TestProjectorRefreshAllNonHumanPrincipalReadModelsCoalescesServiceIdentityAndFiltersStale(t *testing.T) {
+	t.Parallel()
+
+	withReadModelsTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, q *gen.Queries, migrator *migrate.Migrate) {
+		migrateUpReadModels(t, migrator)
+
+		now := time.Now().UTC().Truncate(time.Second)
+		var ownerID int64
+		if err := pool.QueryRow(ctx, `
+			INSERT INTO identities (kind, display_name, primary_email)
+			VALUES ('human', 'Owner Example', 'owner@example.com')
+			RETURNING id
+		`).Scan(&ownerID); err != nil {
+			t.Fatalf("insert human owner identity: %v", err)
+		}
+
+		entraRunID := insertReadModelsSyncRun(t, ctx, pool, "entra", "tenant-1", now.Add(-4*time.Hour))
+		githubRunID := insertReadModelsSyncRun(t, ctx, pool, "github", "acme", now.Add(-30*time.Minute))
+
+		if _, err := pool.Exec(ctx, `
+			INSERT INTO identity_source_settings (source_kind, source_name, is_authoritative, updated_at)
+			VALUES ('entra', 'tenant-1', true, now())
+			ON CONFLICT (source_kind, source_name) DO UPDATE SET
+				is_authoritative = EXCLUDED.is_authoritative,
+				updated_at = now()
+		`); err != nil {
+			t.Fatalf("insert identity_source_settings: %v", err)
+		}
+		upsertConfiguredSourceState(t, ctx, pool, "entra", "tenant-1", now.Add(-4*time.Hour), now.Add(-90*time.Minute))
+		upsertConfiguredSourceState(t, ctx, pool, "github", "acme", now.Add(-30*time.Minute), now.Add(2*time.Hour))
+
+		var serviceAccountID int64
+		if err := pool.QueryRow(ctx, `
+			INSERT INTO accounts (
+				source_kind, source_name, external_id, email, display_name, status,
+				account_kind, entity_category, raw_json, seen_in_run_id, seen_at,
+				last_observed_run_id, last_observed_at, created_at, updated_at
+			)
+			VALUES (
+				'entra', 'tenant-1', 'sp:svc-123', 'service.principal@example.com', 'Azure Service Principal', 'active',
+				'service', 'service_principal', '{"status":"active"}'::jsonb, $1, now(),
+				$1, now(), now(), now()
+			)
+			RETURNING id
+		`, entraRunID).Scan(&serviceAccountID); err != nil {
+			t.Fatalf("insert service account: %v", err)
+		}
+		var serviceIdentityID int64
+		if err := pool.QueryRow(ctx, `
+			INSERT INTO identities (kind, display_name, primary_email)
+			VALUES ('service', 'Azure Service Principal', 'service.principal@example.com')
+			RETURNING id
+		`).Scan(&serviceIdentityID); err != nil {
+			t.Fatalf("insert service identity: %v", err)
+		}
+		if _, err := pool.Exec(ctx, `
+			INSERT INTO identity_accounts (identity_id, account_id, link_reason, confidence)
+			VALUES ($1, $2, 'seed', 1.0)
+		`, serviceIdentityID, serviceAccountID); err != nil {
+			t.Fatalf("insert identity_accounts: %v", err)
+		}
+
+		serviceAssetID := upsertReadModelsAppAsset(t, ctx, q, entraRunID, "entra", "tenant-1", "entra_service_principal", "svc-123", "Azure Service Principal")
+		if _, err := q.UpsertAppAssetGovernance(ctx, gen.UpsertAppAssetGovernanceParams{
+			AppAssetID:      serviceAssetID,
+			GovernanceState: "approved",
+			OwnerIdentityID: pgtype.Int8{Int64: ownerID, Valid: true},
+		}); err != nil {
+			t.Fatalf("UpsertAppAssetGovernance(service): %v", err)
+		}
+		insertReadModelsCredentialArtifact(t, ctx, pool, entraRunID, readModelsCredentialArtifactSeed{
+			SourceKind:          "entra",
+			SourceName:          "tenant-1",
+			AssetRefKind:        "app_asset",
+			AssetRefExternalID:  "entra_service_principal:svc-123",
+			CredentialKind:      "entra_client_secret",
+			ExternalID:          "secret-owned",
+			DisplayName:         "Owned Secret",
+			Status:              "active",
+			ExpiresAtSource:     now.Add(-24 * time.Hour),
+			LastUsedAtSource:    now.Add(-120 * 24 * time.Hour),
+			CreatedByExternalID: "owner@example.com",
+		})
+
+		githubAssetID := upsertReadModelsAppAsset(t, ctx, q, githubRunID, "github", "acme", "github_app", "github-actions", "GitHub Actions")
+		insertReadModelsCredentialArtifact(t, ctx, pool, githubRunID, readModelsCredentialArtifactSeed{
+			SourceKind:         "github",
+			SourceName:         "acme",
+			AssetRefKind:       "app_asset",
+			AssetRefExternalID: "github_app:github-actions",
+			CredentialKind:     "github_pat_fine_grained",
+			ExternalID:         "pat-unowned",
+			DisplayName:        "Unowned PAT",
+			Status:             "active",
+			LastUsedAtSource:   now.Add(-120 * 24 * time.Hour),
+		})
+
+		if _, err := q.RefreshAllAppAssetReadModels(ctx); err != nil {
+			t.Fatalf("RefreshAllAppAssetReadModels(): %v", err)
+		}
+
+		projector := NewProjector(pool, nil, RefreshConfig{})
+		if err := projector.RefreshAllCredentialArtifactRiskReadModels(ctx); err != nil {
+			t.Fatalf("RefreshAllCredentialArtifactRiskReadModels(): %v", err)
+		}
+		if err := projector.RefreshAllNonHumanPrincipalReadModels(ctx); err != nil {
+			t.Fatalf("RefreshAllNonHumanPrincipalReadModels(): %v", err)
+		}
+		if err := projector.RefreshAllNonHumanPrincipalReadModels(ctx); err != nil {
+			t.Fatalf("second RefreshAllNonHumanPrincipalReadModels(): %v", err)
+		}
+
+		servicePrincipal, err := q.GetNonHumanPrincipalByRef(ctx, "identity-"+int64String(serviceIdentityID))
+		if err != nil {
+			t.Fatalf("GetNonHumanPrincipalByRef(service): %v", err)
+		}
+		if servicePrincipal.FreshnessState != "stale" || !servicePrincipal.HasStaleEvidence {
+			t.Fatalf("service freshness = %q stale=%v", servicePrincipal.FreshnessState, servicePrincipal.HasStaleEvidence)
+		}
+		if servicePrincipal.OwnerPresence != "owned" || servicePrincipal.GovernanceState != "approved" {
+			t.Fatalf("service owner/governance = %q/%q", servicePrincipal.OwnerPresence, servicePrincipal.GovernanceState)
+		}
+
+		githubPrincipal, err := q.GetNonHumanPrincipalByRef(ctx, "app-asset-"+int64String(githubAssetID))
+		if err != nil {
+			t.Fatalf("GetNonHumanPrincipalByRef(github): %v", err)
+		}
+		if githubPrincipal.OwnerPresence != "unknown" {
+			t.Fatalf("github owner_presence = %q want unknown", githubPrincipal.OwnerPresence)
+		}
+		if githubPrincipal.FreshnessState != "current" {
+			t.Fatalf("github freshness = %q want current", githubPrincipal.FreshnessState)
+		}
+
+		staleRows, err := q.ListNonHumanPrincipalsPageByFilters(ctx, gen.ListNonHumanPrincipalsPageByFiltersParams{
+			FreshnessState:        "stale",
+			ConfiguredSourceKinds: []string{"entra", "github"},
+			ConfiguredSourceNames: []string{"tenant-1", "acme"},
+			PageLimit:             10,
+		})
+		if err != nil {
+			t.Fatalf("ListNonHumanPrincipalsPageByFilters(stale): %v", err)
+		}
+		if len(staleRows) != 1 || staleRows[0].PrincipalRef != "identity-"+int64String(serviceIdentityID) {
+			t.Fatalf("stale rows = %#v", staleRows)
+		}
+
+		ownerCoverage, err := q.CountConfiguredNonHumanPrincipalOwnerCoverage(ctx)
+		if err != nil {
+			t.Fatalf("CountConfiguredNonHumanPrincipalOwnerCoverage(): %v", err)
+		}
+		if ownerCoverage.PrincipalCount != 2 || ownerCoverage.WithOwnerCount != 1 {
+			t.Fatalf("owner coverage = %+v", ownerCoverage)
 		}
 	})
 }
@@ -785,6 +946,13 @@ func upsertReadModelsAppAsset(t *testing.T, ctx context.Context, q *gen.Queries,
 	}); err != nil {
 		t.Fatalf("UpsertAppAssetsBulkBySource(): %v", err)
 	}
+	if _, err := q.PromoteAppAssetsSeenInRunBySource(ctx, gen.PromoteAppAssetsSeenInRunBySourceParams{
+		LastObservedRunID: runID,
+		SourceKind:        sourceKind,
+		SourceName:        sourceName,
+	}); err != nil {
+		t.Fatalf("PromoteAppAssetsSeenInRunBySource(): %v", err)
+	}
 
 	appAsset, err := q.GetAppAssetBySourceAndKindAndExternalID(ctx, gen.GetAppAssetBySourceAndKindAndExternalIDParams{
 		SourceKind: sourceKind,
@@ -901,9 +1069,13 @@ type readModelsCredentialMetricCase struct {
 func expectedHighRiskCredentialAttributionFromPolicy(t *testing.T, evaluatedAt time.Time, cases []readModelsCredentialMetricCase) (int64, int64) {
 	t.Helper()
 
+	registry, err := evaluator.BuiltinRegistry()
+	if err != nil {
+		t.Fatalf("BuiltinRegistry(): %v", err)
+	}
 	var highRiskCount, highRiskWithAttributionCount int64
 	for _, tc := range cases {
-		result, err := evaluator.EvaluateCredential(readModelsCredentialPolicyInput(tc.seed, evaluatedAt))
+		result, err := registry.EvaluateCredential(readModelsCredentialPolicyInput(tc.seed, evaluatedAt))
 		if err != nil {
 			t.Fatalf("EvaluateCredential(%s): %v", tc.seed.ExternalID, err)
 		}

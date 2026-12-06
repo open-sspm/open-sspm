@@ -29,7 +29,6 @@ require (
 	github.com/open-sspm/open-sspm-spec v0.0.0-20260712150907-5fb571b42a6f
 	github.com/prometheus/client_golang v1.25.0
 	github.com/spf13/cobra v1.10.2
-	go.yaml.in/yaml/v4 v4.0.0
 	golang.org/x/net v0.63.0
 	golang.org/x/oauth2 v0.38.0
 	golang.org/x/sync v0.25.0

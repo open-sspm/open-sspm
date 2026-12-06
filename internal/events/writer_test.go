@@ -2,6 +2,7 @@ package events
 
 import (
 	"context"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -26,11 +27,24 @@ func TestEventDedupeHashPrefersStableSourceID(t *testing.T) {
 	}
 }
 
-func TestWriteEventRejectsMissingRawPayload(t *testing.T) {
+func TestWriteEventRejectsUnconfiguredWriterAndMissingRawPayload(t *testing.T) {
 	writer := NewWriter(nil)
-	_, err := writer.WriteEvent(context.Background(), records.EventRecord{}, WriteOptions{})
-	if err == nil {
-		t.Fatal("expected unconfigured writer to fail")
+	if _, err := writer.WriteEvent(context.Background(), records.EventRecord{}, WriteOptions{}); err == nil || !strings.Contains(err.Error(), "not configured") {
+		t.Fatalf("WriteEvent(nil db) err = %v, want not configured error", err)
+	}
+
+	_, err := normalizeEventRecord(records.EventRecord{
+		Source:          records.SourceRef{Kind: "okta", Name: "example.okta.com"},
+		Channel:         "event_hook",
+		ProviderEventID: "evt-1",
+		DedupeKeyValue:  "provider:evt-1",
+		EventType:       "user.lifecycle.create",
+		Category:        "identity",
+		Action:          "create",
+		OccurredAt:      time.Date(2026, 5, 16, 12, 0, 0, 0, time.UTC),
+	}, WriteOptions{})
+	if err == nil || !strings.Contains(err.Error(), "raw payload is required") {
+		t.Fatalf("normalizeEventRecord(missing raw) err = %v, want raw payload is required", err)
 	}
 }
 

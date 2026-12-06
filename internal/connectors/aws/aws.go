@@ -99,7 +99,6 @@ type CloudTrailEvent struct {
 	Source      string
 	Username    string
 	Timestamp   time.Time
-	CloudTrail  string
 	AccessKeyID string
 	RawJSON     []byte
 }
@@ -223,7 +222,6 @@ func mapCloudTrailEvent(item cloudtrailtypes.Event) CloudTrailEvent {
 		Source:      strings.TrimSpace(aws.ToString(item.EventSource)),
 		Username:    strings.TrimSpace(aws.ToString(item.Username)),
 		Timestamp:   aws.ToTime(item.EventTime).UTC(),
-		CloudTrail:  strings.TrimSpace(aws.ToString(item.CloudTrailEvent)),
 		AccessKeyID: strings.TrimSpace(aws.ToString(item.AccessKeyId)),
 		RawJSON:     raw,
 	}

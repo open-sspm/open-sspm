@@ -201,10 +201,10 @@ func TestHandleIdentityShowRendersEntitlementDetails(t *testing.T) {
 		}
 		assertContains(t, body, "github-user-1")
 		assertContains(t, body, "github_team_repo_permission")
-		assertNotContains(t, body, `hx-trigger="intersect once, oss-panel-visible"`)
+		assertNotContains(t, body, `hx-trigger="intersect once"`)
 
 		boosted := renderIdentityShowBoosted(t, h, identityID)
-		assertContains(t, boosted, `hx-trigger="intersect once, oss-panel-visible"`)
+		assertContains(t, boosted, `hx-trigger="intersect once"`)
 		assertContains(t, boosted, `hx-request=`)
 		assertContains(t, boosted, `timeout`)
 		assertContains(t, boosted, `data-hx-lazy-error-template`)

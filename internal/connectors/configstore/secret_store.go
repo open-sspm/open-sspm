@@ -550,7 +550,7 @@ func ResolveConfig(kind string, publicRaw []byte, secretValues SecretValues) ([]
 }
 
 func ResolveConfigWithSecretPresence(kind string, publicRaw []byte, presence map[string]bool) ([]byte, error) {
-	return ResolveConfig(kind, publicRaw, placeholderSecretValues(kind, presence))
+	return ResolveConfig(kind, publicRaw, placeholderSecretValues(presence))
 }
 
 func SecretPresenceByKind(secretRows []gen.ConnectorSecret) map[string]map[string]bool {
@@ -586,7 +586,7 @@ func decodeTypedConfig(kind string, raw []byte) (any, error) {
 	}
 }
 
-func placeholderSecretValues(kind string, presence map[string]bool) SecretValues {
+func placeholderSecretValues(presence map[string]bool) SecretValues {
 	out := SecretValues{}
 	if presence == nil {
 		return out

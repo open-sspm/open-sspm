@@ -31,10 +31,6 @@ type OktaIntegration struct {
 	lastRunID              int64
 }
 
-func NewOktaIntegration(client *Client, sourceName string, workers int, discoveryEnabled bool) *OktaIntegration {
-	return NewOktaIntegrationWithDiscoveryPolling(client, sourceName, workers, discoveryEnabled, true)
-}
-
 func NewOktaIntegrationWithDiscoveryPolling(client *Client, sourceName string, workers int, discoveryEnabled, discoveryPollerEnabled bool) *OktaIntegration {
 	if workers < 1 {
 		workers = 3
@@ -123,7 +119,7 @@ func (i *OktaIntegration) runFull(ctx context.Context, q *gen.Queries, pool *pgx
 	report(registry.Event{Source: "okta", Stage: "list-users", Current: 1, Total: 1, Message: fmt.Sprintf("found %d users", len(users))})
 	report(registry.Event{Source: "okta", Stage: "sync-users", Current: 0, Total: int64(len(users)), Message: fmt.Sprintf("syncing %d users", len(users))})
 
-	if err := i.syncOktaAccountsRecords(ctx, emitter, report, runID, users); err != nil {
+	if err := i.syncOktaAccountsRecords(ctx, emitter, report, users); err != nil {
 		report(registry.Event{Source: "okta", Stage: "sync-users", Message: err.Error(), Err: err})
 		return registry.FailSyncRun(ctx, q, runID, err, registry.SyncErrorKindDB)
 	}
@@ -131,7 +127,7 @@ func (i *OktaIntegration) runFull(ctx context.Context, q *gen.Queries, pool *pgx
 	if err := beginOktaSnapshot(ctx, emitter, i.sourceName, records.ResourceGroup, runID); err != nil {
 		return registry.FailSyncRun(ctx, q, runID, err, registry.SyncErrorKindDB)
 	}
-	if err := i.syncOktaGroupsRecords(ctx, emitter, report, runID); err != nil {
+	if err := i.syncOktaGroupsRecords(ctx, emitter, report); err != nil {
 		report(registry.Event{Source: "okta", Stage: "sync-groups", Message: err.Error(), Err: err})
 		return registry.FailSyncRun(ctx, q, runID, err, registry.SyncErrorKindDB)
 	}
@@ -142,13 +138,13 @@ func (i *OktaIntegration) runFull(ctx context.Context, q *gen.Queries, pool *pgx
 	if err := beginOktaSnapshot(ctx, emitter, i.sourceName, records.ResourceEntitlement, runID); err != nil {
 		return registry.FailSyncRun(ctx, q, runID, err, registry.SyncErrorKindDB)
 	}
-	appIDs, err := i.syncOktaAppAssignmentsRecords(ctx, emitter, report, runID)
+	appIDs, err := i.syncOktaAppAssignmentsRecords(ctx, emitter, report)
 	if err != nil {
 		report(registry.Event{Source: "okta", Stage: "sync-app-assignments", Message: err.Error(), Err: err})
 		return registry.FailSyncRun(ctx, q, runID, err, registry.SyncErrorKindDB)
 	}
 
-	if err := i.syncOktaAppGroupAssignmentsRecords(ctx, emitter, report, runID, appIDs); err != nil {
+	if err := i.syncOktaAppGroupAssignmentsRecords(ctx, emitter, report, appIDs); err != nil {
 		report(registry.Event{Source: "okta", Stage: "sync-app-group-assignments", Message: err.Error(), Err: err})
 		return registry.FailSyncRun(ctx, q, runID, err, registry.SyncErrorKindDB)
 	}
@@ -171,14 +167,13 @@ func (i *OktaIntegration) runDiscovery(ctx context.Context, q *gen.Queries, pool
 		return err
 	}
 	emitter := recorddispatch.NewDispatcher(nil, recorddispatch.NewOktaStateProjector(q, runID))
-	if err := i.syncDiscoveryRecords(ctx, q, emitter, report, runID); err != nil {
+	if err := i.syncDiscoveryRecords(ctx, q, emitter, report); err != nil {
 		report(registry.Event{Source: "okta", Stage: "write-discovery", Message: err.Error(), Err: err})
 		return registry.FailSyncRun(ctx, q, runID, err, registry.SyncErrorKindUnknown)
 	}
-	if err := registry.FinalizeDiscoveryRun(ctx, q, pool, runID, "okta", i.sourceName, time.Since(started)); err != nil {
-		return registry.FailSyncRun(ctx, q, runID, err, registry.SyncErrorKindDB)
-	}
-	if err := i.seedOktaAutoBindings(ctx, q); err != nil {
+	if err := registry.FinalizeDiscoveryRunWithHooks(ctx, q, pool, runID, "okta", i.sourceName, time.Since(started), nil, func(ctx context.Context, qtx *gen.Queries) error {
+		return i.seedOktaAutoBindings(ctx, qtx)
+	}); err != nil {
 		return registry.FailSyncRun(ctx, q, runID, err, registry.SyncErrorKindDB)
 	}
 	slog.Info("okta discovery sync complete", "source", i.sourceName)
@@ -702,14 +697,14 @@ func (i *OktaIntegration) seedOktaAutoBindings(ctx context.Context, q *gen.Queri
 		}
 	}
 
-	boundCount := 0
+	bindings := make([]gen.UpsertSaaSAppBindingParams, 0, len(rows))
 	for _, row := range rows {
 		connectorKind := strings.ToLower(strings.TrimSpace(row.IntegrationKind))
 		connectorSource := strings.TrimSpace(connectorSourceByKind[connectorKind])
 		if connectorSource == "" {
 			continue
 		}
-		if err := q.UpsertSaaSAppBinding(ctx, gen.UpsertSaaSAppBindingParams{
+		bindings = append(bindings, gen.UpsertSaaSAppBindingParams{
 			SaasAppID:           row.SaasAppID,
 			ConnectorKind:       connectorKind,
 			ConnectorSourceName: connectorSource,
@@ -717,16 +712,8 @@ func (i *OktaIntegration) seedOktaAutoBindings(ctx context.Context, q *gen.Queri
 			Confidence:          0.8,
 			IsPrimary:           false,
 			CreatedByAuthUserID: pgtype.Int8{},
-		}); err != nil {
-			return fmt.Errorf("upsert okta auto binding for app %d: %w", row.SaasAppID, err)
-		}
-		boundCount++
+		})
 	}
 
-	if boundCount > 0 {
-		if _, err := q.RecomputePrimarySaaSAppBindingsForAll(ctx); err != nil {
-			return fmt.Errorf("recompute primary bindings: %w", err)
-		}
-	}
-	return nil
+	return registry.UpsertAndRecomputeSaaSAppBindings(ctx, q, bindings)
 }

@@ -52,4 +52,4 @@ const init = (el) => {
   };
 };
 
-register("page-title", "#page-title:not([data-page-title-initialized])", init);
+register("page-title", "#page-title", init);

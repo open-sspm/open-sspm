@@ -36,18 +36,14 @@ func (h *Handlers) HandleIdentities(c *echo.Context) error {
 
 	const perPage = 20
 	sourcePairs := availableIdentitySourcePairs(stateView)
-	sourceKindOptions := identitySourceKindOptions(sourcePairs)
 	queryState := querystate.ParseIdentitiesQuery(c.Request().URL.Query(), programmaticQuerySources(sourcePairs))
 	queryState.IdentityType = "human"
-	sourceNameOptions := identitySourceNameOptions(queryState.Source.Kind, sourcePairs)
 	page := queryState.Page
 	pagination := newPaginatedListState(0, page, perPage)
 
 	data := viewmodels.IdentitiesViewData{
 		PaginatedListPageData: pagination.PageData(layout, 0, "No identities found yet.", ""),
 		Items:                 nil,
-		Sources:               sourceKindOptions,
-		SourceNameOptions:     sourceNameOptions,
 		Query:                 queryState,
 	}
 	renderIdentities := func() error {
@@ -76,14 +72,11 @@ func (h *Handlers) HandleIdentities(c *echo.Context) error {
 		return h.RenderError(c, err)
 	}
 	data.Summary = viewmodels.IdentitiesSummary{
-		Total:           summaryRow.TotalCount,
-		ActionRequired:  summaryRow.ActionRequiredCount,
-		Review:          summaryRow.ReviewCount,
-		Privileged:      summaryRow.PrivilegedCount,
-		StalePrivileged: summaryRow.StalePrivilegedCount,
-		MissingAnchor:   summaryRow.MissingAnchorCount,
-		Suspended:       summaryRow.SuspendedCount,
-		Stale:           summaryRow.StaleCount,
+		Total:          summaryRow.TotalCount,
+		ActionRequired: summaryRow.ActionRequiredCount,
+		Privileged:     summaryRow.PrivilegedCount,
+		MissingAnchor:  summaryRow.MissingAnchorCount,
+		Suspended:      summaryRow.SuspendedCount,
 	}
 
 	listParams := func(offset int32) gen.ListIdentitiesInventoryPageByFiltersParams {
@@ -155,7 +148,6 @@ func (h *Handlers) HandleIdentities(c *echo.Context) error {
 	for _, row := range rows {
 		items = append(items, viewmodels.IdentityListItem{
 			ID:                row.ID,
-			Initials:          identityInitials(row.DisplayName, row.PrimaryEmail),
 			NamePrimary:       identityNamePrimary(row.DisplayName, row.PrimaryEmail, row.ID),
 			NameSecondary:     identityNameSecondary(row.DisplayName, row.PrimaryEmail),
 			IdentityType:      strings.TrimSpace(row.IdentityType),
@@ -165,9 +157,7 @@ func (h *Handlers) HandleIdentities(c *echo.Context) error {
 			IntegrationsCount: row.IntegrationCount,
 			PrivilegedRoles:   row.PrivilegedRoles,
 			Status:            strings.TrimSpace(row.Status),
-			ActivityState:     strings.TrimSpace(row.ActivityState),
 			LastSeen:          calendarDateWithRelativeDisplay(row.LastSeenAt),
-			FirstSeen:         calendarDateDisplay(row.FirstSeenAt),
 			RowState:          strings.TrimSpace(row.RowState),
 		})
 	}
@@ -280,37 +270,6 @@ func identitySourceKindOptions(sourcePairs []viewmodels.ProgrammaticSourceOption
 	}
 	sort.Slice(out, func(i, j int) bool {
 		return out[i].Label < out[j].Label
-	})
-	return out
-}
-
-func identitySourceNameOptions(selectedSourceKind string, sourcePairs []viewmodels.ProgrammaticSourceOption) []viewmodels.ProgrammaticSourceOption {
-	selectedSourceKind = NormalizeConnectorKind(selectedSourceKind)
-	out := make([]viewmodels.ProgrammaticSourceOption, 0, len(sourcePairs))
-	seenNames := map[string]struct{}{}
-	for _, source := range sourcePairs {
-		kind := NormalizeConnectorKind(source.SourceKind)
-		if selectedSourceKind != "" && kind != selectedSourceKind {
-			continue
-		}
-		if selectedSourceKind == "" {
-			nameKey := strings.ToLower(strings.TrimSpace(source.SourceName))
-			if nameKey == "" {
-				continue
-			}
-			if _, ok := seenNames[nameKey]; ok {
-				continue
-			}
-			seenNames[nameKey] = struct{}{}
-		}
-		out = append(out, viewmodels.ProgrammaticSourceOption{
-			SourceKind: kind,
-			SourceName: source.SourceName,
-			Label:      source.SourceName,
-		})
-	}
-	sort.Slice(out, func(i, j int) bool {
-		return strings.ToLower(out[i].SourceName) < strings.ToLower(out[j].SourceName)
 	})
 	return out
 }
@@ -521,7 +480,6 @@ func (h *Handlers) HandleIdentityShow(c *echo.Context) error {
 
 	now := time.Now().UTC()
 	namePrimary := identityNamePrimary(summary.DisplayName, summary.PrimaryEmail, summary.ID)
-	groupMode := viewmodels.IdentityEntitlementGroupResource
 	accountSortMode := viewmodels.ParseLinkedAccountSortMode(c.QueryParam("account_sort"))
 	accountQuery := strings.TrimSpace(c.QueryParam("account_q"))
 	entitlementQuery := strings.TrimSpace(c.QueryParam("entitlement_q"))
@@ -532,7 +490,6 @@ func (h *Handlers) HandleIdentityShow(c *echo.Context) error {
 	loadHref := identityShowLoadHref(c, basePath)
 
 	query := viewmodels.IdentityShowQuery{
-		Group:              groupMode,
 		AccountQuery:       accountQuery,
 		EntitlementQuery:   entitlementQuery,
 		AccountSort:        accountSortMode,
@@ -574,7 +531,6 @@ func (h *Handlers) HandleIdentityShow(c *echo.Context) error {
 			RootHref:  breadcrumbRootHref,
 			KindLabel: breadcrumbKindLabel,
 			KindHref:  breadcrumbKindHref,
-			Current:   namePrimary,
 		},
 		Profile: viewmodels.IdentityShowProfile{
 			Identity:               summary,
@@ -584,8 +540,6 @@ func (h *Handlers) HandleIdentityShow(c *echo.Context) error {
 			AvatarClass:            views.AppAvatarClass(namePrimary),
 			IdentityTypeLabel:      identityTypeLabel,
 			Facts:                  identityProfileFacts(summary, identityProfileHintSet{}, viewmodels.TimeDisplay{}),
-			CreatedOn:              calendarDateDisplay(summary.CreatedAt),
-			UpdatedOn:              calendarDateDisplay(summary.UpdatedAt),
 			NonHumanIdentitiesHref: nonHumanIdentitiesHref,
 		},
 		GraphFacts: viewmodels.IdentityShowGraphFactsPanel{
@@ -674,7 +628,6 @@ func (h *Handlers) HandleIdentityShow(c *echo.Context) error {
 				Account:          account,
 				EntitlementCount: entitlementsByAccountID[account.ID],
 				DetailHref:       linkedAccountDetailHref(account),
-				StatusActive:     isActive,
 				LastSignIn:       lastSignIn,
 				LastSignInUnix:   accountLastSignInUnixByID[account.ID],
 				Dormant:          dormant,
@@ -807,7 +760,7 @@ func (h *Handlers) HandleIdentityShow(c *echo.Context) error {
 			FilterChips:      entitlementFilterChips,
 			ClearFiltersHref: viewmodels.BuildIdentityShowHref(basePath, clearFiltersQuery),
 			FormHiddenInputs: entitlementFormHiddenInputs,
-			Groups:           identitydomain.BuildEntitlementGroups(filteredEntitlements, groupMode),
+			Groups:           identitydomain.BuildEntitlementGroups(filteredEntitlements),
 			HasItems:         len(filteredEntitlements) > 0,
 			HasFilter:        hasEntitlementFilter,
 			Loaded:           true,
@@ -924,7 +877,6 @@ func identityGraphAnchorViews(now time.Time, rows []gen.IdentityAnchor) []viewmo
 			ID:                    row.ID,
 			AnchorKind:            strings.TrimSpace(row.AnchorKind),
 			Issuer:                strings.TrimSpace(row.Issuer),
-			AnchorValue:           strings.TrimSpace(row.AnchorValue),
 			NormalizedAnchorValue: strings.TrimSpace(row.NormalizedAnchorValue),
 			TrustLevel:            strings.TrimSpace(row.TrustLevel),
 			LifecycleState:        strings.TrimSpace(row.LifecycleState),

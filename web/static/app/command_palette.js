@@ -7,7 +7,7 @@
 const DIALOG_ID = "command-palette";
 const TRIGGER_ATTR = "data-command-palette-trigger";
 const DOCUMENT_BOUND_ATTR = "commandPaletteListenersBound";
-const DIALOG_BOUND_ATTR = "commandPaletteBound";
+const boundCommandDialogs = new WeakSet();
 
 const getDialog = () => document.getElementById(DIALOG_ID);
 
@@ -122,9 +122,9 @@ export const wireCommandPalette = () => {
 
   const dialog = getDialog();
   if (!(dialog instanceof HTMLElement)) return;
-  if (dialog.dataset[DIALOG_BOUND_ATTR] === "true") return;
+  if (boundCommandDialogs.has(dialog)) return;
 
   dialog.addEventListener("click", handleDialogClick);
   dialog.addEventListener("keydown", handleDialogKeydown);
-  dialog.dataset[DIALOG_BOUND_ATTR] = "true";
+  boundCommandDialogs.add(dialog);
 };

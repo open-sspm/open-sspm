@@ -9,7 +9,7 @@ import (
 func TestOktaIntegration_SupportsRunMode(t *testing.T) {
 	t.Parallel()
 
-	full := NewOktaIntegration(&Client{BaseURL: "https://example.okta.com", Token: "token"}, "example.okta.com", 1, false)
+	full := NewOktaIntegrationWithDiscoveryPolling(&Client{BaseURL: "https://example.okta.com", Token: "token"}, "example.okta.com", 1, false, true)
 	if !full.SupportsRunMode(registry.RunModeFull) {
 		t.Fatalf("full mode should be supported when an API client is configured")
 	}
@@ -20,7 +20,7 @@ func TestOktaIntegration_SupportsRunMode(t *testing.T) {
 		t.Fatalf("tail mode should be supported when an API client is configured")
 	}
 
-	discovery := NewOktaIntegration(&Client{BaseURL: "https://example.okta.com", Token: "token"}, "example.okta.com", 1, true)
+	discovery := NewOktaIntegrationWithDiscoveryPolling(&Client{BaseURL: "https://example.okta.com", Token: "token"}, "example.okta.com", 1, true, true)
 	if !discovery.SupportsRunMode(registry.RunModeDiscovery) {
 		t.Fatalf("discovery mode should be supported when discovery polling is enabled")
 	}

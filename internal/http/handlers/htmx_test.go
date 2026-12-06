@@ -198,6 +198,34 @@ func TestRedirectWithFlashUsesHXLocationForBoostedHTMX(t *testing.T) {
 	}
 }
 
+func TestRedirectWithFlashUsesFlashCookieForNonBoostedHTMX(t *testing.T) {
+	c, rec := newTestContext(http.MethodPost, "http://example.com/findings/rulesets/demo/override")
+	c.Request().Header.Set("HX-Request", "true")
+	c.Set(ContextKeyAuthCookieSecure, true)
+
+	err := redirectWithFlash(c, "/findings/rulesets/demo", viewmodels.ToastViewData{
+		Category: "success",
+		Title:    "Saved",
+	})
+	if err != nil {
+		t.Fatalf("redirectWithFlash() error = %v", err)
+	}
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d", rec.Code, http.StatusOK)
+	}
+	if got := rec.Header().Get("HX-Redirect"); got != "/findings/rulesets/demo" {
+		t.Fatalf("HX-Redirect = %q, want %q", got, "/findings/rulesets/demo")
+	}
+	if trigger := rec.Header().Get("HX-Trigger"); trigger != "" {
+		t.Fatalf("HX-Trigger = %q, want empty when using HX-Redirect", trigger)
+	}
+	cookie := rec.Header().Get(echo.HeaderSetCookie)
+	if !strings.Contains(cookie, flashToastCookieName+"=") || !strings.Contains(cookie, "Secure") {
+		t.Fatalf("Set-Cookie = %q, want secure %s flash cookie", cookie, flashToastCookieName)
+	}
+}
+
 func TestHandleFindingsRulesetAddsVaryForHTMXVariants(t *testing.T) {
 	c, rec := newTestContext(http.MethodGet, "http://example.com/findings/rulesets/")
 	c.SetPathValues(echo.PathValues{{Name: "rulesetKey", Value: ""}})

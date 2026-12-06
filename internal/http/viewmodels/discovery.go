@@ -30,11 +30,10 @@ type DiscoveryAppListItem struct {
 
 type DiscoveryAppsViewData struct {
 	PaginatedListPageData
-	SourceOptions     []DiscoverySourceOption
-	SourceNameOptions []DiscoverySourceOption
-	Query             querystate.DiscoveryAppsQuery
-	Items             []DiscoveryAppListItem
-	HasItems          bool
+	SourceOptions []DiscoverySourceOption
+	Query         querystate.DiscoveryAppsQuery
+	Items         []DiscoveryAppListItem
+	HasItems      bool
 }
 
 type DiscoveryHotspotItem struct {
@@ -55,13 +54,12 @@ type DiscoveryHotspotItem struct {
 }
 
 type DiscoveryHotspotsViewData struct {
-	Layout            LayoutData
-	SourceOptions     []DiscoverySourceOption
-	SourceNameOptions []DiscoverySourceOption
-	Query             querystate.DiscoveryHotspotsQuery
-	Items             []DiscoveryHotspotItem
-	HasItems          bool
-	EmptyStateMsg     string
+	Layout        LayoutData
+	SourceOptions []DiscoverySourceOption
+	Query         querystate.DiscoveryHotspotsQuery
+	Items         []DiscoveryHotspotItem
+	HasItems      bool
+	EmptyStateMsg string
 }
 
 type DiscoverySourceEvidenceItem struct {
