@@ -271,7 +271,7 @@ func CredentialsAskBar(data viewmodels.CredentialsViewData) AskBarConfig {
 			Field:    "source_kind",
 			Value:    q.Source.Kind,
 			KeyLabel: "source",
-			Label:    HumanizeProgrammaticKind(q.Source.Kind),
+			Label:    HumanizeConnectorKind(q.Source.Kind),
 		})
 		hidden = append(hidden, AskBarHidden{Name: "source_kind", Value: q.Source.Kind})
 	}
@@ -578,7 +578,7 @@ func ConnectedAppsAskBar(data viewmodels.ConnectedAppsViewData) AskBarConfig {
 	}
 
 	return AskBarConfig{
-		Placeholder: "try: unreviewed · approved · action-required · or type an app name",
+		Placeholder: "Search OAuth apps",
 		AriaLabel:   "Filter OAuth apps",
 		SearchValue: strings.TrimSpace(q.Q),
 		Chips:       chips,
@@ -627,7 +627,7 @@ func AppAssetsAskBar(data viewmodels.AppAssetsViewData) AskBarConfig {
 			Field:    "source_kind",
 			Value:    q.Source.Kind,
 			KeyLabel: "source",
-			Label:    HumanizeProgrammaticKind(q.Source.Kind),
+			Label:    HumanizeConnectorKind(q.Source.Kind),
 		})
 		hidden = append(hidden, AskBarHidden{Name: "source_kind", Value: q.Source.Kind})
 	}
@@ -659,7 +659,7 @@ func AppAssetsAskBar(data viewmodels.AppAssetsViewData) AskBarConfig {
 	}
 
 	return AskBarConfig{
-		Placeholder: "try: github · entra · oauth · or type a name",
+		Placeholder: "Search app assets",
 		AriaLabel:   "Filter app assets",
 		SearchValue: strings.TrimSpace(q.Q),
 		Chips:       chips,
@@ -703,7 +703,7 @@ func programmaticSourceKeywords(sources []viewmodels.ProgrammaticSourceOption) m
 		}
 		label := strings.TrimSpace(src.Label)
 		if label == "" {
-			label = HumanizeProgrammaticKind(kind)
+			label = HumanizeConnectorKind(kind)
 		}
 		for _, key := range programmaticSourceTokenKeys(kind) {
 			addProgrammaticSourceKeyword(keywords, key, kind, label)
@@ -760,7 +760,7 @@ func DiscoveryAppsAskBar(data viewmodels.DiscoveryAppsViewData) AskBarConfig {
 			Field:    "source_kind",
 			Value:    q.Source.Kind,
 			KeyLabel: "source",
-			Label:    HumanizeProgrammaticKind(q.Source.Kind),
+			Label:    HumanizeConnectorKind(q.Source.Kind),
 		})
 		hidden = append(hidden, AskBarHidden{Name: "source_kind", Value: q.Source.Kind})
 	}
@@ -839,7 +839,7 @@ func DiscoveryAppsAskBar(data viewmodels.DiscoveryAppsViewData) AskBarConfig {
 	}
 
 	return AskBarConfig{
-		Placeholder: "try: unreviewed · unmanaged · critical · github · or type a name",
+		Placeholder: "Search discovered apps",
 		AriaLabel:   "Filter discovered apps",
 		SearchValue: strings.TrimSpace(q.Q),
 		Chips:       chips,
@@ -895,7 +895,7 @@ func NonHumanIdentitiesAskBar(data viewmodels.NonHumanIdentitiesViewData) AskBar
 			Field:    "source_kind",
 			Value:    q.Source.Kind,
 			KeyLabel: "source",
-			Label:    HumanizeProgrammaticKind(q.Source.Kind),
+			Label:    HumanizeConnectorKind(q.Source.Kind),
 		})
 		hidden = append(hidden, AskBarHidden{Name: "source_kind", Value: q.Source.Kind})
 	}

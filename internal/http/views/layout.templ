@@ -48,9 +48,9 @@ templ Layout(data viewmodels.LayoutData) {
 										<span class="text-xs text-muted-foreground cursor-pointer">Viewer</span>
 									}
 								</span>
-								<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" class="h-4 w-4 text-muted-foreground transition-transform cursor-pointer" data-chevron aria-hidden="true">
-									<path fill-rule="evenodd" d="M5.23 7.21a.75.75 0 0 1 1.06.02L10 10.94l3.71-3.71a.75.75 0 1 1 1.06 1.06l-4.24 4.24a.75.75 0 0 1-1.06 0L5.21 8.29a.75.75 0 0 1 .02-1.08Z" clip-rule="evenodd"/>
-								</svg>
+								<span class="cursor-pointer text-muted-foreground transition-transform" data-chevron aria-hidden="true">
+									@IconChevronDown("size-4")
+								</span>
 							</button>
 								<div id="user-menu-popover" data-popover data-side="top" data-align="start" aria-hidden="true">
 									<form method="post" action="/logout">
@@ -71,11 +71,9 @@ templ Layout(data viewmodels.LayoutData) {
 					>
 						Skip to main content
 					</a>
-					<header class="app-header sticky top-0 z-10 flex h-14 items-center gap-4 bg-background/80 px-4 backdrop-blur-xl lg:px-8">
+					<header class="app-header sticky top-0 z-10 flex h-14 items-center gap-4 bg-background px-4 lg:px-8">
 						<button id="sidebar-toggle" type="button" class="btn-icon-ghost" aria-label="Open navigation" aria-controls="app-sidebar" aria-expanded="false">
-							<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" class="h-5 w-5" aria-hidden="true">
-								<path fill-rule="evenodd" d="M3 5.25A.75.75 0 0 1 3.75 4.5h12.5a.75.75 0 0 1 0 1.5H3.75A.75.75 0 0 1 3 5.25ZM3 10a.75.75 0 0 1 .75-.75h12.5a.75.75 0 0 1 0 1.5H3.75A.75.75 0 0 1 3 10Zm0 4.75a.75.75 0 0 1 .75-.75h12.5a.75.75 0 0 1 0 1.5H3.75a.75.75 0 0 1-.75-.75Z" clip-rule="evenodd"/>
-							</svg>
+							@IconMenu("size-5")
 						</button>
 						<h1 id="page-title" class="min-w-0 truncate text-sm font-semibold tracking-tight">{ data.Title }</h1>
 						<div class="flex-1"></div>
@@ -121,7 +119,7 @@ templ Layout(data viewmodels.LayoutData) {
 				role="status"
 				aria-live="polite"
 				aria-atomic="true"
-				class="pointer-events-none fixed right-4 top-4 z-50 inline-flex items-center gap-2 rounded-md border border-border bg-background/95 px-3 py-2 text-xs font-medium text-foreground shadow-sm backdrop-blur"
+				class="pointer-events-none fixed right-4 top-4 z-50 inline-flex items-center gap-2 rounded-md border border-border bg-background px-3 py-2 text-xs font-medium text-foreground shadow-sm"
 			>
 				<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" class="h-3.5 w-3.5 animate-spin text-muted-foreground" aria-hidden="true">
 					<circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="3" fill="none" class="opacity-25"></circle>

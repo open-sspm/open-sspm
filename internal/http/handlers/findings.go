@@ -481,11 +481,11 @@ func (h *Handlers) HandleFindingsRuleOverride(c *echo.Context) error {
 	defaults := parseRuleParameters(r.DefinitionJson)
 	params, err := parseOverrideParamsFromForm(c, defaults)
 	if err != nil {
-		return h.renderRuleWithAlert(c, rs, r, scope, viewmodels.AlertViewData{Title: "Invalid override params", Message: err.Error(), Destructive: true})
+		return h.renderRuleWithAlert(c, rs, r, scope, viewmodels.AlertViewData{Title: "Invalid parameters", Message: err.Error(), Destructive: true})
 	}
 
 	if err := engine.ValidateParamOverrides(defaults, params); err != nil {
-		return h.renderRuleWithAlert(c, rs, r, scope, viewmodels.AlertViewData{Title: "Invalid parameters", Message: err.Error(), Destructive: true})
+		return h.renderRuleWithAlert(c, rs, r, scope, viewmodels.AlertViewData{Title: "Invalid parameters", Message: "One or more parameter values have the wrong type.", Destructive: true})
 	}
 
 	paramsJSON, err := json.Marshal(params)
@@ -559,12 +559,12 @@ func (h *Handlers) HandleFindingsRuleAttestation(c *echo.Context) error {
 	switch status {
 	case "pass", "fail", "not_applicable":
 	default:
-		return h.renderRuleWithAlert(c, rs, r, scope, viewmodels.AlertViewData{Title: "Invalid attestation status", Message: "Status must be pass, fail, or not_applicable.", Destructive: true})
+		return h.renderRuleWithAlert(c, rs, r, scope, viewmodels.AlertViewData{Title: "Invalid attestation status", Message: "Status must be Pass, Fail, or Not applicable.", Destructive: true})
 	}
 
 	expiresAt, err := parseDatetimeLocal(c.FormValue("expires_at"))
 	if err != nil {
-		return h.renderRuleWithAlert(c, rs, r, scope, viewmodels.AlertViewData{Title: "Invalid expiry", Message: err.Error(), Destructive: true})
+		return h.renderRuleWithAlert(c, rs, r, scope, viewmodels.AlertViewData{Title: "Invalid expiry", Message: "Enter the expiry as a date and time.", Destructive: true})
 	}
 
 	notes := strings.TrimSpace(c.FormValue("notes"))
@@ -758,7 +758,7 @@ func parseOverrideParamsFromForm(c *echo.Context, defaults map[string]any) (map[
 		case "number":
 			var value any
 			if err := json.Unmarshal([]byte(raw), &value); err != nil {
-				return nil, fmt.Errorf("%s must be number", key)
+				return nil, fmt.Errorf("%s must be a number", views.HumanizeProgrammaticKind(key))
 			}
 			params[key] = value
 		case "boolean":
@@ -768,12 +768,12 @@ func parseOverrideParamsFromForm(c *echo.Context, defaults map[string]any) (map[
 			case "false":
 				params[key] = false
 			default:
-				return nil, fmt.Errorf("%s must be true/false", key)
+				return nil, fmt.Errorf("%s must be True or False", views.HumanizeProgrammaticKind(key))
 			}
 		case "json":
 			var value any
 			if err := json.Unmarshal([]byte(raw), &value); err != nil {
-				return nil, fmt.Errorf("%s must be valid JSON", key)
+				return nil, fmt.Errorf("%s must be valid JSON", views.HumanizeProgrammaticKind(key))
 			}
 			params[key] = value
 		}

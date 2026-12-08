@@ -50,7 +50,7 @@ func TestHandleDiscoveryAppShowUsesLivePostureWithoutPersisting(t *testing.T) {
 
 		body := renderDiscoveryAppShow(t, h, appID)
 		assertContains(t, body, "Azure Cloud")
-		assertContains(t, body, "Bound connector sync is stale")
+		assertContains(t, body, "Linked connector sync is stale")
 		assertContains(t, body, "Score 60")
 
 		var postureColumnCount int
@@ -101,7 +101,7 @@ func TestHandleDiscoveryAppShowManagedBindingsAcrossConnectorKinds(t *testing.T)
 
 			body := renderDiscoveryAppShow(t, h, appID)
 			assertContains(t, body, "GitHub Actions")
-			assertContains(t, body, "Primary binding has fresh sync")
+			assertContains(t, body, "Linked connector synced recently")
 			assertContains(t, body, "Score 35")
 		})
 
@@ -137,7 +137,7 @@ func TestHandleDiscoveryAppShowManagedBindingsAcrossConnectorKinds(t *testing.T)
 
 			body := renderDiscoveryAppShow(t, h, appID)
 			assertContains(t, body, "Datadog CI")
-			assertContains(t, body, "Primary binding has fresh sync")
+			assertContains(t, body, "Linked connector synced recently")
 			assertContains(t, body, "Score 15")
 		})
 
@@ -167,7 +167,7 @@ func TestHandleDiscoveryAppShowManagedBindingsAcrossConnectorKinds(t *testing.T)
 
 			body := renderDiscoveryAppShow(t, h, appID)
 			assertContains(t, body, "Azure Portal")
-			assertContains(t, body, "Primary binding has fresh sync")
+			assertContains(t, body, "Linked connector synced recently")
 			assertContains(t, body, "Score 15")
 		})
 
@@ -201,7 +201,7 @@ func TestHandleDiscoveryAppShowManagedBindingsAcrossConnectorKinds(t *testing.T)
 
 			body := renderDiscoveryAppShow(t, h, appID)
 			assertContains(t, body, "AWS Console")
-			assertContains(t, body, "Primary binding has fresh sync")
+			assertContains(t, body, "Linked connector synced recently")
 			assertContains(t, body, "Score 15")
 		})
 	})
@@ -239,7 +239,7 @@ func TestHandleDiscoveryAppShowDisabledConnectorIsUnmanaged(t *testing.T) {
 
 		body := renderDiscoveryAppShow(t, h, appID)
 		assertContains(t, body, "Disabled GitHub App")
-		assertContains(t, body, "Bound connector is disabled")
+		assertContains(t, body, "Linked connector is disabled")
 		assertContains(t, body, "Score 90")
 	})
 }
@@ -978,14 +978,14 @@ func TestHandleDiscoveryAppShowRendersGovernanceForAdminAndViewer(t *testing.T) 
 		}
 
 		viewerBody := renderDiscoveryAppShow(t, h, appID)
-		assertContains(t, viewerBody, "Decision History")
+		assertContains(t, viewerBody, "Decision history")
 		assertContains(t, viewerBody, "Governance changes require an admin account.")
 		assertContains(t, viewerBody, `data-dialog-open="#discovery-governance-dialog"`)
 		assertContains(t, viewerBody, `id="discovery-governance-dialog"`)
 
 		adminBody := renderDiscoveryAppShowAsPrincipal(t, h, appID, auth.Principal{UserID: adminUserID, Email: "admin@example.com", Role: "admin"})
 		assertContains(t, adminBody, "/discovery/apps/"+strconv.FormatInt(appID, 10)+"/governance")
-		assertContains(t, adminBody, "Decision History")
+		assertContains(t, adminBody, "Decision history")
 		assertContains(t, adminBody, "SEC-999")
 		assertContains(t, adminBody, `data-dialog-open="#discovery-governance-dialog"`)
 	})

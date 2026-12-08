@@ -19,19 +19,19 @@ func HumanLinkReason(reason string) string {
 	case "manual_shared":
 		return "Marked shared"
 	case "auto_anchor":
-		return "Anchor match"
+		return "Identifier match"
 	case "auto_email":
 		return "Email match"
 	case "auto_provisional_identity":
-		return "Provisional"
+		return "Unconfirmed"
 	case "auto_provisional_ambiguous_email":
 		return "Ambiguous email"
 	case "auto_provisional_conflicting_anchor":
-		return "Anchor conflict"
+		return "Identifier conflict"
 	case "seed_migration":
-		return "Seeded"
+		return "Imported"
 	case "seed_orphan":
-		return "Seeded (orphan)"
+		return "Imported (unlinked)"
 	}
 	// Render unknown reasons as a humanized fallback so new link_reason
 	// values introduced by a migration are at least readable until this

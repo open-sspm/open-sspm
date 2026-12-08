@@ -99,12 +99,12 @@ func TestHandleIdentityResolutionReviewRendersPendingCandidateEvidenceAndActions
 		}
 		body := rec.Body.String()
 		for _, want := range []string{
-			"Pending Candidates",
+			"Pending candidates",
 			"Ambiguous User",
 			"Candidate User",
 			"Provisional User",
 			"Evidence",
-			"Negative Ambiguous Email",
+			"Negative ambiguous email",
 			"/identity-resolution/candidates/" + strconv.FormatInt(candidate.ID, 10) + "/accept",
 			"/identity-resolution/candidates/" + strconv.FormatInt(candidate.ID, 10) + "/reject",
 			"/identity-resolution/candidates/" + strconv.FormatInt(candidate.ID, 10) + "/mark-service",

@@ -92,7 +92,7 @@ func TestHandleNonHumanIdentitiesRendersUnifiedInventory(t *testing.T) {
 		assertContains(t, body, `hx-get="/non-human-identities?owner_presence=unknown&amp;page=1"`)
 		assertContains(t, body, "/non-human-identities/app-asset-"+fmt.Sprint(githubAssetID))
 		assertContains(t, body, "GitHub Actions")
-		assertContains(t, body, "Unknown")
+		assertContains(t, body, "Unassigned")
 		assertNotContains(t, body, "/non-human-identities/identity-"+fmt.Sprint(serviceIdentityID))
 	})
 }

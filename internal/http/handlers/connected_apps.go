@@ -170,17 +170,11 @@ func (h *Handlers) HandleAppAssetGovernanceUpdate(c *echo.Context) error {
 	}
 
 	setResponseToast(c, viewmodels.ToastViewData{
-		Category:    "success",
-		Title:       "OAuth app governance saved",
-		Description: "Owner assignment and governance state updated.",
+		Category: "success",
+		Title:    "Governance saved",
 	})
 	if isHX(c) {
 		return h.renderAppAssetShow(c, appID, connectedAppShowOptions{
-			alert: &viewmodels.AlertViewData{
-				Title:       "OAuth app governance saved",
-				Message:     "Owner assignment and governance state updated.",
-				Destructive: false,
-			},
 			ownerEmailInput: ownerEmailInput,
 		})
 	}
@@ -408,16 +402,10 @@ func (h *Handlers) HandleAppAssetGrantRevoke(c *echo.Context) error {
 	setResponseToast(c, viewmodels.ToastViewData{
 		Category:    "success",
 		Title:       "Grant revoked",
-		Description: "The Google Workspace token grant was revoked. Run sync to refresh inventory state.",
+		Description: "Run a sync to refresh the inventory.",
 	})
 	if isHX(c) {
-		return h.renderAppAssetShow(c, appID, connectedAppShowOptions{
-			alert: &viewmodels.AlertViewData{
-				Title:       "Grant revoked",
-				Message:     "The Google Workspace token grant was revoked. Run sync to refresh inventory state.",
-				Destructive: false,
-			},
-		})
+		return h.renderAppAssetShow(c, appID, connectedAppShowOptions{})
 	}
 
 	return c.Redirect(http.StatusSeeOther, canonicalAppAssetDetailURL(appID))

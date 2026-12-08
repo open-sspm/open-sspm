@@ -40,12 +40,7 @@ templ identityShowHeader(data viewmodels.IdentityShowViewData) {
 				<div class="min-w-0 space-y-2">
 					<div class="flex flex-wrap items-center gap-2">
 						<h1 class="text-2xl font-semibold tracking-tight break-words">{ data.Profile.NamePrimary }</h1>
-						if data.Profile.StatusTone == "active" && data.Profile.StatusLabel != "" {
-							<span class="badge bg-emerald-100 text-emerald-800 dark:bg-emerald-900/50 dark:text-emerald-100">
-								<span class="mr-1 inline-block size-1.5 rounded-full bg-emerald-500" aria-hidden="true"></span>
-								{ data.Profile.StatusLabel }
-							</span>
-						} else if data.Profile.StatusTone == "warn" && data.Profile.StatusLabel != "" {
+						if data.Profile.StatusTone == "warn" && data.Profile.StatusLabel != "" {
 							<span class="badge bg-amber-100 text-amber-800 dark:bg-amber-900/50 dark:text-amber-100">
 								<span class="mr-1 inline-block size-1.5 rounded-full bg-amber-500" aria-hidden="true"></span>
 								{ data.Profile.StatusLabel }
@@ -56,16 +51,15 @@ templ identityShowHeader(data viewmodels.IdentityShowViewData) {
 						<p class="text-sm text-muted-foreground break-all">{ data.Profile.NameSecondary }</p>
 					}
 					<div class="flex flex-wrap items-center gap-2 pt-1">
-						<span class="badge-outline">{ HumanizeIdentityAnchorState(data.Profile.Identity.AnchorState) }</span>
-						if data.Profile.IdentityTypeLabel != "" && data.Profile.IdentityTypeLabel != "Unknown" {
+						if data.Profile.Identity.AnchorState == "missing_anchor" {
+							<span class="badge bg-amber-100 text-amber-800 dark:bg-amber-900/50 dark:text-amber-100">{ HumanizeIdentityAnchorState(data.Profile.Identity.AnchorState) }</span>
+						}
+						if data.Profile.IdentityTypeLabel != "" && data.Profile.IdentityTypeLabel != "Unknown" && data.Profile.IdentityTypeLabel != "Human" {
 							<span class="badge-outline">{ data.Profile.IdentityTypeLabel }</span>
 						}
 						for _, tag := range data.Profile.Tags {
 							<span class="badge-outline">{ tag }</span>
 						}
-							if data.Profile.AdminScopeSummary != "" {
-								<span class="badge bg-rose-100 text-rose-800 dark:bg-rose-900/50 dark:text-rose-100" hx-disable>{ "Admin · " }{ data.Profile.AdminScopeSummary }</span>
-							}
 						<span class="osspm-id-pill">{ "ID " }{ FormatInt64(data.Profile.Identity.ID) }</span>
 						if data.Profile.NonHumanIdentitiesHref != "" {
 							<a class="btn-sm-link px-0" href={ templ.SafeURL(data.Profile.NonHumanIdentitiesHref) }>Search non-human identities</a>
@@ -73,7 +67,7 @@ templ identityShowHeader(data viewmodels.IdentityShowViewData) {
 					</div>
 				</div>
 			</div>
-			if data.Profile.ReviewSummary.Label != "" {
+			if data.Profile.ReviewSummary.Label != "" && data.Profile.ReviewSummary.Tone != "ok" {
 				@identityReviewSummary(data.Profile.ReviewSummary)
 			}
 		</div>
@@ -81,7 +75,7 @@ templ identityShowHeader(data viewmodels.IdentityShowViewData) {
 			<dl class="mt-5 grid grid-cols-2 gap-x-8 gap-y-3 border-t border-border/50 pt-4 text-sm sm:grid-cols-3 lg:grid-cols-6">
 				for _, fact := range data.Profile.Facts {
 					<div class="space-y-0.5">
-						<dt class="text-xs uppercase tracking-wide text-muted-foreground">{ fact.Label }</dt>
+						<dt class="text-xs text-muted-foreground">{ fact.Label }</dt>
 						<dd class="font-medium">{ fact.Value }</dd>
 					</div>
 				}
@@ -133,8 +127,7 @@ templ identityShowGraphFacts(data viewmodels.IdentityShowViewData) {
 		<section class="osspm-data-section">
 			<div class="osspm-data-section-header">
 				<div class="space-y-1">
-					<h2 class="text-base font-semibold">Identity graph facts</h2>
-					<p class="text-sm text-muted-foreground">Emails and deterministic anchors used by resolution.</p>
+					<h2 class="text-base font-semibold">Identifiers</h2>
 				</div>
 			</div>
 			<div class="grid gap-x-8 gap-y-6 lg:grid-cols-2">
@@ -158,9 +151,9 @@ templ identityShowGraphFacts(data viewmodels.IdentityShowViewData) {
 										}
 									</div>
 									<div class="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground">
-										<span>{ HumanizeIdentityResolutionToken(email.EmailKind) }</span>
-										<span>{ HumanizeIdentityResolutionToken(email.VerificationState) }</span>
-										<span>{ HumanizeIdentityResolutionToken(email.LifecycleState) }</span>
+										<span>{ humanizeToken(email.EmailKind) }</span>
+										<span>{ humanizeToken(email.VerificationState) }</span>
+										<span>{ humanizeToken(email.LifecycleState) }</span>
 									</div>
 									if email.SourceKind != "" || email.LastSeen.Label != "" {
 										<div class="mt-2 text-xs text-muted-foreground">
@@ -184,20 +177,20 @@ templ identityShowGraphFacts(data viewmodels.IdentityShowViewData) {
 				</section>
 				<section class="min-w-0 border-t border-border/70">
 					<div class="border-b border-border/50 py-3">
-						<h3 class="text-sm font-semibold">{ "Anchors " }<span class="font-normal text-muted-foreground">{ FormatInt(len(data.GraphFacts.Anchors)) }</span></h3>
+						<h3 class="text-sm font-semibold">{ "Verified identifiers " }<span class="font-normal text-muted-foreground">{ FormatInt(len(data.GraphFacts.Anchors)) }</span></h3>
 					</div>
 					if data.GraphFacts.HasAnchors {
 						<div class="divide-y divide-border/70">
 							for _, anchor := range data.GraphFacts.Anchors {
 								<div class="py-3">
 									<div class="min-w-0">
-										<div class="truncate font-medium">{ HumanizeIdentityResolutionToken(anchor.AnchorKind) }</div>
+										<div class="truncate font-medium">{ humanizeToken(anchor.AnchorKind) }</div>
 										<div class="truncate text-xs text-muted-foreground" hx-disable>{ anchor.Issuer }</div>
 										<div class="mt-1 break-all font-mono text-xs" hx-disable>{ anchor.NormalizedAnchorValue }</div>
 									</div>
 									<div class="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground">
-										<span>{ HumanizeIdentityResolutionToken(anchor.TrustLevel) }</span>
-										<span>{ HumanizeIdentityResolutionToken(anchor.LifecycleState) }</span>
+										<span>{ humanizeToken(anchor.TrustLevel) }</span>
+										<span>{ humanizeToken(anchor.LifecycleState) }</span>
 									</div>
 									if anchor.SourceKind != "" || anchor.LastSeen.Label != "" {
 										<div class="mt-2 text-xs text-muted-foreground">
@@ -216,7 +209,7 @@ templ identityShowGraphFacts(data viewmodels.IdentityShowViewData) {
 							}
 						</div>
 					} else {
-						@EmptyState("No anchors", "No deterministic anchors have been accepted.")
+						@EmptyState("No verified identifiers", "No verified identifiers are recorded.")
 					}
 				</section>
 			</div>
@@ -241,12 +234,13 @@ templ IdentityShowLinkedAccountsSection(data viewmodels.IdentityShowViewData) {
 			if data.LinkedAccounts.Total > 0 {
 				<div class="flex flex-wrap items-center gap-3">
 					<span class="text-sm text-muted-foreground">
-						<span class="mr-1 inline-block size-1.5 rounded-full bg-emerald-500" aria-hidden="true"></span>
 						{ FormatInt(data.LinkedAccounts.Active) }{ " active" }
 					</span>
-					<span class="text-sm text-muted-foreground">
-						{ "· " }{ FormatInt(data.LinkedAccounts.Dormant) }{ " dormant" }
-					</span>
+					if data.LinkedAccounts.Dormant > 0 {
+						<span class="text-sm text-amber-700 dark:text-amber-400">
+							{ "· " }{ FormatInt(data.LinkedAccounts.Dormant) }{ " dormant" }
+						</span>
+					}
 				</div>
 			}
 		</div>
@@ -309,11 +303,11 @@ templ IdentityShowLinkedAccountsSection(data viewmodels.IdentityShowViewData) {
 					</colgroup>
 					<thead>
 						<tr>
-							<th class="text-xs uppercase tracking-wide font-medium text-muted-foreground">Source</th>
-							<th class="text-xs uppercase tracking-wide font-medium text-muted-foreground">External ID</th>
-							<th class="text-xs uppercase tracking-wide font-medium text-muted-foreground">Status</th>
-							<th class="text-xs uppercase tracking-wide font-medium text-muted-foreground">Grants</th>
-							<th class="text-xs uppercase tracking-wide font-medium text-muted-foreground">Last sign-in</th>
+							<th>Source</th>
+							<th>External ID</th>
+							<th>Status</th>
+							<th>Grants</th>
+							<th>Last sign-in</th>
 						</tr>
 					</thead>
 					<tbody>
@@ -364,7 +358,7 @@ templ IdentityShowLinkedAccountsSection(data viewmodels.IdentityShowViewData) {
 				if data.LinkedAccounts.HasFilter {
 					@EmptyState("No linked accounts match", "Clear the account search to show all linked accounts.")
 				} else {
-					@EmptyState("No linked accounts", "No linked accounts.")
+					@EmptyState("No linked accounts", "")
 				}
 			</div>
 		}
@@ -376,7 +370,6 @@ templ identitySectionLoading(sectionID string, title string, retryHref string) {
 	<div class="osspm-data-section-header">
 		<div class="space-y-1">
 			<h2 class="text-base font-semibold">{ title }</h2>
-			<p class="text-sm text-muted-foreground">Loading...</p>
 		</div>
 	</div>
 	<div class="border-t border-border/60 py-6">
@@ -688,7 +681,12 @@ templ identityEntitlementRows(data viewmodels.IdentityShowViewData, items []view
 						</div>
 					</div>
 				</div>
-				<span title={ ent.AccountLastSignIn.Title } class={ templ.Classes("osspm-entitlement-row-time", templ.KV("text-amber-700 dark:text-amber-400", ent.Dormant), templ.KV("text-muted-foreground/60", !ent.Dormant && (ent.AccountLastSignIn.Label == "—" || ent.AccountLastSignIn.Label == ""))) }>{ "Account sign-in " }{ ent.AccountLastSignIn.Label }</span>
+				<span title={ ent.AccountLastSignIn.Title } class={ templ.Classes("osspm-entitlement-row-time", templ.KV("text-amber-700 dark:text-amber-400", ent.Dormant), templ.KV("text-muted-foreground/60", !ent.Dormant && (ent.AccountLastSignIn.Label == "—" || ent.AccountLastSignIn.Label == ""))) }>
+					if ent.AccountLastSignIn.Label != "" && ent.AccountLastSignIn.Label != "—" {
+						{ "Account sign-in " }
+					}
+					{ ent.AccountLastSignIn.Label }
+				</span>
 			</li>
 		}
 	</ul>

@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/a-h/templ"
 	"github.com/jackc/pgx/v5"
@@ -44,8 +45,8 @@ func (h *Handlers) HandleSettings(c *echo.Context) error {
 	case "queued":
 		banner = &viewmodels.ResyncBanner{
 			Class:   "alert-success",
-			Title:   "Resync queued",
-			Message: "A worker will pick up the sync shortly.",
+			Title:   "Sync queued",
+			Message: "Results show here when the sync is complete.",
 		}
 	case "busy":
 		banner = &viewmodels.ResyncBanner{
@@ -248,7 +249,7 @@ func (h *Handlers) handleConnectorToggle(c *echo.Context, kind string) error {
 				setHXToast(c, viewmodels.ToastViewData{
 					Category:    "error",
 					Title:       ConnectorDisplayName(kind) + " not enabled",
-					Description: err.Error(),
+					Description: connectorErrorMessage(err),
 				})
 				data, dataErr := h.buildConnectorsViewData(ctx, c, "", "", nil)
 				if dataErr != nil {
@@ -259,7 +260,7 @@ func (h *Handlers) handleConnectorToggle(c *echo.Context, kind string) error {
 			alert := &viewmodels.ConnectorAlert{
 				Class:   "alert-error",
 				Title:   ConnectorDisplayName(kind) + " not enabled",
-				Message: err.Error(),
+				Message: connectorErrorMessage(err),
 			}
 			return h.renderConnectorsPage(c, kind, "", alert)
 		}
@@ -439,7 +440,11 @@ func (h *Handlers) handleConnectorAuthoritativeToggle(c *echo.Context, kind stri
 			}
 			return h.renderConnectorRowStatus(c, kind, data, http.StatusUnprocessableEntity)
 		}
-		return h.renderConnectorsPage(c, kind, "", connectorAlert(err))
+		return h.renderConnectorsPage(c, kind, "", &viewmodels.ConnectorAlert{
+			Class:   "alert-error",
+			Title:   "Authoritative source unavailable",
+			Message: "Check the connector configuration and try again.",
+		})
 	}
 
 	enabled := ParseBoolForm(c.FormValue("authoritative"))
@@ -734,8 +739,42 @@ func connectorAlert(err error) *viewmodels.ConnectorAlert {
 	return &viewmodels.ConnectorAlert{
 		Class:   "alert-error",
 		Title:   "Validation error",
-		Message: err.Error(),
+		Message: connectorErrorMessage(err),
 	}
+}
+
+// connectorErrorPrefixes restores product casing on configstore validation
+// errors, which follow the Go convention of a lowercase first word.
+var connectorErrorPrefixes = []struct{ raw, label string }{
+	{"google workspace ", "Google Workspace "},
+	{"github ", "GitHub "},
+	{"okta ", "Okta "},
+	{"datadog ", "Datadog "},
+	{"aws ", "AWS "},
+	{"entra ", "Entra "},
+	{"vault ", "Vault "},
+}
+
+// connectorErrorMessage turns connector validation errors into operator
+// copy. It does not show server configuration names, such as environment
+// variables, to the user.
+func connectorErrorMessage(err error) string {
+	if errors.Is(err, configstore.ErrConnectorSecretKeyRequired) {
+		return "Connector secrets cannot be saved because the server has no encryption key. Ask an administrator to configure one."
+	}
+	msg := strings.TrimSpace(err.Error())
+	for _, prefix := range connectorErrorPrefixes {
+		if strings.HasPrefix(msg, prefix.raw) {
+			msg = prefix.label + strings.TrimPrefix(msg, prefix.raw)
+			break
+		}
+	}
+	if msg == "" {
+		return "Check the connector settings and try again."
+	}
+	runes := []rune(msg)
+	runes[0] = unicode.ToUpper(runes[0])
+	return string(runes) + "."
 }
 
 func validateConnectorConfig(kind string, raw []byte) error {
@@ -847,7 +886,7 @@ func (h *Handlers) HandleResync(c *echo.Context) error {
 	if err := h.Syncer.RunOnce(triggerCtx); err != nil {
 		if errors.Is(err, sync.ErrSyncQueued) {
 			if isHX(c) {
-				setHXToast(c, viewmodels.ToastViewData{Category: "success", Title: "Resync queued", Description: "A worker will pick up the sync shortly."})
+				setHXToast(c, viewmodels.ToastViewData{Category: "success", Title: "Sync queued"})
 				addHXTrigger(c, events.DataSyncChanged, map[string]string{"status": "queued"})
 				return h.RenderComponent(c, views.SettingsSyncStatus("queued", "Sync queued", true, h.csrfToken(c), true))
 			}
@@ -897,7 +936,7 @@ func (h *Handlers) HandleResyncStatus(c *echo.Context) error {
 	if err != nil {
 		return h.RenderError(c, err)
 	}
-	if isHX(c) {
+	if isHX(c) && status != "" {
 		addHXTrigger(c, events.DataSyncChanged, map[string]string{"status": status})
 	}
 	return h.RenderComponent(c, views.SettingsSyncStatus(status, label, false, h.csrfToken(c), h.Syncer != nil))
@@ -1015,9 +1054,12 @@ func (h *Handlers) activeManualSyncJobs(ctx context.Context) (int64, error) {
 	return count, nil
 }
 
+// latestManualSyncTerminalStatus returns the result of the most recent manual
+// sync job. It returns empty values when no manual sync has finished yet, so
+// the UI does not claim a sync that never ran.
 func (h *Handlers) latestManualSyncTerminalStatus(ctx context.Context) (string, string, error) {
 	if h.Pool == nil {
-		return "success", "Sync complete", nil
+		return "", "", nil
 	}
 	var jobStatus string
 	err := h.Pool.QueryRow(ctx, `
@@ -1030,7 +1072,7 @@ func (h *Handlers) latestManualSyncTerminalStatus(ctx context.Context) (string, 
 	`).Scan(&jobStatus)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return "success", "Sync complete", nil
+			return "", "", nil
 		}
 		return "", "", err
 	}

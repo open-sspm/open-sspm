@@ -114,11 +114,11 @@ templ ResourceAccessResults(data viewmodels.ResourceShowViewData) {
 											<div class="text-xs text-muted-foreground break-all" hx-disable>{ row.IdentityEmail }</div>
 										}
 									} else {
-										<span class="text-muted-foreground">Needs anchor</span>
+										<span class="text-muted-foreground">Unlinked</span>
 									}
 									if row.IdentityStatus != "" {
 										<div class="pt-0.5">
-											<span class={ templ.Classes("text-xs font-medium", StatusTextClass(row.IdentityStatus)) }>{ row.IdentityStatus }</span>
+											<span class={ templ.Classes("text-xs font-medium", StatusTextClass(row.IdentityStatus)) }>{ HumanizeIdentityStatus(row.IdentityStatus) }</span>
 										</div>
 									}
 								</td>
@@ -145,7 +145,7 @@ templ ResourceAccessResults(data viewmodels.ResourceShowViewData) {
 										<span class="text-muted-foreground">&mdash;</span>
 									}
 								</td>
-								<td><span class="osspm-resource-access-value">{ row.EntitlementKind }</span></td>
+								<td><span class="osspm-resource-access-value">{ humanizeToken(row.EntitlementKind) }</span></td>
 								<td class="osspm-table-column-optional">
 									if label := viewmodels.HumanLinkReason(row.LinkReason); label != "" {
 										<span class="osspm-resource-access-value">{ label }</span>
@@ -175,7 +175,7 @@ templ ResourceAccessResults(data viewmodels.ResourceShowViewData) {
 									}
 								</a>
 							} else {
-								<span class="font-medium text-muted-foreground">Needs anchor</span>
+								<span class="font-medium text-muted-foreground">Unlinked</span>
 							}
 							<p class="mt-1 break-all text-sm text-muted-foreground" hx-disable>
 								if row.AccountDisplayName != "" {
@@ -188,7 +188,7 @@ templ ResourceAccessResults(data viewmodels.ResourceShowViewData) {
 							</p>
 						</div>
 						if row.IdentityStatus != "" {
-							<span class={ templ.Classes("shrink-0 text-xs font-medium", StatusTextClass(row.IdentityStatus)) }>{ row.IdentityStatus }</span>
+							<span class={ templ.Classes("shrink-0 text-xs font-medium", StatusTextClass(row.IdentityStatus)) }>{ HumanizeIdentityStatus(row.IdentityStatus) }</span>
 						}
 					</div>
 					<dl class="osspm-resource-access-mobile-meta">
@@ -200,7 +200,7 @@ templ ResourceAccessResults(data viewmodels.ResourceShowViewData) {
 						}
 						<div>
 							<dt>Kind</dt>
-							<dd>{ row.EntitlementKind }</dd>
+							<dd>{ humanizeToken(row.EntitlementKind) }</dd>
 						</div>
 						if label := viewmodels.HumanLinkReason(row.LinkReason); label != "" {
 							<div>

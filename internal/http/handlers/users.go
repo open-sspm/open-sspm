@@ -500,15 +500,15 @@ func (h *Handlers) HandleDatadogUsers(c *echo.Context) error {
 // HandleGitHubAccountsNeedingAnchor renders the GitHub accounts that still need an authoritative identity anchor.
 func (h *Handlers) HandleGitHubAccountsNeedingAnchor(c *echo.Context) error {
 	needsAnchor, err := h.buildSourceAccountsNeedingAnchorPage(c, sourceAccountsNeedingAnchorOptions{
-		Title:              "GitHub Accounts Needing Anchor",
+		Title:              "Unlinked GitHub Accounts",
 		BasePath:           "/accounts/needs-anchor/github/" + routeParamOrWildcard(c, "org"),
 		ConnectorName:      "GitHub",
 		ConnectorKind:      "github",
 		SourceKind:         "github",
 		EntityCategory:     registry.EntityCategoryUser,
 		EmptyStateHref:     "/settings/connectors?open=github",
-		SyncedEmptyState:   "No GitHub accounts need an anchor.",
-		FilteredEmptyState: "No GitHub accounts needing an anchor match the current search.",
+		SyncedEmptyState:   "All GitHub accounts are linked to an identity.",
+		FilteredEmptyState: "No unlinked GitHub accounts match the current search.",
 		ResolveSourceName: func(c *echo.Context, configuredSourceName string) (string, error) {
 			org := routeParamOrWildcard(c, "org")
 			if org == "" {
@@ -534,15 +534,15 @@ func (h *Handlers) HandleGitHubAccountsNeedingAnchor(c *echo.Context) error {
 // HandleDatadogAccountsNeedingAnchor renders the Datadog accounts that still need an authoritative identity anchor.
 func (h *Handlers) HandleDatadogAccountsNeedingAnchor(c *echo.Context) error {
 	needsAnchor, err := h.buildSourceAccountsNeedingAnchorPage(c, sourceAccountsNeedingAnchorOptions{
-		Title:              "Datadog Accounts Needing Anchor",
+		Title:              "Unlinked Datadog Accounts",
 		BasePath:           "/accounts/needs-anchor/datadog/" + routeParamOrWildcard(c, "site"),
 		ConnectorName:      "Datadog",
 		ConnectorKind:      "datadog",
 		SourceKind:         "datadog",
 		EntityCategory:     registry.EntityCategoryUser,
 		EmptyStateHref:     "/settings/connectors?open=datadog",
-		SyncedEmptyState:   "No Datadog accounts need an anchor.",
-		FilteredEmptyState: "No Datadog accounts needing an anchor match the current search.",
+		SyncedEmptyState:   "All Datadog accounts are linked to an identity.",
+		FilteredEmptyState: "No unlinked Datadog accounts match the current search.",
 		ResolveSourceName: func(c *echo.Context, configuredSourceName string) (string, error) {
 			site := routeParamOrWildcard(c, "site")
 			if site == "" {

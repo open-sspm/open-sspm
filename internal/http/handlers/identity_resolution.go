@@ -77,8 +77,10 @@ func (h *Handlers) HandleIdentityResolutionReview(c *echo.Context) error {
 		items = append(items, identityResolutionCandidateItem(now, row, evidence))
 	}
 
+	emptyTitle, emptyMessage := identityResolutionEmptyState(filters)
 	data := viewmodels.IdentityResolutionViewData{
-		PaginatedListPageData: pagination.PageData(layout, len(items), "No pending identity resolution candidates.", ""),
+		PaginatedListPageData: pagination.PageData(layout, len(items), emptyMessage, ""),
+		EmptyStateTitle:       emptyTitle,
 		Items:                 items,
 		HasItems:              len(items) > 0,
 		Status:                filters.Status,
@@ -641,18 +643,34 @@ func identityResolutionStatusTabs(filters identityResolutionCandidateFilters) []
 }
 
 func identityResolutionStatusLabel(status string) string {
+	return identityResolutionStatusName(status) + " candidates"
+}
+
+func identityResolutionStatusName(status string) string {
 	switch strings.ToLower(strings.TrimSpace(status)) {
 	case "accepted":
-		return "Accepted Candidates"
+		return "Accepted"
 	case "rejected":
-		return "Rejected Candidates"
+		return "Rejected"
 	case "superseded":
-		return "Superseded Candidates"
+		return "Superseded"
 	case "expired":
-		return "Expired Candidates"
+		return "Expired"
 	default:
-		return "Pending Candidates"
+		return "Pending"
 	}
+}
+
+// identityResolutionEmptyState names the empty state after the active status
+// tab, so an empty "Accepted" tab does not claim there are no pending
+// candidates.
+func identityResolutionEmptyState(filters identityResolutionCandidateFilters) (string, string) {
+	name := strings.ToLower(identityResolutionStatusName(filters.Status))
+	title := "No " + name + " candidates"
+	if filters.Group != "" {
+		return title, "No " + name + " candidates match this filter."
+	}
+	return title, "There are no " + name + " identity resolution candidates."
 }
 
 func identityResolutionGroupFilters(filters identityResolutionCandidateFilters) []viewmodels.IdentityResolutionFilterOption {
@@ -662,7 +680,7 @@ func identityResolutionGroupFilters(filters identityResolutionCandidateFilters) 
 	}{
 		{label: "All", value: ""},
 		{label: "Ambiguous email", value: "ambiguous_email"},
-		{label: "Anchor conflict", value: "anchor_conflict"},
+		{label: "Identifier conflict", value: "anchor_conflict"},
 		{label: "Service/shared", value: "service_shared"},
 		{label: "Exact", value: "exact"},
 		{label: "High", value: "high"},

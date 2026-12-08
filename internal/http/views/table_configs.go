@@ -51,7 +51,6 @@ func FindingsRulesTableConfig(data viewmodels.FindingsRulesetViewData) TableFram
 		ID:               "rules-card",
 		ResultsID:        "rules-results",
 		Title:            "Rules",
-		Description:      "Search, filter, and review the current results for this ruleset.",
 		Variant:          TableVariantInventory,
 		Caption:          "Rules in this ruleset with severity, monitoring, and current status.",
 		LoadingLabel:     "Updating rules…",
@@ -140,7 +139,7 @@ func ConnectorsTableConfig(total int) TableFrameConfig {
 		HasRows:          true,
 		EmptyKind:        TableEmptyInitial,
 		EmptyTitle:       "No connectors available",
-		EmptyDescription: "No connector types are available in this build.",
+		EmptyDescription: "No connectors are available.",
 	}
 }
 

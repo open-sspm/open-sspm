@@ -8,14 +8,7 @@ templ LoginPage(data viewmodels.LoginViewData) {
 	@PublicLayout("Sign in", data.CSRFToken, data.Toast) {
 		<div class="-mx-4 -my-8 lg:-mx-10 lg:-my-12">
 			<div class="mx-auto flex min-h-[calc(100svh-4rem)] w-full max-w-sm flex-col justify-center px-6 py-16">
-				<div class="mb-8 inline-flex w-fit items-center gap-3 self-start rounded-full border border-border bg-background/90 px-3 py-2 shadow-sm sm:mb-10">
-					<div class="grid h-8 w-8 place-items-center rounded-full bg-background ring-1 ring-border">
-						<img src="/static/brand/shield.png" alt="" class="h-4 w-4"/>
-					</div>
-					<span class="text-sm font-semibold tracking-tight text-foreground">Open-SSPM</span>
-				</div>
-
-				<h1 class="mb-8 text-2xl font-semibold tracking-tight">Workspace access</h1>
+				<h1 class="mb-8 text-2xl font-semibold tracking-tight">Sign in</h1>
 
 				if data.SetupRequired {
 					@Alert("Setup required", false) {

@@ -6,18 +6,17 @@ templ DatadogAccountsNeedingAnchorPage(data viewmodels.DatadogAccountsNeedingAnc
 	@Layout(data.Layout) {
 		@PageHeader("") {
 			if data.Layout.DatadogConfigured {
-				<span class="badge-outline">{ data.Layout.DatadogSite }</span>
-			} else {
-				<span class="badge-outline">Not configured</span>
+				<span class="badge-outline" hx-disable>{ data.Layout.DatadogSite }</span>
 			}
 			<a class="btn-sm-outline" href="/identities">Identities</a>
 		}
 		if data.Layout.DatadogConfigured && data.Layout.DatadogEnabled {
-			@Alert("Manual anchoring", false) {
-				<p>
-					Use identity IDs from the Identities list. Most Datadog users have an email that matches Okta, so auto-anchoring should cover the majority of cases.
-				</p>
-			}
+			<p class="text-sm text-muted-foreground">
+				Accounts with a matching email link automatically. Link the remaining accounts to an identity.
+				if !data.Layout.IsAdmin {
+					{ " Only admins can link accounts." }
+				}
+			</p>
 		} else {
 			@Alert("Datadog sync disabled", true) {
 				<p>
@@ -57,16 +56,17 @@ templ DatadogAccountsNeedingAnchorPageResults(data viewmodels.DatadogAccountsNee
 	<div id="datadog-needs-anchor-results" class="space-y-5">
 		@BusyInlineIndicator("Updating results...", false)
 		<section class="space-y-3">
-			@ListSectionHeader("Datadog users needing anchor", "Datadog users awaiting an authoritative identity anchor.")
 			@ColumnsTable("") {
 				<table class="table osspm-table-fixed osspm-table-compact osspm-table-list">
-					<caption class="sr-only">Datadog users needing anchors and actions to link each account to an identity.</caption>
+					<caption class="sr-only">Unlinked Datadog users and actions to link each one to an identity.</caption>
 					<thead>
 						<tr>
-							<th class="text-xs font-medium uppercase tracking-wide text-muted-foreground">Email</th>
-							<th class="text-xs font-medium uppercase tracking-wide text-muted-foreground">Name</th>
-							<th class="text-xs font-medium uppercase tracking-wide text-muted-foreground">Datadog ID</th>
-							<th class="text-xs font-medium uppercase tracking-wide text-muted-foreground">Link</th>
+							<th>Email</th>
+							<th>Name</th>
+							<th>Datadog ID</th>
+							if data.Layout.IsAdmin {
+								<th>Link</th>
+							}
 						</tr>
 					</thead>
 					<tbody>
@@ -82,21 +82,27 @@ templ DatadogAccountsNeedingAnchorPageResults(data viewmodels.DatadogAccountsNee
 									</td>
 										<td class="text-muted-foreground" hx-disable>{ u.DisplayName }</td>
 										<td class="text-xs font-mono text-muted-foreground" hx-disable>{ u.ExternalID }</td>
-									<td>
-										@sourceAccountNeedsAnchorLinkAction(data.Layout.IsAdmin, data.Layout.CSRFToken, u.ID, "input w-full")
-									</td>
+									if data.Layout.IsAdmin {
+										<td>
+											@sourceAccountNeedsAnchorLinkAction(data.Layout.IsAdmin, data.Layout.CSRFToken, u.ID, "input w-full")
+										</td>
+									}
 								</tr>
 							}
 						} else if data.Layout.DatadogConfigured && data.Layout.DatadogEnabled && data.Query.Q == "" {
 							<tr>
 								<td colspan="4">
-									@EmptyState("All caught up", "No Datadog users need an anchor. All detected accounts belong to an anchored identity.")
+									@EmptyState("All caught up", "Every Datadog account is linked to an identity.")
 								</td>
 							</tr>
 						} else {
 							<tr>
 								<td colspan="4">
-									@EmptyState("No users need an anchor", data.EmptyStateMsg)
+									if data.Query.Q != "" {
+										@EmptyState("No unlinked accounts", data.EmptyStateMsg)
+									} else {
+										@EmptyState("No accounts to show", "")
+									}
 								</td>
 							</tr>
 						}

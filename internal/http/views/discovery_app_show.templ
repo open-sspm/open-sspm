@@ -11,7 +11,7 @@ templ DiscoveryAppShowPage(data viewmodels.DiscoveryAppShowViewData) {
 templ discoveryAppShowFact(label, value, columnClass, valueClass string) {
 	if value != "" {
 		<div class={ templ.Classes("min-w-0", columnClass) }>
-			<dt class="text-xs uppercase tracking-wide text-muted-foreground">{ label }</dt>
+			<dt class="text-xs text-muted-foreground">{ label }</dt>
 			<dd class={ templ.Classes("font-medium", valueClass) } hx-disable>{ value }</dd>
 		</div>
 	}
@@ -19,17 +19,6 @@ templ discoveryAppShowFact(label, value, columnClass, valueClass string) {
 
 templ discoveryAppShowSectionEmpty(message string) {
 	<p class="text-sm text-muted-foreground">{ message }</p>
-}
-
-templ discoveryAppShowManagedState(state string) {
-	<span class={ templ.Classes("inline-flex items-center gap-1.5 text-sm font-medium", DiscoveryManagedTextClass(state)) }>
-		if state == "managed" {
-			@IconCheck("size-3.5")
-		} else if state == "unmanaged" {
-			@IconX("size-3.5")
-		}
-		<span>{ HumanizeDiscoveryManagedState(state) }</span>
-	</span>
 }
 
 templ DiscoveryAppShowBody(data viewmodels.DiscoveryAppShowViewData) {
@@ -55,13 +44,13 @@ templ DiscoveryAppShowBody(data viewmodels.DiscoveryAppShowViewData) {
 					</div>
 					<div class="flex flex-col items-start gap-3 sm:items-end">
 						<div class="flex flex-wrap items-center gap-x-4 gap-y-1">
-							@discoveryAppShowManagedState(data.App.ManagedState)
+							@DiscoveryManagedState(data.App.ManagedState)
 							<span class={ templ.Classes("text-sm font-medium", CredentialRiskTextClass(data.App.RiskLevel)) }>{ "Risk: " }{ HumanizeCredentialRisk(data.App.RiskLevel) }</span>
 							<span class={ templ.Classes("text-sm font-medium", DiscoveryReviewDispositionTextClass(data.App.ReviewDisposition)) }>{ "Review: " }{ HumanizeDiscoveryReviewDisposition(data.App.ReviewDisposition) }</span>
 						</div>
 						<button id="discovery-app-governance-trigger" type="button" class="btn-sm-ghost" data-dialog-open="#discovery-governance-dialog">
-							@IconSettings("size-4 text-muted-foreground")
 							if data.Layout.IsAdmin {
+								@IconPencil("size-4 text-muted-foreground")
 								Edit governance
 							} else {
 								View governance
@@ -87,15 +76,15 @@ templ DiscoveryAppShowBody(data viewmodels.DiscoveryAppShowViewData) {
 					<span aria-hidden="true">·</span>
 					<span>{ "Last seen " }{ data.App.LastSeen.Label }</span>
 				</p>
-				<details class="rounded-lg border border-border/60 bg-muted/15">
+				<details class="group rounded-lg border border-border/60 bg-muted/15">
 					<summary class="flex w-full list-none items-center justify-between gap-4 px-4 py-3 text-left transition-colors hover:bg-muted/30 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring/50">
 						<span class="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-							<span class="text-xs font-medium uppercase tracking-wide text-muted-foreground">Risk score</span>
+							<span class="text-xs font-medium text-muted-foreground">Risk score</span>
 							<span class={ templ.Classes("text-sm font-semibold tabular-nums", RiskScoreClass(data.App.RiskLevel)) }>{ FormatInt(int(data.App.RiskScore)) }{ "/100" }</span>
 						</span>
 						<span class="flex shrink-0 items-center gap-1.5 text-xs font-medium text-muted-foreground">
 							<span>Risk details</span>
-							@IconChevronRight("size-3.5")
+							@IconChevronRight("size-3.5 transition-transform group-open:rotate-90")
 						</span>
 					</summary>
 					<div class="space-y-3 border-t border-border/60 px-4 py-3">
@@ -121,7 +110,7 @@ templ DiscoveryAppShowBody(data viewmodels.DiscoveryAppShowViewData) {
 
 			<section class="space-y-3">
 					<div class="flex items-baseline justify-between">
-						<h2 class="text-lg font-semibold">Decision History</h2>
+						<h2 class="text-lg font-semibold">Decision history</h2>
 						if len(data.DecisionHistory) > 0 {
 							<span class="text-sm text-muted-foreground">{ FormatInt(len(data.DecisionHistory)) }</span>
 						}
@@ -131,12 +120,12 @@ templ DiscoveryAppShowBody(data viewmodels.DiscoveryAppShowViewData) {
 							<table class="table min-w-[56rem] md:w-full osspm-table-compact osspm-table-list">
 								<thead>
 									<tr>
-										<th class="text-xs font-medium uppercase tracking-wide text-muted-foreground">Changed</th>
-										<th class="text-xs font-medium uppercase tracking-wide text-muted-foreground">By</th>
-										<th class="text-xs font-medium uppercase tracking-wide text-muted-foreground">Disposition</th>
-										<th class="text-xs font-medium uppercase tracking-wide text-muted-foreground">Owners</th>
-										<th class="text-xs font-medium uppercase tracking-wide text-muted-foreground">Follow-up</th>
-										<th class="text-xs font-medium uppercase tracking-wide text-muted-foreground">Tracking</th>
+										<th>Changed</th>
+										<th>By</th>
+										<th>Disposition</th>
+										<th>Owners</th>
+										<th>Follow-up</th>
+										<th>Tracking</th>
 									</tr>
 								</thead>
 								<tbody>
@@ -191,7 +180,7 @@ templ DiscoveryAppShowBody(data viewmodels.DiscoveryAppShowViewData) {
 
 				<section class="space-y-3">
 					<div class="flex items-baseline justify-between">
-						<h2 class="text-lg font-semibold">Source Evidence</h2>
+						<h2 class="text-lg font-semibold">Source evidence</h2>
 						if len(data.Sources) > 0 {
 							<span class="text-sm text-muted-foreground">{ FormatInt(len(data.Sources)) }</span>
 						}
@@ -201,17 +190,17 @@ templ DiscoveryAppShowBody(data viewmodels.DiscoveryAppShowViewData) {
 							<table class="table min-w-[40rem] md:w-full osspm-table-compact osspm-table-list">
 								<thead>
 									<tr>
-										<th class="text-xs font-medium uppercase tracking-wide text-muted-foreground">Source</th>
-										<th class="text-xs font-medium uppercase tracking-wide text-muted-foreground">Source app</th>
-										<th class="text-xs font-medium uppercase tracking-wide text-muted-foreground">Domain</th>
-										<th class="text-xs font-medium uppercase tracking-wide text-muted-foreground">Last observed</th>
+										<th>Source</th>
+										<th>Source app</th>
+										<th>Domain</th>
+										<th>Last observed</th>
 									</tr>
 								</thead>
 								<tbody>
 									for _, source := range data.Sources {
 										<tr>
 											<td>
-													<div class="break-words">{ source.SourceKind }</div>
+													<div class="break-words">{ HumanizeConnectorKind(source.SourceKind) }</div>
 													<div class="text-xs text-muted-foreground break-all" hx-disable>{ source.SourceName }</div>
 												</td>
 												<td>
@@ -226,13 +215,13 @@ templ DiscoveryAppShowBody(data viewmodels.DiscoveryAppShowViewData) {
 							</table>
 						</div>
 					} else {
-						@discoveryAppShowSectionEmpty("No active source rows linked to this app.")
+						@discoveryAppShowSectionEmpty("No discovery sources are linked to this app.")
 					}
 				</section>
 
 				<section class="space-y-3">
 					<div class="flex items-baseline justify-between">
-						<h2 class="text-lg font-semibold">Top Actors (30d)</h2>
+						<h2 class="text-lg font-semibold">Top actors (30d)</h2>
 						if len(data.TopActors) > 0 {
 							<span class="text-sm text-muted-foreground">{ FormatInt(len(data.TopActors)) }</span>
 						}
@@ -242,11 +231,11 @@ templ DiscoveryAppShowBody(data viewmodels.DiscoveryAppShowViewData) {
 							<table class="table min-w-[48rem] md:w-full osspm-table-compact osspm-table-list">
 								<thead>
 									<tr>
-										<th class="text-xs font-medium uppercase tracking-wide text-muted-foreground">Actor</th>
-										<th class="text-xs font-medium uppercase tracking-wide text-muted-foreground">Email</th>
-										<th class="text-xs font-medium uppercase tracking-wide text-muted-foreground">External ID</th>
-										<th class="text-xs font-medium uppercase tracking-wide text-muted-foreground">Events</th>
-										<th class="text-xs font-medium uppercase tracking-wide text-muted-foreground">Last observed</th>
+										<th>Actor</th>
+										<th>Email</th>
+										<th>External ID</th>
+										<th>Events</th>
+										<th>Last observed</th>
 									</tr>
 								</thead>
 								<tbody>
@@ -269,7 +258,7 @@ templ DiscoveryAppShowBody(data viewmodels.DiscoveryAppShowViewData) {
 
 				<section class="space-y-3">
 					<div class="flex items-baseline justify-between">
-						<h2 class="text-lg font-semibold">Recent Events</h2>
+						<h2 class="text-lg font-semibold">Recent events</h2>
 						if len(data.Events) > 0 {
 							<span class="text-sm text-muted-foreground">{ FormatInt(len(data.Events)) }</span>
 						}
@@ -279,11 +268,11 @@ templ DiscoveryAppShowBody(data viewmodels.DiscoveryAppShowViewData) {
 							<table class="table min-w-[52rem] md:w-full osspm-table-compact osspm-table-list">
 								<thead>
 									<tr>
-										<th class="text-xs font-medium uppercase tracking-wide text-muted-foreground">Observed</th>
-										<th class="text-xs font-medium uppercase tracking-wide text-muted-foreground">Signal</th>
-										<th class="text-xs font-medium uppercase tracking-wide text-muted-foreground">Actor</th>
-										<th class="text-xs font-medium uppercase tracking-wide text-muted-foreground">Source app</th>
-										<th class="text-xs font-medium uppercase tracking-wide text-muted-foreground">Scopes</th>
+										<th>Observed</th>
+										<th>Signal</th>
+										<th>Actor</th>
+										<th>Source app</th>
+										<th>Scopes</th>
 									</tr>
 								</thead>
 								<tbody>
@@ -319,7 +308,7 @@ templ discoveryAppShowGovernanceFormFields(data viewmodels.DiscoveryAppShowViewD
 	<label class="field">
 		<span class="label">Review owner email</span>
 		<input class="input" type="email" name="review_owner_email" value={ data.ReviewOwnerEmailInput } placeholder="reviewer@example.com"/>
-		<span class="text-xs text-muted-foreground">Optional in MVP. Must match an existing identity email if provided.</span>
+		<span class="text-xs text-muted-foreground">Optional. Must match an existing identity email if provided.</span>
 	</label>
 
 	<label class="field">
@@ -345,7 +334,7 @@ templ discoveryAppShowGovernanceFormFields(data viewmodels.DiscoveryAppShowViewD
 
 	<label class="field">
 		<span class="label">Notes</span>
-		<textarea class="textarea min-h-32" name="notes" placeholder="Capture rationale, status, or next step context.">{ data.NotesInput }</textarea>
+		<textarea class="textarea min-h-32" name="notes">{ data.NotesInput }</textarea>
 	</label>
 
 	<div
@@ -377,25 +366,25 @@ templ discoveryAppShowGovernanceFormFields(data viewmodels.DiscoveryAppShowViewD
 templ discoveryAppShowGovernanceSummary(data viewmodels.DiscoveryAppShowViewData) {
 	<div class="grid gap-4 sm:grid-cols-2">
 		<div>
-			<p class="text-xs uppercase tracking-wide text-muted-foreground">Disposition</p>
+			<p class="text-xs text-muted-foreground">Disposition</p>
 			<p class={ templ.Classes("mt-1 font-medium", DiscoveryReviewDispositionTextClass(data.App.ReviewDisposition)) }>{ HumanizeDiscoveryReviewDisposition(data.App.ReviewDisposition) }</p>
 		</div>
 		if data.App.FollowUpDueDate.Label != "" {
 			<div>
-				<p class="text-xs uppercase tracking-wide text-muted-foreground">Follow-up</p>
+				<p class="text-xs text-muted-foreground">Follow-up</p>
 				<p class="mt-1 font-medium">{ DiscoveryFollowUpLabel(data.App.FollowUpDueDate.Label, data.App.IsFollowUpOverdue) }</p>
 			</div>
 		}
 		<div>
-			<p class="text-xs uppercase tracking-wide text-muted-foreground">Accountable owner</p>
+			<p class="text-xs text-muted-foreground">Accountable owner</p>
 				<p class="mt-1 font-medium" hx-disable>{ data.App.Owner }</p>
 		</div>
 		<div>
-			<p class="text-xs uppercase tracking-wide text-muted-foreground">Review owner</p>
+			<p class="text-xs text-muted-foreground">Review owner</p>
 				<p class="mt-1 font-medium" hx-disable>{ data.App.ReviewOwner }</p>
 		</div>
 		<div>
-			<p class="text-xs uppercase tracking-wide text-muted-foreground">Ticket reference</p>
+			<p class="text-xs text-muted-foreground">Ticket reference</p>
 				<p class="mt-1 font-medium" hx-disable>
 				if data.App.TicketRef != "" {
 					{ data.App.TicketRef }
@@ -406,7 +395,7 @@ templ discoveryAppShowGovernanceSummary(data viewmodels.DiscoveryAppShowViewData
 		</div>
 		if data.App.ReplacementDisplayName != "" {
 			<div>
-				<p class="text-xs uppercase tracking-wide text-muted-foreground">Replacement</p>
+				<p class="text-xs text-muted-foreground">Replacement</p>
 					<p class="mt-1 font-medium" hx-disable>
 						{ data.App.ReplacementDisplayName }
 						if data.App.ReplacementPrimaryDomain != "" {
@@ -418,7 +407,7 @@ templ discoveryAppShowGovernanceSummary(data viewmodels.DiscoveryAppShowViewData
 	</div>
 	if data.App.Notes != "" {
 		<div class="space-y-2">
-			<p class="text-xs uppercase tracking-wide text-muted-foreground">Notes</p>
+			<p class="text-xs text-muted-foreground">Notes</p>
 			<p class="text-sm text-muted-foreground" hx-disable>{ data.App.Notes }</p>
 		</div>
 	}
@@ -432,7 +421,6 @@ templ DiscoveryAppShowGovernanceDialog(data viewmodels.DiscoveryAppShowViewData)
 		class="dialog w-full max-w-2xl"
 		data-open?={ data.OpenGovernanceDialog }
 		aria-labelledby="discovery-governance-dialog-title"
-		aria-describedby="discovery-governance-dialog-description"
 	>
 		if data.Layout.IsAdmin {
 			<form
@@ -448,7 +436,6 @@ templ DiscoveryAppShowGovernanceDialog(data viewmodels.DiscoveryAppShowViewData)
 				</button>
 				<header>
 					<h2 id="discovery-governance-dialog-title">Governance</h2>
-					<p id="discovery-governance-dialog-description" class="text-sm text-muted-foreground">Set owners, disposition, follow-up, and migration context for this discovery app.</p>
 				</header>
 				<section class="space-y-4">
 					@discoveryAppShowGovernanceFormFields(data)
@@ -465,7 +452,6 @@ templ DiscoveryAppShowGovernanceDialog(data viewmodels.DiscoveryAppShowViewData)
 				</button>
 				<header>
 					<h2 id="discovery-governance-dialog-title">Governance</h2>
-					<p id="discovery-governance-dialog-description" class="text-sm text-muted-foreground">Review the current ownership and disposition details for this discovery app.</p>
 				</header>
 				<section class="space-y-4">
 					@discoveryAppShowGovernanceSummary(data)
@@ -495,9 +481,7 @@ templ DiscoveryReplacementCandidateResults(data viewmodels.DiscoveryReplacementC
 							}
 						</div>
 						<div class="mt-2 flex flex-wrap items-center gap-2">
-							<span class="badge-outline">Selected</span>
-							<span class={ DiscoveryManagedBadgeClass(data.SelectedCandidate.ManagedState) }>{ HumanizeDiscoveryManagedState(data.SelectedCandidate.ManagedState) }</span>
-							<span class={ CredentialRiskBadgeClass(data.SelectedCandidate.RiskLevel) }>{ HumanizeCredentialRisk(data.SelectedCandidate.RiskLevel) }</span>
+							<span class={ CredentialRiskBadgeClass(data.SelectedCandidate.RiskLevel) }>{ HumanizeCredentialRisk(data.SelectedCandidate.RiskLevel) }{ " risk" }</span>
 						</div>
 					</div>
 				</label>
@@ -521,8 +505,7 @@ templ DiscoveryReplacementCandidateResults(data viewmodels.DiscoveryReplacementC
 									}
 								</div>
 								<div class="mt-2 flex flex-wrap items-center gap-2">
-									<span class={ DiscoveryManagedBadgeClass(item.ManagedState) }>{ HumanizeDiscoveryManagedState(item.ManagedState) }</span>
-									<span class={ CredentialRiskBadgeClass(item.RiskLevel) }>{ HumanizeCredentialRisk(item.RiskLevel) }</span>
+									<span class={ CredentialRiskBadgeClass(item.RiskLevel) }>{ HumanizeCredentialRisk(item.RiskLevel) }{ " risk" }</span>
 								</div>
 							</div>
 						</label>

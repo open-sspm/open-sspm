@@ -21,16 +21,12 @@ templ DashboardContent(data viewmodels.DashboardViewData) {
 		hx-sync="this:replace"
 	>
 		<section class="space-y-4" aria-labelledby="dashboard-attention-title">
-			<div class="space-y-1">
-				<h2 id="dashboard-attention-title" class="text-lg font-semibold tracking-tight">Needs attention</h2>
-				<p class="text-sm text-muted-foreground">Prioritized queues across credentials, discovery, identities, and data freshness.</p>
-			</div>
+			<h2 id="dashboard-attention-title" class="text-lg font-semibold tracking-tight">Needs attention</h2>
 			<div class="dashboard-attention-grid">
-				for i, card := range DashboardAttentionCards(data) {
+				for _, card := range DashboardAttentionCards(data) {
 					<a
-						class={ templ.Classes(KPICardClass(card), "dashboard-kpi") }
+						class={ KPICardClass(card) }
 						href={ templ.SafeURL(card.Href) }
-						style={ "--stagger: " + FormatInt(i) }
 					>
 						@kpiCardBody(card)
 					</a>
@@ -105,7 +101,7 @@ templ DashboardContent(data viewmodels.DashboardViewData) {
 								aria-valuenow={ FormatInt(fw.PassPercent) }
 								aria-valuetext={ FormatInt(fw.PassPercent) + "% pass" }
 							>
-								<div class="dashboard-progress-bar h-full rounded-full bg-primary" style={ "width: " + FormatInt(fw.PassPercent) + "%" }></div>
+								<div class="h-full rounded-full bg-primary" style={ "width: " + FormatInt(fw.PassPercent) + "%" }></div>
 							</div>
 						</a>
 					}
@@ -117,7 +113,7 @@ templ DashboardContent(data viewmodels.DashboardViewData) {
 
 templ dashboardSeverityStat(label string, count int64, tone string) {
 	<div class="space-y-0.5">
-		<dt class="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">{ label }</dt>
+		<dt class="text-xs text-muted-foreground">{ label }</dt>
 		<dd class={ templ.Classes(KPIMetricClass(tone), "text-xl") }>{ FormatInt64(count) }</dd>
 	</div>
 }

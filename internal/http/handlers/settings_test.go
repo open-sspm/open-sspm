@@ -2,11 +2,14 @@ package handlers
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/open-sspm/open-sspm/internal/connectors/configstore"
 	"github.com/open-sspm/open-sspm/internal/db/gen"
 	"github.com/open-sspm/open-sspm/internal/evaluator"
 )
@@ -56,7 +59,9 @@ func TestHandleResyncStreamEmitsInnerStatusAndDone(t *testing.T) {
 	body := rec.Body.String()
 	assertContains(t, body, "event: status")
 	assertContains(t, body, "event: done")
-	assertContains(t, body, "Sync complete")
+	if strings.Contains(body, "Sync complete") {
+		t.Fatalf("stream reported success without a finished manual sync: %s", body)
+	}
 	if strings.Contains(body, "sse-connect") || strings.Contains(body, `id="settings-sync-status"`) {
 		t.Fatalf("SSE payload included reconnect wrapper: %s", body)
 	}
@@ -107,4 +112,17 @@ func TestHandleResyncStatusTriggersFailureForFailedManualJob(t *testing.T) {
 		assertContains(t, trigger, "osspm:data-sync-changed")
 		assertContains(t, trigger, `"status":"error"`)
 	})
+}
+
+func TestConnectorErrorMessageHidesServerConfigNames(t *testing.T) {
+	t.Parallel()
+
+	got := connectorErrorMessage(fmt.Errorf("%w: set CONNECTOR_SECRET_KEY or CONNECTOR_SECRET_KEY_FILE", configstore.ErrConnectorSecretKeyRequired))
+	if strings.Contains(got, "CONNECTOR_SECRET_KEY") {
+		t.Fatalf("message leaked environment variable name: %q", got)
+	}
+
+	if got := connectorErrorMessage(errors.New("github token is required")); got != "GitHub token is required." {
+		t.Fatalf("connectorErrorMessage() = %q, want %q", got, "GitHub token is required.")
+	}
 }

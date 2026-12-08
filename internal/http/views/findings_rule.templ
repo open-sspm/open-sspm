@@ -1,10 +1,6 @@
 package views
 
-import (
-	"strings"
-
-	"github.com/open-sspm/open-sspm/internal/http/viewmodels"
-)
+import "github.com/open-sspm/open-sspm/internal/http/viewmodels"
 
 templ FindingsRulePage(data viewmodels.FindingsRuleViewData) {
 	@Layout(data.Layout) {
@@ -46,10 +42,9 @@ templ FindingsRuleShell(data viewmodels.FindingsRuleViewData) {
 						}
 					</div>
 
-					<div class="flex flex-wrap gap-2">
-						<span class={ templ.Classes("text-sm font-medium", RuleSeverityTextClass(data.RuleSeverity)) }>{ data.RuleSeverity }</span>
-						<span class={ RuleMonitoringBadgeClass(data.MonitoringStatus) }>{ data.MonitoringStatus }</span>
-						<span class={ RuleStatusBadgeClass(data.CurrentStatus) }>{ HumanizeRuleStatus(data.CurrentStatus) }</span>
+					<div class="flex flex-wrap gap-x-4 gap-y-1 text-sm">
+						<span class={ templ.Classes("font-medium", RuleSeverityTextClass(data.RuleSeverity)) }>{ humanizeToken(data.RuleSeverity) }</span>
+						<span class={ templ.Classes("font-medium", RuleMonitoringTextClass(data.MonitoringStatus)) }>{ humanizeToken(data.MonitoringStatus) }</span>
 					</div>
 
 					if data.MonitoringReason != "" {
@@ -67,13 +62,12 @@ templ FindingsRuleShell(data viewmodels.FindingsRuleViewData) {
 			<article class="osspm-detail-section lg:col-span-2">
 				<header>
 					<h2>Current result</h2>
-					<p class="text-muted-foreground">Latest evaluation stored in Postgres.</p>
 				</header>
 				<section class="space-y-4">
 					<div class="flex flex-wrap items-center gap-2">
 						<span class={ RuleStatusBadgeClass(data.CurrentStatus) }>{ HumanizeRuleStatus(data.CurrentStatus) }</span>
 						if data.CurrentErrorKind != "" {
-							<span class="text-sm font-medium text-muted-foreground">{ data.CurrentErrorKind }</span>
+							<span class="text-sm font-medium text-muted-foreground">{ humanizeToken(data.CurrentErrorKind) }</span>
 						}
 						if data.CurrentEvaluatedAt.Label != "" {
 							<span class="text-sm text-muted-foreground">Evaluated { data.CurrentEvaluatedAt.Label }</span>
@@ -88,7 +82,7 @@ templ FindingsRuleShell(data viewmodels.FindingsRuleViewData) {
 						<div class="grid gap-4 md:grid-cols-2">
 							<div class="space-y-2">
 								<div class="text-sm font-medium">Check</div>
-								<div class="text-sm text-muted-foreground">{ data.Evidence.CheckType }</div>
+								<div class="text-sm text-muted-foreground">{ humanizeToken(data.Evidence.CheckType) }</div>
 								if data.Evidence.Dataset != "" {
 									<div class="text-sm text-muted-foreground">Dataset: { data.Evidence.Dataset }</div>
 								}
@@ -97,7 +91,7 @@ templ FindingsRuleShell(data viewmodels.FindingsRuleViewData) {
 								}
 							</div>
 							<div class="space-y-2">
-								<div class="text-sm font-medium">Params</div>
+								<div class="text-sm font-medium">Parameters</div>
 								if data.Evidence.ParamsPretty != "" {
 									<pre class="text-xs whitespace-pre-wrap rounded-md border border-border bg-muted p-3">{ data.Evidence.ParamsPretty }</pre>
 								} else {
@@ -113,8 +107,8 @@ templ FindingsRuleShell(data viewmodels.FindingsRuleViewData) {
 								<table class="table osspm-table-fixed osspm-table-compact osspm-table-list">
 									<thead>
 										<tr>
-											<th class="text-xs font-medium uppercase tracking-wide text-muted-foreground">Resource</th>
-											<th class="text-xs font-medium uppercase tracking-wide text-muted-foreground">Display</th>
+											<th>Resource</th>
+											<th>Display</th>
 										</tr>
 									</thead>
 										<tbody>
@@ -143,10 +137,9 @@ templ FindingsRuleShell(data viewmodels.FindingsRuleViewData) {
 		</div>
 
 		<div class="grid gap-6 lg:grid-cols-2">
-			<article class="card">
+			<article class="osspm-detail-section">
 				<header>
 					<h2>Overrides</h2>
-					<p class="text-muted-foreground">Enable/disable the rule and override parameters.</p>
 				</header>
 				<section class="space-y-6">
 					if data.Layout.IsAdmin {
@@ -162,7 +155,7 @@ templ FindingsRuleShell(data viewmodels.FindingsRuleViewData) {
 							<input type="hidden" name="return_rule_key" value={ data.RuleKey }/>
 							<div>
 								<div class="text-sm font-medium">Ruleset enabled</div>
-								<div class="text-xs text-muted-foreground">A disabled ruleset forces rules to not_applicable.</div>
+								<div class="text-xs text-muted-foreground">A disabled ruleset marks every rule as not applicable.</div>
 							</div>
 								if data.RulesetOverrideEnabled {
 									<input type="hidden" name="enabled" value="false"/>
@@ -189,7 +182,7 @@ templ FindingsRuleShell(data viewmodels.FindingsRuleViewData) {
 							<div class="flex items-center justify-between gap-3">
 								<div>
 									<div class="text-sm font-medium">Rule override enabled</div>
-									<div class="text-xs text-muted-foreground">Disable to mark rule not_applicable.</div>
+									<div class="text-xs text-muted-foreground">Turn off to mark this rule as not applicable.</div>
 								</div>
 								<label class="inline-flex items-center gap-2">
 									<input type="checkbox" class="checkbox" name="enabled" value="true" checked?={ data.RuleOverride.Enabled }/>
@@ -203,12 +196,12 @@ templ FindingsRuleShell(data viewmodels.FindingsRuleViewData) {
 									<div class="space-y-3">
 										for _, f := range data.RuleOverride.Fields {
 											<div class="grid gap-2">
-												<label class="text-sm font-medium" for={ "param_" + f.Key }>{ f.Key }</label>
+												<label class="text-sm font-medium" for={ "param_" + f.Key }>{ humanizeToken(f.Key) }</label>
 												if f.Type == "boolean" {
 													<select id={ "param_" + f.Key } name={ "param_" + f.Key } class="select">
 														<option value="" selected?={ f.OverrideValue == "" }>Inherit</option>
-														<option value="true" selected?={ f.OverrideValue == "true" }>true</option>
-														<option value="false" selected?={ f.OverrideValue == "false" }>false</option>
+														<option value="true" selected?={ f.OverrideValue == "true" }>True</option>
+														<option value="false" selected?={ f.OverrideValue == "false" }>False</option>
 													</select>
 												} else {
 													<input id={ "param_" + f.Key } name={ "param_" + f.Key } class="input" value={ f.OverrideValue } placeholder={ f.DefaultValue }/>
@@ -220,9 +213,6 @@ templ FindingsRuleShell(data viewmodels.FindingsRuleViewData) {
 							}
 
 							<button type="submit" class="btn-primary">Save override</button>
-							if data.RuleOverride.CurrentParamsPretty != "" {
-								<pre class="text-xs whitespace-pre-wrap rounded-md border border-border bg-muted p-3">{ data.RuleOverride.CurrentParamsPretty }</pre>
-							}
 						</form>
 					} else {
 						<div class="space-y-2 text-sm text-muted-foreground">
@@ -244,6 +234,7 @@ templ FindingsRuleShell(data viewmodels.FindingsRuleViewData) {
 								}
 							</div>
 							if data.RuleOverride.CurrentParamsPretty != "" {
+								<div class="font-medium text-foreground">Parameter overrides</div>
 								<pre class="text-xs whitespace-pre-wrap rounded-md border border-border bg-muted p-3">{ data.RuleOverride.CurrentParamsPretty }</pre>
 							}
 						</div>
@@ -251,10 +242,9 @@ templ FindingsRuleShell(data viewmodels.FindingsRuleViewData) {
 				</section>
 			</article>
 
-			<article class="card">
+			<article class="osspm-detail-section">
 				<header>
 					<h2>Attestation</h2>
-					<p class="text-muted-foreground">Record a manual attestation (expires automatically).</p>
 				</header>
 				<section class="space-y-4">
 					if data.Layout.IsAdmin {
@@ -294,7 +284,7 @@ templ FindingsRuleShell(data viewmodels.FindingsRuleViewData) {
 							<div>Attestations can only be changed by an admin.</div>
 							if data.Attestation.Status != "" {
 								<div>
-									<span class="font-medium text-foreground">Status:</span> { strings.ToUpper(data.Attestation.Status) }
+									<span class="font-medium text-foreground">Status:</span> { HumanizeRuleStatus(data.Attestation.Status) }
 								</div>
 									if data.Attestation.ExpiresAt.Label != "" {
 										<div>

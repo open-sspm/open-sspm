@@ -111,7 +111,7 @@ func TestHandleAppAssetsRendersGoogleOAuthSlice(t *testing.T) {
 		}
 
 		body := rec.Body.String()
-		assertContains(t, body, "OAuth Apps")
+		assertContains(t, body, "OAuth apps")
 		assertContains(t, body, "/app-assets/"+fmt.Sprint(needsReviewID))
 		assertNotContains(t, body, "/app-assets/"+fmt.Sprint(unreviewedID))
 		assertContains(t, body, "Action Required")
@@ -136,7 +136,7 @@ func TestHandleAppAssetsRendersGoogleOAuthSliceWhenGoogleWorkspaceUnavailable(t 
 		}
 
 		body := rec.Body.String()
-		assertContains(t, body, "OAuth Apps")
+		assertContains(t, body, "OAuth apps")
 		assertContains(t, body, connectorUnavailableMessage("Google Workspace", false, false))
 		assertNotContains(t, body, "Configure and enable GitHub, Google Workspace, Microsoft Entra, or Vault connectors to populate app assets.")
 	})
@@ -167,7 +167,7 @@ func TestHandleConnectedAppsRedirectPreservesUnavailableOAuthSlice(t *testing.T)
 		}
 
 		body := followRec.Body.String()
-		assertContains(t, body, "OAuth Apps")
+		assertContains(t, body, "OAuth apps")
 		assertContains(t, body, connectorUnavailableMessage("Google Workspace", false, false))
 		assertNotContains(t, body, "Configure and enable GitHub, Google Workspace, Microsoft Entra, or Vault connectors to populate app assets.")
 	})

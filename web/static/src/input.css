@@ -126,15 +126,8 @@ html {
   --border: oklch(0.922 0 0);
   --input: oklch(0.922 0 0);
   --ring: oklch(0.708 0 0);
-  --chart-1: oklch(0.646 0.222 41.116);
-  --chart-2: oklch(0.6 0.118 184.704);
-  --chart-3: oklch(0.398 0.07 227.392);
-  --chart-4: oklch(0.828 0.189 84.429);
-  --chart-5: oklch(0.769 0.188 70.08);
   --sidebar: oklch(0.985 0 0);
   --sidebar-foreground: oklch(0.145 0 0);
-  --sidebar-primary: oklch(0.205 0 0);
-  --sidebar-primary-foreground: oklch(0.985 0 0);
   --sidebar-accent: oklch(0.97 0 0);
   --sidebar-accent-foreground: oklch(0.205 0 0);
   --sidebar-border: oklch(0.922 0 0);
@@ -169,15 +162,8 @@ html {
   --border: oklch(1 0 0 / 10%);
   --input: oklch(1 0 0 / 15%);
   --ring: oklch(0.556 0 0);
-  --chart-1: oklch(0.488 0.243 264.376);
-  --chart-2: oklch(0.696 0.17 162.48);
-  --chart-3: oklch(0.769 0.188 70.08);
-  --chart-4: oklch(0.627 0.265 303.9);
-  --chart-5: oklch(0.645 0.246 16.439);
   --sidebar: oklch(0.205 0 0);
   --sidebar-foreground: oklch(0.985 0 0);
-  --sidebar-primary: oklch(0.488 0.243 264.376);
-  --sidebar-primary-foreground: oklch(0.985 0 0);
   --sidebar-accent: oklch(0.269 0 0);
   --sidebar-accent-foreground: oklch(0.985 0 0);
   --sidebar-border: oklch(1 0 0 / 10%);
@@ -214,15 +200,8 @@ html {
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
-  --color-chart-1: var(--chart-1);
-  --color-chart-2: var(--chart-2);
-  --color-chart-3: var(--chart-3);
-  --color-chart-4: var(--chart-4);
-  --color-chart-5: var(--chart-5);
   --color-sidebar: var(--sidebar);
   --color-sidebar-foreground: var(--sidebar-foreground);
-  --color-sidebar-primary: var(--sidebar-primary);
-  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
   --color-sidebar-accent: var(--sidebar-accent);
   --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
   --color-sidebar-border: var(--sidebar-border);
@@ -684,16 +663,7 @@ html {
 
 @layer components {
   .app-header {
-    position: relative;
-
-    &::after {
-      content: '';
-      position: absolute;
-      bottom: 0;
-      inset-inline: 0;
-      height: 1px;
-      background: linear-gradient(90deg, transparent 5%, var(--color-border) 50%, transparent 95%);
-    }
+    border-bottom: 1px solid var(--color-border);
   }
 }
 
@@ -1097,7 +1067,7 @@ html {
   }
 
   .osspm-resource-summary [data-resource-metric] dd {
-    @apply font-mono text-lg font-semibold tabular-nums tracking-tight;
+    @apply text-lg font-semibold tabular-nums tracking-tight;
   }
 
   .osspm-table-frame {
@@ -1523,7 +1493,6 @@ html {
 
   .osspm-kpi-card {
     @apply flex flex-col gap-3 rounded-lg border border-border/70 bg-card px-4 py-3 no-underline;
-    min-height: 8.75rem;
   }
 
   .osspm-kpi-card-clickable {
@@ -1541,10 +1510,6 @@ html {
 
   .osspm-kpi-label {
     @apply text-sm font-medium text-muted-foreground;
-  }
-
-  .osspm-kpi-active-tag {
-    @apply rounded-full bg-foreground px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide text-background;
   }
 
   .osspm-kpi-row {
@@ -2270,46 +2235,6 @@ html {
     }
   }
 
-  .dashboard-attention-grid .osspm-kpi-card {
-    min-height: 10.25rem;
-  }
-
-  .dashboard-kpi {
-    animation: dashboard-fade-in 0.4s ease-out both;
-    animation-delay: calc(var(--stagger, 0) * 80ms);
-  }
-
-  .dashboard-progress-bar {
-    animation: dashboard-progress-grow 0.6s ease-out 0.3s both;
-    transform-origin: left;
-  }
-
-  @keyframes dashboard-fade-in {
-    from {
-      opacity: 0;
-      transform: translateY(6px);
-    }
-  }
-
-  @keyframes dashboard-progress-grow {
-    from {
-      transform: scaleX(0);
-    }
-  }
-
-  /* App Row -------------------------------------------------------------- */
-
-  .app-row {
-    animation: app-row-in 0.3s ease-out both;
-  }
-
-  @keyframes app-row-in {
-    from {
-      opacity: 0;
-      transform: translateY(4px);
-    }
-  }
-
   /* Filter Popover ------------------------------------------------------- */
 
   .filter-popover {
@@ -2332,9 +2257,6 @@ html {
   }
 
   @media (prefers-reduced-motion: reduce) {
-    .dashboard-kpi,
-    .dashboard-progress-bar,
-    .app-row,
     .filter-popover,
     .osspm-filter-panel-popover {
       animation: none !important;

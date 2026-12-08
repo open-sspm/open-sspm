@@ -170,7 +170,7 @@ func (h *Handlers) buildConnectorHealthViewDataForRequest(c *echo.Context) (view
 	return data, nil
 }
 
-// HandleConnectorHealthErrorDetails renders the latest non-success sync runs for a connector source.
+// HandleConnectorHealthErrorDetails renders the latest failed sync runs for a connector source.
 func (h *Handlers) HandleConnectorHealthErrorDetails(c *echo.Context) error {
 	if c.Request().Method != http.MethodGet {
 		return c.NoContent(http.StatusMethodNotAllowed)
@@ -775,7 +775,7 @@ func connectorHealthRunStatusLabel(status string) string {
 func connectorHealthRunStatusClass(status string) string {
 	switch strings.ToLower(strings.TrimSpace(status)) {
 	case "success":
-		return badgeClassSuccess()
+		return statusClassQuiet()
 	case "error":
 		return badgeClassDanger()
 	case "canceled":

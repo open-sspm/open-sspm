@@ -58,15 +58,15 @@ func (h *Handlers) HandleEntraUsers(c *echo.Context) error {
 
 func (h *Handlers) HandleEntraAccountsNeedingAnchor(c *echo.Context) error {
 	needsAnchor, err := h.buildSourceAccountsNeedingAnchorPage(c, sourceAccountsNeedingAnchorOptions{
-		Title:              "Microsoft Entra ID Users Needing Anchor",
+		Title:              "Unlinked Microsoft Entra ID Users",
 		BasePath:           "/accounts/needs-anchor/entra",
 		ConnectorName:      "Microsoft Entra ID",
 		ConnectorKind:      "entra",
 		SourceKind:         "entra",
 		EntityCategory:     registry.EntityCategoryUser,
 		EmptyStateHref:     "/settings/connectors?open=entra",
-		SyncedEmptyState:   "No Microsoft Entra ID users need an anchor.",
-		FilteredEmptyState: "No Microsoft Entra ID users needing an anchor match the current search.",
+		SyncedEmptyState:   "All Microsoft Entra ID users are linked to an identity.",
+		FilteredEmptyState: "No unlinked Microsoft Entra ID users match the current search.",
 		UnavailableMessageFn: func(configured, enabled bool) string {
 			if configured && !enabled {
 				return "Microsoft Entra ID sync is disabled. Enable it in Connectors."

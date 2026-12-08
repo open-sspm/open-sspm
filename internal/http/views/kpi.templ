@@ -37,9 +37,6 @@ templ kpiCard(card KPICard) {
 templ kpiCardBody(card KPICard) {
 	<div class="osspm-kpi-header">
 		<span class="osspm-kpi-label">{ card.Label }</span>
-		if card.Active {
-			<span class="osspm-kpi-active-tag">active filter</span>
-		}
 	</div>
 	<div class="osspm-kpi-row">
 		<span class={ KPIMetricClass(card.MetricTone) }>{ card.Metric }</span>

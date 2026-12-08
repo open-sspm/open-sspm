@@ -24,7 +24,7 @@ templ DiscoveryHotspotsPageResults(data viewmodels.DiscoveryHotspotsViewData) {
 					<div class="osspm-list-toolbar">
 						@FilterPopover("Filters", data.Query.FilterCount(), data.Query.FilterCount() > 0, "w-[min(92vw,22rem)] space-y-4") {
 							<label class="field">
-								<span class="label">Source kind</span>
+								<span class="label">Source</span>
 								<select class="select" name="source_kind">
 									<option value="" selected?={ data.Query.Source.Kind == "" }>All configured</option>
 									for _, source := range data.SourceOptions {
@@ -48,12 +48,12 @@ templ DiscoveryHotspotsPageResults(data viewmodels.DiscoveryHotspotsViewData) {
 					<caption class="sr-only">Top discovery hotspots ordered by risk score.</caption>
 					<thead>
 						<tr>
-							<th class="text-xs font-medium uppercase tracking-wide text-muted-foreground">App</th>
-							<th class="text-xs font-medium uppercase tracking-wide text-muted-foreground">Risk</th>
-							<th class="text-xs font-medium uppercase tracking-wide text-muted-foreground">Managed</th>
-							<th class="text-xs font-medium uppercase tracking-wide text-muted-foreground">Owner</th>
-							<th class="text-xs font-medium uppercase tracking-wide text-muted-foreground">Governance</th>
-							<th class="text-xs font-medium uppercase tracking-wide text-muted-foreground">Actors (30d)</th>
+							<th>App</th>
+							<th>Risk</th>
+							<th>Managed</th>
+							<th>Owner</th>
+							<th>Governance</th>
+							<th>Actors (30d)</th>
 						</tr>
 					</thead>
 						<tbody>
@@ -69,7 +69,7 @@ templ DiscoveryHotspotsPageResults(data viewmodels.DiscoveryHotspotsViewData) {
 										<td>
 											<span class={ CredentialRiskBadgeClass(item.RiskLevel) }>{ HumanizeCredentialRisk(item.RiskLevel) }</span>
 										</td>
-										<td><span class={ DiscoveryManagedBadgeClass(item.ManagedState) }>{ HumanizeDiscoveryManagedState(item.ManagedState) }</span></td>
+										<td>@DiscoveryManagedState(item.ManagedState)</td>
 											<td hx-disable>{ item.Owner }</td>
 										<td class="whitespace-normal">
 											<div class="flex flex-wrap items-center gap-2">

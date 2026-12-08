@@ -19,7 +19,7 @@ func TestAppRowMobileExposesSuggestedMappingAction(t *testing.T) {
 		ExternalID:    "app-42",
 		SuggestedKind: "github",
 	}
-	if err := AppRowMobile(app, true, "csrf-token", 0).Render(context.Background(), &body); err != nil {
+	if err := AppRowMobile(app, true, "csrf-token", false).Render(context.Background(), &body); err != nil {
 		t.Fatalf("render mobile app row: %v", err)
 	}
 
@@ -40,7 +40,7 @@ func TestAppRowMobileHidesSuggestedMappingActionFromNonAdmins(t *testing.T) {
 
 	var body bytes.Buffer
 	app := viewmodels.AppListItem{Label: "GitHub", SuggestedKind: "github"}
-	if err := AppRowMobile(app, false, "csrf-token", 0).Render(context.Background(), &body); err != nil {
+	if err := AppRowMobile(app, false, "csrf-token", false).Render(context.Background(), &body); err != nil {
 		t.Fatalf("render mobile app row: %v", err)
 	}
 

@@ -23,7 +23,7 @@ templ nonHumanIdentityShowHeader(p viewmodels.NonHumanIdentitiesSummaryView) {
 		</div>
 		<div class="flex flex-col gap-4 md:flex-row md:items-start md:justify-between">
 			<div class="min-w-0 space-y-2">
-				<p class="text-xs uppercase tracking-wide text-muted-foreground">
+				<p class="text-sm text-muted-foreground">
 					<span>{ HumanizeNonHumanPrincipalType(p.PrincipalType) }</span>
 					<span class="px-1.5 text-muted-foreground/50">·</span>
 						<span>{ HumanizeConnectorKind(p.SourceKind) }</span>
@@ -42,7 +42,9 @@ templ nonHumanIdentityShowHeader(p viewmodels.NonHumanIdentitiesSummaryView) {
 			</div>
 			<div class="flex flex-wrap items-center gap-2 md:justify-end md:pt-1">
 				<span class={ CredentialRiskBadgeClass(p.RiskLevel) }>{ HumanizeCredentialRisk(p.RiskLevel) }{ " risk" }</span>
-				<span class={ AppAssetGovernanceStateBadgeClass(p.GovernanceState) }>{ HumanizeAppAssetGovernanceState(p.GovernanceState) }</span>
+				if nonHumanShouldShowGovernance(p.GovernanceState) {
+					<span class={ AppAssetGovernanceStateBadgeClass(p.GovernanceState) }>{ HumanizeAppAssetGovernanceState(p.GovernanceState) }</span>
+				}
 				if p.IdentityHref != "" {
 					<a class="btn-sm-outline" href={ p.IdentityHref }>Open identity</a>
 				}
@@ -70,7 +72,7 @@ templ nonHumanIdentityShowMetadata(p viewmodels.NonHumanIdentitiesSummaryView) {
 
 templ nonHumanIdentityShowOwnerField(p viewmodels.NonHumanIdentitiesSummaryView) {
 	<div class="min-w-0 space-y-1">
-		<dt class="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">Accountable owner</dt>
+		<dt class="text-xs text-muted-foreground">Accountable owner</dt>
 	if p.AccountableOwnerHref != "" {
 		<dd class="min-w-0"><a class="btn-sm-link px-0 text-sm font-medium break-words" href={ p.AccountableOwnerHref }><span hx-disable>{ p.AccountableOwner }</span></a></dd>
 		} else if p.OwnerPresence == "unknown" {
@@ -83,7 +85,7 @@ templ nonHumanIdentityShowOwnerField(p viewmodels.NonHumanIdentitiesSummaryView)
 
 templ nonHumanIdentityShowDateField(label string, value viewmodels.TimeDisplay) {
 	<div class="min-w-0 space-y-1">
-		<dt class="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">{ label }</dt>
+		<dt class="text-xs text-muted-foreground">{ label }</dt>
 		if value.Label == "" || value.Label == "—" {
 			<dd class="text-sm text-muted-foreground/60">—</dd>
 		} else {
@@ -97,7 +99,7 @@ templ nonHumanIdentityShowDateField(label string, value viewmodels.TimeDisplay) 
 
 templ nonHumanIdentityShowFreshnessField(p viewmodels.NonHumanIdentitiesSummaryView) {
 	<div class="min-w-0 space-y-1">
-		<dt class="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">Freshness</dt>
+		<dt class="text-xs text-muted-foreground">Freshness</dt>
 		<dd class={ "text-sm font-medium", NonHumanFreshnessStateTextClass(p.FreshnessState) }>{ HumanizeNonHumanFreshnessState(p.FreshnessState) }</dd>
 		if p.HasStaleEvidence {
 			<dd class="text-xs text-muted-foreground">Connector or supporting evidence needs refresh.</dd>
@@ -107,14 +109,14 @@ templ nonHumanIdentityShowFreshnessField(p viewmodels.NonHumanIdentitiesSummaryV
 
 templ nonHumanIdentityShowActivityField(p viewmodels.NonHumanIdentitiesSummaryView) {
 	<div class="min-w-0 space-y-1">
-		<dt class="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">Activity</dt>
+		<dt class="text-xs text-muted-foreground">Activity</dt>
 		<dd class="text-sm font-medium">{ HumanizeNonHumanActivityState(p.ActivityState) }</dd>
 	</div>
 }
 
 templ nonHumanIdentityShowIdentityField(p viewmodels.NonHumanIdentitiesSummaryView) {
 	<div class="min-w-0 space-y-1">
-		<dt class="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">Identity record</dt>
+		<dt class="text-xs text-muted-foreground">Identity record</dt>
 		if p.IdentityHref != "" {
 			<dd class="min-w-0"><a class="btn-sm-link px-0 text-sm font-medium" href={ p.IdentityHref }>{ "Identity #" }{ FormatInt64(p.IdentityID) }</a></dd>
 		} else {
@@ -125,27 +127,27 @@ templ nonHumanIdentityShowIdentityField(p viewmodels.NonHumanIdentitiesSummaryVi
 
 templ nonHumanIdentityShowAssetCountField(p viewmodels.NonHumanIdentitiesSummaryView) {
 	<div class="min-w-0 space-y-1">
-		<dt class="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">Related assets</dt>
+		<dt class="text-xs text-muted-foreground">Related assets</dt>
 		<dd class="text-sm font-medium tabular-nums">{ FormatInt64(p.LinkedAssetsCount) }</dd>
 	</div>
 }
 
 templ nonHumanIdentityShowCredentialCountField(p viewmodels.NonHumanIdentitiesSummaryView) {
 	<div class="min-w-0 space-y-1">
-		<dt class="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">Linked credentials</dt>
+		<dt class="text-xs text-muted-foreground">Linked credentials</dt>
 		<dd class="text-sm font-medium tabular-nums">{ FormatInt64(p.LinkedCredentialsCount) }</dd>
 	</div>
 }
 
 templ nonHumanIdentityShowAttributionField(p viewmodels.NonHumanIdentitiesSummaryView) {
 	<div class="min-w-0 space-y-1">
-		<dt class="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">Best-available attribution</dt>
+		<dt class="text-xs text-muted-foreground">Likely user</dt>
 		if p.BestAvailableAttributionHref != "" {
 			<dd class="min-w-0"><a class="btn-sm-link px-0 text-sm font-medium break-words" href={ p.BestAvailableAttributionHref }>{ p.BestAvailableAttribution }</a></dd>
 		} else {
 			<dd class="text-sm font-medium break-words">{ p.BestAvailableAttribution }</dd>
 		}
-		<dd class="text-xs text-muted-foreground">Secondary context. Not counted as accountable owner.</dd>
+		<dd class="text-xs text-muted-foreground">Not the accountable owner.</dd>
 	</div>
 }
 
@@ -153,7 +155,7 @@ templ nonHumanIdentityShowRelationships(data viewmodels.NonHumanIdentitiesShowVi
 	<section aria-label="Account relationships" class="space-y-4">
 		<div class="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
 			<div class="space-y-1">
-				<h2 class="text-sm font-semibold uppercase tracking-wide text-muted-foreground">Account relationships</h2>
+				<h2 class="text-base font-semibold">Account relationships</h2>
 				if data.HasRelationships {
 					<p class="text-xs text-muted-foreground">{ FormatInt(len(data.Relationships)) }{ pluralizeSuffix(len(data.Relationships), " active relationship", " active relationships") }</p>
 				}
@@ -184,11 +186,10 @@ templ nonHumanIdentityShowRelationships(data viewmodels.NonHumanIdentitiesShowVi
 				<table class="w-full text-sm">
 					<thead>
 						<tr class="border-b border-border/60 text-left">
-							<th class="py-2 pr-4 text-xs font-medium uppercase tracking-wide text-muted-foreground">Identity</th>
-							<th class="py-2 pr-4 text-xs font-medium uppercase tracking-wide text-muted-foreground">Relationship</th>
-							<th class="py-2 pr-4 text-xs font-medium uppercase tracking-wide text-muted-foreground">Source account</th>
-							<th class="py-2 pr-4 text-xs font-medium uppercase tracking-wide text-muted-foreground">Confidence</th>
-							<th class="py-2 pr-4 text-xs font-medium uppercase tracking-wide text-muted-foreground">Seen</th>
+							<th class="py-2 pr-4 text-xs font-medium text-muted-foreground">Identity</th>
+							<th class="py-2 pr-4 text-xs font-medium text-muted-foreground">Relationship</th>
+							<th class="py-2 pr-4 text-xs font-medium text-muted-foreground">Source account</th>
+							<th class="py-2 pr-4 text-xs font-medium text-muted-foreground">Seen</th>
 						</tr>
 					</thead>
 					<tbody>
@@ -215,7 +216,6 @@ templ nonHumanIdentityShowRelationships(data viewmodels.NonHumanIdentitiesShowVi
 											<div class="font-mono text-[11px] text-muted-foreground break-all" hx-disable>{ item.AccountExternalID }</div>
 										}
 								</td>
-								<td class="py-3 pr-4 tabular-nums">{ FormatInt(int(item.Confidence)) }{ "%" }</td>
 								<td class="py-3 pr-4 tabular-nums text-muted-foreground">{ item.LastSeen.Label }</td>
 							</tr>
 						}
@@ -233,7 +233,7 @@ templ nonHumanIdentityShowRelationships(data viewmodels.NonHumanIdentitiesShowVi
 templ nonHumanIdentityShowSignals(data viewmodels.NonHumanIdentitiesShowViewData) {
 	<section aria-label="Risk signals" class="space-y-4">
 		<div class="flex items-baseline justify-between">
-			<h2 class="text-sm font-semibold uppercase tracking-wide text-muted-foreground">Risk signals</h2>
+			<h2 class="text-base font-semibold">Risk signals</h2>
 			if data.HasRiskSignals {
 				<span class="text-xs text-muted-foreground">{ FormatInt(len(data.RiskSignals)) }{ pluralizeSuffix(len(data.RiskSignals), " signal", " signals") }</span>
 			}
@@ -256,7 +256,7 @@ templ nonHumanIdentityShowSignals(data viewmodels.NonHumanIdentitiesShowViewData
 				}
 			</ul>
 		} else {
-			<p class="text-sm text-emerald-700 dark:text-emerald-400">No active risk signals under the current heuristics.</p>
+			<p class="text-sm text-muted-foreground">No active risk signals.</p>
 		}
 	</section>
 }
@@ -264,7 +264,7 @@ templ nonHumanIdentityShowSignals(data viewmodels.NonHumanIdentitiesShowViewData
 templ nonHumanIdentityShowRelatedAssets(data viewmodels.NonHumanIdentitiesShowViewData) {
 	<section aria-label="Related assets" class="space-y-4">
 		<div class="flex items-baseline justify-between">
-			<h2 class="text-sm font-semibold uppercase tracking-wide text-muted-foreground">Related assets</h2>
+			<h2 class="text-base font-semibold">Related assets</h2>
 			if data.HasAssets {
 				<span class="text-xs text-muted-foreground">{ FormatInt(len(data.RelatedAssets)) }{ pluralizeSuffix(len(data.RelatedAssets), " asset", " assets") }</span>
 			}
@@ -274,12 +274,12 @@ templ nonHumanIdentityShowRelatedAssets(data viewmodels.NonHumanIdentitiesShowVi
 				<table class="w-full text-sm">
 					<thead>
 						<tr class="border-b border-border/60 text-left">
-							<th class="py-2 pr-4 text-xs font-medium uppercase tracking-wide text-muted-foreground">Asset</th>
-							<th class="py-2 pr-4 text-xs font-medium uppercase tracking-wide text-muted-foreground">Governance</th>
-							<th class="py-2 pr-4 text-xs font-medium uppercase tracking-wide text-muted-foreground">Owner</th>
-							<th class="py-2 pr-4 text-xs font-medium uppercase tracking-wide text-muted-foreground">Credentials</th>
-							<th class="py-2 pr-4 text-xs font-medium uppercase tracking-wide text-muted-foreground">Evidence</th>
-							<th class="py-2 pr-4 text-xs font-medium uppercase tracking-wide text-muted-foreground">Last seen</th>
+							<th class="py-2 pr-4 text-xs font-medium text-muted-foreground">Asset</th>
+							<th class="py-2 pr-4 text-xs font-medium text-muted-foreground">Governance</th>
+							<th class="py-2 pr-4 text-xs font-medium text-muted-foreground">Owner</th>
+							<th class="py-2 pr-4 text-xs font-medium text-muted-foreground">Credentials</th>
+							<th class="py-2 pr-4 text-xs font-medium text-muted-foreground">Evidence</th>
+							<th class="py-2 pr-4 text-xs font-medium text-muted-foreground">Last seen</th>
 						</tr>
 					</thead>
 					<tbody>
@@ -328,7 +328,7 @@ templ nonHumanIdentityShowCredentials(data viewmodels.NonHumanIdentitiesShowView
 	<section aria-label="Linked credentials" class="space-y-4">
 		<div class="flex items-baseline justify-between gap-4">
 			<div class="flex flex-wrap items-baseline gap-x-4 gap-y-1">
-				<h2 class="text-sm font-semibold uppercase tracking-wide text-muted-foreground">Linked credentials</h2>
+				<h2 class="text-base font-semibold">Linked credentials</h2>
 				if data.Principal.HasCriticalCredential {
 					<span class={ "text-xs font-medium", CredentialRiskTextClass("critical") }>Critical risk present</span>
 				} else if data.Principal.HasHighRiskCredential {
@@ -347,13 +347,13 @@ templ nonHumanIdentityShowCredentials(data viewmodels.NonHumanIdentitiesShowView
 				<table class="w-full text-sm">
 					<thead>
 						<tr class="border-b border-border/60 text-left">
-							<th class="py-2 pr-4 text-xs font-medium uppercase tracking-wide text-muted-foreground">Credential</th>
-							<th class="py-2 pr-4 text-xs font-medium uppercase tracking-wide text-muted-foreground">Risk</th>
-							<th class="py-2 pr-4 text-xs font-medium uppercase tracking-wide text-muted-foreground">Expires</th>
-							<th class="py-2 pr-4 text-xs font-medium uppercase tracking-wide text-muted-foreground">Last used</th>
-							<th class="py-2 pr-4 text-xs font-medium uppercase tracking-wide text-muted-foreground">Created by</th>
-							<th class="py-2 pr-4 text-xs font-medium uppercase tracking-wide text-muted-foreground">Approved by</th>
-							<th class="py-2 pr-4 text-xs font-medium uppercase tracking-wide text-muted-foreground">Asset</th>
+							<th class="py-2 pr-4 text-xs font-medium text-muted-foreground">Credential</th>
+							<th class="py-2 pr-4 text-xs font-medium text-muted-foreground">Risk</th>
+							<th class="py-2 pr-4 text-xs font-medium text-muted-foreground">Expires</th>
+							<th class="py-2 pr-4 text-xs font-medium text-muted-foreground">Last used</th>
+							<th class="py-2 pr-4 text-xs font-medium text-muted-foreground">Created by</th>
+							<th class="py-2 pr-4 text-xs font-medium text-muted-foreground">Approved by</th>
+							<th class="py-2 pr-4 text-xs font-medium text-muted-foreground">Asset</th>
 						</tr>
 					</thead>
 					<tbody>

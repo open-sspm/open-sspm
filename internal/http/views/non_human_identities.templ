@@ -72,11 +72,11 @@ templ NonHumanIdentitiesInventoryResults(data viewmodels.NonHumanIdentitiesViewD
 							<dl class="mt-3 grid grid-cols-3 gap-x-3 gap-y-2 text-sm">
 								<div>
 									<dt class="osspm-stat-label">Owner</dt>
-										<dd class="truncate">
-											if item.AccountableOwner != "" {
-												<span hx-disable>{ item.AccountableOwner }</span>
-											} else {
-											<span class="text-muted-foreground">—</span>
+									<dd class="truncate">
+										if item.OwnerPresence == "unknown" || item.AccountableOwner == "" {
+											<span class="text-muted-foreground">Unassigned</span>
+										} else {
+											<span hx-disable>{ item.AccountableOwner }</span>
 										}
 									</dd>
 								</div>
@@ -132,14 +132,13 @@ templ NonHumanIdentitiesInventoryResults(data viewmodels.NonHumanIdentitiesViewD
 										</a>
 									</td>
 									<td>
-											if item.AccountableOwnerHref != "" {
-												<a class="osspm-cell-primary no-underline hover:underline" href={ item.AccountableOwnerHref }><span hx-disable>{ item.AccountableOwner }</span></a>
-											} else if item.AccountableOwner != "" {
-												<span class="osspm-cell-primary font-normal" hx-disable>{ item.AccountableOwner }</span>
+										if item.AccountableOwnerHref != "" {
+											<a class="osspm-cell-primary no-underline hover:underline" href={ item.AccountableOwnerHref }><span hx-disable>{ item.AccountableOwner }</span></a>
+										} else if item.OwnerPresence == "unknown" || item.AccountableOwner == "" {
+											<span class="text-muted-foreground">Unassigned</span>
 										} else {
-											<span class="text-muted-foreground">—</span>
+											<span class="osspm-cell-primary font-normal" hx-disable>{ item.AccountableOwner }</span>
 										}
-										<span class="osspm-cell-secondary">{ HumanizeNonHumanOwnerPresence(item.OwnerPresence) }</span>
 									</td>
 									<td><span class={ CredentialRiskBadgeClass(item.RiskLevel) }>{ HumanizeCredentialRisk(item.RiskLevel) }</span></td>
 									<td>

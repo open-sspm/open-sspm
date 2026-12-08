@@ -60,11 +60,11 @@ templ settingsUsersPanelContent(data viewmodels.SettingsUsersViewData) {
 				<caption class="sr-only">Local users, roles, status, last login, and account actions.</caption>
 				<thead>
 					<tr>
-						<th class="text-xs font-medium uppercase tracking-wide text-muted-foreground">Email</th>
-						<th class="text-xs font-medium uppercase tracking-wide text-muted-foreground">Group</th>
-						<th class="text-xs font-medium uppercase tracking-wide text-muted-foreground">Status</th>
-						<th class="text-xs font-medium uppercase tracking-wide text-muted-foreground">Last login</th>
-						<th class="text-xs font-medium uppercase tracking-wide text-muted-foreground"></th>
+						<th>Email</th>
+						<th>Group</th>
+						<th>Status</th>
+						<th>Last login</th>
+						<th></th>
 					</tr>
 				</thead>
 				<tbody>
@@ -95,11 +95,6 @@ templ settingsUsersPanelContent(data viewmodels.SettingsUsersViewData) {
 														@IconTrash2("size-4 text-destructive")
 														Delete
 													</a>
-												} else {
-													<div role="menuitem" class="text-destructive" aria-disabled="true">
-														@IconTrash2("size-4 text-destructive")
-														Delete
-													</div>
 												}
 											</div>
 										</div>
@@ -122,7 +117,7 @@ templ settingsUsersPanelContent(data viewmodels.SettingsUsersViewData) {
 }
 
 templ SettingsUsersAddDialog(data viewmodels.SettingsUsersViewData) {
-	@HtmxFormDialog("settings-users-add-modal", data.OpenAdd, "Add user", "Create a new local user account.", "/settings/users", "Create user", data.Layout.CSRFToken) {
+	@HtmxFormDialog("settings-users-add-modal", data.OpenAdd, "Add user", "", "/settings/users", "Create user", data.Layout.CSRFToken) {
 		if data.Alert != nil {
 			@Alert(data.Alert.Title, data.Alert.Destructive) {
 				<p>{ data.Alert.Message }</p>
@@ -153,7 +148,7 @@ templ SettingsUsersAddDialog(data viewmodels.SettingsUsersViewData) {
 }
 
 templ SettingsUsersEditDialog(data viewmodels.SettingsUsersViewData) {
-	@HtmxFormDialog("settings-users-edit-modal", data.OpenEdit, "Edit user", "Update password and group.", "/settings/users/"+FormatInt64(data.EditForm.ID), "Save changes", data.Layout.CSRFToken) {
+	@HtmxFormDialog("settings-users-edit-modal", data.OpenEdit, "Edit user", "", "/settings/users/"+FormatInt64(data.EditForm.ID), "Save changes", data.Layout.CSRFToken) {
 		if data.Alert != nil {
 			@Alert(data.Alert.Title, data.Alert.Destructive) {
 				<p>{ data.Alert.Message }</p>

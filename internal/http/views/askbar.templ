@@ -202,11 +202,13 @@ templ askBarFilterGroupIcon(icon string) {
 		case "source":
 			@IconGlobe("h-4 w-4")
 		case "privileged":
-			@IconFileWarning("h-4 w-4")
+			@IconShield("h-4 w-4")
 		case "activity":
-			@IconInfo("h-4 w-4")
+			@IconClock("h-4 w-4")
+		case "state":
+			@IconCircleAlert("h-4 w-4")
 		default:
-			@IconUsers("h-4 w-4")
+			@IconFilter("h-4 w-4")
 	}
 }
 

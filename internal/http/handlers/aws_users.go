@@ -58,15 +58,15 @@ func (h *Handlers) HandleAWSUsers(c *echo.Context) error {
 
 func (h *Handlers) HandleAWSAccountsNeedingAnchor(c *echo.Context) error {
 	needsAnchor, err := h.buildSourceAccountsNeedingAnchorPage(c, sourceAccountsNeedingAnchorOptions{
-		Title:              "AWS Identity Center Users Needing Anchor",
+		Title:              "Unlinked AWS Identity Center Users",
 		BasePath:           "/accounts/needs-anchor/aws",
 		ConnectorName:      "AWS Identity Center",
 		ConnectorKind:      "aws_identity_center",
 		SourceKind:         "aws",
 		EntityCategory:     registry.EntityCategoryUser,
 		EmptyStateHref:     "/settings/connectors?open=aws_identity_center",
-		SyncedEmptyState:   "No AWS Identity Center users need an anchor.",
-		FilteredEmptyState: "No AWS Identity Center users needing an anchor match the current search.",
+		SyncedEmptyState:   "All AWS Identity Center users are linked to an identity.",
+		FilteredEmptyState: "No unlinked AWS Identity Center users match the current search.",
 		UnavailableMessageFn: func(configured, enabled bool) string {
 			if configured && !enabled {
 				return "AWS Identity Center sync is disabled. Enable it in Connectors."

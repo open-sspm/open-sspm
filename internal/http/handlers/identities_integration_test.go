@@ -200,7 +200,7 @@ func TestHandleIdentityShowRendersEntitlementDetails(t *testing.T) {
 			}
 		}
 		assertContains(t, body, "github-user-1")
-		assertContains(t, body, "github_team_repo_permission")
+		assertContains(t, body, "GitHub team repo permission")
 		assertNotContains(t, body, `hx-trigger="intersect once"`)
 
 		boosted := renderIdentityShowBoosted(t, h, identityID)
@@ -208,11 +208,11 @@ func TestHandleIdentityShowRendersEntitlementDetails(t *testing.T) {
 		assertContains(t, boosted, `hx-request=`)
 		assertContains(t, boosted, `timeout`)
 		assertContains(t, boosted, `data-hx-lazy-error-template`)
-		assertNotContains(t, boosted, "github_team_repo_permission")
+		assertNotContains(t, boosted, "GitHub team repo permission")
 
 		entitlements := renderIdentityShowFragment(t, h, identityID, "identity-entitlements-section")
 		assertContains(t, entitlements, `id="identity-entitlements-section"`)
-		assertContains(t, entitlements, "github_team_repo_permission")
+		assertContains(t, entitlements, "GitHub team repo permission")
 		assertContains(t, entitlements, "acme/private-repo")
 		assertContains(t, entitlements, "admin")
 		assertNotContains(t, entitlements, "<!doctype html>")
@@ -461,9 +461,9 @@ func TestHandleIdentityShowRendersIdentityGraphFacts(t *testing.T) {
 		}
 
 		body := renderIdentityShow(t, h, identityID)
-		assertContains(t, body, "Identity graph facts")
+		assertContains(t, body, "Identifiers")
 		assertContains(t, body, "alias@example.com")
-		assertContains(t, body, "Okta User Id")
+		assertContains(t, body, "Okta user ID")
 		assertContains(t, body, "okta:acme")
 	})
 }

@@ -73,7 +73,7 @@ templ connectorsTable(data viewmodels.ConnectorsViewData) {
 			</div>
 		}
 		@TableMobile() {
-			<div class="space-y-3">
+			<div class="border-t border-border/70">
 				for _, item := range items {
 					@ConnectorMobileCard(data, item)
 				}
@@ -104,7 +104,7 @@ templ connectorMobileCard(data viewmodels.ConnectorsViewData, item ConnectorList
 	{{ mutationAttrs := ScopedMutationAttrs(item.CardID(), "input[type='checkbox']") }}
 	<article
 		id={ item.CardID() }
-		class="rounded-lg border border-border/70 p-4"
+		class="border-b border-border/70 py-4"
 		if oob {
 			hx-swap-oob="true"
 		}
@@ -115,9 +115,9 @@ templ connectorMobileCard(data viewmodels.ConnectorsViewData, item ConnectorList
 				<p class="mt-1 text-sm text-muted-foreground">{ item.Description }</p>
 			</div>
 			if item.Configured {
-				<span class="badge-outline">Configured</span>
+				<span class="text-xs text-muted-foreground">Configured</span>
 			} else {
-				<span class="badge-outline text-muted-foreground">Not configured</span>
+				<span class="badge-outline">Not configured</span>
 			}
 		</div>
 		<div class="mt-4 flex flex-wrap items-center gap-x-6 gap-y-3">
@@ -146,31 +146,31 @@ templ connectorMobileCard(data viewmodels.ConnectorsViewData, item ConnectorList
 
 templ ConnectorDialog(data viewmodels.ConnectorsViewData, kind string, htmx bool, alert *viewmodels.ConnectorAlert) {
 	if kind == configstore.KindOkta {
-		@connectorDialogFrame("connector-okta-modal", htmx, "Okta configuration", "Identity provider source for users and groups.", "/settings/connectors#connector-okta-configure", "/settings/connectors/okta", "Save", data.Layout.CSRFToken, alert) {
+		@connectorDialogFrame("connector-okta-modal", htmx, "Okta configuration", "", "/settings/connectors#connector-okta-configure", "/settings/connectors/okta", "Save", data.Layout.CSRFToken, alert) {
 			@OktaConnectorFields(data)
 		}
 	} else if kind == configstore.KindGoogleWorkspace {
-		@connectorDialogFrame("connector-google-workspace-modal", htmx, "Google Workspace configuration", "Users, groups, OAuth grants, and audit signals from Google Workspace.", "/settings/connectors#connector-google-workspace-configure", "/settings/connectors/google_workspace", "Save", data.Layout.CSRFToken, alert) {
+		@connectorDialogFrame("connector-google-workspace-modal", htmx, "Google Workspace configuration", "", "/settings/connectors#connector-google-workspace-configure", "/settings/connectors/google_workspace", "Save", data.Layout.CSRFToken, alert) {
 			@GoogleWorkspaceConnectorFields(data)
 		}
 	} else if kind == configstore.KindEntra {
-		@connectorDialogFrame("connector-entra-modal", htmx, "Microsoft Entra ID configuration", "Users and access via Microsoft Graph.", "/settings/connectors#connector-entra-configure", "/settings/connectors/entra", "Save", data.Layout.CSRFToken, alert) {
+		@connectorDialogFrame("connector-entra-modal", htmx, "Microsoft Entra ID configuration", "", "/settings/connectors#connector-entra-configure", "/settings/connectors/entra", "Save", data.Layout.CSRFToken, alert) {
 			@EntraConnectorFields(data)
 		}
 	} else if kind == configstore.KindGitHub {
-		@connectorDialogFrame("connector-github-modal", htmx, "GitHub configuration", "Organization membership, teams, and repo permissions.", "/settings/connectors#connector-github-configure", "/settings/connectors/github", "Save", data.Layout.CSRFToken, alert) {
+		@connectorDialogFrame("connector-github-modal", htmx, "GitHub configuration", "", "/settings/connectors#connector-github-configure", "/settings/connectors/github", "Save", data.Layout.CSRFToken, alert) {
 			@GitHubConnectorFields(data)
 		}
 	} else if kind == configstore.KindDatadog {
-		@connectorDialogFrame("connector-datadog-modal", htmx, "Datadog configuration", "Datadog users and roles for entitlement visibility.", "/settings/connectors#connector-datadog-configure", "/settings/connectors/datadog", "Save", data.Layout.CSRFToken, alert) {
+		@connectorDialogFrame("connector-datadog-modal", htmx, "Datadog configuration", "", "/settings/connectors#connector-datadog-configure", "/settings/connectors/datadog", "Save", data.Layout.CSRFToken, alert) {
 			@DatadogConnectorFields(data)
 		}
 	} else if kind == configstore.KindAWSIdentityCenter {
-		@connectorDialogFrame("connector-aws-modal", htmx, "AWS Identity Center configuration", "AWS SSO users and account assignments.", "/settings/connectors#connector-aws-configure", "/settings/connectors/aws_identity_center", "Save", data.Layout.CSRFToken, alert) {
+		@connectorDialogFrame("connector-aws-modal", htmx, "AWS Identity Center configuration", "", "/settings/connectors#connector-aws-configure", "/settings/connectors/aws_identity_center", "Save", data.Layout.CSRFToken, alert) {
 			@AWSIdentityCenterConnectorFields(data)
 		}
 	} else if kind == configstore.KindVault {
-		@connectorDialogFrame("connector-vault-modal", htmx, "Vault configuration", "Vault identity, policies, mounts, and auth roles.", "/settings/connectors#connector-vault-configure", "/settings/connectors/vault", "Save", data.Layout.CSRFToken, alert) {
+		@connectorDialogFrame("connector-vault-modal", htmx, "Vault configuration", "", "/settings/connectors#connector-vault-configure", "/settings/connectors/vault", "Save", data.Layout.CSRFToken, alert) {
 			@VaultConnectorFields(data)
 		}
 	}
@@ -250,9 +250,9 @@ templ OktaConnectorFields(data viewmodels.ConnectorsViewData) {
 		<div class="flex items-center gap-3">
 			<input type="checkbox" role="switch" aria-label="Okta EventBridge receiver" name="eventbridge_enabled" value="true" checked?={ data.Okta.EventBridgeEnabled } class="input"/>
 			<input type="hidden" name="eventbridge_enabled" value="false"/>
-			<span class="text-sm text-muted-foreground">Accept full System Log push from AWS EventBridge relay paths.</span>
+			<span class="text-sm text-muted-foreground">Enabled</span>
 		</div>
-		<p class="text-xs text-muted-foreground">Endpoint: <code>/ingest/okta/eventbridge</code>. Use this for full System Log push when AWS is available.</p>
+		<p class="text-xs text-muted-foreground">Endpoint: <code>/ingest/okta/eventbridge</code></p>
 	</label>
 	<label class="field">
 		<span class="label">EventBridge secret</span>
@@ -268,7 +268,11 @@ templ OktaConnectorFields(data viewmodels.ConnectorsViewData) {
 		<div class="space-y-2 border-t border-border pt-4">
 			<div class="flex items-center justify-between gap-3">
 				<span class="label">Event inbox</span>
-				<span class="badge">{ data.Okta.EventInboxStatusLabel }</span>
+				if data.Okta.EventInboxStatusLabel == "Needs attention" {
+					<span class="badge bg-amber-100 text-amber-800 dark:bg-amber-900/50 dark:text-amber-100">{ data.Okta.EventInboxStatusLabel }</span>
+				} else {
+					<span class="text-xs text-muted-foreground">{ data.Okta.EventInboxStatusLabel }</span>
+				}
 			</div>
 			<div class="grid gap-2 text-sm sm:grid-cols-2">
 				<div class="flex items-center justify-between gap-3">
@@ -299,7 +303,7 @@ templ GoogleWorkspaceConnectorFields(data viewmodels.ConnectorsViewData) {
 	<label class="field">
 		<span class="label">Customer ID</span>
 		<input type="text" name="customer_id" class="input w-full" value={ data.GoogleWorkspace.CustomerID } placeholder="C0123abc"/>
-		<p class="text-xs text-muted-foreground">Primary source identifier used as source_name.</p>
+		<p class="text-xs text-muted-foreground">Google Workspace customer ID (for example, C0123abc).</p>
 	</label>
 	<label class="field">
 		<span class="label">Primary domain (optional)</span>
@@ -488,25 +492,25 @@ templ VaultConnectorFields(data viewmodels.ConnectorsViewData) {
 		</select>
 	</label>
 	<label class="field">
-		<span class="label">Token (used when Token auth is selected)</span>
+		<span class="label">Token</span>
 		<input type="password" name="token" class="input w-full" placeholder="Leave blank to keep"/>
 		if data.Vault.HasToken {
 			<p class="text-xs text-muted-foreground">Current: { data.Vault.TokenMasked }</p>
 		}
 	</label>
 	<label class="field">
-		<span class="label">AppRole mount path (used when AppRole auth is selected)</span>
+		<span class="label">AppRole mount path</span>
 		<input type="text" name="approle_mount_path" class="input w-full" value={ data.Vault.AppRoleMountPath } placeholder="approle"/>
 	</label>
 	<label class="field">
-		<span class="label">AppRole role ID (used when AppRole auth is selected)</span>
+		<span class="label">AppRole role ID</span>
 		<input type="text" name="approle_role_id" class="input w-full" value={ data.Vault.AppRoleRoleID } placeholder="Leave blank to keep"/>
 		if data.Vault.HasAppRoleRoleID {
 			<p class="text-xs text-muted-foreground">Current value is configured.</p>
 		}
 	</label>
 	<label class="field">
-		<span class="label">AppRole secret ID (used when AppRole auth is selected)</span>
+		<span class="label">AppRole secret ID</span>
 		<input type="password" name="approle_secret_id" class="input w-full" placeholder="Leave blank to keep"/>
 		if data.Vault.HasAppRoleSecretID {
 			<p class="text-xs text-muted-foreground">Current: { data.Vault.AppRoleSecretMasked }</p>
@@ -540,9 +544,7 @@ templ VaultConnectorFields(data viewmodels.ConnectorsViewData) {
 templ ConfiguredBadge(configured bool) {
 	if configured {
 		<div class="inline-flex items-center justify-center">
-			<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" class="h-5 w-5 text-emerald-700 dark:text-emerald-300" aria-hidden="true">
-				<path fill-rule="evenodd" d="M16.704 5.293a1 1 0 0 1 0 1.414l-8 8a1 1 0 0 1-1.414 0l-4-4a1 1 0 0 1 1.414-1.414L8 12.586l7.296-7.293a1 1 0 0 1 1.408 0Z" clip-rule="evenodd"></path>
-			</svg>
+			@IconCheck("size-4 text-muted-foreground")
 			<span class="sr-only">Configured</span>
 		</div>
 	} else {

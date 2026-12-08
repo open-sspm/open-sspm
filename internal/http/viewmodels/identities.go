@@ -149,7 +149,6 @@ type IdentityShowProfile struct {
 	StatusTone             string
 	IdentityTypeLabel      string
 	Tags                   []string
-	AdminScopeSummary      string
 	ReviewSummary          IdentityReviewSummary
 	Facts                  []IdentityProfileFact
 	NonHumanIdentitiesHref string

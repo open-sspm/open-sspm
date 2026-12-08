@@ -5,7 +5,7 @@ import "github.com/open-sspm/open-sspm/internal/http/viewmodels"
 templ AppAssetShowPage(data viewmodels.AppAssetShowViewData) {
 	@Layout(data.Layout) {
 		if data.GoogleOAuthView != nil {
-			@PageHeader("Inspect governance, grant scope, evidence, and containment actions for a Google Workspace OAuth app.") {
+			@PageHeader("") {
 				<a class="btn-sm-outline osspm-export-button" href={ data.GoogleOAuthView.App.ExportHref } hx-boost="false" download="connected-app-export.json">
 					@IconDownload("h-3.5 w-3.5")
 					<span>Export JSON</span>
@@ -29,13 +29,13 @@ templ AppAssetShowPage(data viewmodels.AppAssetShowViewData) {
 templ appAssetShowHeader(a viewmodels.AppAssetSummaryView) {
 	<header class="space-y-4 border-b border-border/60 pb-6">
 		<div>
-			<a class="text-xs text-muted-foreground hover:text-foreground" href="/app-assets">← App Assets</a>
+			<a class="text-xs text-muted-foreground hover:text-foreground" href="/app-assets">← App assets</a>
 		</div>
 		<div class="flex flex-col gap-4 md:flex-row md:items-start md:justify-between">
 			<div class="flex min-w-0 items-start gap-4">
 				@ProductIcon(a.DisplayName, a.SourceKind, a.AssetKind, "size-12")
 				<div class="min-w-0 space-y-2">
-					<p class="text-xs uppercase tracking-wide text-muted-foreground">
+					<p class="text-sm text-muted-foreground">
 						<span>{ HumanizeProgrammaticKind(a.AssetKind) }</span>
 						<span class="px-1.5 text-muted-foreground/50">·</span>
 							<span>{ HumanizeConnectorKind(a.SourceKind) }</span>
@@ -60,15 +60,15 @@ templ appAssetShowMetadata(a viewmodels.AppAssetSummaryView) {
 	<section aria-label="Asset details" class="space-y-6">
 		<dl class="grid grid-cols-2 gap-x-6 gap-y-6 md:grid-cols-4">
 			<div class="min-w-0 space-y-1">
-				<dt class="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">Status</dt>
+				<dt class="text-xs text-muted-foreground">Status</dt>
 				if a.Status == "" {
 					<dd class="text-sm text-muted-foreground/60">—</dd>
 				} else {
-					<dd class="text-sm font-medium break-words">{ fallbackHumanized(a.Status) }</dd>
+					<dd class="text-sm font-medium break-words">{ humanizeToken(a.Status) }</dd>
 				}
 			</div>
 			<div class="min-w-0 space-y-1">
-				<dt class="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">Parent external ID</dt>
+				<dt class="text-xs text-muted-foreground">Parent external ID</dt>
 				if a.ParentExternalID == "" {
 					<dd class="text-sm text-muted-foreground/60">—</dd>
 				} else {
@@ -84,7 +84,7 @@ templ appAssetShowMetadata(a viewmodels.AppAssetSummaryView) {
 
 templ appAssetShowDateField(label string, value viewmodels.TimeDisplay) {
 	<div class="min-w-0 space-y-1">
-		<dt class="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">{ label }</dt>
+		<dt class="text-xs text-muted-foreground">{ label }</dt>
 		if value.Label == "" || value.Label == "—" {
 			<dd class="text-sm text-muted-foreground/60">—</dd>
 		} else {
@@ -99,7 +99,7 @@ templ appAssetShowDateField(label string, value viewmodels.TimeDisplay) {
 templ appAssetShowOwners(data viewmodels.AppAssetShowViewData) {
 	<section aria-label="Owners" class="space-y-4">
 		<div class="flex items-baseline justify-between">
-			<h2 class="text-sm font-semibold uppercase tracking-wide text-muted-foreground">Owners</h2>
+			<h2 class="text-base font-semibold">Owners</h2>
 			if data.HasOwners {
 				<span class="text-xs text-muted-foreground">{ FormatInt(len(data.Owners)) }{ pluralizeSuffix(len(data.Owners), " owner", " owners") }</span>
 			}
@@ -109,10 +109,10 @@ templ appAssetShowOwners(data viewmodels.AppAssetShowViewData) {
 				<table class="w-full text-sm">
 					<thead>
 						<tr class="border-b border-border/60 text-left">
-							<th class="py-2 pr-4 text-xs font-medium uppercase tracking-wide text-muted-foreground">Owner</th>
-							<th class="py-2 pr-4 text-xs font-medium uppercase tracking-wide text-muted-foreground">Email</th>
-							<th class="py-2 pr-4 text-xs font-medium uppercase tracking-wide text-muted-foreground">Kind</th>
-							<th class="py-2 pr-4 text-xs font-medium uppercase tracking-wide text-muted-foreground">External ID</th>
+							<th class="py-2 pr-4 text-xs font-medium text-muted-foreground">Owner</th>
+							<th class="py-2 pr-4 text-xs font-medium text-muted-foreground">Email</th>
+							<th class="py-2 pr-4 text-xs font-medium text-muted-foreground">Kind</th>
+							<th class="py-2 pr-4 text-xs font-medium text-muted-foreground">External ID</th>
 						</tr>
 					</thead>
 					<tbody>
@@ -132,7 +132,7 @@ templ appAssetShowOwners(data viewmodels.AppAssetShowViewData) {
 											<span hx-disable>{ owner.OwnerEmail }</span>
 										}
 									</td>
-								<td class="py-3 pr-4 text-muted-foreground">{ fallbackHumanized(owner.OwnerKind) }</td>
+								<td class="py-3 pr-4 text-muted-foreground">{ humanizeToken(owner.OwnerKind) }</td>
 								<td class="py-3 pr-4 font-mono text-[11px] text-muted-foreground break-all">
 										if owner.OwnerExternalID == "" {
 											<span class="text-muted-foreground/60">—</span>
@@ -156,7 +156,7 @@ templ appAssetShowOwners(data viewmodels.AppAssetShowViewData) {
 templ appAssetShowCredentials(data viewmodels.AppAssetShowViewData) {
 	<section aria-label="Credentials" class="space-y-4">
 		<div class="flex items-baseline justify-between">
-			<h2 class="text-sm font-semibold uppercase tracking-wide text-muted-foreground">Credentials</h2>
+			<h2 class="text-base font-semibold">Credentials</h2>
 			if data.HasCredentials {
 				<span class="text-xs text-muted-foreground">{ FormatInt(len(data.Credentials)) }{ pluralizeSuffix(len(data.Credentials), " credential", " credentials") }</span>
 			}
@@ -166,13 +166,13 @@ templ appAssetShowCredentials(data viewmodels.AppAssetShowViewData) {
 				<table class="w-full text-sm">
 					<thead>
 						<tr class="border-b border-border/60 text-left">
-							<th class="py-2 pr-4 text-xs font-medium uppercase tracking-wide text-muted-foreground">Credential</th>
-							<th class="py-2 pr-4 text-xs font-medium uppercase tracking-wide text-muted-foreground">Kind</th>
-							<th class="py-2 pr-4 text-xs font-medium uppercase tracking-wide text-muted-foreground">Status</th>
-							<th class="py-2 pr-4 text-xs font-medium uppercase tracking-wide text-muted-foreground">Risk</th>
-							<th class="py-2 pr-4 text-xs font-medium uppercase tracking-wide text-muted-foreground">Expires</th>
-							<th class="py-2 pr-4 text-xs font-medium uppercase tracking-wide text-muted-foreground">Last used</th>
-							<th class="py-2 pr-4 text-xs font-medium uppercase tracking-wide text-muted-foreground">Creator</th>
+							<th class="py-2 pr-4 text-xs font-medium text-muted-foreground">Credential</th>
+							<th class="py-2 pr-4 text-xs font-medium text-muted-foreground">Kind</th>
+							<th class="py-2 pr-4 text-xs font-medium text-muted-foreground">Status</th>
+							<th class="py-2 pr-4 text-xs font-medium text-muted-foreground">Risk</th>
+							<th class="py-2 pr-4 text-xs font-medium text-muted-foreground">Expires</th>
+							<th class="py-2 pr-4 text-xs font-medium text-muted-foreground">Last used</th>
+							<th class="py-2 pr-4 text-xs font-medium text-muted-foreground">Creator</th>
 						</tr>
 					</thead>
 					<tbody>
@@ -182,7 +182,7 @@ templ appAssetShowCredentials(data viewmodels.AppAssetShowViewData) {
 									<a class="btn-sm-link px-0 font-medium break-words" href={ credential.Href }>{ credential.DisplayName }</a>
 								</td>
 								<td class="py-3 pr-4 text-muted-foreground">{ HumanizeCredentialKind(credential.CredentialKind) }</td>
-								<td class="py-3 pr-4">{ fallbackHumanized(credential.Status) }</td>
+								<td class="py-3 pr-4">{ humanizeToken(credential.Status) }</td>
 								<td class="py-3 pr-4">
 									<span class={ CredentialRiskBadgeClass(credential.RiskLevel) }>{ HumanizeCredentialRisk(credential.RiskLevel) }</span>
 								</td>
@@ -211,7 +211,7 @@ templ appAssetShowCredentials(data viewmodels.AppAssetShowViewData) {
 templ appAssetShowAuditEvents(data viewmodels.AppAssetShowViewData) {
 	<section aria-label="Recent activity" class="space-y-4">
 		<div class="flex items-baseline justify-between">
-			<h2 class="text-sm font-semibold uppercase tracking-wide text-muted-foreground">Recent activity</h2>
+			<h2 class="text-base font-semibold">Recent activity</h2>
 			if data.HasAuditEvents {
 				<span class="text-xs text-muted-foreground">{ FormatInt(len(data.AuditEvents)) }{ pluralizeSuffix(len(data.AuditEvents), " event", " events") }</span>
 			}
@@ -221,18 +221,18 @@ templ appAssetShowAuditEvents(data viewmodels.AppAssetShowViewData) {
 				<table class="w-full text-sm">
 					<thead>
 						<tr class="border-b border-border/60 text-left">
-							<th class="py-2 pr-4 text-xs font-medium uppercase tracking-wide text-muted-foreground">Time</th>
-							<th class="py-2 pr-4 text-xs font-medium uppercase tracking-wide text-muted-foreground">Event</th>
-							<th class="py-2 pr-4 text-xs font-medium uppercase tracking-wide text-muted-foreground">Actor</th>
-							<th class="py-2 pr-4 text-xs font-medium uppercase tracking-wide text-muted-foreground">Credential</th>
-							<th class="py-2 pr-4 text-xs font-medium uppercase tracking-wide text-muted-foreground">Target</th>
+							<th class="py-2 pr-4 text-xs font-medium text-muted-foreground">Time</th>
+							<th class="py-2 pr-4 text-xs font-medium text-muted-foreground">Event</th>
+							<th class="py-2 pr-4 text-xs font-medium text-muted-foreground">Actor</th>
+							<th class="py-2 pr-4 text-xs font-medium text-muted-foreground">Credential</th>
+							<th class="py-2 pr-4 text-xs font-medium text-muted-foreground">Target</th>
 						</tr>
 					</thead>
 					<tbody>
 						for _, event := range data.AuditEvents {
 							<tr class="border-b border-border/40 last:border-0 align-top">
 								<td class="py-3 pr-4 tabular-nums text-muted-foreground">{ event.EventTime.Label }</td>
-								<td class="py-3 pr-4 font-medium">{ fallbackHumanized(event.EventType) }</td>
+								<td class="py-3 pr-4 font-medium">{ humanizeToken(event.EventType) }</td>
 									<td class="py-3 pr-4 break-words" hx-disable>{ event.Actor }</td>
 									<td class="py-3 pr-4">
 										<div class="text-sm break-words" hx-disable>{ event.CredentialDisplayName }</div>
@@ -253,7 +253,7 @@ templ appAssetShowAuditEvents(data viewmodels.AppAssetShowViewData) {
 			</div>
 		} else {
 			<div class="border-t border-border/60">
-				@EmptyState("No events", "No credential audit events were found for this asset target.")
+				@EmptyState("No events", "No credential audit events for this asset.")
 			</div>
 		}
 	</section>

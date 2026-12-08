@@ -56,7 +56,7 @@ func TestBuildSourceAccountsNeedingAnchorPageEmptyStateMessages(t *testing.T) {
 			if err != nil {
 				t.Fatalf("buildSourceAccountsNeedingAnchorPage(): %v", err)
 			}
-			if result.PageData.EmptyStateMsg != "No Microsoft Entra ID users need an anchor." {
+			if result.PageData.EmptyStateMsg != "All Microsoft Entra ID users are linked to an identity." {
 				t.Fatalf("EmptyStateMsg = %q", result.PageData.EmptyStateMsg)
 			}
 		})
@@ -67,7 +67,7 @@ func TestBuildSourceAccountsNeedingAnchorPageEmptyStateMessages(t *testing.T) {
 			if err != nil {
 				t.Fatalf("buildSourceAccountsNeedingAnchorPage(): %v", err)
 			}
-			if result.PageData.EmptyStateMsg != "No Microsoft Entra ID users needing an anchor match the current search." {
+			if result.PageData.EmptyStateMsg != "No unlinked Microsoft Entra ID users match the current search." {
 				t.Fatalf("EmptyStateMsg = %q", result.PageData.EmptyStateMsg)
 			}
 		})
@@ -154,7 +154,7 @@ func TestHandleGitHubAccountsNeedingAnchorRendersAccounts(t *testing.T) {
 		body := rec.Body.String()
 		assertContains(t, body, "octocat")
 		assertContains(t, body, "Showing 1-1 of 1")
-		assertNotContains(t, body, "No GitHub accounts need an anchor.")
+		assertNotContains(t, body, "All GitHub accounts are linked to an identity.")
 	})
 }
 
@@ -221,14 +221,14 @@ func TestHandleDatadogAccountsNeedingAnchorOnlyIncludesUsers(t *testing.T) {
 
 func githubNeedsAnchorOptions() sourceAccountsNeedingAnchorOptions {
 	return sourceAccountsNeedingAnchorOptions{
-		Title:              "GitHub Accounts Needing Anchor",
+		Title:              "Unlinked GitHub Accounts",
 		ConnectorName:      "GitHub",
 		ConnectorKind:      "github",
 		SourceKind:         "github",
 		EntityCategory:     registry.EntityCategoryUser,
 		EmptyStateHref:     "/settings/connectors?open=github",
-		SyncedEmptyState:   "No GitHub accounts need an anchor.",
-		FilteredEmptyState: "No GitHub accounts needing an anchor match the current search.",
+		SyncedEmptyState:   "All GitHub accounts are linked to an identity.",
+		FilteredEmptyState: "No unlinked GitHub accounts match the current search.",
 		ResolveSourceName: func(c *echo.Context, configuredSourceName string) (string, error) {
 			org := routeParamOrWildcard(c, "org")
 			if org == "" {
@@ -244,14 +244,14 @@ func githubNeedsAnchorOptions() sourceAccountsNeedingAnchorOptions {
 
 func entraNeedsAnchorOptions() sourceAccountsNeedingAnchorOptions {
 	return sourceAccountsNeedingAnchorOptions{
-		Title:              "Microsoft Entra ID Users Needing Anchor",
+		Title:              "Unlinked Microsoft Entra ID Users",
 		ConnectorName:      "Microsoft Entra ID",
 		ConnectorKind:      "entra",
 		SourceKind:         "entra",
 		EntityCategory:     registry.EntityCategoryUser,
 		EmptyStateHref:     "/settings/connectors?open=entra",
-		SyncedEmptyState:   "No Microsoft Entra ID users need an anchor.",
-		FilteredEmptyState: "No Microsoft Entra ID users needing an anchor match the current search.",
+		SyncedEmptyState:   "All Microsoft Entra ID users are linked to an identity.",
+		FilteredEmptyState: "No unlinked Microsoft Entra ID users match the current search.",
 		UnavailableMessageFn: func(configured, enabled bool) string {
 			if configured && !enabled {
 				return "Microsoft Entra ID sync is disabled. Enable it in Connectors."
@@ -266,14 +266,14 @@ func entraNeedsAnchorOptions() sourceAccountsNeedingAnchorOptions {
 
 func datadogNeedsAnchorOptions() sourceAccountsNeedingAnchorOptions {
 	return sourceAccountsNeedingAnchorOptions{
-		Title:              "Datadog Accounts Needing Anchor",
+		Title:              "Unlinked Datadog Accounts",
 		ConnectorName:      "Datadog",
 		ConnectorKind:      "datadog",
 		SourceKind:         "datadog",
 		EntityCategory:     registry.EntityCategoryUser,
 		EmptyStateHref:     "/settings/connectors?open=datadog",
-		SyncedEmptyState:   "No Datadog accounts need an anchor.",
-		FilteredEmptyState: "No Datadog accounts needing an anchor match the current search.",
+		SyncedEmptyState:   "All Datadog accounts are linked to an identity.",
+		FilteredEmptyState: "No unlinked Datadog accounts match the current search.",
 		ResolveSourceName: func(c *echo.Context, configuredSourceName string) (string, error) {
 			site := routeParamOrWildcard(c, "site")
 			if site == "" {

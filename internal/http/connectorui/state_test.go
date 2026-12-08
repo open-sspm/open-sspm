@@ -93,7 +93,7 @@ func TestStatePresenterStatusClasses(t *testing.T) {
 		{
 			name:  "enabled",
 			state: registry.ConnectorState{Configured: true, Enabled: true},
-			want:  "badge bg-emerald-100 text-emerald-800 dark:bg-emerald-900/50 dark:text-emerald-100",
+			want:  "text-xs text-muted-foreground",
 		},
 	}
 

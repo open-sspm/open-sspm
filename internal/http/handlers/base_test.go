@@ -77,7 +77,7 @@ func TestRenderErrorRendersStyledPageForBrowserNavigation(t *testing.T) {
 		t.Fatalf("%s=%q want 1", HeaderErrorPage, got)
 	}
 	body := rec.Body.String()
-	for _, want := range []string{"Something went wrong", "Reference:", "req-123", InternalErrorCode, "Go to dashboard"} {
+	for _, want := range []string{"Something went wrong", "Reference:", "req-123", "Go to dashboard"} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("response missing %q: %s", want, body)
 		}

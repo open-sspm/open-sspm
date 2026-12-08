@@ -1,14 +1,9 @@
 package views
 
 import "github.com/open-sspm/open-sspm/internal/http/viewmodels"
-import "strconv"
 
 templ AppsPage(data viewmodels.AppsViewData) {
 	@Layout(data.Layout) {
-		<div class="space-y-1">
-			<h1 class="text-2xl font-semibold tracking-tight">Assigned apps</h1>
-			<p class="text-sm text-muted-foreground">Apps discovered from Okta assignments.</p>
-		</div>
 		@AppsPageFilters(data)
 		@AppsPageResults(data)
 	}
@@ -41,8 +36,8 @@ templ AppsPageResults(data viewmodels.AppsViewData) {
 		if data.HasApps {
 			<!-- Mobile list -->
 			<div class="divide-y divide-border/60 lg:hidden">
-				for i, app := range data.Apps {
-					@AppRowMobile(app, data.Layout.IsAdmin, data.Layout.CSRFToken, i)
+				for _, app := range data.Apps {
+					@AppRowMobile(app, data.Layout.IsAdmin, data.Layout.CSRFToken, appsHasStatusVariance(data.Apps))
 				}
 			</div>
 			<!-- Desktop table -->
@@ -52,20 +47,20 @@ templ AppsPageResults(data viewmodels.AppsViewData) {
 						<caption class="sr-only">Assigned apps with status, sign-on mode, and integration state.</caption>
 						<thead>
 							<tr>
-								<th class="pr-3 text-left text-xs font-medium tracking-wide text-muted-foreground">App</th>
+								<th class="pr-3 text-left">App</th>
 								if appsHasStatusVariance(data.Apps) {
-									<th class="w-28 px-3 text-left text-xs font-medium tracking-wide text-muted-foreground">Status</th>
+									<th class="w-28 px-3 text-left">Status</th>
 								}
-								<th class="w-40 px-3 text-left text-xs font-medium tracking-wide text-muted-foreground">Sign-on</th>
+								<th class="w-40 px-3 text-left">Sign-on</th>
 								if appsHasAnyIntegration(data.Apps) {
-									<th class="w-32 px-3 text-left text-xs font-medium tracking-wide text-muted-foreground">Integration</th>
+									<th class="w-32 px-3 text-left">Integration</th>
 								}
 								<th class="w-10 pl-3 text-right" aria-hidden="true"></th>
 							</tr>
 						</thead>
 						<tbody>
-							for i, app := range data.Apps {
-								@AppRowDesktop(app, data.Layout.IsAdmin, data.Layout.CSRFToken, i, appsHasStatusVariance(data.Apps), appsHasAnyIntegration(data.Apps))
+							for _, app := range data.Apps {
+								@AppRowDesktop(app, data.Layout.IsAdmin, data.Layout.CSRFToken, appsHasStatusVariance(data.Apps), appsHasAnyIntegration(data.Apps))
 							}
 						</tbody>
 					</table>
@@ -97,10 +92,9 @@ templ AppsPageResults(data viewmodels.AppsViewData) {
 	</div>
 }
 
-templ AppRowDesktop(app viewmodels.AppListItem, isAdmin bool, csrfToken string, index int, showStatus, showIntegration bool) {
+templ AppRowDesktop(app viewmodels.AppListItem, isAdmin bool, csrfToken string, showStatus, showIntegration bool) {
 	<tr
-		class="app-row group cursor-pointer"
-		style={ "animation-delay:" + strconv.Itoa(index*25) + "ms" }
+		class="group cursor-pointer"
 		data-row-href={ AppDetailURL(app.IntegratedHref, app.SourceName, app.ExternalID) }
 	>
 		<!-- App -->
@@ -153,8 +147,8 @@ templ AppRowDesktop(app viewmodels.AppListItem, isAdmin bool, csrfToken string, 
 	</tr>
 }
 
-templ AppRowMobile(app viewmodels.AppListItem, isAdmin bool, csrfToken string, index int) {
-	<div class="app-row py-3.5" style={ "animation-delay:" + strconv.Itoa(index*25) + "ms" }>
+templ AppRowMobile(app viewmodels.AppListItem, isAdmin bool, csrfToken string, showStatus bool) {
+	<div class="py-3.5">
 		<a
 			href={ AppDetailURL(app.IntegratedHref, app.SourceName, app.ExternalID) }
 			class="flex items-center gap-3 rounded-sm no-underline transition-colors hover:bg-muted/30"
@@ -163,10 +157,12 @@ templ AppRowMobile(app viewmodels.AppListItem, isAdmin bool, csrfToken string, i
 			<span class="min-w-0 flex-1">
 				<span class="flex items-center gap-2">
 					<span class="truncate text-sm font-medium text-foreground">{ app.Label }</span>
-					<span class={ "ml-auto inline-flex shrink-0 items-center gap-1 text-xs", StatusTextClass(app.Status) }>
-						<span class={ "h-1.5 w-1.5 rounded-full", AppStatusDotClass(app.Status) }></span>
-						{ fallbackHumanized(app.Status) }
-					</span>
+					if showStatus {
+						<span class={ "ml-auto inline-flex shrink-0 items-center gap-1 text-xs", StatusTextClass(app.Status) }>
+							<span class={ "h-1.5 w-1.5 rounded-full", AppStatusDotClass(app.Status) }></span>
+							{ fallbackHumanized(app.Status) }
+						</span>
+					}
 				</span>
 				<span class="flex items-center gap-2 text-xs text-muted-foreground">
 					<span>{ HumanizeSignOnMode(app.SignOnMode) }</span>
