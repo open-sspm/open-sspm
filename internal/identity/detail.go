@@ -210,7 +210,7 @@ func entitlementGroupDescriptor(fields EntitlementGroupFields, showSourceScope b
 func resourceSubtitle(fields EntitlementGroupFields, showSourceScope bool) string {
 	parts := make([]string, 0, 2)
 	if kind := strings.TrimSpace(fields.Kind); kind != "" {
-		parts = append(parts, kind)
+		parts = append(parts, connectordisplay.HumanizeToken(kind))
 	}
 	if !showSourceScope {
 		return strings.Join(parts, " · ")
@@ -300,16 +300,12 @@ func BuildSummaryTiles(
 		})
 	}
 
-	if linkedCount > 0 {
-		sublabel := "no accounts dormant"
-		if dormantCount > 0 {
-			sublabel = "60d+ inactivity"
-		}
+	if dormantCount > 0 {
 		tiles = append(tiles, SummaryTile{
 			Label:    "Dormant accounts",
 			Value:    strconv.Itoa(dormantCount),
-			Sublabel: sublabel,
-			Warn:     dormantCount > 0,
+			Sublabel: "60d+ inactivity",
+			Warn:     true,
 		})
 	}
 

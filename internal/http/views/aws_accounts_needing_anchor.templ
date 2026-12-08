@@ -6,18 +6,17 @@ templ AWSAccountsNeedingAnchorPage(data viewmodels.AWSAccountsNeedingAnchorViewD
 	@Layout(data.Layout) {
 		@PageHeader("") {
 			if data.Layout.AWSIdentityCenterConfigured {
-				<span class="badge-outline">{ data.Layout.AWSIdentityCenterName }</span>
-			} else {
-				<span class="badge-outline">Not configured</span>
+				<span class="badge-outline" hx-disable>{ data.Layout.AWSIdentityCenterName }</span>
 			}
 			<a class="btn-sm-outline" href="/identities">Identities</a>
 		}
 		if data.Layout.AWSIdentityCenterConfigured && data.Layout.AWSIdentityCenterEnabled {
-			@Alert("Manual anchoring", false) {
-				<p>
-					Open-SSPM will anchor identities by authoritative source and email when possible. Use this list to link users with missing or mismatched emails.
-				</p>
-			}
+			<p class="text-sm text-muted-foreground">
+				Accounts with a matching email link automatically. Link the remaining users to an identity.
+				if !data.Layout.IsAdmin {
+					{ " Only admins can link accounts." }
+				}
+			</p>
 		} else {
 			@Alert("AWS Identity Center sync disabled", true) {
 				<p>
@@ -57,16 +56,17 @@ templ AWSAccountsNeedingAnchorPageResults(data viewmodels.AWSAccountsNeedingAnch
 	<div id="aws-needs-anchor-results" class="space-y-5">
 		@BusyInlineIndicator("Updating results...", false)
 		<section class="space-y-3">
-			@ListSectionHeader("AWS Identity Center users needing anchor", "AWS Identity Center users awaiting an authoritative identity anchor.")
 			@ColumnsTable("") {
 				<table class="table osspm-table-fixed osspm-table-compact osspm-table-list">
-					<caption class="sr-only">AWS Identity Center users needing anchors and actions to link each user to an identity.</caption>
+					<caption class="sr-only">Unlinked AWS Identity Center users and actions to link each one to an identity.</caption>
 					<thead>
 						<tr>
-							<th class="text-xs font-medium uppercase tracking-wide text-muted-foreground">User</th>
-							<th class="text-xs font-medium uppercase tracking-wide text-muted-foreground">Email</th>
-							<th class="text-xs font-medium uppercase tracking-wide text-muted-foreground">User ID</th>
-							<th class="text-xs font-medium uppercase tracking-wide text-muted-foreground">Link</th>
+							<th>User</th>
+							<th>Email</th>
+							<th>User ID</th>
+							if data.Layout.IsAdmin {
+								<th>Link</th>
+							}
 						</tr>
 					</thead>
 					<tbody>
@@ -82,21 +82,27 @@ templ AWSAccountsNeedingAnchorPageResults(data viewmodels.AWSAccountsNeedingAnch
 										}
 									</td>
 										<td class="text-muted-foreground" hx-disable>{ u.ExternalID }</td>
-									<td>
-										@sourceAccountNeedsAnchorLinkAction(data.Layout.IsAdmin, data.Layout.CSRFToken, u.ID, "input w-full")
-									</td>
+									if data.Layout.IsAdmin {
+										<td>
+											@sourceAccountNeedsAnchorLinkAction(data.Layout.IsAdmin, data.Layout.CSRFToken, u.ID, "input w-full")
+										</td>
+									}
 								</tr>
 							}
 						} else if data.Layout.AWSIdentityCenterConfigured && data.Layout.AWSIdentityCenterEnabled && data.Query.Q == "" {
 							<tr>
-								<td colspan="4">
-									@EmptyState("All caught up", "No AWS Identity Center users need an anchor. All detected accounts belong to an anchored identity.")
+								<td colspan={ tableColspan(data.Layout.IsAdmin, 4, 3) }>
+									@EmptyState("All caught up", "Every AWS Identity Center user is linked to an identity.")
 								</td>
 							</tr>
 						} else {
 							<tr>
-								<td colspan="4">
-									@EmptyState("No users need an anchor", data.EmptyStateMsg)
+								<td colspan={ tableColspan(data.Layout.IsAdmin, 4, 3) }>
+									if data.Query.Q != "" {
+										@EmptyState("No unlinked users", data.EmptyStateMsg)
+									} else {
+										@EmptyState("No users to show", "")
+									}
 								</td>
 							</tr>
 						}

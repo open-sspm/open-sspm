@@ -137,7 +137,7 @@ func TestBuildEntitlementGroupsResourceModeOmitsSourceScopeWhenUnambiguous(t *te
 	if len(groups) != 1 {
 		t.Fatalf("groups len = %d, want 1", len(groups))
 	}
-	if got, want := groups[0].Subtitle, "entra_app_role"; got != want {
+	if got, want := groups[0].Subtitle, "Entra app role"; got != want {
 		t.Fatalf("subtitle = %q, want %q", got, want)
 	}
 }

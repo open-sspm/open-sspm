@@ -241,7 +241,7 @@ func commandAppAssetItems(rows []gen.SearchAppAssetsForCommandRow) []viewmodels.
 			Keywords:   row.ExternalID + " " + row.SourceKind + " " + row.AssetKind,
 			Badges: []viewmodels.CommandBadgeView{
 				{
-					Label: views.HumanizeProgrammaticKind(row.SourceKind),
+					Label: views.HumanizeConnectorKind(row.SourceKind),
 					Class: "badge-outline shrink-0",
 				},
 				{

@@ -29,8 +29,7 @@ templ ConnectedAppsPageResults(data viewmodels.ConnectedAppsViewData) {
 			<section class="space-y-3">
 				<div class="osspm-list-section-header">
 				<div>
-					<h2 class="text-base font-semibold">OAuth Apps</h2>
-					<p class="text-sm text-muted-foreground">Directly sourced from OAuth grant inventory and discovery evidence. Governance state is operator-managed.</p>
+					<h2 class="text-base font-semibold">OAuth apps</h2>
 				</div>
 			</div>
 			if data.HasItems {
@@ -42,7 +41,7 @@ templ ConnectedAppsPageResults(data viewmodels.ConnectedAppsViewData) {
 									@ProductIcon(item.DisplayName, item.ExternalID, "", "size-8")
 									<div class="min-w-0 space-y-1">
 											<a class="text-base font-semibold hover:underline" href={ "/app-assets/" + FormatInt64(item.ID) }><span hx-disable>{ item.DisplayName }</span></a>
-											<div class="text-sm text-muted-foreground">{ item.Status }</div>
+											<div class="text-sm text-muted-foreground">{ humanizeToken(item.Status) }</div>
 											<div class="text-xs text-muted-foreground break-all" hx-disable>{ item.ExternalID }</div>
 									</div>
 								</div>
@@ -56,7 +55,7 @@ templ ConnectedAppsPageResults(data viewmodels.ConnectedAppsViewData) {
 								</div>
 								<div class="grid gap-3 sm:grid-cols-2">
 									<div>
-											<p class="text-xs uppercase tracking-wide text-muted-foreground">Owner</p>
+											<p class="text-xs text-muted-foreground">Owner</p>
 											<p class="mt-1 text-sm" hx-disable>{ item.GovernanceOwner }</p>
 											if item.GovernanceOwnerEmail != "" && item.GovernanceOwnerEmail != item.GovernanceOwner {
 												<p class="text-xs text-muted-foreground break-all" hx-disable>{ item.GovernanceOwnerEmail }</p>
@@ -64,7 +63,7 @@ templ ConnectedAppsPageResults(data viewmodels.ConnectedAppsViewData) {
 										<p class="text-xs text-muted-foreground">{ FormatInt(item.LikelyOwnerCount) }{ " likely owner(s)" }</p>
 									</div>
 									<div>
-										<p class="text-xs uppercase tracking-wide text-muted-foreground">Evidence</p>
+										<p class="text-xs text-muted-foreground">Evidence</p>
 										<p class="mt-1 text-sm">{ FormatInt(item.GrantCount) }{ " grant(s)" }{ " • " }{ FormatInt64(item.ActorCount) }{ " actor(s)" }</p>
 										<p class="text-xs text-muted-foreground">{ FormatInt64(item.DiscoveryEventCount30d) }{ " events in 30d" }</p>
 									</div>
@@ -84,12 +83,12 @@ templ ConnectedAppsPageResults(data viewmodels.ConnectedAppsViewData) {
 							<caption class="sr-only">OAuth apps with governance state, ownership, and evidence posture.</caption>
 							<thead>
 								<tr>
-									<th class="text-xs font-medium uppercase tracking-wide text-muted-foreground">OAuth app</th>
-									<th class="text-xs font-medium uppercase tracking-wide text-muted-foreground">Governance</th>
-									<th class="text-xs font-medium uppercase tracking-wide text-muted-foreground">Owner</th>
-									<th class="text-xs font-medium uppercase tracking-wide text-muted-foreground">Evidence</th>
-									<th class="text-xs font-medium uppercase tracking-wide text-muted-foreground">Confidence</th>
-									<th class="osspm-num text-xs font-medium uppercase tracking-wide text-muted-foreground">Last seen</th>
+									<th>OAuth app</th>
+									<th>Governance</th>
+									<th>Owner</th>
+									<th>Evidence</th>
+									<th>Confidence</th>
+									<th class="osspm-num">Last seen</th>
 								</tr>
 							</thead>
 							<tbody>
@@ -100,7 +99,7 @@ templ ConnectedAppsPageResults(data viewmodels.ConnectedAppsViewData) {
 												@ProductIcon(item.DisplayName, item.ExternalID, "", "size-8")
 												<div class="min-w-0 flex-1">
 														<a class="btn-sm-link px-0 font-medium" href={ "/app-assets/" + FormatInt64(item.ID) } title={ item.DisplayName }><span hx-disable>{ item.DisplayName }</span></a>
-														<div class="text-sm text-muted-foreground">{ item.Status }</div>
+														<div class="text-sm text-muted-foreground">{ humanizeToken(item.Status) }</div>
 														<div class="text-xs text-muted-foreground break-all" hx-disable>{ item.ExternalID }</div>
 												</div>
 											</div>
@@ -196,21 +195,21 @@ templ ConnectedAppShowBody(data viewmodels.ConnectedAppShowViewData) {
 							<span class={ AppAssetEvidenceConfidenceBadgeClass(data.App.EvidenceConfidence) }>{ HumanizeAppAssetEvidenceConfidence(data.App.EvidenceConfidence) }</span>
 							<span class={ AppAssetEvidenceFreshnessBadgeClass(data.App.EvidenceFreshness) }>{ HumanizeAppAssetEvidenceFreshness(data.App.EvidenceFreshness) }</span>
 						</div>
-							<p class="text-sm text-muted-foreground" hx-disable>{ data.App.SourceKind }{ " (" }{ data.App.SourceName }{ ")" }</p>
+						<p class="text-sm text-muted-foreground">{ HumanizeConnectorKind(data.App.SourceKind) }<span hx-disable>{ " (" }{ data.App.SourceName }{ ")" }</span></p>
 					</header>
 					<section class="space-y-4">
 						<div class="grid gap-3 md:grid-cols-3">
 								<div>
-									<p class="text-xs uppercase tracking-wide text-muted-foreground">Client ID</p>
+									<p class="text-xs text-muted-foreground">Client ID</p>
 									<p class="font-medium break-all" hx-disable>{ data.App.ExternalID }</p>
 								</div>
 								<div>
-									<p class="text-xs uppercase tracking-wide text-muted-foreground">Governance owner</p>
+									<p class="text-xs text-muted-foreground">Governance owner</p>
 									<p class="font-medium" hx-disable>{ data.App.GovernanceOwner }</p>
 									<p class="text-xs text-muted-foreground" hx-disable>{ data.App.GovernanceOwnerEmail }</p>
 								</div>
 							<div>
-									<p class="text-xs uppercase tracking-wide text-muted-foreground">Ticket</p>
+									<p class="text-xs text-muted-foreground">Ticket</p>
 									if data.App.TicketRef != "" {
 										<p class="font-medium" hx-disable>{ data.App.TicketRef }</p>
 									} else {
@@ -218,34 +217,34 @@ templ ConnectedAppShowBody(data viewmodels.ConnectedAppShowViewData) {
 								}
 							</div>
 							<div>
-								<p class="text-xs uppercase tracking-wide text-muted-foreground">Likely owners</p>
+								<p class="text-xs text-muted-foreground">Likely owners</p>
 								<p class="font-medium">{ FormatInt(data.App.LikelyOwnerCount) }</p>
 							</div>
 							<div>
-								<p class="text-xs uppercase tracking-wide text-muted-foreground">Active grants</p>
+								<p class="text-xs text-muted-foreground">Active grants</p>
 								<p class="font-medium">{ FormatInt(data.App.GrantCount) }</p>
 							</div>
 							<div>
-								<p class="text-xs uppercase tracking-wide text-muted-foreground">Actors seen</p>
+								<p class="text-xs text-muted-foreground">Actors seen</p>
 								<p class="font-medium">{ FormatInt64(data.App.ActorCount) }</p>
 							</div>
 							<div>
-								<p class="text-xs uppercase tracking-wide text-muted-foreground">Discovery sources</p>
+								<p class="text-xs text-muted-foreground">Discovery sources</p>
 								<p class="font-medium">{ FormatInt64(data.App.DiscoverySourceCount) }</p>
 							</div>
 							<div>
-								<p class="text-xs uppercase tracking-wide text-muted-foreground">Discovery events (30d)</p>
+								<p class="text-xs text-muted-foreground">Discovery events (30d)</p>
 								<p class="font-medium">{ FormatInt64(data.App.DiscoveryEventCount30d) }</p>
 							</div>
 							<div>
-								<p class="text-xs uppercase tracking-wide text-muted-foreground">Last evidence</p>
+								<p class="text-xs text-muted-foreground">Last evidence</p>
 								<p class="font-medium">{ data.App.LastSeen.Label }</p>
 							</div>
 						</div>
 						if data.App.Notes != "" {
-							<div class="rounded-lg border border-border/70 bg-muted/20 p-4">
-								<p class="text-xs uppercase tracking-wide text-muted-foreground">Governance notes</p>
-									<p class="mt-2 text-sm" hx-disable>{ data.App.Notes }</p>
+							<div class="border-t border-border/60 pt-4">
+								<p class="text-xs text-muted-foreground">Governance notes</p>
+								<p class="mt-1 text-sm" hx-disable>{ data.App.Notes }</p>
 							</div>
 						}
 					</section>
@@ -253,7 +252,7 @@ templ ConnectedAppShowBody(data viewmodels.ConnectedAppShowViewData) {
 
 				<article class="osspm-detail-section">
 					<header>
-						<h2>Grant Inventory</h2>
+						<h2>Grants</h2>
 						<span data-slot="card-action" class="osspm-section-count">{ FormatInt(len(data.Grants)) }</span>
 					</header>
 					<section>
@@ -261,11 +260,13 @@ templ ConnectedAppShowBody(data viewmodels.ConnectedAppShowViewData) {
 							<table class="table osspm-table-fixed osspm-table-compact osspm-table-list">
 								<thead>
 									<tr>
-										<th class="text-xs font-medium uppercase tracking-wide text-muted-foreground">Granted to</th>
-										<th class="text-xs font-medium uppercase tracking-wide text-muted-foreground">Scopes</th>
-										<th class="text-xs font-medium uppercase tracking-wide text-muted-foreground">Status</th>
-										<th class="text-xs font-medium uppercase tracking-wide text-muted-foreground">Last seen</th>
-										<th class="text-xs font-medium uppercase tracking-wide text-muted-foreground">Action</th>
+										<th>Granted to</th>
+										<th>Scopes</th>
+										<th>Status</th>
+										<th>Last seen</th>
+										if data.Layout.IsAdmin {
+											<th><span class="sr-only">Action</span></th>
+										}
 									</tr>
 								</thead>
 								<tbody>
@@ -287,13 +288,14 @@ templ ConnectedAppShowBody(data viewmodels.ConnectedAppShowViewData) {
 													</td>
 												<td>
 													<div class="flex flex-wrap items-center gap-2">
-														<span class="badge-outline">{ grant.Status }</span>
+														<span class="text-sm text-muted-foreground">{ humanizeToken(grant.Status) }</span>
 														<span class={ CredentialRiskBadgeClass(grant.RiskLevel) }>{ HumanizeCredentialRisk(grant.RiskLevel) }</span>
 													</div>
 												</td>
 												<td class="text-muted-foreground">{ grant.LastUsedAt.Label }</td>
+												if data.Layout.IsAdmin {
 												<td>
-													if data.Layout.IsAdmin && grant.CanRevoke {
+													if grant.CanRevoke {
 														<form
 															method="post"
 															action={ "/app-assets/" + FormatInt64(data.App.ID) + "/grants/" + FormatInt64(grant.CredentialID) + "/revoke" }
@@ -306,15 +308,14 @@ templ ConnectedAppShowBody(data viewmodels.ConnectedAppShowViewData) {
 															@CSRFInput(data.Layout.CSRFToken)
 															<button type="submit" class="btn-sm-outline transition-colors duration-150">Revoke</button>
 														</form>
-													} else {
-														<span class="text-xs text-muted-foreground">Read only</span>
 													}
 												</td>
+												}
 											</tr>
 										}
 									} else {
 										<tr>
-											<td colspan="5">@EmptyState("No grants", "No active OAuth grants are currently associated with this OAuth app.")</td>
+											<td colspan={ tableColspan(data.Layout.IsAdmin, 5, 4) }>@EmptyState("No grants", "No active OAuth grants are linked to this app.")</td>
 										</tr>
 									}
 								</tbody>
@@ -325,7 +326,7 @@ templ ConnectedAppShowBody(data viewmodels.ConnectedAppShowViewData) {
 
 				<article class="osspm-detail-section">
 					<header>
-						<h2>Likely Owners</h2>
+						<h2>Likely owners</h2>
 						<span data-slot="card-action" class="osspm-section-count">{ FormatInt(len(data.LikelyOwners)) }</span>
 					</header>
 					<section>
@@ -333,9 +334,9 @@ templ ConnectedAppShowBody(data viewmodels.ConnectedAppShowViewData) {
 							<table class="table osspm-table-fixed osspm-table-compact osspm-table-list">
 								<thead>
 									<tr>
-										<th class="text-xs font-medium uppercase tracking-wide text-muted-foreground">Owner</th>
-										<th class="text-xs font-medium uppercase tracking-wide text-muted-foreground">Email</th>
-										<th class="text-xs font-medium uppercase tracking-wide text-muted-foreground">Kind</th>
+										<th>Owner</th>
+										<th>Email</th>
+										<th>Kind</th>
 									</tr>
 								</thead>
 								<tbody>
@@ -350,7 +351,7 @@ templ ConnectedAppShowBody(data viewmodels.ConnectedAppShowViewData) {
 														}
 													</td>
 													<td hx-disable>{ owner.OwnerEmail }</td>
-												<td><span class="text-sm font-medium">{ owner.OwnerKind }</span></td>
+												<td><span class="text-sm">{ humanizeToken(owner.OwnerKind) }</span></td>
 											</tr>
 										}
 									} else {
@@ -366,7 +367,7 @@ templ ConnectedAppShowBody(data viewmodels.ConnectedAppShowViewData) {
 
 				<article class="osspm-detail-section">
 					<header>
-						<h2>Discovery Evidence</h2>
+						<h2>Discovery evidence</h2>
 						<span data-slot="card-action" class="osspm-section-count">{ FormatInt(len(data.DiscoverySources)) }</span>
 					</header>
 					<section>
@@ -374,11 +375,11 @@ templ ConnectedAppShowBody(data viewmodels.ConnectedAppShowViewData) {
 							<table class="table osspm-table-fixed osspm-table-compact osspm-table-list">
 								<thead>
 									<tr>
-										<th class="text-xs font-medium uppercase tracking-wide text-muted-foreground">App</th>
-										<th class="text-xs font-medium uppercase tracking-wide text-muted-foreground">Domain</th>
-										<th class="text-xs font-medium uppercase tracking-wide text-muted-foreground">Managed</th>
-										<th class="text-xs font-medium uppercase tracking-wide text-muted-foreground">Risk</th>
-										<th class="text-xs font-medium uppercase tracking-wide text-muted-foreground">Last observed</th>
+										<th>App</th>
+										<th>Domain</th>
+										<th>Managed</th>
+										<th>Risk</th>
+										<th>Last observed</th>
 									</tr>
 								</thead>
 								<tbody>
@@ -393,14 +394,14 @@ templ ConnectedAppShowBody(data viewmodels.ConnectedAppShowViewData) {
 													<div hx-disable>{ source.Domain }</div>
 													<div class="text-xs text-muted-foreground" hx-disable>{ source.VendorName }</div>
 												</td>
-												<td><span class={ DiscoveryManagedBadgeClass(source.ManagedState) }>{ HumanizeDiscoveryManagedState(source.ManagedState) }</span></td>
+												<td>@DiscoveryManagedState(source.ManagedState)</td>
 												<td><span class={ CredentialRiskBadgeClass(source.RiskLevel) }>{ HumanizeCredentialRisk(source.RiskLevel) }</span></td>
 												<td class="text-muted-foreground">{ source.LastObservedAt.Label }</td>
 											</tr>
 										}
 									} else {
 										<tr>
-											<td colspan="5">@EmptyState("No discovery evidence", "No active discovery source rows are currently linked to this app.")</td>
+											<td colspan="5">@EmptyState("No discovery evidence", "No discovery sources are linked to this app.")</td>
 										</tr>
 									}
 								</tbody>
@@ -411,7 +412,7 @@ templ ConnectedAppShowBody(data viewmodels.ConnectedAppShowViewData) {
 
 				<article class="osspm-detail-section">
 					<header>
-						<h2>Recent Activity</h2>
+						<h2>Recent activity</h2>
 						<span data-slot="card-action" class="osspm-section-count">{ FormatInt(len(data.Events)) }</span>
 					</header>
 					<section>
@@ -419,10 +420,10 @@ templ ConnectedAppShowBody(data viewmodels.ConnectedAppShowViewData) {
 							<table class="table osspm-table-fixed osspm-table-compact osspm-table-list">
 								<thead>
 									<tr>
-										<th class="text-xs font-medium uppercase tracking-wide text-muted-foreground">Observed</th>
-										<th class="text-xs font-medium uppercase tracking-wide text-muted-foreground">Signal</th>
-										<th class="text-xs font-medium uppercase tracking-wide text-muted-foreground">Actor</th>
-										<th class="text-xs font-medium uppercase tracking-wide text-muted-foreground">Scopes</th>
+										<th>Observed</th>
+										<th>Signal</th>
+										<th>Actor</th>
+										<th>Scopes</th>
 									</tr>
 								</thead>
 								<tbody>
@@ -437,7 +438,7 @@ templ ConnectedAppShowBody(data viewmodels.ConnectedAppShowViewData) {
 										}
 									} else {
 										<tr>
-											<td colspan="4">@EmptyState("No recent activity", "No recent discovery events are currently associated with this app.")</td>
+											<td colspan="4">@EmptyState("No recent activity", "No recent discovery events for this app.")</td>
 										</tr>
 									}
 								</tbody>
@@ -451,7 +452,6 @@ templ ConnectedAppShowBody(data viewmodels.ConnectedAppShowViewData) {
 				<article class="card">
 					<header>
 						<h2>Governance</h2>
-						<p class="text-sm text-muted-foreground">Assign an accountable owner and capture the current governance state.</p>
 					</header>
 					<section class="space-y-4">
 						if data.Layout.IsAdmin {
@@ -488,24 +488,24 @@ templ ConnectedAppShowBody(data viewmodels.ConnectedAppShowViewData) {
 
 								<label class="field">
 									<span class="label">Notes</span>
-									<textarea class="textarea min-h-32" name="notes" placeholder="Capture rationale, follow-up, or containment context.">{ data.NotesInput }</textarea>
+									<textarea class="textarea min-h-32" name="notes">{ data.NotesInput }</textarea>
 								</label>
 
 								<button type="submit" class="btn-primary w-full transition-colors duration-150">Save governance</button>
 							</form>
 						} else {
-							<div class="space-y-3 text-sm">
-								<div class="rounded-lg border border-border/70 bg-muted/15 p-4">
-									<p class="text-xs uppercase tracking-wide text-muted-foreground">State</p>
-									<p class="mt-2 font-medium">{ HumanizeAppAssetGovernanceState(data.App.GovernanceState) }</p>
+							<dl class="grid gap-4 text-sm">
+								<div>
+									<dt class="text-xs text-muted-foreground">State</dt>
+									<dd class="mt-1 font-medium">{ HumanizeAppAssetGovernanceState(data.App.GovernanceState) }</dd>
 								</div>
-								<div class="rounded-lg border border-border/70 bg-muted/15 p-4">
-									<p class="text-xs uppercase tracking-wide text-muted-foreground">Owner</p>
-									<p class="mt-2 font-medium" hx-disable>{ data.App.GovernanceOwner }</p>
-									<p class="text-xs text-muted-foreground" hx-disable>{ data.App.GovernanceOwnerEmail }</p>
+								<div>
+									<dt class="text-xs text-muted-foreground">Owner</dt>
+									<dd class="mt-1 font-medium" hx-disable>{ data.App.GovernanceOwner }</dd>
+									<dd class="text-xs text-muted-foreground" hx-disable>{ data.App.GovernanceOwnerEmail }</dd>
 								</div>
-								<p class="text-xs text-muted-foreground">Governance changes require an admin account.</p>
-							</div>
+							</dl>
+							<p class="text-xs text-muted-foreground">Governance changes require an admin account.</p>
 						}
 					</section>
 				</article>

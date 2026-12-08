@@ -112,7 +112,7 @@ func connectorHealth(input connectorHealthInput) connectorHealthResult {
 		result.needsAttention = true
 	case connectorHealthHealthy:
 		result.statusLabel = "Healthy"
-		result.statusClass = badgeClassSuccess()
+		result.statusClass = statusClassQuiet()
 	case connectorHealthDegraded:
 		result.statusLabel = "Degraded"
 		result.statusClass = badgeClassWarning()
@@ -314,8 +314,9 @@ func formatDuration(d time.Duration) string {
 	return fmt.Sprintf("%dh %dm", hours, minutes)
 }
 
-func badgeClassSuccess() string {
-	return "badge bg-emerald-100 text-emerald-800 dark:bg-emerald-900/50 dark:text-emerald-100"
+// statusClassQuiet renders a baseline state as muted text, not a badge.
+func statusClassQuiet() string {
+	return "text-xs text-muted-foreground"
 }
 
 func badgeClassWarning() string {

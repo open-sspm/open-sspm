@@ -66,7 +66,6 @@ templ OktaAccountsPageResults(data viewmodels.OktaAccountsViewData) {
 	<div id="okta-accounts-results" class="space-y-5">
 		@BusyInlineIndicator("Updating results...", false)
 		<section class="space-y-3">
-			@ListSectionHeader("Okta Accounts", "Okta accounts synced from your Okta source.")
 			if data.HasUsers {
 				<div class="osspm-mobile-list lg:hidden">
 					for _, u := range data.Users {
@@ -83,9 +82,9 @@ templ OktaAccountsPageResults(data viewmodels.OktaAccountsViewData) {
 					<caption class="sr-only">Okta user accounts with email, name, and account status.</caption>
 					<thead>
 						<tr>
-							<th class="text-xs font-medium uppercase tracking-wide text-muted-foreground">Email</th>
-							<th class="text-xs font-medium uppercase tracking-wide text-muted-foreground">Name</th>
-							<th class="text-xs font-medium uppercase tracking-wide text-muted-foreground">Status</th>
+							<th>Email</th>
+							<th>Name</th>
+							<th>Status</th>
 						</tr>
 					</thead>
 					<tbody>

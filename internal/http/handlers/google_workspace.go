@@ -164,15 +164,15 @@ func (h *Handlers) HandleGoogleWorkspaceGroups(c *echo.Context) error {
 
 func (h *Handlers) HandleGoogleWorkspaceAccountsNeedingAnchor(c *echo.Context) error {
 	needsAnchor, err := h.buildSourceAccountsNeedingAnchorPage(c, sourceAccountsNeedingAnchorOptions{
-		Title:              "Google Workspace Users Needing Anchor",
+		Title:              "Unlinked Google Workspace Users",
 		BasePath:           "/accounts/needs-anchor/google-workspace",
 		ConnectorName:      "Google Workspace",
 		ConnectorKind:      configstore.KindGoogleWorkspace,
 		SourceKind:         configstore.KindGoogleWorkspace,
 		EntityCategory:     registry.EntityCategoryUser,
 		EmptyStateHref:     "/settings/connectors?open=google_workspace",
-		SyncedEmptyState:   "No Google Workspace users need an anchor.",
-		FilteredEmptyState: "No Google Workspace users needing an anchor match the current search.",
+		SyncedEmptyState:   "All Google Workspace users are linked to an identity.",
+		FilteredEmptyState: "No unlinked Google Workspace users match the current search.",
 		ResolveSourceName: func(_ *echo.Context, configuredSourceName string) (string, error) {
 			return configuredSourceName, nil
 		},

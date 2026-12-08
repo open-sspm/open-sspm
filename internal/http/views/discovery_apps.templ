@@ -20,11 +20,7 @@ templ DiscoveryAppMobileRow(item viewmodels.DiscoveryAppListItem) {
 							<div class="osspm-token text-sm text-muted-foreground break-all" hx-disable>{ item.Domain }</div>
 					}
 					<div class="mt-1 flex flex-wrap items-center gap-2 text-xs">
-						if item.ManagedState == "unmanaged" {
-							<span class="text-sm leading-none" aria-label="Unmanaged" title="Unmanaged">❌</span>
-						} else {
-							<span class={ DiscoveryManagedBadgeClass(item.ManagedState) }>{ HumanizeDiscoveryManagedState(item.ManagedState) }</span>
-						}
+						@DiscoveryManagedState(item.ManagedState)
 						<span class={ templ.Classes("font-medium", DiscoveryReviewDispositionTextClass(item.ReviewDisposition)) }>{ HumanizeDiscoveryReviewDisposition(item.ReviewDisposition) }</span>
 					</div>
 				</div>
@@ -132,11 +128,7 @@ templ DiscoveryAppsPageResults(data viewmodels.DiscoveryAppsViewData) {
 											</a>
 										</td>
 										<td>
-											if item.ManagedState == "unmanaged" {
-												<span class="text-sm leading-none" aria-label="Unmanaged" title="Unmanaged">❌</span>
-											} else {
-												<span class={ DiscoveryManagedBadgeClass(item.ManagedState) }>{ HumanizeDiscoveryManagedState(item.ManagedState) }</span>
-											}
+											@DiscoveryManagedState(item.ManagedState)
 										</td>
 										<td>
 											<span

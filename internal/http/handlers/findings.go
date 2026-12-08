@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/labstack/echo/v5"
 	osspecv2 "github.com/open-sspm/open-sspm-spec/gen/go/opensspm/spec/v2"
+	"github.com/open-sspm/open-sspm/internal/connectordisplay"
 	"github.com/open-sspm/open-sspm/internal/db/gen"
 	"github.com/open-sspm/open-sspm/internal/http/events"
 	"github.com/open-sspm/open-sspm/internal/http/querystate"
@@ -481,11 +482,11 @@ func (h *Handlers) HandleFindingsRuleOverride(c *echo.Context) error {
 	defaults := parseRuleParameters(r.DefinitionJson)
 	params, err := parseOverrideParamsFromForm(c, defaults)
 	if err != nil {
-		return h.renderRuleWithAlert(c, rs, r, scope, viewmodels.AlertViewData{Title: "Invalid override params", Message: err.Error(), Destructive: true})
+		return h.renderRuleWithAlert(c, rs, r, scope, viewmodels.AlertViewData{Title: "Invalid parameters", Message: err.Error(), Destructive: true})
 	}
 
 	if err := engine.ValidateParamOverrides(defaults, params); err != nil {
-		return h.renderRuleWithAlert(c, rs, r, scope, viewmodels.AlertViewData{Title: "Invalid parameters", Message: err.Error(), Destructive: true})
+		return h.renderRuleWithAlert(c, rs, r, scope, viewmodels.AlertViewData{Title: "Invalid parameters", Message: formatParamOverrideValidationError(err), Destructive: true})
 	}
 
 	paramsJSON, err := json.Marshal(params)
@@ -559,12 +560,12 @@ func (h *Handlers) HandleFindingsRuleAttestation(c *echo.Context) error {
 	switch status {
 	case "pass", "fail", "not_applicable":
 	default:
-		return h.renderRuleWithAlert(c, rs, r, scope, viewmodels.AlertViewData{Title: "Invalid attestation status", Message: "Status must be pass, fail, or not_applicable.", Destructive: true})
+		return h.renderRuleWithAlert(c, rs, r, scope, viewmodels.AlertViewData{Title: "Invalid attestation status", Message: "Status must be Pass, Fail, or Not applicable.", Destructive: true})
 	}
 
 	expiresAt, err := parseDatetimeLocal(c.FormValue("expires_at"))
 	if err != nil {
-		return h.renderRuleWithAlert(c, rs, r, scope, viewmodels.AlertViewData{Title: "Invalid expiry", Message: err.Error(), Destructive: true})
+		return h.renderRuleWithAlert(c, rs, r, scope, viewmodels.AlertViewData{Title: "Invalid expiry", Message: "Enter the expiry as a date and time.", Destructive: true})
 	}
 
 	notes := strings.TrimSpace(c.FormValue("notes"))
@@ -758,7 +759,7 @@ func parseOverrideParamsFromForm(c *echo.Context, defaults map[string]any) (map[
 		case "number":
 			var value any
 			if err := json.Unmarshal([]byte(raw), &value); err != nil {
-				return nil, fmt.Errorf("%s must be number", key)
+				return nil, fmt.Errorf("%s must be a number", views.HumanizeProgrammaticKind(key))
 			}
 			params[key] = value
 		case "boolean":
@@ -768,12 +769,12 @@ func parseOverrideParamsFromForm(c *echo.Context, defaults map[string]any) (map[
 			case "false":
 				params[key] = false
 			default:
-				return nil, fmt.Errorf("%s must be true/false", key)
+				return nil, fmt.Errorf("%s must be True or False", views.HumanizeProgrammaticKind(key))
 			}
 		case "json":
 			var value any
 			if err := json.Unmarshal([]byte(raw), &value); err != nil {
-				return nil, fmt.Errorf("%s must be valid JSON", key)
+				return nil, fmt.Errorf("%s must be valid JSON", views.HumanizeProgrammaticKind(key))
 			}
 			params[key] = value
 		}
@@ -945,4 +946,39 @@ func (h *Handlers) renderRuleWithAlert(c *echo.Context, rs gen.Ruleset, r gen.Ge
 		return h.RenderComponentStatus(c, http.StatusUnprocessableEntity, views.FindingsRuleMutationResponse(data))
 	}
 	return h.RenderComponent(c, views.FindingsRulePage(data))
+}
+
+func formatParamOverrideValidationError(err error) string {
+	var parts []error
+	if joined, ok := err.(interface{ Unwrap() []error }); ok {
+		parts = joined.Unwrap()
+	} else if err != nil {
+		parts = []error{err}
+	}
+	seen := make(map[string]struct{}, len(parts))
+	fields := make([]string, 0, len(parts))
+	for _, part := range parts {
+		if part == nil {
+			continue
+		}
+		key, _, ok := strings.Cut(part.Error(), ":")
+		key = strings.TrimSpace(key)
+		if !ok || key == "" {
+			continue
+		}
+		label := connectordisplay.HumanizeToken(key)
+		if _, exists := seen[label]; exists {
+			continue
+		}
+		seen[label] = struct{}{}
+		fields = append(fields, label)
+	}
+	if len(fields) == 0 {
+		return "One or more parameter values have the wrong type."
+	}
+	sort.Strings(fields)
+	if len(fields) == 1 {
+		return fmt.Sprintf("Invalid value for %s.", fields[0])
+	}
+	return fmt.Sprintf("Invalid values for %s.", strings.Join(fields, ", "))
 }

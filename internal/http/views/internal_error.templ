@@ -1,6 +1,6 @@
 package views
 
-templ InternalErrorPage(requestID, errorCode string) {
+templ InternalErrorPage(requestID string) {
 	<!doctype html>
 	<html lang="en" class="light">
 		<head>
@@ -27,12 +27,9 @@ templ InternalErrorPage(requestID, errorCode string) {
 						<a class="btn-outline" href="">Try again</a>
 						<a class="btn-primary" href="/">Go to dashboard</a>
 					</div>
-					<div class="space-y-1 text-xs text-muted-foreground">
-						if requestID != "" {
-							<p>Reference: <span class="font-mono">{ requestID }</span></p>
-						}
-						<p>Code: <span class="font-mono">{ errorCode }</span></p>
-					</div>
+					if requestID != "" {
+						<p class="text-xs text-muted-foreground">Reference: <span class="font-mono">{ requestID }</span></p>
+					}
 				</section>
 			</main>
 		</body>

@@ -33,7 +33,6 @@ func DashboardAttentionCards(data viewmodels.DashboardViewData) []KPICard {
 			Metric:     FormatInt64(data.UnreviewedDiscoveryApps),
 			MetricTone: kpiToneFromCount(data.UnreviewedDiscoveryApps, "warn"),
 			Caption:    "discovered apps are unreviewed",
-			Trend:      "Open the discovery review queue",
 			Href:       "/discovery/apps?review_state=unreviewed",
 		},
 		{
@@ -41,7 +40,6 @@ func DashboardAttentionCards(data viewmodels.DashboardViewData) []KPICard {
 			Metric:     FormatInt64(data.SuspendedHumanIdentities),
 			MetricTone: kpiToneFromCount(data.SuspendedHumanIdentities, "warn"),
 			Caption:    "human identities to review",
-			Trend:      "Confirm access and offboarding state",
 			Href:       "/identities?identity_type=human&status=suspended",
 		},
 		{
@@ -49,7 +47,6 @@ func DashboardAttentionCards(data viewmodels.DashboardViewData) []KPICard {
 			Metric:     FormatInt64(connectors),
 			MetricTone: kpiToneFromCount(connectors, "danger"),
 			Caption:    connectorCaption,
-			Trend:      "Check freshness and sync failures",
 			Href:       "/settings/connector-health",
 		},
 	}
@@ -94,7 +91,6 @@ func CredentialsKPICards(data viewmodels.CredentialsViewData) []KPICard {
 			Metric:     FormatInt64(s.PendingApproval),
 			MetricTone: kpiToneFromCount(s.PendingApproval, "warn"),
 			Caption:    credentialsPendingCaption(s.PendingApproval),
-			Trend:      credentialsPendingTrend(s.PendingApproval),
 			Href:       q.SegmentPendingApproval().Href(),
 			HxTarget:   "#credentials-results",
 			Active:     pendingActive,
@@ -116,18 +112,8 @@ func credentialsInScopeTrend(total, active int64) string {
 	return ""
 }
 
-func credentialsPendingCaption(count int64) string {
-	if count == 0 {
-		return "everything's clear"
-	}
+func credentialsPendingCaption(_ int64) string {
 	return "awaiting review"
-}
-
-func credentialsPendingTrend(count int64) string {
-	if count == 0 {
-		return "down from last check"
-	}
-	return ""
 }
 
 func kpiToneFromCount(count int64, tone string) string {

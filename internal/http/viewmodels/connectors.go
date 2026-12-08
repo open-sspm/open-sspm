@@ -23,6 +23,7 @@ type OktaConnectorViewData struct {
 	Authoritative              bool
 	EventInboxStatusVisible    bool
 	EventInboxStatusLabel      string
+	EventInboxNeedsAttention   bool
 	EventInboxLastReceived     string
 	EventInboxLastProcessed    string
 	EventInboxQueueLabel       string

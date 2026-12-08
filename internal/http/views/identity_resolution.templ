@@ -48,16 +48,19 @@ templ IdentityResolutionPageResults(data viewmodels.IdentityResolutionViewData) 
 			</div>
 		</section>
 
+		if !data.Layout.IsAdmin {
+			<p class="text-sm text-muted-foreground">Only admins can review candidates.</p>
+		}
+
 		if data.HasItems {
-			<section class="space-y-3">
+			<section class="divide-y divide-border/70 border-y border-border/70">
 				for _, item := range data.Items {
-						<article id={ "identity-resolution-candidate-" + FormatInt64(item.ID) } class="rounded-md border border-border bg-background p-4 shadow-sm">
+					<article id={ "identity-resolution-candidate-" + FormatInt64(item.ID) } class="py-5">
 						<div class="flex flex-col gap-4 xl:flex-row xl:items-start xl:justify-between">
 							<div class="min-w-0 flex-1 space-y-4">
-								<div class="flex flex-wrap items-center gap-2">
-									<span class={ identityResolutionBandBadgeClass(item.ConfidenceBand) }>{ HumanizeIdentityResolutionToken(item.ConfidenceBand) }</span>
-									<span class="badge-outline">{ HumanizeIdentityResolutionToken(item.Status) }</span>
-									<span class="badge-outline">{ HumanizeIdentityResolutionToken(item.MatchReason) }</span>
+								<div class="flex flex-wrap items-center gap-x-3 gap-y-1">
+									<span class={ identityResolutionBandBadgeClass(item.ConfidenceBand) }>{ humanizeToken(item.ConfidenceBand) }</span>
+									<span class="text-sm font-medium">{ identityResolutionMatchReasonLabel(item.MatchReason) }</span>
 									<span class="text-xs text-muted-foreground">Score { FormatInt(int(item.Score)) }</span>
 									if item.RelationshipCount > 0 {
 										<span class="text-xs text-muted-foreground">{ FormatInt64(item.RelationshipCount) }{ " " }{ pluralizeSuffix(int(item.RelationshipCount), "relationship", "relationships") }</span>
@@ -68,90 +71,95 @@ templ IdentityResolutionPageResults(data viewmodels.IdentityResolutionViewData) 
 								</div>
 
 								<div class="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
-									<section class="min-w-0 space-y-2">
-										<div class="text-xs font-medium uppercase text-muted-foreground">Source Account</div>
+									<section class="min-w-0 space-y-1">
+										<div class="text-xs font-medium text-muted-foreground">Source account</div>
 										<div class="min-w-0">
-												<div class="truncate font-medium" hx-disable>{ item.AccountDisplayName }</div>
-												if item.AccountEmail != "" {
-													<div class="truncate text-sm text-muted-foreground" hx-disable>{ item.AccountEmail }</div>
-												}
+											<div class="truncate font-medium" hx-disable>{ item.AccountDisplayName }</div>
+											if item.AccountEmail != "" {
+												<div class="truncate text-sm text-muted-foreground" hx-disable>{ item.AccountEmail }</div>
+											}
 										</div>
-										<div class="flex flex-wrap gap-2 text-xs text-muted-foreground">
+										<div class="flex flex-wrap gap-x-2 text-xs text-muted-foreground">
 											<span>{ HumanizeConnectorKind(item.AccountSourceKind) }</span>
-												if item.AccountSourceName != "" {
-													<span hx-disable>{ item.AccountSourceName }</span>
-												}
-												if item.AccountExternalID != "" {
-													<span class="truncate" hx-disable>{ item.AccountExternalID }</span>
-												}
-										</div>
-										<div class="flex flex-wrap gap-2">
+											if item.AccountSourceName != "" {
+												<span hx-disable>{ item.AccountSourceName }</span>
+											}
+											if item.AccountExternalID != "" {
+												<span class="truncate" hx-disable>{ item.AccountExternalID }</span>
+											}
 											if item.AccountKind != "" {
-												<span class="badge-outline">{ HumanizeIdentityResolutionToken(item.AccountKind) }</span>
+												<span>{ "· " }{ humanizeToken(item.AccountKind) }</span>
 											}
 											if item.EntityCategory != "" {
-												<span class="badge-outline">{ HumanizeIdentityResolutionToken(item.EntityCategory) }</span>
+												<span>{ "· " }{ humanizeToken(item.EntityCategory) }</span>
 											}
 										</div>
 									</section>
 
-									<section class="min-w-0 space-y-2">
-											<div class="text-xs font-medium uppercase text-muted-foreground">Candidate Identity</div>
-											<a class="block min-w-0 no-underline hover:underline" href={ item.CandidateHref }>
-												<div class="truncate font-medium" hx-disable>{ item.CandidateDisplayName }</div>
-												if item.CandidatePrimaryEmail != "" {
-													<div class="truncate text-sm text-muted-foreground" hx-disable>{ item.CandidatePrimaryEmail }</div>
-												}
+									<section class="min-w-0 space-y-1">
+										<div class="text-xs font-medium text-muted-foreground">Candidate identity</div>
+										<a class="block min-w-0 no-underline hover:underline" href={ item.CandidateHref }>
+											<div class="truncate font-medium" hx-disable>{ item.CandidateDisplayName }</div>
+											if item.CandidatePrimaryEmail != "" {
+												<div class="truncate text-sm text-muted-foreground" hx-disable>{ item.CandidatePrimaryEmail }</div>
+											}
 										</a>
-										<div class="flex flex-wrap gap-2">
-											if item.CandidateResolutionState != "" {
-												<span class="badge-outline">{ HumanizeIdentityResolutionToken(item.CandidateResolutionState) }</span>
-											}
-											if item.CandidateIdentityKind != "" {
-												<span class="badge-outline">{ HumanizeIdentityResolutionToken(item.CandidateIdentityKind) }</span>
-											}
-										</div>
+										if item.CandidateResolutionState != "" || item.CandidateIdentityKind != "" {
+											<div class="flex flex-wrap gap-x-2 text-xs text-muted-foreground">
+												if item.CandidateResolutionState != "" {
+													<span>{ identityResolutionStateLabel(item.CandidateResolutionState) }</span>
+												}
+												if item.CandidateIdentityKind != "" {
+													<span>{ humanizeToken(item.CandidateIdentityKind) }</span>
+												}
+											</div>
+										}
 									</section>
 								</div>
 
-								<div class="grid gap-3 md:grid-cols-2">
-									<section class="rounded-md border border-border/70 p-3">
-											<div class="text-xs font-medium uppercase text-muted-foreground">Current Rollup</div>
-											if item.CurrentIdentityID > 0 {
-												<a href={ item.CurrentIdentityHref } class="mt-1 block truncate font-medium no-underline hover:underline"><span hx-disable>{ item.CurrentIdentityDisplayName }</span></a>
-												if item.CurrentIdentityPrimaryEmail != "" {
-													<div class="truncate text-sm text-muted-foreground" hx-disable>{ item.CurrentIdentityPrimaryEmail }</div>
-												}
-											<div class="mt-2 flex flex-wrap gap-2">
-												if item.CurrentLinkState != "" {
-													<span class="badge-outline">{ HumanizeIdentityResolutionToken(item.CurrentLinkState) }</span>
-												}
-												if item.CurrentLinkReason != "" {
-													<span class="badge-outline">{ viewmodels.HumanLinkReason(item.CurrentLinkReason) }</span>
-												}
-											</div>
+								<div class="grid gap-4 border-t border-border/60 pt-4 md:grid-cols-2">
+									<section class="min-w-0 space-y-1">
+										<div class="text-xs font-medium text-muted-foreground">Current identity</div>
+										if item.CurrentIdentityID > 0 {
+											<a href={ item.CurrentIdentityHref } class="block truncate font-medium no-underline hover:underline"><span hx-disable>{ item.CurrentIdentityDisplayName }</span></a>
+											if item.CurrentIdentityPrimaryEmail != "" {
+												<div class="truncate text-sm text-muted-foreground" hx-disable>{ item.CurrentIdentityPrimaryEmail }</div>
+											}
+											if item.CurrentLinkState != "" || item.CurrentLinkReason != "" {
+												<div class="flex flex-wrap gap-x-2 text-xs text-muted-foreground">
+													if item.CurrentLinkState != "" {
+														<span>{ identityResolutionLinkStateLabel(item.CurrentLinkState) }</span>
+													}
+													if item.CurrentLinkReason != "" {
+														<span>{ viewmodels.HumanLinkReason(item.CurrentLinkReason) }</span>
+													}
+												</div>
+											}
 										} else {
-											<div class="mt-1 text-sm text-muted-foreground">—</div>
+											<div class="text-sm text-muted-foreground">—</div>
 										}
 									</section>
-									<section class="rounded-md border border-border/70 p-3">
-											<div class="text-xs font-medium uppercase text-muted-foreground">Provisional Identity</div>
-											if item.ProvisionalIdentityID > 0 {
-												<a href={ item.ProvisionalHref } class="mt-1 block truncate font-medium no-underline hover:underline"><span hx-disable>{ item.ProvisionalDisplayName }</span></a>
-												if item.ProvisionalPrimaryEmail != "" {
-													<div class="truncate text-sm text-muted-foreground" hx-disable>{ item.ProvisionalPrimaryEmail }</div>
-												}
+									<section class="min-w-0 space-y-1">
+										<div class="text-xs font-medium text-muted-foreground">Unconfirmed identity</div>
+										if item.ProvisionalIdentityID > 0 {
+											<a href={ item.ProvisionalHref } class="block truncate font-medium no-underline hover:underline"><span hx-disable>{ item.ProvisionalDisplayName }</span></a>
+											if item.ProvisionalPrimaryEmail != "" {
+												<div class="truncate text-sm text-muted-foreground" hx-disable>{ item.ProvisionalPrimaryEmail }</div>
+											}
 										} else {
-											<div class="mt-1 text-sm text-muted-foreground">—</div>
+											<div class="text-sm text-muted-foreground">—</div>
 										}
 									</section>
 								</div>
 
 								if item.HasEvidence {
-									<details class="rounded-md border border-border/70 p-3">
-										<summary class="cursor-pointer text-sm font-medium">Evidence</summary>
+									<details class="group border-t border-border/60 pt-3">
+										<summary class="flex cursor-pointer list-none items-center gap-1.5 text-sm font-medium">
+											@IconChevronRight("size-3.5 text-muted-foreground transition-transform group-open:rotate-90")
+											<span>Evidence</span>
+										</summary>
 										<div class="mt-3 overflow-x-auto">
-											<table class="table osspm-table-compact">
+											<table class="table osspm-table-compact osspm-table-list">
 												<thead>
 													<tr>
 														<th>Type</th>
@@ -165,19 +173,19 @@ templ IdentityResolutionPageResults(data viewmodels.IdentityResolutionViewData) 
 													for _, evidence := range item.Evidence {
 														<tr>
 															<td>
-																<span class={ identityResolutionEvidenceBadgeClass(evidence.IsPositive) }>{ HumanizeIdentityResolutionToken(evidence.EvidenceType) }</span>
+																<span class={ identityResolutionEvidenceBadgeClass(evidence.IsPositive) }>{ humanizeToken(evidence.EvidenceType) }</span>
 																if evidence.EvidenceKey != "" {
-																	<span class="osspm-cell-secondary">{ HumanizeIdentityResolutionToken(evidence.EvidenceKey) }</span>
+																	<span class="osspm-cell-secondary">{ humanizeToken(evidence.EvidenceKey) }</span>
 																}
 															</td>
-																<td class="max-w-[16rem] truncate" hx-disable>{ evidence.AccountValue }</td>
-																<td class="max-w-[16rem] truncate" hx-disable>{ evidence.IdentityValue }</td>
+															<td class="max-w-[16rem] truncate" hx-disable>{ evidence.AccountValue }</td>
+															<td class="max-w-[16rem] truncate" hx-disable>{ evidence.IdentityValue }</td>
 															<td>
 																if evidence.SourceKind != "" {
 																	<span>{ HumanizeConnectorKind(evidence.SourceKind) }</span>
-																		if evidence.SourceName != "" {
-																			<span class="osspm-cell-secondary" hx-disable>{ evidence.SourceName }</span>
-																		}
+																	if evidence.SourceName != "" {
+																		<span class="osspm-cell-secondary" hx-disable>{ evidence.SourceName }</span>
+																	}
 																} else {
 																	<span class="text-muted-foreground">—</span>
 																}
@@ -192,13 +200,11 @@ templ IdentityResolutionPageResults(data viewmodels.IdentityResolutionViewData) 
 								}
 							</div>
 
-							<div class="flex shrink-0 flex-col gap-2 xl:w-44">
-								if data.Layout.IsAdmin {
+							if data.Layout.IsAdmin {
+								<div class="flex shrink-0 flex-col gap-2 xl:w-44">
 									@identityResolutionActions(data.Layout.CSRFToken, item)
-								} else {
-									<span class="text-sm text-muted-foreground">Admin required</span>
-								}
-							</div>
+								</div>
+							}
 						</div>
 					</article>
 				}
@@ -222,7 +228,7 @@ templ IdentityResolutionPageResults(data viewmodels.IdentityResolutionViewData) 
 				</div>
 			}
 		} else {
-			@EmptyState("No pending candidates", data.EmptyStateMsg)
+			@EmptyState(data.EmptyStateTitle, data.EmptyStateMsg)
 		}
 	</div>
 }
@@ -237,7 +243,7 @@ templ identityResolutionActions(csrfToken string, item viewmodels.IdentityResolu
 	{{ mutationAttrs := ScopedMutationAttrs(actionFormID, "button[type='submit']") }}
 	{{ acceptMergeConfirmation := ConfirmAttrs(ConfirmConfig{
 		Title: "Accept and merge?",
-		Body: "Accepts the match and merges the provisional identity into the candidate.",
+		Body: "Accepts the match and merges the unconfirmed identity into the candidate.",
 		AcceptLabel: "Accept + merge",
 	}) }}
 	{{ rejectConfirmation := ConfirmAttrs(ConfirmConfig{

@@ -112,7 +112,7 @@ templ oktaAccountShowAssignments(section *viewmodels.OktaInspectorSection) {
 					</thead>
 					<tbody>
 						for _, a := range section.Assignments {
-							<tr class="app-row group" data-row-href={ a.AppHref }>
+							<tr class="group" data-row-href={ a.AppHref }>
 								<td class="pr-3">
 									<div class="flex min-w-0 items-center gap-3">
 										@ProductIcon(a.AppLabel, a.AppName, "", "size-8")

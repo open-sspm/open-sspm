@@ -64,6 +64,11 @@ func CredentialDisplayName(rawName, assetName string) (primary, secondary string
 	return primary, secondary
 }
 
+// quietStatusClass renders baseline states (active, healthy, low, managed,
+// fresh, approved) as plain muted text. Colored badges stay reserved for
+// exceptional or actionable states.
+const quietStatusClass = "text-xs text-muted-foreground"
+
 // CredentialRowState renders the workflow/risk state badge. Expiry stays in
 // its own table column, so risk labels should not repeat the day count.
 type CredentialRowState struct {
@@ -158,7 +163,7 @@ func CredentialRowStateBadgeClass(tone string) string {
 	case "slate":
 		return "osspm-credential-state-badge osspm-credential-state-muted"
 	case "neutral":
-		return "osspm-credential-state-badge osspm-credential-state-ok"
+		return quietStatusClass
 	default:
 		return "osspm-credential-state-badge osspm-credential-state-muted"
 	}
@@ -226,24 +231,13 @@ func AppDetailURL(integratedHref, sourceName, externalID string) string {
 }
 
 func HumanizeProgrammaticKind(kind string) string {
-	kind = strings.TrimSpace(kind)
-	if kind == "" {
-		return "—"
-	}
+	return humanizeToken(kind)
+}
 
-	parts := strings.FieldsFunc(strings.ToLower(kind), func(r rune) bool {
-		return r == '_' || r == ':' || r == '-'
-	})
-	for idx, part := range parts {
-		if part == "" {
-			continue
-		}
-		parts[idx] = strings.ToUpper(part[:1]) + part[1:]
-	}
-	if len(parts) == 0 {
-		return kind
-	}
-	return strings.Join(parts, " ")
+// humanizeToken renders a machine token in sentence case, for example
+// "aws_permission_set" becomes "AWS permission set".
+func humanizeToken(value string) string {
+	return connectordisplay.HumanizeToken(value)
 }
 
 // HumanizeSignOnMode renders Okta sign-on mode codes with their conventional
@@ -283,7 +277,7 @@ func ConnectorScopeLabel(kind string) string {
 func StatusBadgeClass(status string) string {
 	switch strings.ToUpper(strings.TrimSpace(status)) {
 	case "ACTIVE":
-		return "badge bg-emerald-100 text-emerald-800 dark:bg-emerald-900/50 dark:text-emerald-100"
+		return quietStatusClass
 	case "SUSPENDED", "INACTIVE":
 		return "badge bg-amber-100 text-amber-800 dark:bg-amber-900/50 dark:text-amber-100"
 	default:
@@ -362,7 +356,7 @@ func AppAvatarClass(label string) string {
 func AppStatusDotClass(status string) string {
 	switch strings.ToUpper(strings.TrimSpace(status)) {
 	case "ACTIVE":
-		return "bg-emerald-500"
+		return "bg-muted-foreground/50"
 	case "SUSPENDED", "INACTIVE":
 		return "bg-amber-500"
 	default:
@@ -373,7 +367,7 @@ func AppStatusDotClass(status string) string {
 func StatusTextClass(status string) string {
 	switch strings.ToUpper(strings.TrimSpace(status)) {
 	case "ACTIVE":
-		return "text-emerald-700 dark:text-emerald-400"
+		return "text-muted-foreground"
 	case "SUSPENDED", "INACTIVE":
 		return "text-amber-700 dark:text-amber-400"
 	default:
@@ -401,7 +395,7 @@ func CredentialRiskBadgeClass(risk string) string {
 	case "medium":
 		return "badge bg-sky-100 text-sky-800 dark:bg-sky-900/50 dark:text-sky-100"
 	case "low":
-		return "badge bg-emerald-100 text-emerald-800 dark:bg-emerald-900/50 dark:text-emerald-100"
+		return quietStatusClass
 	default:
 		return "badge-outline"
 	}
@@ -423,8 +417,6 @@ func severityTextClass(severity string) string {
 		return "text-amber-700 dark:text-amber-400"
 	case "medium":
 		return "text-sky-700 dark:text-sky-400"
-	case "low":
-		return "text-emerald-700 dark:text-emerald-400"
 	default:
 		return "text-muted-foreground"
 	}
@@ -444,9 +436,9 @@ func RiskScoreClass(riskLevel string) string {
 func DiscoveryManagedBadgeClass(state string) string {
 	switch strings.ToLower(strings.TrimSpace(state)) {
 	case "managed":
-		return "badge bg-emerald-100 text-emerald-800 dark:bg-emerald-900/50 dark:text-emerald-100"
+		return quietStatusClass
 	case "unmanaged":
-		return "badge bg-rose-100 text-rose-800 dark:bg-rose-900/50 dark:text-rose-100 before:mr-1 before:content-['✕']"
+		return "badge bg-rose-100 text-rose-800 dark:bg-rose-900/50 dark:text-rose-100"
 	default:
 		return "badge-outline"
 	}
@@ -455,7 +447,7 @@ func DiscoveryManagedBadgeClass(state string) string {
 func DiscoveryManagedTextClass(state string) string {
 	switch strings.ToLower(strings.TrimSpace(state)) {
 	case "managed":
-		return "text-emerald-700 dark:text-emerald-400"
+		return "text-muted-foreground"
 	case "unmanaged":
 		return "text-rose-700 dark:text-rose-400"
 	default:
@@ -470,7 +462,7 @@ func AppAssetGovernanceStateBadgeClass(state string) string {
 	case "in_review":
 		return "badge bg-amber-100 text-amber-800 dark:bg-amber-900/50 dark:text-amber-100"
 	case "approved":
-		return "badge bg-emerald-100 text-emerald-800 dark:bg-emerald-900/50 dark:text-emerald-100"
+		return quietStatusClass
 	case "ticketed":
 		return "badge bg-sky-100 text-sky-800 dark:bg-sky-900/50 dark:text-sky-100"
 	case "unreviewed":
@@ -487,7 +479,7 @@ func AppAssetGovernanceStateTextClass(state string) string {
 	case "in_review":
 		return "text-amber-700 dark:text-amber-400"
 	case "approved":
-		return "text-emerald-700 dark:text-emerald-400"
+		return "text-muted-foreground"
 	case "ticketed":
 		return "text-sky-700 dark:text-sky-400"
 	case "unreviewed":
@@ -511,7 +503,7 @@ func HumanizeDiscoveryManagedState(state string) string {
 func DiscoveryReviewDispositionBadgeClass(state string) string {
 	switch strings.ToLower(strings.TrimSpace(state)) {
 	case "sanctioned":
-		return "badge bg-emerald-100 text-emerald-800 dark:bg-emerald-900/50 dark:text-emerald-100"
+		return quietStatusClass
 	case "under_review":
 		return "badge bg-amber-100 text-amber-800 dark:bg-amber-900/50 dark:text-amber-100"
 	case "tolerated":
@@ -528,7 +520,7 @@ func DiscoveryReviewDispositionBadgeClass(state string) string {
 func DiscoveryReviewDispositionTextClass(state string) string {
 	switch strings.ToLower(strings.TrimSpace(state)) {
 	case "sanctioned":
-		return "text-emerald-700 dark:text-emerald-400"
+		return "text-muted-foreground"
 	case "under_review":
 		return "text-amber-700 dark:text-amber-400"
 	case "tolerated":
@@ -547,11 +539,11 @@ func HumanizeAppAssetGovernanceState(state string) string {
 	case "unreviewed":
 		return "Unreviewed"
 	case "in_review":
-		return "In Review"
+		return "In review"
 	case "approved":
 		return "Approved"
 	case "action_required":
-		return "Action Required"
+		return "Action required"
 	case "ticketed":
 		return "Ticketed"
 	default:
@@ -564,7 +556,7 @@ func HumanizeDiscoveryReviewDisposition(state string) string {
 	case "unreviewed":
 		return "Unreviewed"
 	case "under_review":
-		return "Under Review"
+		return "Under review"
 	case "sanctioned":
 		return "Sanctioned"
 	case "tolerated":
@@ -609,15 +601,15 @@ func FormatDateLabel(value string) string {
 func HumanizeDiscoveryManagedReason(reason string) string {
 	switch strings.ToLower(strings.TrimSpace(reason)) {
 	case "active_binding_fresh_sync":
-		return "Primary binding has fresh sync"
+		return "Linked connector synced recently"
 	case "no_binding":
-		return "No primary binding"
+		return "No linked connector"
 	case "connector_disabled":
-		return "Bound connector is disabled"
+		return "Linked connector is disabled"
 	case "connector_not_configured":
-		return "Bound connector is not configured"
+		return "Linked connector is not configured"
 	case "stale_sync":
-		return "Bound connector sync is stale"
+		return "Linked connector sync is stale"
 	default:
 		return fallbackHumanized(reason)
 	}
@@ -696,7 +688,7 @@ func CredentialStatusBadgeClass(status string) string {
 	case "revoked":
 		return "badge bg-rose-100 text-rose-800 dark:bg-rose-900/50 dark:text-rose-100"
 	case "active", "approved":
-		return "badge bg-emerald-100 text-emerald-800 dark:bg-emerald-900/50 dark:text-emerald-100"
+		return quietStatusClass
 	case "pending_approval", "pending":
 		return "badge bg-sky-100 text-sky-800 dark:bg-sky-900/50 dark:text-sky-100"
 	default:
@@ -733,8 +725,6 @@ func RiskSeverityDotClass(severity string) string {
 		return "bg-amber-500"
 	case "medium":
 		return "bg-sky-500"
-	case "low":
-		return "bg-emerald-500"
 	default:
 		return "bg-muted-foreground/50"
 	}
@@ -760,7 +750,7 @@ func HumanizeRiskSeverity(severity string) string {
 func AppAssetEvidenceFreshnessBadgeClass(value string) string {
 	switch strings.ToLower(strings.TrimSpace(value)) {
 	case "fresh":
-		return "badge bg-emerald-100 text-emerald-800 dark:bg-emerald-900/50 dark:text-emerald-100"
+		return quietStatusClass
 	case "aging":
 		return "badge bg-amber-100 text-amber-800 dark:bg-amber-900/50 dark:text-amber-100"
 	case "stale":
@@ -788,7 +778,7 @@ func HumanizeAppAssetEvidenceFreshness(value string) string {
 func AppAssetEvidenceConfidenceBadgeClass(value string) string {
 	switch strings.ToLower(strings.TrimSpace(value)) {
 	case "high":
-		return "badge bg-emerald-100 text-emerald-800 dark:bg-emerald-900/50 dark:text-emerald-100"
+		return quietStatusClass
 	case "medium":
 		return "badge bg-sky-100 text-sky-800 dark:bg-sky-900/50 dark:text-sky-100"
 	case "low":
@@ -844,7 +834,7 @@ func HumanizeNonHumanOwnerPresence(value string) string {
 	case "owned":
 		return "Owned"
 	case "unknown":
-		return "Unknown"
+		return "Unassigned"
 	default:
 		return fallbackHumanized(value)
 	}
@@ -868,7 +858,7 @@ func HumanizeNonHumanActivityState(value string) string {
 func NonHumanFreshnessStateTextClass(value string) string {
 	switch strings.ToLower(strings.TrimSpace(value)) {
 	case "current":
-		return "text-emerald-700 dark:text-emerald-400"
+		return "text-muted-foreground"
 	case "stale":
 		return "text-rose-700 dark:text-rose-400"
 	case "unknown":
@@ -911,7 +901,7 @@ func HumanizeAccountStatus(status string) string {
 func AccountStatusBadgeClass(status string) string {
 	switch strings.ToUpper(strings.TrimSpace(status)) {
 	case "ACTIVE":
-		return "badge bg-emerald-100 text-emerald-800 dark:bg-emerald-900/50 dark:text-emerald-100"
+		return quietStatusClass
 	case "SUSPENDED", "INACTIVE", "DISABLED":
 		return "badge bg-amber-100 text-amber-800 dark:bg-amber-900/50 dark:text-amber-100"
 	case "DEPROVISIONED":
@@ -954,11 +944,11 @@ func HumanizeIdentityRowState(state string) string {
 func HumanizeIdentityAnchorState(state string) string {
 	switch strings.ToLower(strings.TrimSpace(state)) {
 	case "anchored":
-		return "Anchored"
+		return "Linked"
 	case "missing_anchor":
-		return "Needs anchor"
+		return "Unlinked"
 	case "not_applicable":
-		return "No anchor needed"
+		return "No link needed"
 	default:
 		return fallbackHumanized(state)
 	}
@@ -1003,7 +993,7 @@ func IdentityRowStateBadgeClass(state string) string {
 	case "review":
 		return "badge bg-amber-100 text-amber-800 dark:bg-amber-900/50 dark:text-amber-100"
 	case "healthy":
-		return "badge bg-emerald-50 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-100"
+		return quietStatusClass
 	default:
 		return "badge-outline"
 	}
@@ -1149,19 +1139,6 @@ func RuleStatusTextClass(status string) string {
 	}
 }
 
-func RuleMonitoringBadgeClass(status string) string {
-	switch strings.ToLower(strings.TrimSpace(status)) {
-	case "automated":
-		return "badge bg-sky-100 text-sky-800 dark:bg-sky-900/50 dark:text-sky-100"
-	case "partial":
-		return "badge bg-amber-100 text-amber-800 dark:bg-amber-900/50 dark:text-amber-100"
-	case "manual":
-		return "badge bg-slate-100 text-slate-800 dark:bg-slate-900/50 dark:text-slate-100"
-	default:
-		return "badge-outline"
-	}
-}
-
 func RuleMonitoringTextClass(status string) string {
 	switch strings.ToLower(strings.TrimSpace(status)) {
 	case "automated":
@@ -1300,24 +1277,56 @@ func HumanizeAuthUserRole(role string) string {
 	}
 }
 
-func HumanizeIdentityResolutionToken(value string) string {
-	value = strings.TrimSpace(value)
-	if value == "" {
-		return "—"
+func tableColspan(isAdmin bool, adminCols, viewerCols int) string {
+	if isAdmin {
+		return strconv.Itoa(adminCols)
 	}
-	words := strings.Fields(strings.ReplaceAll(strings.ReplaceAll(value, "_", " "), "-", " "))
-	if len(words) == 0 {
-		return "—"
+	return strconv.Itoa(viewerCols)
+}
+
+func identityResolutionMatchReasonLabel(reason string) string {
+	switch strings.ToLower(strings.TrimSpace(reason)) {
+	case "ambiguous_primary_email":
+		return "Ambiguous email"
+	case "conflicting_anchors":
+		return "Identifier conflict"
+	case "service_shared_warning":
+		return "Service or shared account"
+	default:
+		return humanizeToken(reason)
 	}
-	for i, word := range words {
-		if word == "" {
-			continue
-		}
-		runes := []rune(strings.ToLower(word))
-		runes[0] = unicode.ToUpper(runes[0])
-		words[i] = string(runes)
+}
+
+func identityResolutionStateLabel(state string) string {
+	switch strings.ToLower(strings.TrimSpace(state)) {
+	case "confirmed":
+		return "Confirmed"
+	case "provisional":
+		return "Unconfirmed"
+	case "needs_review":
+		return "Needs review"
+	case "merged":
+		return "Merged"
+	case "disabled":
+		return "Disabled"
+	default:
+		return humanizeToken(state)
 	}
-	return strings.Join(words, " ")
+}
+
+func identityResolutionLinkStateLabel(state string) string {
+	switch strings.ToLower(strings.TrimSpace(state)) {
+	case "accepted":
+		return "Accepted"
+	case "provisional":
+		return "Unconfirmed"
+	case "manual_confirmed":
+		return "Confirmed manually"
+	case "needs_review":
+		return "Needs review"
+	default:
+		return humanizeToken(state)
+	}
 }
 
 func identityResolutionBandBadgeClass(band string) string {
@@ -1381,7 +1390,7 @@ func AuthUserStatusLabel(active bool) string {
 
 func AuthUserStatusBadgeClass(active bool) string {
 	if active {
-		return "badge bg-emerald-100 text-emerald-800 dark:bg-emerald-900/50 dark:text-emerald-100"
+		return quietStatusClass
 	}
 	return "badge bg-amber-100 text-amber-800 dark:bg-amber-900/50 dark:text-amber-100"
 }
@@ -1541,4 +1550,13 @@ func GlobalViewInactiveCards(cards []viewmodels.GlobalViewAppCard) []viewmodels.
 		}
 	}
 	return out
+}
+
+// connectorEmptyStateMsg hides the empty-state message when the page already
+// shows it in the "sync disabled" alert.
+func connectorEmptyStateMsg(available bool, msg string) string {
+	if !available {
+		return ""
+	}
+	return msg
 }

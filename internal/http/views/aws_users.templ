@@ -18,15 +18,15 @@ templ AWSUserMobileRow(user viewmodels.AWSUserListItem) {
 		</div>
 		<div class="mt-3 grid grid-cols-2 gap-x-4 gap-y-3 text-sm">
 			<div>
-				<div class="text-xs uppercase tracking-wide text-muted-foreground">AWS accounts</div>
+				<div class="text-xs text-muted-foreground">AWS accounts</div>
 				<div><span class="osspm-plain-value">{ FormatInt(user.AccountCount) }</span></div>
 			</div>
 			<div>
-				<div class="text-xs uppercase tracking-wide text-muted-foreground">Assignments</div>
+				<div class="text-xs text-muted-foreground">Assignments</div>
 				<div>{ FormatInt(user.AssignmentCount) }</div>
 			</div>
 			<div class="col-span-2">
-				<div class="text-xs uppercase tracking-wide text-muted-foreground">Identity</div>
+				<div class="text-xs text-muted-foreground">Identity</div>
 				if user.IdentityID > 0 {
 					<a class="btn-sm-link px-0" href={ "/identities/" + FormatInt64(user.IdentityID) }>{ "Identity #" }{ FormatInt64(user.IdentityID) }</a>
 				} else {
@@ -41,7 +41,7 @@ templ AWSUsersPage(data viewmodels.AWSUsersViewData) {
 	@Layout(data.Layout) {
 			@PageHeader("") {
 				if data.Layout.AWSIdentityCenterConfigured && data.Layout.AWSIdentityCenterEnabled {
-					<a class="btn-sm-outline" href="/accounts/needs-anchor/aws">Needs anchor</a>
+					<a class="btn-sm-outline" href="/accounts/needs-anchor/aws">Unlinked accounts</a>
 				} else {
 					@ConnectorConfigureLink("/settings/connectors?open=aws_identity_center", "btn-sm-outline") {
 						Configure
@@ -49,15 +49,7 @@ templ AWSUsersPage(data viewmodels.AWSUsersViewData) {
 				}
 			}
 
-		if data.Layout.AWSIdentityCenterConfigured && data.Layout.AWSIdentityCenterEnabled {
-				@Alert("Linking", false) {
-					<p>
-						Anchored users let you jump straight to their identity page. Users without an anchor show “—”. Use
-						<a class="btn-sm-link px-1" href="/accounts/needs-anchor/aws">Needs anchor</a>
-						to resolve them.
-					</p>
-				}
-		} else {
+		if !(data.Layout.AWSIdentityCenterConfigured && data.Layout.AWSIdentityCenterEnabled) {
 			@Alert("AWS Identity Center sync disabled", true) {
 				<p>
 					{ data.EmptyStateMsg } @ConnectorConfigureLink(data.EmptyStateHref, "btn-sm-link px-1") {
@@ -97,7 +89,6 @@ templ AWSUsersPageResults(data viewmodels.AWSUsersViewData) {
 	<div id="aws-users-results" class="space-y-5">
 		@BusyInlineIndicator("Updating results...", false)
 		<section class="space-y-3">
-			@ListSectionHeader("AWS Identity Center users", "AWS Identity Center users and their account assignments.")
 			if data.HasUsers {
 				<div class="osspm-mobile-list lg:hidden">
 					for _, u := range data.Users {
@@ -106,7 +97,7 @@ templ AWSUsersPageResults(data viewmodels.AWSUsersViewData) {
 				</div>
 			} else {
 				<div class="lg:hidden">
-					@EmptyState("No users found", data.EmptyStateMsg)
+					@EmptyState("No users found", connectorEmptyStateMsg(data.Layout.AWSIdentityCenterConfigured && data.Layout.AWSIdentityCenterEnabled, data.EmptyStateMsg))
 				</div>
 			}
 			@ColumnsTable("hidden lg:block") {
@@ -114,10 +105,10 @@ templ AWSUsersPageResults(data viewmodels.AWSUsersViewData) {
 					<caption class="sr-only">AWS Identity Center users with account assignment counts and linked identities.</caption>
 					<thead>
 						<tr>
-							<th class="text-xs font-medium uppercase tracking-wide text-muted-foreground">User</th>
-							<th class="text-xs font-medium uppercase tracking-wide text-muted-foreground">Email</th>
-							<th class="text-xs font-medium uppercase tracking-wide text-muted-foreground">AWS accounts</th>
-							<th class="text-xs font-medium uppercase tracking-wide text-muted-foreground">Identity</th>
+							<th>User</th>
+							<th>Email</th>
+							<th>AWS accounts</th>
+							<th>Identity</th>
 						</tr>
 					</thead>
 					<tbody>
@@ -157,7 +148,7 @@ templ AWSUsersPageResults(data viewmodels.AWSUsersViewData) {
 						} else {
 							<tr>
 								<td colspan="4">
-									@EmptyState("No users found", data.EmptyStateMsg)
+									@EmptyState("No users found", connectorEmptyStateMsg(data.Layout.AWSIdentityCenterConfigured && data.Layout.AWSIdentityCenterEnabled, data.EmptyStateMsg))
 								</td>
 							</tr>
 						}

@@ -4,11 +4,6 @@ import "github.com/open-sspm/open-sspm/internal/http/viewmodels"
 
 templ GlobalViewPage(data viewmodels.GlobalViewData) {
 	@Layout(data.Layout) {
-		<section class="space-y-1">
-			<h2 class="text-lg font-semibold tracking-tight">Sources</h2>
-			<p class="text-sm text-muted-foreground">Identity and application sources configured in this workspace, with current coverage and state.</p>
-		</section>
-
 		if len(data.Cards) == 0 {
 			@EmptyState("No sources yet", "Configure a connector to start tracking identity coverage and source health from one place.") {
 				if data.Layout.IsAdmin {

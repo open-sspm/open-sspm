@@ -552,7 +552,7 @@ func ResourceAccessResults(data viewmodels.ResourceShowViewData) templ.Component
 								}
 							}
 						} else {
-							templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 40, "<span class=\"text-muted-foreground\">Needs anchor</span> ")
+							templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 40, "<span class=\"text-muted-foreground\">Unlinked</span> ")
 							if templ_7745c5c3_Err != nil {
 								return templ_7745c5c3_Err
 							}
@@ -603,9 +603,9 @@ func ResourceAccessResults(data viewmodels.ResourceShowViewData) templ.Component
 								return templ_7745c5c3_Err
 							}
 							var templ_7745c5c3_Var31 string
-							templ_7745c5c3_Var31, templ_7745c5c3_Err = templ.JoinStringErrs(row.IdentityStatus)
+							templ_7745c5c3_Var31, templ_7745c5c3_Err = templ.JoinStringErrs(HumanizeIdentityStatus(row.IdentityStatus))
 							if templ_7745c5c3_Err != nil {
-								return templ.Error{Err: templ_7745c5c3_Err, FileName: `resource_show.templ`, Line: 121, Col: 121}
+								return templ.Error{Err: templ_7745c5c3_Err, FileName: `resource_show.templ`, Line: 121, Col: 145}
 							}
 							_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var31))
 							if templ_7745c5c3_Err != nil {
@@ -725,9 +725,9 @@ func ResourceAccessResults(data viewmodels.ResourceShowViewData) templ.Component
 							return templ_7745c5c3_Err
 						}
 						var templ_7745c5c3_Var38 string
-						templ_7745c5c3_Var38, templ_7745c5c3_Err = templ.JoinStringErrs(row.EntitlementKind)
+						templ_7745c5c3_Var38, templ_7745c5c3_Err = templ.JoinStringErrs(humanizeToken(row.EntitlementKind))
 						if templ_7745c5c3_Err != nil {
-							return templ.Error{Err: templ_7745c5c3_Err, FileName: `resource_show.templ`, Line: 148, Col: 75}
+							return templ.Error{Err: templ_7745c5c3_Err, FileName: `resource_show.templ`, Line: 148, Col: 90}
 						}
 						_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var38))
 						if templ_7745c5c3_Err != nil {
@@ -862,7 +862,7 @@ func ResourceAccessResults(data viewmodels.ResourceShowViewData) templ.Component
 							return templ_7745c5c3_Err
 						}
 					} else {
-						templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 67, "<span class=\"font-medium text-muted-foreground\">Needs anchor</span>")
+						templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 67, "<span class=\"font-medium text-muted-foreground\">Unlinked</span>")
 						if templ_7745c5c3_Err != nil {
 							return templ_7745c5c3_Err
 						}
@@ -948,9 +948,9 @@ func ResourceAccessResults(data viewmodels.ResourceShowViewData) templ.Component
 							return templ_7745c5c3_Err
 						}
 						var templ_7745c5c3_Var51 string
-						templ_7745c5c3_Var51, templ_7745c5c3_Err = templ.JoinStringErrs(row.IdentityStatus)
+						templ_7745c5c3_Var51, templ_7745c5c3_Err = templ.JoinStringErrs(HumanizeIdentityStatus(row.IdentityStatus))
 						if templ_7745c5c3_Err != nil {
-							return templ.Error{Err: templ_7745c5c3_Err, FileName: `resource_show.templ`, Line: 191, Col: 126}
+							return templ.Error{Err: templ_7745c5c3_Err, FileName: `resource_show.templ`, Line: 191, Col: 150}
 						}
 						_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var51))
 						if templ_7745c5c3_Err != nil {
@@ -989,9 +989,9 @@ func ResourceAccessResults(data viewmodels.ResourceShowViewData) templ.Component
 						return templ_7745c5c3_Err
 					}
 					var templ_7745c5c3_Var53 string
-					templ_7745c5c3_Var53, templ_7745c5c3_Err = templ.JoinStringErrs(row.EntitlementKind)
+					templ_7745c5c3_Var53, templ_7745c5c3_Err = templ.JoinStringErrs(humanizeToken(row.EntitlementKind))
 					if templ_7745c5c3_Err != nil {
-						return templ.Error{Err: templ_7745c5c3_Err, FileName: `resource_show.templ`, Line: 203, Col: 32}
+						return templ.Error{Err: templ_7745c5c3_Err, FileName: `resource_show.templ`, Line: 203, Col: 47}
 					}
 					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var53))
 					if templ_7745c5c3_Err != nil {

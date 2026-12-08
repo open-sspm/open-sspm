@@ -16,7 +16,7 @@ templ GitHubUserMobileRow(user viewmodels.GitHubUserListItem) {
 		</div>
 		<div class="mt-3 grid grid-cols-1 gap-3 text-sm">
 			<div>
-				<div class="text-xs uppercase tracking-wide text-muted-foreground">Identity</div>
+				<div class="text-xs text-muted-foreground">Identity</div>
 				if user.IdentityID > 0 {
 					<a class="btn-sm-link px-0" href={ "/identities/" + FormatInt64(user.IdentityID) }>{ "Identity #" }{ FormatInt64(user.IdentityID) }</a>
 				} else {
@@ -31,7 +31,7 @@ templ GitHubUsersPage(data viewmodels.GitHubUsersViewData) {
 	@Layout(data.Layout) {
 			@PageHeader("") {
 				if data.Layout.GitHubConfigured && data.Layout.GitHubEnabled {
-					<a class="btn-sm-outline" href={ "/accounts/needs-anchor/github/" + data.Layout.GitHubOrg }>Needs anchor</a>
+					<a class="btn-sm-outline" href={ "/accounts/needs-anchor/github/" + data.Layout.GitHubOrg }>Unlinked accounts</a>
 				} else {
 					@ConnectorConfigureLink("/settings/connectors?open=github", "btn-sm-outline") {
 						Configure
@@ -39,15 +39,7 @@ templ GitHubUsersPage(data viewmodels.GitHubUsersViewData) {
 				}
 			}
 
-		if data.Layout.GitHubConfigured && data.Layout.GitHubEnabled {
-				@Alert("Linking", false) {
-					<p>
-						When a GitHub account is anchored, you can jump straight to the identity page. Accounts without an anchor show “—”. Use
-						<a class="btn-sm-link px-1" href={ "/accounts/needs-anchor/github/" + data.Layout.GitHubOrg }>Needs anchor</a>
-						to resolve them.
-					</p>
-				}
-		} else {
+		if !(data.Layout.GitHubConfigured && data.Layout.GitHubEnabled) {
 			@Alert("GitHub sync disabled", true) {
 				<p>
 					{ data.EmptyStateMsg } @ConnectorConfigureLink(data.EmptyStateHref, "btn-sm-link px-1") {
@@ -87,7 +79,6 @@ templ GitHubUsersPageResults(data viewmodels.GitHubUsersViewData) {
 	<div id="github-users-results" class="space-y-5">
 		@BusyInlineIndicator("Updating results...", false)
 		<section class="space-y-3">
-			@ListSectionHeader("GitHub users", "GitHub accounts synced from your organization.")
 			if data.HasUsers {
 				<div class="osspm-mobile-list lg:hidden">
 					for _, u := range data.Users {
@@ -96,7 +87,7 @@ templ GitHubUsersPageResults(data viewmodels.GitHubUsersViewData) {
 				</div>
 			} else {
 				<div class="lg:hidden">
-					@EmptyState("No users found", data.EmptyStateMsg)
+					@EmptyState("No users found", connectorEmptyStateMsg(data.Layout.GitHubConfigured && data.Layout.GitHubEnabled, data.EmptyStateMsg))
 				</div>
 			}
 			@ColumnsTable("hidden lg:block") {
@@ -104,9 +95,9 @@ templ GitHubUsersPageResults(data viewmodels.GitHubUsersViewData) {
 					<caption class="sr-only">GitHub users with display names and linked identity references.</caption>
 					<thead>
 						<tr>
-							<th class="text-xs font-medium uppercase tracking-wide text-muted-foreground">GitHub login</th>
-							<th class="text-xs font-medium uppercase tracking-wide text-muted-foreground">Name</th>
-							<th class="text-xs font-medium uppercase tracking-wide text-muted-foreground">Identity</th>
+							<th>GitHub login</th>
+							<th>Name</th>
+							<th>Identity</th>
 						</tr>
 					</thead>
 					<tbody>
@@ -127,7 +118,7 @@ templ GitHubUsersPageResults(data viewmodels.GitHubUsersViewData) {
 						} else {
 							<tr>
 								<td colspan="3">
-									@EmptyState("No users found", data.EmptyStateMsg)
+									@EmptyState("No users found", connectorEmptyStateMsg(data.Layout.GitHubConfigured && data.Layout.GitHubEnabled, data.EmptyStateMsg))
 								</td>
 							</tr>
 						}

@@ -57,29 +57,23 @@ func identitiesAskBarChips(q querystate.IdentitiesQuery) []AskBarChip {
 			Field:    "source_kind",
 			Value:    q.Source.Kind,
 			KeyLabel: "source",
-			Label:    HumanizeProgrammaticKind(q.Source.Kind),
+			Label:    HumanizeConnectorKind(q.Source.Kind),
 		})
 	}
-	if q.IdentityType != "" {
-		chips = append(chips, AskBarChip{
-			Field:    "identity_type",
-			Value:    q.IdentityType,
-			KeyLabel: "type",
-			Label:    strings.ToLower(HumanizeIdentityType(q.IdentityType)),
-		})
-	}
+	// The identities page always lists humans, so the type is not a
+	// removable filter chip. The hidden input still carries it.
 	switch q.AnchorState {
 	case "anchored":
 		chips = append(chips, AskBarChip{
 			Field: "anchor",
 			Value: "anchored",
-			Label: "anchored",
+			Label: "linked",
 		})
 	case "missing_anchor":
 		chips = append(chips, AskBarChip{
 			Field: "anchor",
 			Value: "missing_anchor",
-			Label: "needs anchor",
+			Label: "unlinked",
 			Tone:  "warn",
 		})
 	}
@@ -205,7 +199,7 @@ func identitiesFieldLabel() map[string]string {
 		"status":          "Status",
 		"activity_state":  "Activity",
 		"row_state":       "State",
-		"anchor":          "Anchor",
+		"anchor":          "Link",
 		"privileged_only": "Access",
 	}
 }
@@ -235,8 +229,10 @@ func identitiesKeywordTokens() map[string]AskBarKeyword {
 		"human":  {Field: "identity_type", Value: "human", Label: "humans"},
 		"humans": {Field: "identity_type", Value: "human", Label: "humans"},
 
-		"anchored":     {Field: "anchor", Value: "anchored", Label: "anchored"},
-		"needs-anchor": {Field: "anchor", Value: "missing_anchor", Label: "needs anchor", Tone: "warn"},
+		"anchored":     {Field: "anchor", Value: "anchored", Label: "linked"},
+		"needs-anchor": {Field: "anchor", Value: "missing_anchor", Label: "unlinked", Tone: "warn"},
+		"linked":       {Field: "anchor", Value: "anchored", Label: "linked"},
+		"unlinked":     {Field: "anchor", Value: "missing_anchor", Label: "unlinked", Tone: "warn"},
 
 		"stale":      {Field: "activity_state", Value: "stale", Label: "stale (90d+)"},
 		"aging":      {Field: "activity_state", Value: "aging", Label: "30-89d"},

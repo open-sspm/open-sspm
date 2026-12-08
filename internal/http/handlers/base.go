@@ -180,7 +180,7 @@ func (h *Handlers) RenderRawError(c *echo.Context, err error) error {
 
 func (h *Handlers) renderInternalErrorPage(c *echo.Context, requestID string) error {
 	var body bytes.Buffer
-	if err := views.InternalErrorPage(requestID, InternalErrorCode).Render(c.Request().Context(), &body); err != nil {
+	if err := views.InternalErrorPage(requestID).Render(c.Request().Context(), &body); err != nil {
 		if IsClientCanceled(c, err) {
 			return nil
 		}

@@ -267,7 +267,7 @@ func (h *Handlers) HandleNonHumanIdentityRelationshipCreate(c *echo.Context) err
 		return redirectWithFlash(c, redirectPath, viewmodels.ToastViewData{
 			Category:    "error",
 			Title:       "Relationship not saved",
-			Description: "Only identity-backed non-human principals can store account ownership relationships.",
+			Description: "Owners can be set only on non-human accounts that are linked to an identity.",
 		})
 	}
 
@@ -345,7 +345,7 @@ func (h *Handlers) HandleNonHumanIdentityRelationshipCreate(c *echo.Context) err
 	return redirectWithFlash(c, redirectPath, viewmodels.ToastViewData{
 		Category:    "success",
 		Title:       "Relationship saved",
-		Description: "The non-human account now has an account-scoped owner or custodian relationship.",
+		Description: "The owner or custodian is saved for this account.",
 	})
 }
 
@@ -601,7 +601,7 @@ func ownerPresenceForIDOrValue(ownerIdentityID int64, ownerDisplayName, ownerPri
 
 func nonHumanAccountableOwnerLabel(ownerDisplayName, ownerPrimaryEmail, ownerPresence string) string {
 	if strings.TrimSpace(ownerPresence) == "unknown" {
-		return "Unknown"
+		return "Unassigned"
 	}
 	if ownerDisplayName = strings.TrimSpace(ownerDisplayName); ownerDisplayName != "" {
 		return ownerDisplayName
@@ -609,7 +609,7 @@ func nonHumanAccountableOwnerLabel(ownerDisplayName, ownerPrimaryEmail, ownerPre
 	if ownerPrimaryEmail = strings.TrimSpace(ownerPrimaryEmail); ownerPrimaryEmail != "" {
 		return ownerPrimaryEmail
 	}
-	return "Unknown"
+	return "Unassigned"
 }
 
 func nonHumanPrincipalRiskSignals(principal gen.NonHumanPrincipalReadModelsV) []viewmodels.NonHumanIdentitiesRiskSignal {

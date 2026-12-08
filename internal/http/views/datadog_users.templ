@@ -24,7 +24,7 @@ templ DatadogUsersPage(data viewmodels.DatadogUsersViewData) {
 	@Layout(data.Layout) {
 			@PageHeader("") {
 				if data.Layout.DatadogConfigured && data.Layout.DatadogEnabled {
-					<a class="btn-sm-outline" href={ "/accounts/needs-anchor/datadog/" + data.Layout.DatadogSite }>Needs anchor</a>
+					<a class="btn-sm-outline" href={ "/accounts/needs-anchor/datadog/" + data.Layout.DatadogSite }>Unlinked accounts</a>
 				} else {
 					@ConnectorConfigureLink("/settings/connectors?open=datadog", "btn-sm-outline") {
 						Configure
@@ -72,7 +72,6 @@ templ DatadogUsersPageResults(data viewmodels.DatadogUsersViewData) {
 	<div id="datadog-users-results" class="space-y-5">
 		@BusyInlineIndicator("Updating results...", false)
 		<section class="space-y-3">
-			@ListSectionHeader("Datadog users", "Datadog users and their role assignments.")
 			if data.HasUsers {
 				<div class="osspm-mobile-list lg:hidden">
 					for _, u := range data.Users {
@@ -81,7 +80,7 @@ templ DatadogUsersPageResults(data viewmodels.DatadogUsersViewData) {
 				</div>
 			} else {
 				<div class="lg:hidden">
-					@EmptyState("No users found", data.EmptyStateMsg)
+					@EmptyState("No users found", connectorEmptyStateMsg(data.Layout.DatadogConfigured && data.Layout.DatadogEnabled, data.EmptyStateMsg))
 				</div>
 			}
 			@ColumnsTable("hidden lg:block") {
@@ -89,9 +88,9 @@ templ DatadogUsersPageResults(data viewmodels.DatadogUsersViewData) {
 					<caption class="sr-only">Datadog users with status and assigned role summaries.</caption>
 					<thead>
 						<tr>
-							<th class="text-xs font-medium uppercase tracking-wide text-muted-foreground">User Name</th>
-							<th class="text-xs font-medium uppercase tracking-wide text-muted-foreground">Status</th>
-							<th class="text-xs font-medium uppercase tracking-wide text-muted-foreground">Roles</th>
+							<th>User name</th>
+							<th>Status</th>
+							<th>Roles</th>
 						</tr>
 					</thead>
 					<tbody>
@@ -118,7 +117,7 @@ templ DatadogUsersPageResults(data viewmodels.DatadogUsersViewData) {
 						} else {
 							<tr>
 								<td colspan="3">
-									@EmptyState("No users found", data.EmptyStateMsg)
+									@EmptyState("No users found", connectorEmptyStateMsg(data.Layout.DatadogConfigured && data.Layout.DatadogEnabled, data.EmptyStateMsg))
 								</td>
 							</tr>
 						}

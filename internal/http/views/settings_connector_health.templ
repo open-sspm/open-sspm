@@ -142,8 +142,6 @@ templ ConnectorHealthActions(data viewmodels.ConnectorHealthViewData, item viewm
 			<div role="menu" id={ menuID + "-menu" } aria-labelledby={ menuID + "-trigger" }>
 				if item.CanViewDetails {
 					<button type="button" role="menuitem" class="cursor-pointer" hx-get={ item.DetailsURL } hx-target="#connector-health-error-details-host" hx-swap="innerHTML">@IconCircleAlert("size-4 text-muted-foreground") View errors</button>
-				} else {
-					<div role="menuitem" aria-disabled="true">@IconCircleAlert("size-4 text-muted-foreground") View errors</div>
 				}
 				if item.CanTriggerSync {
 					<form method="post" action="/settings/connector-health/sync" hx-post="/settings/connector-health/sync" hx-target="#connector-health-panel" { mutationAttrs... }>
@@ -151,8 +149,6 @@ templ ConnectorHealthActions(data viewmodels.ConnectorHealthViewData, item viewm
 						<input type="hidden" name="connector_kind" value={ item.Kind }/><input type="hidden" name="source_name" value={ item.SourceName }/>
 						<button type="submit" role="menuitem" class="cursor-pointer">@IconRefreshCw("size-4 text-muted-foreground") Trigger sync</button>
 					</form>
-				} else {
-					<div role="menuitem" aria-disabled="true">@IconRefreshCw("size-4 text-muted-foreground") Trigger sync</div>
 				}
 			</div>
 		</div>
@@ -169,14 +165,12 @@ templ ConnectorHealthErrorDetailsDialog(data viewmodels.ConnectorHealthErrorDeta
 	>
 		<form method="dialog">
 			<button type="button" class="btn-icon-ghost" aria-label="Close" data-dialog-close>
-				<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
-					<path fill-rule="evenodd" d="M4.293 4.293a1 1 0 0 1 1.414 0L10 8.586l4.293-4.293a1 1 0 1 1 1.414 1.414L11.414 10l4.293 4.293a1 1 0 0 1-1.414 1.414L10 11.414l-4.293 4.293a1 1 0 0 1-1.414-1.414L8.586 10 4.293 5.707a1 1 0 0 1 0-1.414Z" clip-rule="evenodd"/>
-				</svg>
+				@IconX("size-4")
 			</button>
 			<header>
 				<h2 id={ data.DialogID + "-title" }>{ data.ConnectorName }{ " errors" }</h2>
 					<p id={ data.DialogID + "-description" } class="text-sm text-muted-foreground break-words" hx-disable>
-						Latest non-success runs for { data.ConnectorName }{ " · " }{ data.SourceName }.
+						Latest failed runs for { data.ConnectorName }{ " · " }{ data.SourceName }.
 					</p>
 			</header>
 			<section class="space-y-4">
@@ -184,12 +178,12 @@ templ ConnectorHealthErrorDetailsDialog(data viewmodels.ConnectorHealthErrorDeta
 				<table class="table osspm-table-fixed osspm-table-compact osspm-table-list align-top">
 					<thead>
 						<tr>
-							<th class="text-xs font-medium uppercase tracking-wide text-muted-foreground">Finished</th>
-							<th class="text-xs font-medium uppercase tracking-wide text-muted-foreground">Lane</th>
-							<th class="text-xs font-medium uppercase tracking-wide text-muted-foreground">Status</th>
-							<th class="text-xs font-medium uppercase tracking-wide text-muted-foreground">Error kind</th>
-							<th class="text-xs font-medium uppercase tracking-wide text-muted-foreground">Preview</th>
-							<th class="text-xs font-medium uppercase tracking-wide text-muted-foreground">Details</th>
+							<th>Finished</th>
+							<th>Scope</th>
+							<th>Status</th>
+							<th>Error kind</th>
+							<th>Preview</th>
+							<th>Details</th>
 						</tr>
 					</thead>
 						<tbody>
@@ -229,7 +223,7 @@ templ ConnectorHealthErrorDetailsDialog(data viewmodels.ConnectorHealthErrorDeta
 								}
 							} else {
 								<tr>
-									<td colspan="6" class="text-sm text-muted-foreground">No non-success runs found for this connector.</td>
+									<td colspan="6" class="text-sm text-muted-foreground">No failed runs for this connector.</td>
 								</tr>
 							}
 						</tbody>

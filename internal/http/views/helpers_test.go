@@ -115,3 +115,23 @@ func TestNonHumanShouldShowActivityUsesHealthyBaseline(t *testing.T) {
 		t.Fatal("stale freshness should still be surfaced")
 	}
 }
+
+func TestIdentityResolutionLabelsAvoidInternalJargon(t *testing.T) {
+	t.Parallel()
+
+	if got := identityResolutionMatchReasonLabel("conflicting_anchors"); got != "Identifier conflict" {
+		t.Fatalf("matchReason = %q, want Identifier conflict", got)
+	}
+	if got := identityResolutionMatchReasonLabel("ambiguous_primary_email"); got != "Ambiguous email" {
+		t.Fatalf("matchReason = %q, want Ambiguous email", got)
+	}
+	if got := identityResolutionStateLabel("provisional"); got != "Unconfirmed" {
+		t.Fatalf("resolutionState = %q, want Unconfirmed", got)
+	}
+	if got := identityResolutionLinkStateLabel("provisional"); got != "Unconfirmed" {
+		t.Fatalf("linkState = %q, want Unconfirmed", got)
+	}
+	if got := identityResolutionLinkStateLabel("manual_confirmed"); got != "Confirmed manually" {
+		t.Fatalf("linkState = %q, want Confirmed manually", got)
+	}
+}

@@ -650,7 +650,7 @@ func (h *Handlers) HandleIdentityShow(c *echo.Context) error {
 		statusLabel, statusTone := identityStatusFromAccounts(accounts)
 		profileHints := identityProfileHints(accounts)
 		lastActive := relativeWithTitleDisplay(now, maxIdentityActivity(accounts), "—", "No activity observed")
-		reviewSummary := identityReviewSummary(summary.AnchorState, totalEntitlements, adminCount, dormantAccountCount, lastActive)
+		reviewSummary := identityReviewSummary(summary.AnchorState, adminCount, dormantAccountCount)
 		summaryTiles := identitydomain.BuildSummaryTiles(
 			len(linkedAccounts),
 			totalEntitlements,
@@ -663,7 +663,6 @@ func (h *Handlers) HandleIdentityShow(c *echo.Context) error {
 		sortLinkedAccounts(linkedAccounts, accountSortMode)
 		filteredLinkedAccounts := filterLinkedAccounts(linkedAccounts, accountQuery)
 		filteredEntitlements := filterIdentityEntitlements(entitlementViews, entitlementQuery, entitlementAdminOnly, entitlementDormantOnly, entitlementSourceFilter)
-		adminScopeSummary := identitydomain.SummarizeAdminByKind(adminByKind)
 
 		entitlementSourceOptions := buildEntitlementSourceOptions(distinctSourceKinds, entitlementSourceFilter)
 		entitlementFilterCount := 0
@@ -726,7 +725,6 @@ func (h *Handlers) HandleIdentityShow(c *echo.Context) error {
 		data.Profile.StatusLabel = statusLabel
 		data.Profile.StatusTone = statusTone
 		data.Profile.Tags = profileHints.Tags
-		data.Profile.AdminScopeSummary = adminScopeSummary
 		data.Profile.ReviewSummary = reviewSummary
 		data.Profile.Facts = identityProfileFacts(summary, profileHints, lastActive)
 		data.Summary = viewmodels.IdentityShowSummary{
@@ -891,7 +889,7 @@ func identityGraphAnchorViews(now time.Time, rows []gen.IdentityAnchor) []viewmo
 func identityBreadcrumbKind(kind string) (rootLabel, rootHref, kindLabel, kindHref string) {
 	switch strings.ToLower(strings.TrimSpace(kind)) {
 	case "human":
-		return "Identities", "/identities", "Human", "/identities"
+		return "Identities", "/identities", "", ""
 	case "service":
 		return "Non-human identities", "/non-human-identities", "Service", "/non-human-identities"
 	case "bot":
@@ -927,40 +925,18 @@ func identityProfileFacts(summary gen.GetIdentitySummaryByIDRow, hints identityP
 	return facts
 }
 
-func identityReviewSummary(anchorState string, totalEntitlements, adminCount, dormantAccountCount int, lastActive viewmodels.TimeDisplay) viewmodels.IdentityReviewSummary {
-	lastActiveLabel := strings.TrimSpace(lastActive.Label)
-	if lastActiveLabel == "" || lastActiveLabel == "—" {
-		lastActiveLabel = "no activity observed"
-	} else {
-		lastActiveLabel = "last active " + lastActiveLabel
-	}
-
-	grantLabel := countNoun(totalEntitlements, "grant", "grants")
+// identityReviewSummary names the main reason to review an identity. Counts
+// stay in the summary tiles so the top of the page does not repeat them.
+func identityReviewSummary(anchorState string, adminCount, dormantAccountCount int) viewmodels.IdentityReviewSummary {
 	switch {
 	case adminCount > 0:
-		return viewmodels.IdentityReviewSummary{
-			Label:  "Privileged access",
-			Detail: countNoun(adminCount, "admin scope", "admin scopes") + " · " + grantLabel + " · " + lastActiveLabel,
-			Tone:   "danger",
-		}
+		return viewmodels.IdentityReviewSummary{Label: "Privileged access", Tone: "danger"}
 	case dormantAccountCount > 0:
-		return viewmodels.IdentityReviewSummary{
-			Label:  "Review recommended",
-			Detail: countNoun(dormantAccountCount, "dormant account", "dormant accounts") + " · " + grantLabel + " · " + lastActiveLabel,
-			Tone:   "warn",
-		}
+		return viewmodels.IdentityReviewSummary{Label: "Review recommended", Detail: "Dormant accounts are still linked.", Tone: "warn"}
 	case strings.EqualFold(strings.TrimSpace(anchorState), "missing_anchor"):
-		return viewmodels.IdentityReviewSummary{
-			Label:  "Anchor missing",
-			Detail: "needs authoritative identity anchor · " + grantLabel + " · " + lastActiveLabel,
-			Tone:   "warn",
-		}
+		return viewmodels.IdentityReviewSummary{Label: "Unlinked identity", Detail: "No account from an authoritative source is linked.", Tone: "warn"}
 	default:
-		return viewmodels.IdentityReviewSummary{
-			Label:  "No review needed",
-			Detail: grantLabel + " · " + lastActiveLabel,
-			Tone:   "ok",
-		}
+		return viewmodels.IdentityReviewSummary{Label: "No review needed", Tone: "ok"}
 	}
 }
 

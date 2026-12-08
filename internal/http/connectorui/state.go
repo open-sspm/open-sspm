@@ -33,7 +33,7 @@ func (p StatePresenter) StatusClass() string {
 	if !p.state.Enabled {
 		return "badge bg-amber-100 text-amber-800 dark:bg-amber-900/50 dark:text-amber-100"
 	}
-	return "badge bg-emerald-100 text-emerald-800 dark:bg-emerald-900/50 dark:text-emerald-100"
+	return "text-xs text-muted-foreground"
 }
 
 func (p StatePresenter) MetricsKV() []viewmodels.GlobalViewKV {
@@ -41,7 +41,7 @@ func (p StatePresenter) MetricsKV() []viewmodels.GlobalViewKV {
 		return []viewmodels.GlobalViewKV{
 			{Label: "Status", Value: p.state.StatusLabel()},
 			{Label: "Accounts", Value: "—"},
-			{Label: "Needs anchor", Value: "—"},
+			{Label: "Unlinked", Value: "—"},
 		}
 	}
 
@@ -55,8 +55,8 @@ func (p StatePresenter) MetricsKV() []viewmodels.GlobalViewKV {
 
 	return []viewmodels.GlobalViewKV{
 		{Label: "Accounts", Value: views.FormatInt64(p.state.Metrics.Total)},
-		{Label: "Anchored", Value: views.FormatInt64(p.state.Metrics.Anchored)},
-		{Label: "Needs anchor", Value: views.FormatInt64(p.state.Metrics.NeedsAnchor)},
+		{Label: "Linked", Value: views.FormatInt64(p.state.Metrics.Anchored)},
+		{Label: "Unlinked", Value: views.FormatInt64(p.state.Metrics.NeedsAnchor)},
 	}
 }
 
@@ -233,7 +233,7 @@ func connectorSecondaryLabel(kind string) string {
 	case "okta":
 		return "Browse apps"
 	case "entra", "google_workspace", "github", "datadog", "aws_identity_center":
-		return "Needs anchor"
+		return "Unlinked accounts"
 	default:
 		return ""
 	}

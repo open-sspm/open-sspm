@@ -111,10 +111,10 @@ func TestHandleAppAssetsRendersGoogleOAuthSlice(t *testing.T) {
 		}
 
 		body := rec.Body.String()
-		assertContains(t, body, "OAuth Apps")
+		assertContains(t, body, "OAuth apps")
 		assertContains(t, body, "/app-assets/"+fmt.Sprint(needsReviewID))
 		assertNotContains(t, body, "/app-assets/"+fmt.Sprint(unreviewedID))
-		assertContains(t, body, "Action Required")
+		assertContains(t, body, "Action required")
 		assertContains(t, body, `data-busy-inline-indicator`)
 		assertContains(t, body, `data-enter-only-query="q"`)
 		assertContains(t, body, `hx-get="/app-assets?asset_kind=google_oauth_client&amp;governance_state=action_required&amp;source_kind=google_workspace&amp;page=1"`)
@@ -136,7 +136,7 @@ func TestHandleAppAssetsRendersGoogleOAuthSliceWhenGoogleWorkspaceUnavailable(t 
 		}
 
 		body := rec.Body.String()
-		assertContains(t, body, "OAuth Apps")
+		assertContains(t, body, "OAuth apps")
 		assertContains(t, body, connectorUnavailableMessage("Google Workspace", false, false))
 		assertNotContains(t, body, "Configure and enable GitHub, Google Workspace, Microsoft Entra, or Vault connectors to populate app assets.")
 	})
@@ -167,7 +167,7 @@ func TestHandleConnectedAppsRedirectPreservesUnavailableOAuthSlice(t *testing.T)
 		}
 
 		body := followRec.Body.String()
-		assertContains(t, body, "OAuth Apps")
+		assertContains(t, body, "OAuth apps")
 		assertContains(t, body, connectorUnavailableMessage("Google Workspace", false, false))
 		assertNotContains(t, body, "Configure and enable GitHub, Google Workspace, Microsoft Entra, or Vault connectors to populate app assets.")
 	})

@@ -456,18 +456,11 @@ func (h *Handlers) persistDiscoveryGovernanceUpdate(ctx context.Context, appID i
 
 func (h *Handlers) renderDiscoveryGovernanceSuccess(c *echo.Context, appID int64) error {
 	setResponseToast(c, viewmodels.ToastViewData{
-		Category:    "success",
-		Title:       "Discovery governance saved",
-		Description: "The discovery disposition and review details were updated.",
+		Category: "success",
+		Title:    "Governance saved",
 	})
 	if isHX(c) {
-		return h.renderDiscoveryAppShow(c, appID, discoveryAppShowOptions{
-			alert: &viewmodels.AlertViewData{
-				Title:       "Discovery governance saved",
-				Message:     "The discovery disposition and review details were updated.",
-				Destructive: false,
-			},
-		})
+		return h.renderDiscoveryAppShow(c, appID, discoveryAppShowOptions{})
 	}
 	return c.Redirect(http.StatusSeeOther, discoveryAppHref(appID))
 }

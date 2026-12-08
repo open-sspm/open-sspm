@@ -9,7 +9,7 @@ package views
 import "github.com/a-h/templ"
 import templruntime "github.com/a-h/templ/runtime"
 
-func InternalErrorPage(requestID, errorCode string) templ.Component {
+func InternalErrorPage(requestID string) templ.Component {
 	return templruntime.GeneratedTemplate(func(templ_7745c5c3_Input templruntime.GeneratedComponentInput) (templ_7745c5c3_Err error) {
 		templ_7745c5c3_W, ctx := templ_7745c5c3_Input.Writer, templ_7745c5c3_Input.Context
 		if templ_7745c5c3_CtxErr := ctx.Err(); templ_7745c5c3_CtxErr != nil {
@@ -26,19 +26,19 @@ func InternalErrorPage(requestID, errorCode string) templ.Component {
 		}
 		ctx = templ.InitializeContext(ctx)
 		ctx = templ.ClearChildren(ctx)
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 1, "<!doctype html><html lang=\"en\" class=\"light\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>Something went wrong · Open-SSPM</title><link rel=\"icon\" href=\"/static/favicon.ico\" type=\"image/x-icon\"><link rel=\"stylesheet\" href=\"/static/app.css\"></head><body class=\"min-h-screen bg-background text-foreground\"><main class=\"grid min-h-screen place-items-center px-4 py-10\"><section class=\"w-full max-w-xl space-y-6 rounded-xl border border-border bg-card p-8 text-center shadow-sm\" role=\"alert\"><a href=\"/\" class=\"mx-auto flex w-fit items-center gap-3 text-foreground no-underline\"><span class=\"grid h-10 w-10 place-items-center rounded-lg bg-background ring-1 ring-border\"><img src=\"/static/brand/shield.png\" alt=\"\" class=\"h-7 w-7\"></span> <span class=\"font-semibold tracking-tight\">Open-SSPM</span></a><div class=\"space-y-2\"><h1 class=\"text-2xl font-semibold tracking-tight\">Something went wrong</h1><p class=\"text-sm text-muted-foreground\">The server couldn't complete this request. Try again, or return to the dashboard.</p></div><div class=\"flex justify-center gap-3\"><a class=\"btn-outline\" href=\"\">Try again</a> <a class=\"btn-primary\" href=\"/\">Go to dashboard</a></div><div class=\"space-y-1 text-xs text-muted-foreground\">")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 1, "<!doctype html><html lang=\"en\" class=\"light\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>Something went wrong · Open-SSPM</title><link rel=\"icon\" href=\"/static/favicon.ico\" type=\"image/x-icon\"><link rel=\"stylesheet\" href=\"/static/app.css\"></head><body class=\"min-h-screen bg-background text-foreground\"><main class=\"grid min-h-screen place-items-center px-4 py-10\"><section class=\"w-full max-w-xl space-y-6 rounded-xl border border-border bg-card p-8 text-center shadow-sm\" role=\"alert\"><a href=\"/\" class=\"mx-auto flex w-fit items-center gap-3 text-foreground no-underline\"><span class=\"grid h-10 w-10 place-items-center rounded-lg bg-background ring-1 ring-border\"><img src=\"/static/brand/shield.png\" alt=\"\" class=\"h-7 w-7\"></span> <span class=\"font-semibold tracking-tight\">Open-SSPM</span></a><div class=\"space-y-2\"><h1 class=\"text-2xl font-semibold tracking-tight\">Something went wrong</h1><p class=\"text-sm text-muted-foreground\">The server couldn't complete this request. Try again, or return to the dashboard.</p></div><div class=\"flex justify-center gap-3\"><a class=\"btn-outline\" href=\"\">Try again</a> <a class=\"btn-primary\" href=\"/\">Go to dashboard</a></div>")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
 		if requestID != "" {
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 2, "<p>Reference: <span class=\"font-mono\">")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 2, "<p class=\"text-xs text-muted-foreground\">Reference: <span class=\"font-mono\">")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 			var templ_7745c5c3_Var2 string
 			templ_7745c5c3_Var2, templ_7745c5c3_Err = templ.JoinStringErrs(requestID)
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal_error.templ`, Line: 32, Col: 56}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal_error.templ`, Line: 31, Col: 93}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var2))
 			if templ_7745c5c3_Err != nil {
@@ -49,20 +49,7 @@ func InternalErrorPage(requestID, errorCode string) templ.Component {
 				return templ_7745c5c3_Err
 			}
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 4, "<p>Code: <span class=\"font-mono\">")
-		if templ_7745c5c3_Err != nil {
-			return templ_7745c5c3_Err
-		}
-		var templ_7745c5c3_Var3 string
-		templ_7745c5c3_Var3, templ_7745c5c3_Err = templ.JoinStringErrs(errorCode)
-		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal_error.templ`, Line: 34, Col: 50}
-		}
-		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var3))
-		if templ_7745c5c3_Err != nil {
-			return templ_7745c5c3_Err
-		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 5, "</span></p></div></section></main></body></html>")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 4, "</section></main></body></html>")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}

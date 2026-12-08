@@ -61,7 +61,6 @@ templ IdentitiesPageResults(data viewmodels.IdentitiesViewData) {
 					<caption class="sr-only">Identity inventory with source, privilege, and activity context.</caption>
 					<colgroup>
 						<col class="osspm-col-identity"/>
-						<col class="osspm-col-type"/>
 						<col class="osspm-col-source"/>
 						<col class="osspm-col-num"/>
 						<col class="osspm-col-anchor"/>
@@ -71,10 +70,9 @@ templ IdentitiesPageResults(data viewmodels.IdentitiesViewData) {
 					<thead>
 						<tr>
 							<th>Identity</th>
-							<th>Type</th>
 							<th>Source</th>
 							<th class="osspm-num">Privileged</th>
-							<th>Anchor</th>
+							<th>Link</th>
 							<th>State</th>
 							<th>Last seen</th>
 						</tr>
@@ -86,7 +84,7 @@ templ IdentitiesPageResults(data viewmodels.IdentitiesViewData) {
 							}
 						} else {
 							<tr>
-								<td colspan="7">
+								<td colspan="6">
 									@EmptyState("No identities found", data.EmptyStateMsg)
 								</td>
 							</tr>
@@ -127,7 +125,7 @@ templ identitiesStatStrip(data viewmodels.IdentitiesViewData) {
 		@identityStat(FormatInt64(data.Summary.Total), "identities in scope", "")
 		@identityStat(FormatInt64(data.Summary.ActionRequired), "need action", identityStatTone(data.Summary.ActionRequired, "danger"))
 		@identityStat(FormatInt64(data.Summary.Privileged), "privileged", identityStatTone(data.Summary.Privileged, "warn"))
-		@identityStat(FormatInt64(data.Summary.MissingAnchor), "need anchor", "")
+		@identityStat(FormatInt64(data.Summary.MissingAnchor), "unlinked", "")
 		@identityStat(FormatInt64(data.Summary.Suspended), "suspended", "")
 	</section>
 }
@@ -150,12 +148,9 @@ templ identityCardMobile(item viewmodels.IdentityListItem) {
 				if item.NameSecondary != "" {
 					<div class="text-sm text-muted-foreground truncate">{ item.NameSecondary }</div>
 				}
-				<div class="mt-1 text-xs text-muted-foreground">
-					{ HumanizeIdentityType(item.IdentityType) }
-					if item.Status != "" && item.Status != "active" {
-						{ " · " }{ HumanizeIdentityStatus(item.Status) }
-					}
-				</div>
+				if identityShouldShowStatusInline(item.Status) {
+					<div class="mt-1 text-xs text-muted-foreground">{ HumanizeIdentityStatus(item.Status) }</div>
+				}
 			</div>
 			<span class={ IdentityRowStateBadgeClass(item.RowState) }>{ HumanizeIdentityRowState(item.RowState) }</span>
 		</div>
@@ -164,7 +159,7 @@ templ identityCardMobile(item viewmodels.IdentityListItem) {
 				<dt class="osspm-stat-label">Source</dt>
 				<dd class="truncate">
 					if item.SourceKind != "" {
-						{ HumanizeProgrammaticKind(item.SourceKind) }
+						{ HumanizeConnectorKind(item.SourceKind) }
 					} else {
 						<span class="text-muted-foreground">—</span>
 					}
@@ -203,10 +198,9 @@ templ identityRowDesktop(item viewmodels.IdentityListItem) {
 				</span>
 			</a>
 		</td>
-		<td class="text-sm text-muted-foreground">{ HumanizeIdentityType(item.IdentityType) }</td>
 		<td>
 			if item.SourceKind != "" {
-				<span class="osspm-cell-primary font-normal">{ HumanizeProgrammaticKind(item.SourceKind) }</span>
+				<span class="osspm-cell-primary font-normal">{ HumanizeConnectorKind(item.SourceKind) }</span>
 				if item.IntegrationsCount > 1 {
 					<span class="osspm-cell-secondary">{ FormatInt64(item.IntegrationsCount) }{ " sources" }</span>
 				} else if item.SourceName != "" {
