@@ -91,13 +91,13 @@ templ GoogleWorkspaceAccountsNeedingAnchorPageResults(data viewmodels.GoogleWork
 							}
 						} else if data.Layout.GoogleWorkspaceConfigured && data.Layout.GoogleWorkspaceEnabled && data.Query.Q == "" {
 							<tr>
-								<td colspan="4">
+								<td colspan={ tableColspan(data.Layout.IsAdmin, 4, 3) }>
 									@EmptyState("All caught up", "Every Google Workspace user is linked to an identity.")
 								</td>
 							</tr>
 						} else {
 							<tr>
-								<td colspan="4">
+								<td colspan={ tableColspan(data.Layout.IsAdmin, 4, 3) }>
 									if data.Query.Q != "" {
 										@EmptyState("No unlinked users", data.EmptyStateMsg)
 									} else {

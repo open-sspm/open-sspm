@@ -102,7 +102,7 @@ templ AppAssetsPageResults(data viewmodels.AppAssetsViewData) {
 													<div class="min-w-0 flex-1">
 													<a class="btn-sm-link px-0 font-medium" href={ "/app-assets/" + FormatInt64(item.ID) } title={ item.DisplayName }><span hx-disable>{ item.DisplayName }</span></a>
 													<div class="text-sm text-muted-foreground">{ HumanizeConnectorKind(item.SourceKind) }{ " · " }{ HumanizeProgrammaticKind(item.AssetKind) }{ " · " }{ humanizeToken(item.Status) }</div>
-													<code class="osspm-token mt-1 block max-w-full truncate text-xs" title={ item.ExternalID }>{ item.ExternalID }</code>
+													<code class="osspm-token mt-1 block max-w-full truncate text-xs" title={ item.ExternalID } hx-disable>{ item.ExternalID }</code>
 												</div>
 											</div>
 										</td>

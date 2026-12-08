@@ -536,7 +536,7 @@ func TestHandleNonHumanIdentityShowUsesBestAvailableAttribution(t *testing.T) {
 		}
 
 		body := rec.Body.String()
-		assertContains(t, body, "Best-available attribution")
+		assertContains(t, body, "Likely user")
 		assertContains(t, body, "Build User")
 		assertContains(t, body, "/identities/"+fmt.Sprint(attributionIdentityID))
 	})

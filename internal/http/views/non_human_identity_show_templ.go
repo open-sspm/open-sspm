@@ -293,7 +293,7 @@ func nonHumanIdentityShowHeader(p viewmodels.NonHumanIdentitiesSummaryView) temp
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		if nonHumanShouldShowGovernance(p.GovernanceState) {
+		if p.GovernanceState != "" {
 			{
 				templ_7745c5c3_ElementWriter := templ_7745c5c3_Buffer
 				templ_7745c5c3_Buffer := templ.GetBuffer()

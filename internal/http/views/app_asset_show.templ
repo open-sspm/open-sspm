@@ -232,7 +232,7 @@ templ appAssetShowAuditEvents(data viewmodels.AppAssetShowViewData) {
 						for _, event := range data.AuditEvents {
 							<tr class="border-b border-border/40 last:border-0 align-top">
 								<td class="py-3 pr-4 tabular-nums text-muted-foreground">{ event.EventTime.Label }</td>
-								<td class="py-3 pr-4 font-medium">{ humanizeToken(event.EventType) }</td>
+								<td class="py-3 pr-4"><code class="osspm-token font-medium" hx-disable>{ event.EventType }</code></td>
 									<td class="py-3 pr-4 break-words" hx-disable>{ event.Actor }</td>
 									<td class="py-3 pr-4">
 										<div class="text-sm break-words" hx-disable>{ event.CredentialDisplayName }</div>

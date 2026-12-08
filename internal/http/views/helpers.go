@@ -539,11 +539,11 @@ func HumanizeAppAssetGovernanceState(state string) string {
 	case "unreviewed":
 		return "Unreviewed"
 	case "in_review":
-		return "In Review"
+		return "In review"
 	case "approved":
 		return "Approved"
 	case "action_required":
-		return "Action Required"
+		return "Action required"
 	case "ticketed":
 		return "Ticketed"
 	default:
@@ -556,7 +556,7 @@ func HumanizeDiscoveryReviewDisposition(state string) string {
 	case "unreviewed":
 		return "Unreviewed"
 	case "under_review":
-		return "Under Review"
+		return "Under review"
 	case "sanctioned":
 		return "Sanctioned"
 	case "tolerated":
@@ -834,7 +834,7 @@ func HumanizeNonHumanOwnerPresence(value string) string {
 	case "owned":
 		return "Owned"
 	case "unknown":
-		return "Unknown"
+		return "Unassigned"
 	default:
 		return fallbackHumanized(value)
 	}
@@ -1274,6 +1274,58 @@ func HumanizeAuthUserRole(role string) string {
 			return "—"
 		}
 		return role
+	}
+}
+
+func tableColspan(isAdmin bool, adminCols, viewerCols int) string {
+	if isAdmin {
+		return strconv.Itoa(adminCols)
+	}
+	return strconv.Itoa(viewerCols)
+}
+
+func identityResolutionMatchReasonLabel(reason string) string {
+	switch strings.ToLower(strings.TrimSpace(reason)) {
+	case "ambiguous_primary_email":
+		return "Ambiguous email"
+	case "conflicting_anchors":
+		return "Identifier conflict"
+	case "service_shared_warning":
+		return "Service or shared account"
+	default:
+		return humanizeToken(reason)
+	}
+}
+
+func identityResolutionStateLabel(state string) string {
+	switch strings.ToLower(strings.TrimSpace(state)) {
+	case "confirmed":
+		return "Confirmed"
+	case "provisional":
+		return "Unconfirmed"
+	case "needs_review":
+		return "Needs review"
+	case "merged":
+		return "Merged"
+	case "disabled":
+		return "Disabled"
+	default:
+		return humanizeToken(state)
+	}
+}
+
+func identityResolutionLinkStateLabel(state string) string {
+	switch strings.ToLower(strings.TrimSpace(state)) {
+	case "accepted":
+		return "Accepted"
+	case "provisional":
+		return "Unconfirmed"
+	case "manual_confirmed":
+		return "Confirmed manually"
+	case "needs_review":
+		return "Needs review"
+	default:
+		return humanizeToken(state)
 	}
 }
 

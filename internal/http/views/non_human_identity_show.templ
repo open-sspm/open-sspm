@@ -42,7 +42,7 @@ templ nonHumanIdentityShowHeader(p viewmodels.NonHumanIdentitiesSummaryView) {
 			</div>
 			<div class="flex flex-wrap items-center gap-2 md:justify-end md:pt-1">
 				<span class={ CredentialRiskBadgeClass(p.RiskLevel) }>{ HumanizeCredentialRisk(p.RiskLevel) }{ " risk" }</span>
-				if nonHumanShouldShowGovernance(p.GovernanceState) {
+				if p.GovernanceState != "" {
 					<span class={ AppAssetGovernanceStateBadgeClass(p.GovernanceState) }>{ HumanizeAppAssetGovernanceState(p.GovernanceState) }</span>
 				}
 				if p.IdentityHref != "" {

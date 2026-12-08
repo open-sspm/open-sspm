@@ -177,7 +177,7 @@ templ identityShowGraphFacts(data viewmodels.IdentityShowViewData) {
 				</section>
 				<section class="min-w-0 border-t border-border/70">
 					<div class="border-b border-border/50 py-3">
-						<h3 class="text-sm font-semibold">{ "Verified identifiers " }<span class="font-normal text-muted-foreground">{ FormatInt(len(data.GraphFacts.Anchors)) }</span></h3>
+						<h3 class="text-sm font-semibold">{ "External identifiers " }<span class="font-normal text-muted-foreground">{ FormatInt(len(data.GraphFacts.Anchors)) }</span></h3>
 					</div>
 					if data.GraphFacts.HasAnchors {
 						<div class="divide-y divide-border/70">
@@ -209,7 +209,7 @@ templ identityShowGraphFacts(data viewmodels.IdentityShowViewData) {
 							}
 						</div>
 					} else {
-						@EmptyState("No verified identifiers", "No verified identifiers are recorded.")
+						@EmptyState("No external identifiers", "No external identifiers are recorded.")
 					}
 				</section>
 			</div>

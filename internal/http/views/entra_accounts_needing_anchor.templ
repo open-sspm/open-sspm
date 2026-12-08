@@ -95,13 +95,13 @@ templ EntraAccountsNeedingAnchorPageResults(data viewmodels.EntraAccountsNeeding
 							}
 						} else if data.Layout.EntraConfigured && data.Layout.EntraEnabled && data.Query.Q == "" {
 							<tr>
-								<td colspan="4">
+								<td colspan={ tableColspan(data.Layout.IsAdmin, 4, 3) }>
 									@EmptyState("All caught up", "Every Microsoft Entra ID user is linked to an identity.")
 								</td>
 							</tr>
 						} else {
 							<tr>
-								<td colspan="4">
+								<td colspan={ tableColspan(data.Layout.IsAdmin, 4, 3) }>
 									if data.Query.Q != "" {
 										@EmptyState("No unlinked users", data.EmptyStateMsg)
 									} else {

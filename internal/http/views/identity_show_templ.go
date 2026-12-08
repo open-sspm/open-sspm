@@ -1010,7 +1010,7 @@ func identityShowGraphFacts(data viewmodels.IdentityShowViewData) templ.Componen
 				return templ_7745c5c3_Err
 			}
 			var templ_7745c5c3_Var50 string
-			templ_7745c5c3_Var50, templ_7745c5c3_Err = templ.JoinStringErrs("Verified identifiers ")
+			templ_7745c5c3_Var50, templ_7745c5c3_Err = templ.JoinStringErrs("External identifiers ")
 			if templ_7745c5c3_Err != nil {
 				return templ.Error{Err: templ_7745c5c3_Err, FileName: `identity_show.templ`, Line: 180, Col: 65}
 			}
@@ -1205,7 +1205,7 @@ func identityShowGraphFacts(data viewmodels.IdentityShowViewData) templ.Componen
 					return templ_7745c5c3_Err
 				}
 			} else {
-				templ_7745c5c3_Err = EmptyState("No verified identifiers", "No verified identifiers are recorded.").Render(ctx, templ_7745c5c3_Buffer)
+				templ_7745c5c3_Err = EmptyState("No external identifiers", "No external identifiers are recorded.").Render(ctx, templ_7745c5c3_Buffer)
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}

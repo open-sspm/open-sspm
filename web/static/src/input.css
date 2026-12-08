@@ -1936,9 +1936,8 @@ html {
      so we do not need a full Status column on the table.
      --------------------------------------------------------------------------- */
 
-  .osspm-identities-table col.osspm-col-identity  { width: 34%; }
-  .osspm-identities-table col.osspm-col-type      { width: 8%;  }
-  .osspm-identities-table col.osspm-col-source    { width: 18%; }
+  .osspm-identities-table col.osspm-col-identity  { width: 40%; }
+  .osspm-identities-table col.osspm-col-source    { width: 20%; }
   .osspm-identities-table col.osspm-col-num       { width: 9%;  }
   .osspm-identities-table col.osspm-col-anchor    { width: 10%; }
   .osspm-identities-table col.osspm-col-state     { width: 12%; }
@@ -2109,7 +2108,6 @@ html {
   .osspm-col-id-wide { width: 16rem; }
   .osspm-table-credentials { min-width: 0; }
   .osspm-col-principal { width: 26rem; }
-  .osspm-col-type { width: 8rem; }
   .osspm-col-owner { width: 10rem; }
   .osspm-col-credential { width: 19rem; }
   .osspm-col-kind { width: 13rem; }

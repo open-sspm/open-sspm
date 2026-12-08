@@ -34,10 +34,12 @@ templ AppsPageResults(data viewmodels.AppsViewData) {
 	<div id="apps-results" class="space-y-5">
 		@BusyInlineIndicator("Updating results...", false)
 		if data.HasApps {
+			{{ showStatus := appsHasStatusVariance(data.Apps) }}
+			{{ showIntegration := appsHasAnyIntegration(data.Apps) }}
 			<!-- Mobile list -->
 			<div class="divide-y divide-border/60 lg:hidden">
 				for _, app := range data.Apps {
-					@AppRowMobile(app, data.Layout.IsAdmin, data.Layout.CSRFToken, appsHasStatusVariance(data.Apps))
+					@AppRowMobile(app, data.Layout.IsAdmin, data.Layout.CSRFToken, showStatus)
 				}
 			</div>
 			<!-- Desktop table -->
@@ -48,11 +50,11 @@ templ AppsPageResults(data viewmodels.AppsViewData) {
 						<thead>
 							<tr>
 								<th class="pr-3 text-left">App</th>
-								if appsHasStatusVariance(data.Apps) {
+								if showStatus {
 									<th class="w-28 px-3 text-left">Status</th>
 								}
 								<th class="w-40 px-3 text-left">Sign-on</th>
-								if appsHasAnyIntegration(data.Apps) {
+								if showIntegration {
 									<th class="w-32 px-3 text-left">Integration</th>
 								}
 								<th class="w-10 pl-3 text-right" aria-hidden="true"></th>
@@ -60,7 +62,7 @@ templ AppsPageResults(data viewmodels.AppsViewData) {
 						</thead>
 						<tbody>
 							for _, app := range data.Apps {
-								@AppRowDesktop(app, data.Layout.IsAdmin, data.Layout.CSRFToken, appsHasStatusVariance(data.Apps), appsHasAnyIntegration(data.Apps))
+								@AppRowDesktop(app, data.Layout.IsAdmin, data.Layout.CSRFToken, showStatus, showIntegration)
 							}
 						</tbody>
 					</table>

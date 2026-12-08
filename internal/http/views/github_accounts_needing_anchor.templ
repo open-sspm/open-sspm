@@ -91,13 +91,13 @@ templ GitHubAccountsNeedingAnchorPageResults(data viewmodels.GitHubAccountsNeedi
 							}
 						} else if data.Layout.GitHubConfigured && data.Layout.GitHubEnabled && data.Query.Q == "" {
 							<tr>
-								<td colspan="4">
+								<td colspan={ tableColspan(data.Layout.IsAdmin, 4, 3) }>
 									@EmptyState("All caught up", "Every GitHub account is linked to an identity.")
 								</td>
 							</tr>
 						} else {
 							<tr>
-								<td colspan="4">
+								<td colspan={ tableColspan(data.Layout.IsAdmin, 4, 3) }>
 									if data.Query.Q != "" {
 										@EmptyState("No unlinked accounts", data.EmptyStateMsg)
 									} else {

@@ -658,3 +658,49 @@ func TestHandleIdentityResolutionCandidateRejectIgnoresReviewedByFormValue(t *te
 		}
 	})
 }
+
+func TestIdentityResolutionEmptyStateTracksStatusTabAndGroupFilter(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name      string
+		filters   identityResolutionCandidateFilters
+		wantTitle string
+		wantMsg   string
+	}{
+		{
+			name:      "pending without group",
+			filters:   identityResolutionCandidateFilters{Status: "pending"},
+			wantTitle: "No pending candidates",
+			wantMsg:   "There are no pending identity resolution candidates.",
+		},
+		{
+			name:      "accepted without group",
+			filters:   identityResolutionCandidateFilters{Status: "accepted"},
+			wantTitle: "No accepted candidates",
+			wantMsg:   "There are no accepted identity resolution candidates.",
+		},
+		{
+			name:      "rejected with group filter",
+			filters:   identityResolutionCandidateFilters{Status: "rejected", Group: "anchor_conflict"},
+			wantTitle: "No rejected candidates",
+			wantMsg:   "No rejected candidates match this filter.",
+		},
+		{
+			name:      "superseded with group filter",
+			filters:   identityResolutionCandidateFilters{Status: "superseded", Group: "ambiguous_email"},
+			wantTitle: "No superseded candidates",
+			wantMsg:   "No superseded candidates match this filter.",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			title, msg := identityResolutionEmptyState(tc.filters)
+			if title != tc.wantTitle || msg != tc.wantMsg {
+				t.Fatalf("identityResolutionEmptyState(%+v) = (%q, %q), want (%q, %q)", tc.filters, title, msg, tc.wantTitle, tc.wantMsg)
+			}
+		})
+	}
+}

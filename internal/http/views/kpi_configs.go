@@ -112,10 +112,7 @@ func credentialsInScopeTrend(total, active int64) string {
 	return ""
 }
 
-func credentialsPendingCaption(count int64) string {
-	if count == 0 {
-		return "none pending"
-	}
+func credentialsPendingCaption(_ int64) string {
 	return "awaiting review"
 }
 

@@ -369,9 +369,9 @@ func IdentityResolutionPageResults(data viewmodels.IdentityResolutionViewData) t
 					return templ_7745c5c3_Err
 				}
 				var templ_7745c5c3_Var22 string
-				templ_7745c5c3_Var22, templ_7745c5c3_Err = templ.JoinStringErrs(humanizeToken(item.MatchReason))
+				templ_7745c5c3_Var22, templ_7745c5c3_Err = templ.JoinStringErrs(identityResolutionMatchReasonLabel(item.MatchReason))
 				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `identity_resolution.templ`, Line: 63, Col: 76}
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `identity_resolution.templ`, Line: 63, Col: 97}
 				}
 				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var22))
 				if templ_7745c5c3_Err != nil {
@@ -674,9 +674,9 @@ func IdentityResolutionPageResults(data viewmodels.IdentityResolutionViewData) t
 							return templ_7745c5c3_Err
 						}
 						var templ_7745c5c3_Var41 string
-						templ_7745c5c3_Var41, templ_7745c5c3_Err = templ.JoinStringErrs(humanizeToken(item.CandidateResolutionState))
+						templ_7745c5c3_Var41, templ_7745c5c3_Err = templ.JoinStringErrs(identityResolutionStateLabel(item.CandidateResolutionState))
 						if templ_7745c5c3_Err != nil {
-							return templ.Error{Err: templ_7745c5c3_Err, FileName: `identity_resolution.templ`, Line: 110, Col: 65}
+							return templ.Error{Err: templ_7745c5c3_Err, FileName: `identity_resolution.templ`, Line: 110, Col: 80}
 						}
 						_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var41))
 						if templ_7745c5c3_Err != nil {
@@ -780,9 +780,9 @@ func IdentityResolutionPageResults(data viewmodels.IdentityResolutionViewData) t
 								return templ_7745c5c3_Err
 							}
 							var templ_7745c5c3_Var46 string
-							templ_7745c5c3_Var46, templ_7745c5c3_Err = templ.JoinStringErrs(humanizeToken(item.CurrentLinkState))
+							templ_7745c5c3_Var46, templ_7745c5c3_Err = templ.JoinStringErrs(identityResolutionLinkStateLabel(item.CurrentLinkState))
 							if templ_7745c5c3_Err != nil {
-								return templ.Error{Err: templ_7745c5c3_Err, FileName: `identity_resolution.templ`, Line: 131, Col: 58}
+								return templ.Error{Err: templ_7745c5c3_Err, FileName: `identity_resolution.templ`, Line: 131, Col: 77}
 							}
 							_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var46))
 							if templ_7745c5c3_Err != nil {

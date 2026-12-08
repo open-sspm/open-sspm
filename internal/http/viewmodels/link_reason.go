@@ -31,7 +31,7 @@ func HumanLinkReason(reason string) string {
 	case "seed_migration":
 		return "Imported"
 	case "seed_orphan":
-		return "Imported (unlinked)"
+		return "Imported (unconfirmed)"
 	}
 	// Render unknown reasons as a humanized fallback so new link_reason
 	// values introduced by a migration are at least readable until this

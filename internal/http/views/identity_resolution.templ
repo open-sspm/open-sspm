@@ -60,7 +60,7 @@ templ IdentityResolutionPageResults(data viewmodels.IdentityResolutionViewData) 
 							<div class="min-w-0 flex-1 space-y-4">
 								<div class="flex flex-wrap items-center gap-x-3 gap-y-1">
 									<span class={ identityResolutionBandBadgeClass(item.ConfidenceBand) }>{ humanizeToken(item.ConfidenceBand) }</span>
-									<span class="text-sm font-medium">{ humanizeToken(item.MatchReason) }</span>
+									<span class="text-sm font-medium">{ identityResolutionMatchReasonLabel(item.MatchReason) }</span>
 									<span class="text-xs text-muted-foreground">Score { FormatInt(int(item.Score)) }</span>
 									if item.RelationshipCount > 0 {
 										<span class="text-xs text-muted-foreground">{ FormatInt64(item.RelationshipCount) }{ " " }{ pluralizeSuffix(int(item.RelationshipCount), "relationship", "relationships") }</span>
@@ -107,7 +107,7 @@ templ IdentityResolutionPageResults(data viewmodels.IdentityResolutionViewData) 
 										if item.CandidateResolutionState != "" || item.CandidateIdentityKind != "" {
 											<div class="flex flex-wrap gap-x-2 text-xs text-muted-foreground">
 												if item.CandidateResolutionState != "" {
-													<span>{ humanizeToken(item.CandidateResolutionState) }</span>
+													<span>{ identityResolutionStateLabel(item.CandidateResolutionState) }</span>
 												}
 												if item.CandidateIdentityKind != "" {
 													<span>{ humanizeToken(item.CandidateIdentityKind) }</span>
@@ -128,7 +128,7 @@ templ IdentityResolutionPageResults(data viewmodels.IdentityResolutionViewData) 
 											if item.CurrentLinkState != "" || item.CurrentLinkReason != "" {
 												<div class="flex flex-wrap gap-x-2 text-xs text-muted-foreground">
 													if item.CurrentLinkState != "" {
-														<span>{ humanizeToken(item.CurrentLinkState) }</span>
+														<span>{ identityResolutionLinkStateLabel(item.CurrentLinkState) }</span>
 													}
 													if item.CurrentLinkReason != "" {
 														<span>{ viewmodels.HumanLinkReason(item.CurrentLinkReason) }</span>

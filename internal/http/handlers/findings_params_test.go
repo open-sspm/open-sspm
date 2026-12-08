@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/labstack/echo/v5"
+	"github.com/open-sspm/open-sspm/internal/rules/engine"
 )
 
 func TestParseOverrideParamsFromFormUsesDefaultTypes(t *testing.T) {
@@ -61,5 +62,28 @@ func TestBuildRuleOverrideViewInfersFieldsFromDefaults(t *testing.T) {
 	}
 	if view.Fields[1].Key != "options" || view.Fields[1].Type != "json" || view.Fields[1].DefaultValue != `{"strict":true}` {
 		t.Fatalf("options field = %+v", view.Fields[1])
+	}
+}
+
+func TestFormatParamOverrideValidationErrorNamesFields(t *testing.T) {
+	t.Parallel()
+
+	err := engine.ValidateParamOverrides(
+		map[string]any{"max_age_days": float64(90), "require_mfa": true},
+		map[string]any{"max_age_days": "ninety", "require_mfa": "yes"},
+	)
+	if err == nil {
+		t.Fatal("expected validation error")
+	}
+	if got := formatParamOverrideValidationError(err); got != "Invalid values for Max age days, Require MFA." {
+		t.Fatalf("formatParamOverrideValidationError() = %q, want %q", got, "Invalid values for Max age days, Require MFA.")
+	}
+
+	singleErr := engine.ValidateParamOverrides(
+		map[string]any{"max_age_days": float64(90)},
+		map[string]any{"max_age_days": "ninety"},
+	)
+	if got := formatParamOverrideValidationError(singleErr); got != "Invalid value for Max age days." {
+		t.Fatalf("formatParamOverrideValidationError(single) = %q, want %q", got, "Invalid value for Max age days.")
 	}
 }

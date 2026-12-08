@@ -605,6 +605,7 @@ func (h *Handlers) buildConnectorsViewData(ctx context.Context, c *echo.Context,
 						switch {
 						case status.DeadLetterCount > 0:
 							oktaData.EventInboxStatusLabel = "Needs attention"
+							oktaData.EventInboxNeedsAttention = true
 						case status.QueuedCount+status.ProcessingCount > 0:
 							oktaData.EventInboxStatusLabel = "Processing"
 						case status.LastProcessedAt.Valid:
@@ -743,16 +744,21 @@ func connectorAlert(err error) *viewmodels.ConnectorAlert {
 	}
 }
 
-// connectorErrorPrefixes restores product casing on configstore validation
-// errors, which follow the Go convention of a lowercase first word.
-var connectorErrorPrefixes = []struct{ raw, label string }{
+// connectorErrorReplacements restores product and field casing on configstore
+// validation errors, which follow the Go convention of lowercase wording.
+var connectorErrorReplacements = []struct{ raw, label string }{
 	{"google workspace ", "Google Workspace "},
+	{"aws identity center ", "AWS Identity Center "},
 	{"github ", "GitHub "},
 	{"okta ", "Okta "},
 	{"datadog ", "Datadog "},
 	{"aws ", "AWS "},
 	{"entra ", "Entra "},
 	{"vault ", "Vault "},
+	{"approle ", "AppRole "},
+	{"eventbridge ", "EventBridge "},
+	{"event hook ", "Event Hook "},
+	{" ca certificate ", " CA certificate "},
 }
 
 // connectorErrorMessage turns connector validation errors into operator
@@ -763,18 +769,19 @@ func connectorErrorMessage(err error) string {
 		return "Connector secrets cannot be saved because the server has no encryption key. Ask an administrator to configure one."
 	}
 	msg := strings.TrimSpace(err.Error())
-	for _, prefix := range connectorErrorPrefixes {
-		if strings.HasPrefix(msg, prefix.raw) {
-			msg = prefix.label + strings.TrimPrefix(msg, prefix.raw)
-			break
-		}
-	}
 	if msg == "" {
 		return "Check the connector settings and try again."
 	}
+	for _, repl := range connectorErrorReplacements {
+		msg = strings.ReplaceAll(msg, repl.raw, repl.label)
+	}
 	runes := []rune(msg)
 	runes[0] = unicode.ToUpper(runes[0])
-	return string(runes) + "."
+	msg = string(runes)
+	if !strings.HasSuffix(msg, ".") {
+		msg += "."
+	}
+	return msg
 }
 
 func validateConnectorConfig(kind string, raw []byte) error {
@@ -1070,6 +1077,10 @@ func (h *Handlers) latestManualSyncTerminalStatus(ctx context.Context) (string, 
 		ORDER BY COALESCE(finished_at, updated_at, created_at) DESC, created_at DESC, id DESC
 		LIMIT 1
 	`).Scan(&jobStatus)
+	return manualSyncTerminalStatusFromRow(jobStatus, err)
+}
+
+func manualSyncTerminalStatusFromRow(jobStatus string, err error) (string, string, error) {
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return "", "", nil

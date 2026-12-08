@@ -48,3 +48,30 @@ func TestAppRowMobileHidesSuggestedMappingActionFromNonAdmins(t *testing.T) {
 		t.Fatalf("non-admin mobile app row should not expose mapping action: %s", body.String())
 	}
 }
+
+func TestAppRowMobileRendersStatusOnlyWhenShowStatusIsTrue(t *testing.T) {
+	t.Parallel()
+
+	app := viewmodels.AppListItem{
+		Label:      "Slack",
+		SourceName: "okta-main",
+		ExternalID: "app-7",
+		Status:     "INACTIVE",
+	}
+
+	var withStatus bytes.Buffer
+	if err := AppRowMobile(app, false, "csrf-token", true).Render(context.Background(), &withStatus); err != nil {
+		t.Fatalf("render mobile app row with status: %v", err)
+	}
+	if !strings.Contains(withStatus.String(), "Inactive") {
+		t.Fatalf("mobile app row with showStatus=true should render humanized status: %s", withStatus.String())
+	}
+
+	var withoutStatus bytes.Buffer
+	if err := AppRowMobile(app, false, "csrf-token", false).Render(context.Background(), &withoutStatus); err != nil {
+		t.Fatalf("render mobile app row without status: %v", err)
+	}
+	if strings.Contains(withoutStatus.String(), "Inactive") {
+		t.Fatalf("mobile app row with showStatus=false should hide status: %s", withoutStatus.String())
+	}
+}

@@ -1259,7 +1259,7 @@ func OktaConnectorFields(data viewmodels.ConnectorsViewData) templ.Component {
 				return templ_7745c5c3_Err
 			}
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 74, " class=\"input\"> <input type=\"hidden\" name=\"eventbridge_enabled\" value=\"false\"> <span class=\"text-sm text-muted-foreground\">Enabled</span></div><p class=\"text-xs text-muted-foreground\">Endpoint: <code>/ingest/okta/eventbridge</code></p></label> <label class=\"field\"><span class=\"label\">EventBridge secret</span> <input type=\"password\" name=\"eventbridge_secret\" class=\"input w-full\" placeholder=\"Leave blank to keep\"> ")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 74, " class=\"input\"> <input type=\"hidden\" name=\"eventbridge_enabled\" value=\"false\"> <span class=\"text-sm text-muted-foreground\">Accept full System Log push via AWS EventBridge.</span></div><p class=\"text-xs text-muted-foreground\">Endpoint: <code>/ingest/okta/eventbridge</code>. Use when AWS is available.</p></label> <label class=\"field\"><span class=\"label\">EventBridge secret</span> <input type=\"password\" name=\"eventbridge_secret\" class=\"input w-full\" placeholder=\"Leave blank to keep\"> ")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -1310,7 +1310,7 @@ func OktaConnectorFields(data viewmodels.ConnectorsViewData) templ.Component {
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			if data.Okta.EventInboxStatusLabel == "Needs attention" {
+			if data.Okta.EventInboxNeedsAttention {
 				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 81, "<span class=\"badge bg-amber-100 text-amber-800 dark:bg-amber-900/50 dark:text-amber-100\">")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err

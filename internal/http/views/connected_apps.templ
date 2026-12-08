@@ -315,7 +315,7 @@ templ ConnectedAppShowBody(data viewmodels.ConnectedAppShowViewData) {
 										}
 									} else {
 										<tr>
-											<td colspan="5">@EmptyState("No grants", "No active OAuth grants are linked to this app.")</td>
+											<td colspan={ tableColspan(data.Layout.IsAdmin, 5, 4) }>@EmptyState("No grants", "No active OAuth grants are linked to this app.")</td>
 										</tr>
 									}
 								</tbody>

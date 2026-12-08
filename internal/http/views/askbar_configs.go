@@ -83,7 +83,11 @@ func ResourceAccessAskBar(data viewmodels.ResourceShowViewData) AskBarConfig {
 	}
 	add("permission", q.Permission, "permission", q.Permission, "")
 	add("kind", q.Kind, "kind", q.Kind, "")
-	add("link", q.Link, "link", strings.ReplaceAll(q.Link, "_", " "), "")
+	linkLabel := strings.ReplaceAll(q.Link, "_", " ")
+	if strings.EqualFold(strings.TrimSpace(q.Link), "anchored") {
+		linkLabel = "linked"
+	}
+	add("link", q.Link, "link", linkLabel, "")
 	add("identity", q.IdentityKind, "identity", q.IdentityKind, "")
 
 	return AskBarConfig{
@@ -104,7 +108,8 @@ func ResourceAccessAskBar(data viewmodels.ResourceShowViewData) AskBarConfig {
 		KeywordTokens: map[string]AskBarKeyword{
 			"human":                  {Field: "identity", Value: "human", Label: "human"},
 			"service":                {Field: "identity", Value: "service", Label: "service"},
-			"anchored":               {Field: "link", Value: "anchored", Label: "anchored", Tone: "ok"},
+			"linked":                 {Field: "link", Value: "anchored", Label: "linked", Tone: "ok"},
+			"anchored":               {Field: "link", Value: "anchored", Label: "linked", Tone: "ok"},
 			"unlinked":               {Field: "link", Value: "unlinked", Label: "unlinked", Tone: "warn"},
 			"admin":                  {Field: "permission", Value: "admin", Label: "admin"},
 			"member":                 {Field: "permission", Value: "member", Label: "member"},
@@ -990,8 +995,9 @@ func NonHumanIdentitiesAskBar(data viewmodels.NonHumanIdentitiesViewData) AskBar
 		"app":             {Field: "principal_type", Value: "app", Label: "app only"},
 		"apps":            {Field: "principal_type", Value: "app", Label: "app only"},
 		"owned":           {Field: "owner_presence", Value: "owned", Label: "owned", Tone: "ok"},
-		"unowned":         {Field: "owner_presence", Value: "unknown", Label: "unknown owner", Tone: "warn"},
-		"no-owner":        {Field: "owner_presence", Value: "unknown", Label: "unknown owner", Tone: "warn"},
+		"unassigned":      {Field: "owner_presence", Value: "unknown", Label: "unassigned", Tone: "warn"},
+		"unowned":         {Field: "owner_presence", Value: "unknown", Label: "unassigned", Tone: "warn"},
+		"no-owner":        {Field: "owner_presence", Value: "unknown", Label: "unassigned", Tone: "warn"},
 		"unreviewed":      {Field: "governance_state", Value: "unreviewed", Label: "unreviewed", Tone: "warn"},
 		"in-review":       {Field: "governance_state", Value: "in_review", Label: "in review", Tone: "warn"},
 		"approved":        {Field: "governance_state", Value: "approved", Label: "approved", Tone: "ok"},

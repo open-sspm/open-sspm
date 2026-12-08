@@ -90,3 +90,36 @@ func TestCredentialsAskBarOnlySuggestsConfiguredSources(t *testing.T) {
 		t.Fatal("entra token should not be offered when Entra is not configured")
 	}
 }
+
+func TestResourceAccessAskBarUsesLinkedTerminology(t *testing.T) {
+	t.Parallel()
+
+	cfg := ResourceAccessAskBar(viewmodels.ResourceShowViewData{
+		Query: querystate.ResourceAccessQuery{Link: "anchored"},
+	})
+	if len(cfg.Chips) != 1 || cfg.Chips[0].Label != "linked" || cfg.Chips[0].Value != "anchored" {
+		t.Fatalf("chips = %+v, want linked label with anchored value", cfg.Chips)
+	}
+	if got := cfg.KeywordTokens["linked"]; got.Value != "anchored" || got.Label != "linked" {
+		t.Fatalf("linked keyword = %+v, want anchored/linked", got)
+	}
+	if got := cfg.KeywordTokens["anchored"]; got.Value != "anchored" || got.Label != "linked" {
+		t.Fatalf("anchored keyword = %+v, want anchored/linked", got)
+	}
+}
+
+func TestNonHumanIdentitiesAskBarUsesUnassignedTerminology(t *testing.T) {
+	t.Parallel()
+
+	cfg := NonHumanIdentitiesAskBar(viewmodels.NonHumanIdentitiesViewData{
+		Query: querystate.NonHumanIdentitiesQuery{OwnerPresence: "unknown"},
+	})
+	if len(cfg.Chips) != 1 || cfg.Chips[0].Label != "unassigned" || cfg.Chips[0].Value != "unknown" {
+		t.Fatalf("chips = %+v, want unassigned label with unknown value", cfg.Chips)
+	}
+	for _, kw := range []string{"unassigned", "unowned", "no-owner"} {
+		if got := cfg.KeywordTokens[kw]; got.Value != "unknown" || got.Label != "unassigned" {
+			t.Fatalf("keyword %q = %+v, want unknown/unassigned", kw, got)
+		}
+	}
+}
