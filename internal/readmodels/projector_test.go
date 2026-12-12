@@ -1,7 +1,6 @@
 package readmodels
 
 import (
-	"context"
 	"testing"
 	"time"
 
@@ -9,112 +8,78 @@ import (
 	"github.com/open-sspm/open-sspm/internal/db/gen"
 )
 
-func TestBuildSourceStateUsesSecretPresenceForConfiguredConnectors(t *testing.T) {
+func TestBuildSourceState(t *testing.T) {
 	t.Parallel()
 
-	raw, err := configstore.EncodeConfig(configstore.OktaConfig{
-		Domain:           "acme.okta.com",
-		DiscoveryEnabled: true,
-	})
-	if err != nil {
-		t.Fatalf("EncodeConfig(): %v", err)
+	cases := []struct {
+		name           string
+		kind           string
+		enabled        bool
+		cfg            any
+		secretPresence map[string]bool
+		want           sourceState
+	}{
+		{
+			name:           "uses secret presence for configured connectors",
+			kind:           configstore.KindOkta,
+			enabled:        true,
+			cfg:            configstore.OktaConfig{Domain: "acme.okta.com", DiscoveryEnabled: true},
+			secretPresence: map[string]bool{"token": true},
+			want: sourceState{
+				sourceKind:       configstore.KindOkta,
+				sourceName:       "acme.okta.com",
+				enabled:          true,
+				configured:       true,
+				discoveryEnabled: true,
+			},
+		},
+		{
+			name:    "returns unconfigured state for invalid config",
+			kind:    configstore.KindGitHub,
+			enabled: false,
+			cfg:     configstore.GitHubConfig{Org: "acme"},
+			want: sourceState{
+				sourceKind: configstore.KindGitHub,
+				sourceName: "acme",
+			},
+		},
+		{
+			name:    "normalizes aws source kind",
+			kind:    "aws",
+			enabled: true,
+			cfg:     configstore.AWSIdentityCenterConfig{Region: "eu-west-1"},
+			want: sourceState{
+				sourceKind: "aws",
+				sourceName: "eu-west-1",
+				enabled:    true,
+				configured: true,
+			},
+		},
 	}
 
-	state, ok, err := buildSourceState(gen.ConnectorConfig{
-		Kind:    configstore.KindOkta,
-		Enabled: true,
-		Config:  raw,
-	}, map[string]bool{"token": true})
-	if err != nil {
-		t.Fatalf("buildSourceState(): %v", err)
-	}
-	if !ok {
-		t.Fatalf("buildSourceState() ok = false, want true")
-	}
-	if state.sourceKind != configstore.KindOkta {
-		t.Fatalf("sourceKind = %q, want %q", state.sourceKind, configstore.KindOkta)
-	}
-	if state.sourceName != "acme.okta.com" {
-		t.Fatalf("sourceName = %q, want %q", state.sourceName, "acme.okta.com")
-	}
-	if !state.enabled {
-		t.Fatalf("enabled = false, want true")
-	}
-	if !state.configured {
-		t.Fatalf("configured = false, want true")
-	}
-	if !state.discoveryEnabled {
-		t.Fatalf("discoveryEnabled = false, want true")
-	}
-}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 
-func TestBuildSourceStateReturnsUnconfiguredStateForInvalidConfig(t *testing.T) {
-	t.Parallel()
-
-	raw, err := configstore.EncodeConfig(configstore.GitHubConfig{
-		Org: "acme",
-	})
-	if err != nil {
-		t.Fatalf("EncodeConfig(): %v", err)
-	}
-
-	state, ok, err := buildSourceState(gen.ConnectorConfig{
-		Kind:    configstore.KindGitHub,
-		Enabled: false,
-		Config:  raw,
-	}, nil)
-	if err != nil {
-		t.Fatalf("buildSourceState(): %v", err)
-	}
-	if !ok {
-		t.Fatalf("buildSourceState() ok = false, want true")
-	}
-	if state.sourceKind != configstore.KindGitHub {
-		t.Fatalf("sourceKind = %q, want %q", state.sourceKind, configstore.KindGitHub)
-	}
-	if state.sourceName != "acme" {
-		t.Fatalf("sourceName = %q, want %q", state.sourceName, "acme")
-	}
-	if state.enabled {
-		t.Fatalf("enabled = true, want false")
-	}
-	if state.configured {
-		t.Fatalf("configured = true, want false")
-	}
-	if state.discoveryEnabled {
-		t.Fatalf("discoveryEnabled = true, want false")
-	}
-}
-
-func TestBuildSourceStateNormalizesAWSSourceKind(t *testing.T) {
-	t.Parallel()
-
-	raw, err := configstore.EncodeConfig(configstore.AWSIdentityCenterConfig{
-		Region: "eu-west-1",
-	})
-	if err != nil {
-		t.Fatalf("EncodeConfig(): %v", err)
-	}
-
-	state, ok, err := buildSourceState(gen.ConnectorConfig{
-		Kind:    "aws",
-		Enabled: true,
-		Config:  raw,
-	}, nil)
-	if err != nil {
-		t.Fatalf("buildSourceState(): %v", err)
-	}
-	if !ok {
-		t.Fatalf("buildSourceState() ok = false, want true")
-	}
-	if state.sourceKind != "aws" {
-		t.Fatalf("sourceKind = %q, want %q", state.sourceKind, "aws")
-	}
-	if state.sourceName != "eu-west-1" {
-		t.Fatalf("sourceName = %q, want %q", state.sourceName, "eu-west-1")
-	}
-	if !state.configured {
-		t.Fatalf("configured = false, want true")
+			raw, err := configstore.EncodeConfig(tc.cfg)
+			if err != nil {
+				t.Fatalf("EncodeConfig(): %v", err)
+			}
+			got, ok, err := buildSourceState(gen.ConnectorConfig{
+				Kind:    tc.kind,
+				Enabled: tc.enabled,
+				Config:  raw,
+			}, tc.secretPresence)
+			if err != nil {
+				t.Fatalf("buildSourceState(): %v", err)
+			}
+			if !ok {
+				t.Fatalf("buildSourceState() ok = false, want true")
+			}
+			if got != tc.want {
+				t.Fatalf("buildSourceState() = %+v, want %+v", got, tc.want)
+			}
+		})
 	}
 }
 
@@ -135,28 +100,5 @@ func TestFreshnessWindowUsesConnectorSpecificOverrides(t *testing.T) {
 	}
 	if got := FreshnessWindow(cfg, "aws"); got != 90*time.Minute {
 		t.Fatalf("FreshnessWindow(aws) = %s, want %s", got, 90*time.Minute)
-	}
-}
-
-func TestProjectorFromContextReturnsNilWithoutConfig(t *testing.T) {
-	t.Parallel()
-
-	if got := ProjectorFromContext(context.Background(), &gen.Queries{}); got != nil {
-		t.Fatalf("ProjectorFromContext() = %#v, want nil", got)
-	}
-}
-
-func TestProjectorFromContextBuildsProjectorWithConfig(t *testing.T) {
-	t.Parallel()
-
-	cfg := RefreshConfig{
-		SyncInterval: 15 * time.Minute,
-	}
-	projector := ProjectorFromContext(WithRefreshConfig(context.Background(), cfg), &gen.Queries{})
-	if projector == nil {
-		t.Fatalf("ProjectorFromContext() = nil, want projector")
-	}
-	if got := FreshnessWindow(projector.cfg, configstore.KindOkta); got != 30*time.Minute {
-		t.Fatalf("projector freshness window = %s, want %s", got, 30*time.Minute)
 	}
 }

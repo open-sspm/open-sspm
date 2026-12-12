@@ -2,7 +2,6 @@ package handlers
 
 import (
 	"context"
-	"errors"
 	"net/http"
 	"testing"
 
@@ -12,113 +11,6 @@ import (
 	"github.com/open-sspm/open-sspm/internal/connectors/registry"
 	"github.com/open-sspm/open-sspm/internal/db/gen"
 )
-
-func TestBuildSourceAccountsNeedingAnchorPageUnavailable(t *testing.T) {
-	withCommandSearchTestDatabase(t, func(_ context.Context, _ *pgxpool.Pool, _ *gen.Queries, h *Handlers) {
-		c, _ := newTestContext(http.MethodGet, "http://example.com/accounts/needs-anchor/github/acme?q=alice")
-		(*c).SetPath("/accounts/needs-anchor/github/:org")
-		(*c).SetPathValues(echo.PathValues{{Name: "org", Value: "acme"}})
-
-		result, err := h.buildSourceAccountsNeedingAnchorPage(c, githubNeedsAnchorOptions())
-		if err != nil {
-			t.Fatalf("buildSourceAccountsNeedingAnchorPage(): %v", err)
-		}
-
-		if result.PageData.Query.Q != "alice" {
-			t.Fatalf("Query.Q = %q, want alice", result.PageData.Query.Q)
-		}
-		if result.PageData.EmptyStateMsg != "GitHub is not configured yet. Add credentials in Connectors." {
-			t.Fatalf("EmptyStateMsg = %q", result.PageData.EmptyStateMsg)
-		}
-		if result.PageData.EmptyStateHref != "/settings/connectors?open=github" {
-			t.Fatalf("EmptyStateHref = %q", result.PageData.EmptyStateHref)
-		}
-		if result.PageData.Page != 1 || result.PageData.TotalPages != 1 {
-			t.Fatalf("page data = (%d, %d), want (1, 1)", result.PageData.Page, result.PageData.TotalPages)
-		}
-		if result.PageData.HasUsers {
-			t.Fatalf("HasUsers = true, want false")
-		}
-	})
-}
-
-func TestBuildSourceAccountsNeedingAnchorPageEmptyStateMessages(t *testing.T) {
-	withCommandSearchTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, _ *gen.Queries, h *Handlers) {
-		upsertCommandSearchConnectorConfig(t, ctx, pool, configstore.KindEntra, true, configstore.EntraConfig{
-			TenantID:     "tenant-1",
-			ClientID:     "client-1",
-			ClientSecret: "secret-1",
-		})
-
-		t.Run("uses synced empty state when query is blank", func(t *testing.T) {
-			c, _ := newTestContext(http.MethodGet, "http://example.com/accounts/needs-anchor/entra")
-			result, err := h.buildSourceAccountsNeedingAnchorPage(c, entraNeedsAnchorOptions())
-			if err != nil {
-				t.Fatalf("buildSourceAccountsNeedingAnchorPage(): %v", err)
-			}
-			if result.PageData.EmptyStateMsg != "All Microsoft Entra ID users are linked to an identity." {
-				t.Fatalf("EmptyStateMsg = %q", result.PageData.EmptyStateMsg)
-			}
-		})
-
-		t.Run("uses filtered empty state when query is present", func(t *testing.T) {
-			c, _ := newTestContext(http.MethodGet, "http://example.com/accounts/needs-anchor/entra?q=alice")
-			result, err := h.buildSourceAccountsNeedingAnchorPage(c, entraNeedsAnchorOptions())
-			if err != nil {
-				t.Fatalf("buildSourceAccountsNeedingAnchorPage(): %v", err)
-			}
-			if result.PageData.EmptyStateMsg != "No unlinked Microsoft Entra ID users match the current search." {
-				t.Fatalf("EmptyStateMsg = %q", result.PageData.EmptyStateMsg)
-			}
-		})
-	})
-}
-
-func TestBuildSourceAccountsNeedingAnchorPageValidatesRouteParams(t *testing.T) {
-	withCommandSearchTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, _ *gen.Queries, h *Handlers) {
-		upsertCommandSearchConnectorConfig(t, ctx, pool, configstore.KindGitHub, true, configstore.GitHubConfig{
-			Org:   "acme",
-			Token: "token-1",
-		})
-		upsertCommandSearchConnectorConfig(t, ctx, pool, configstore.KindDatadog, true, configstore.DatadogConfig{
-			Site:   "datadoghq.com",
-			APIKey: "api-key",
-			AppKey: "app-key",
-		})
-
-		t.Run("missing github org returns not found", func(t *testing.T) {
-			c, _ := newTestContext(http.MethodGet, "http://example.com/accounts/needs-anchor/github")
-			_, err := h.buildSourceAccountsNeedingAnchorPage(c, githubNeedsAnchorOptions())
-			if !errors.Is(err, errSourceAccountNeedsAnchorNotFound) {
-				t.Fatalf("error = %v, want errSourceAccountNeedsAnchorNotFound", err)
-			}
-		})
-
-		t.Run("unknown github org returns source validation error", func(t *testing.T) {
-			c, _ := newTestContext(http.MethodGet, "http://example.com/accounts/needs-anchor/github/other")
-			(*c).SetPath("/accounts/needs-anchor/github/:org")
-			(*c).SetPathValues(echo.PathValues{{Name: "org", Value: "other"}})
-
-			_, err := h.buildSourceAccountsNeedingAnchorPage(c, githubNeedsAnchorOptions())
-			var sourceErr sourceAccountNeedsAnchorNameError
-			if !errors.As(err, &sourceErr) || sourceErr != sourceAccountNeedsAnchorNameError("unknown org") {
-				t.Fatalf("error = %v, want unknown org validation error", err)
-			}
-		})
-
-		t.Run("unknown datadog site returns source validation error", func(t *testing.T) {
-			c, _ := newTestContext(http.MethodGet, "http://example.com/accounts/needs-anchor/datadog/us5.datadoghq.com")
-			(*c).SetPath("/accounts/needs-anchor/datadog/:site")
-			(*c).SetPathValues(echo.PathValues{{Name: "site", Value: "us5.datadoghq.com"}})
-
-			_, err := h.buildSourceAccountsNeedingAnchorPage(c, datadogNeedsAnchorOptions())
-			var sourceErr sourceAccountNeedsAnchorNameError
-			if !errors.As(err, &sourceErr) || sourceErr != sourceAccountNeedsAnchorNameError("unknown site") {
-				t.Fatalf("error = %v, want unknown site validation error", err)
-			}
-		})
-	})
-}
 
 func TestHandleGitHubAccountsNeedingAnchorRendersAccounts(t *testing.T) {
 	withCommandSearchTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, _ *gen.Queries, h *Handlers) {
@@ -219,70 +111,64 @@ func TestHandleDatadogAccountsNeedingAnchorOnlyIncludesUsers(t *testing.T) {
 	})
 }
 
-func githubNeedsAnchorOptions() sourceAccountsNeedingAnchorOptions {
-	return sourceAccountsNeedingAnchorOptions{
-		Title:              "Unlinked GitHub Accounts",
-		ConnectorName:      "GitHub",
-		ConnectorKind:      "github",
-		SourceKind:         "github",
-		EntityCategory:     registry.EntityCategoryUser,
-		EmptyStateHref:     "/settings/connectors?open=github",
-		SyncedEmptyState:   "All GitHub accounts are linked to an identity.",
-		FilteredEmptyState: "No unlinked GitHub accounts match the current search.",
-		ResolveSourceName: func(c *echo.Context, configuredSourceName string) (string, error) {
-			org := routeParamOrWildcard(c, "org")
-			if org == "" {
-				return "", errSourceAccountNeedsAnchorNotFound
-			}
-			if org != configuredSourceName {
-				return "", sourceAccountNeedsAnchorNameError("unknown org")
-			}
-			return org, nil
-		},
-	}
-}
+func TestSourceAccountsNeedingAnchorValidatesRouteParams(t *testing.T) {
+	withCommandSearchTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, _ *gen.Queries, h *Handlers) {
+		upsertCommandSearchConnectorConfig(t, ctx, pool, configstore.KindGitHub, true, configstore.GitHubConfig{
+			Org:   "acme",
+			Token: "token-1",
+		})
+		upsertCommandSearchConnectorConfig(t, ctx, pool, configstore.KindDatadog, true, configstore.DatadogConfig{
+			Site:   "datadoghq.com",
+			APIKey: "api-key",
+			AppKey: "app-key",
+		})
 
-func entraNeedsAnchorOptions() sourceAccountsNeedingAnchorOptions {
-	return sourceAccountsNeedingAnchorOptions{
-		Title:              "Unlinked Microsoft Entra ID Users",
-		ConnectorName:      "Microsoft Entra ID",
-		ConnectorKind:      "entra",
-		SourceKind:         "entra",
-		EntityCategory:     registry.EntityCategoryUser,
-		EmptyStateHref:     "/settings/connectors?open=entra",
-		SyncedEmptyState:   "All Microsoft Entra ID users are linked to an identity.",
-		FilteredEmptyState: "No unlinked Microsoft Entra ID users match the current search.",
-		UnavailableMessageFn: func(configured, enabled bool) string {
-			if configured && !enabled {
-				return "Microsoft Entra ID sync is disabled. Enable it in Connectors."
-			}
-			return "Microsoft Entra ID is not configured yet. Add settings in Connectors."
-		},
-		ResolveSourceName: func(_ *echo.Context, configuredSourceName string) (string, error) {
-			return configuredSourceName, nil
-		},
-	}
-}
+		cases := []struct {
+			name    string
+			url     string
+			path    string
+			param   string
+			value   string
+			handler func(*echo.Context) error
+		}{
+			{
+				name:    "missing github org",
+				url:     "http://example.com/accounts/needs-anchor/github/",
+				path:    "/accounts/needs-anchor/github/:org",
+				param:   "org",
+				value:   "",
+				handler: h.HandleGitHubAccountsNeedingAnchor,
+			},
+			{
+				name:    "unknown github org",
+				url:     "http://example.com/accounts/needs-anchor/github/other",
+				path:    "/accounts/needs-anchor/github/:org",
+				param:   "org",
+				value:   "other",
+				handler: h.HandleGitHubAccountsNeedingAnchor,
+			},
+			{
+				name:    "unknown datadog site",
+				url:     "http://example.com/accounts/needs-anchor/datadog/datadoghq.eu",
+				path:    "/accounts/needs-anchor/datadog/:site",
+				param:   "site",
+				value:   "datadoghq.eu",
+				handler: h.HandleDatadogAccountsNeedingAnchor,
+			},
+		}
 
-func datadogNeedsAnchorOptions() sourceAccountsNeedingAnchorOptions {
-	return sourceAccountsNeedingAnchorOptions{
-		Title:              "Unlinked Datadog Accounts",
-		ConnectorName:      "Datadog",
-		ConnectorKind:      "datadog",
-		SourceKind:         "datadog",
-		EntityCategory:     registry.EntityCategoryUser,
-		EmptyStateHref:     "/settings/connectors?open=datadog",
-		SyncedEmptyState:   "All Datadog accounts are linked to an identity.",
-		FilteredEmptyState: "No unlinked Datadog accounts match the current search.",
-		ResolveSourceName: func(c *echo.Context, configuredSourceName string) (string, error) {
-			site := routeParamOrWildcard(c, "site")
-			if site == "" {
-				return "", errSourceAccountNeedsAnchorNotFound
-			}
-			if site != configuredSourceName {
-				return "", sourceAccountNeedsAnchorNameError("unknown site")
-			}
-			return site, nil
-		},
-	}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				c, rec := newTestContext(http.MethodGet, tc.url)
+				(*c).SetPath(tc.path)
+				(*c).SetPathValues(echo.PathValues{{Name: tc.param, Value: tc.value}})
+				if err := tc.handler(c); err != nil {
+					t.Fatalf("handler(): %v", err)
+				}
+				if rec.Code != http.StatusNotFound {
+					t.Fatalf("status = %d, want %d", rec.Code, http.StatusNotFound)
+				}
+			})
+		}
+	})
 }

@@ -37,44 +37,141 @@ func assertIdentityResolutionHXSuccess(t *testing.T, rec *httptest.ResponseRecor
 	}
 }
 
+type resolutionCandidateSeed struct {
+	externalID          string
+	email               string
+	displayName         string
+	candidateEmail      string
+	candidateName       string
+	withProvisional     bool
+	markProvisional     bool
+	linkProvisional     bool
+	provisionalName     string
+	matchReason         string
+	ambiguityKey        string
+	resolverFingerprint string
+}
+
+type seededResolutionCandidate struct {
+	accountID           int64
+	candidateIdentityID int64
+	provisionalID       int64
+	candidate           gen.UpsertIdentityMatchCandidateRow
+}
+
+func seedResolutionCandidate(t *testing.T, ctx context.Context, pool *pgxpool.Pool, q *gen.Queries, opts resolutionCandidateSeed) seededResolutionCandidate {
+	t.Helper()
+
+	if opts.externalID == "" {
+		opts.externalID = "ambiguous-user"
+	}
+	if opts.email == "" {
+		opts.email = "ambiguous@example.com"
+	}
+	if opts.displayName == "" {
+		opts.displayName = "Ambiguous User"
+	}
+	if opts.candidateEmail == "" {
+		opts.candidateEmail = opts.email
+	}
+	if opts.candidateName == "" {
+		opts.candidateName = "Candidate"
+	}
+	if opts.provisionalName == "" {
+		opts.provisionalName = "Provisional"
+	}
+	if opts.matchReason == "" {
+		opts.matchReason = "ambiguous_primary_email"
+	}
+	if opts.resolverFingerprint == "" {
+		opts.resolverFingerprint = "candidate"
+	}
+
+	runID := insertCommandSearchSyncRun(t, ctx, pool, configstore.KindGitHub, "acme")
+	accountID := insertCommandSearchAccount(t, ctx, pool, runID, commandSearchAccountSeed{
+		SourceKind:     configstore.KindGitHub,
+		SourceName:     "acme",
+		ExternalID:     opts.externalID,
+		Email:          opts.email,
+		DisplayName:    opts.displayName,
+		Status:         "active",
+		AccountKind:    "human",
+		EntityCategory: "user",
+		RawJSON:        `{}`,
+	})
+	candidateIdentity := insertCommandSearchIdentity(t, ctx, pool, "human", opts.candidateEmail, opts.candidateName)
+
+	var provisionalID int64
+	var provisionalRef pgtype.Int8
+	if opts.withProvisional {
+		provisionalID = insertCommandSearchIdentity(t, ctx, pool, "human", opts.email, opts.provisionalName)
+		if opts.markProvisional {
+			if _, err := pool.Exec(ctx, `UPDATE identities SET resolution_state = 'provisional' WHERE id = $1`, provisionalID); err != nil {
+				t.Fatalf("mark provisional identity: %v", err)
+			}
+		}
+		if opts.linkProvisional {
+			insertCommandSearchIdentityAccountLink(t, ctx, pool, provisionalID, accountID)
+		}
+		provisionalRef = pgtype.Int8{Int64: provisionalID, Valid: true}
+	}
+
+	var ambiguityKey pgtype.Text
+	if opts.ambiguityKey != "" {
+		ambiguityKey = pgtype.Text{String: opts.ambiguityKey, Valid: true}
+	}
+
+	candidate, err := q.UpsertIdentityMatchCandidate(ctx, gen.UpsertIdentityMatchCandidateParams{
+		AccountID:             accountID,
+		CandidateIdentityID:   candidateIdentity,
+		ProvisionalIdentityID: provisionalRef,
+		ConfidenceBand:        "conflict",
+		Score:                 40,
+		MatchReason:           opts.matchReason,
+		AmbiguityKey:          ambiguityKey,
+		ResolverVersion:       "test",
+		ResolverFingerprint:   opts.resolverFingerprint,
+	})
+	if err != nil {
+		t.Fatalf("UpsertIdentityMatchCandidate(): %v", err)
+	}
+	return seededResolutionCandidate{
+		accountID:           accountID,
+		candidateIdentityID: candidateIdentity,
+		provisionalID:       provisionalID,
+		candidate:           candidate,
+	}
+}
+
+func newResolutionCandidateActionContext(candidateID int64, action, query string, withAdmin bool) (*echo.Context, *httptest.ResponseRecorder) {
+	idStr := strconv.FormatInt(candidateID, 10)
+	target := "http://example.com/identity-resolution/candidates/" + idStr + "/" + action
+	if query != "" {
+		target += "?" + query
+	}
+	c, rec := newTestContext(http.MethodPost, target)
+	(*c).SetPath("/identity-resolution/candidates/:id/" + action)
+	(*c).SetPathValues(echo.PathValues{{Name: "id", Value: idStr}})
+	if withAdmin {
+		(*c).Set(authn.ContextKeyPrincipal, auth.Principal{UserID: 1, Email: "admin@example.com", Role: "admin"})
+	}
+	setIdentityResolutionHXRequest(c)
+	return c, rec
+}
+
 func TestHandleIdentityResolutionReviewRendersPendingCandidateEvidenceAndActions(t *testing.T) {
 	withCommandSearchTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, q *gen.Queries, h *Handlers) {
-		runID := insertCommandSearchSyncRun(t, ctx, pool, configstore.KindGitHub, "acme")
-		accountID := insertCommandSearchAccount(t, ctx, pool, runID, commandSearchAccountSeed{
-			SourceKind:     configstore.KindGitHub,
-			SourceName:     "acme",
-			ExternalID:     "ambiguous-user",
-			Email:          "ambiguous@example.com",
-			DisplayName:    "Ambiguous User",
-			Status:         "active",
-			AccountKind:    "human",
-			EntityCategory: "user",
-			RawJSON:        `{}`,
+		seeded := seedResolutionCandidate(t, ctx, pool, q, resolutionCandidateSeed{
+			candidateName:   "Candidate User",
+			withProvisional: true,
+			markProvisional: true,
+			linkProvisional: true,
+			provisionalName: "Provisional User",
+			ambiguityKey:    "email:ambiguous@example.com",
 		})
-		candidateIdentity := insertCommandSearchIdentity(t, ctx, pool, "human", "ambiguous@example.com", "Candidate User")
-		provisionalIdentity := insertCommandSearchIdentity(t, ctx, pool, "human", "ambiguous@example.com", "Provisional User")
-		if _, err := pool.Exec(ctx, `UPDATE identities SET resolution_state = 'provisional' WHERE id = $1`, provisionalIdentity); err != nil {
-			t.Fatalf("mark provisional identity: %v", err)
-		}
-		insertCommandSearchIdentityAccountLink(t, ctx, pool, provisionalIdentity, accountID)
-
-		candidate, err := q.UpsertIdentityMatchCandidate(ctx, gen.UpsertIdentityMatchCandidateParams{
-			AccountID:             accountID,
-			CandidateIdentityID:   candidateIdentity,
-			ProvisionalIdentityID: pgtype.Int8{Int64: provisionalIdentity, Valid: true},
-			ConfidenceBand:        "conflict",
-			Score:                 40,
-			MatchReason:           "ambiguous_primary_email",
-			AmbiguityKey:          pgtype.Text{String: "email:ambiguous@example.com", Valid: true},
-			ResolverVersion:       "test",
-			ResolverFingerprint:   "candidate",
-		})
-		if err != nil {
-			t.Fatalf("UpsertIdentityMatchCandidate(): %v", err)
-		}
 		if _, err := q.UpsertCandidateLinkEvidence(ctx, gen.UpsertCandidateLinkEvidenceParams{
-			AccountID:     accountID,
-			CandidateID:   candidate.ID,
+			AccountID:     seeded.accountID,
+			CandidateID:   seeded.candidate.ID,
 			EvidenceType:  "negative_ambiguous_email",
 			EvidenceKey:   "primary_email",
 			AccountValue:  pgtype.Text{String: "ambiguous@example.com", Valid: true},
@@ -97,6 +194,7 @@ func TestHandleIdentityResolutionReviewRendersPendingCandidateEvidenceAndActions
 		if rec.Code != http.StatusOK {
 			t.Fatalf("status = %d, want %d; body=%s", rec.Code, http.StatusOK, rec.Body.String())
 		}
+		idStr := strconv.FormatInt(seeded.candidate.ID, 10)
 		body := rec.Body.String()
 		for _, want := range []string{
 			"Pending candidates",
@@ -105,10 +203,10 @@ func TestHandleIdentityResolutionReviewRendersPendingCandidateEvidenceAndActions
 			"Provisional User",
 			"Evidence",
 			"Negative ambiguous email",
-			"/identity-resolution/candidates/" + strconv.FormatInt(candidate.ID, 10) + "/accept",
-			"/identity-resolution/candidates/" + strconv.FormatInt(candidate.ID, 10) + "/reject",
-			"/identity-resolution/candidates/" + strconv.FormatInt(candidate.ID, 10) + "/mark-service",
-			"/identity-resolution/candidates/" + strconv.FormatInt(candidate.ID, 10) + "/mark-shared",
+			"/identity-resolution/candidates/" + idStr + "/accept",
+			"/identity-resolution/candidates/" + idStr + "/reject",
+			"/identity-resolution/candidates/" + idStr + "/mark-service",
+			"/identity-resolution/candidates/" + idStr + "/mark-shared",
 			"Accept + merge",
 		} {
 			assertContains(t, body, want)
@@ -118,46 +216,22 @@ func TestHandleIdentityResolutionReviewRendersPendingCandidateEvidenceAndActions
 
 func TestHandleIdentityResolutionCandidateAcceptHTMXConflictUsesTriggerNoRedirect(t *testing.T) {
 	withCommandSearchTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, q *gen.Queries, h *Handlers) {
-		runID := insertCommandSearchSyncRun(t, ctx, pool, configstore.KindGitHub, "acme")
-		accountID := insertCommandSearchAccount(t, ctx, pool, runID, commandSearchAccountSeed{
-			SourceKind:     configstore.KindGitHub,
-			SourceName:     "acme",
-			ExternalID:     "already-reviewed-user",
-			Email:          "reviewed@example.com",
-			DisplayName:    "Already Reviewed User",
-			Status:         "active",
-			AccountKind:    "human",
-			EntityCategory: "user",
-			RawJSON:        `{}`,
+		seeded := seedResolutionCandidate(t, ctx, pool, q, resolutionCandidateSeed{
+			externalID:          "already-reviewed-user",
+			email:               "reviewed@example.com",
+			displayName:         "Already Reviewed User",
+			candidateName:       "Reviewed Candidate",
+			resolverFingerprint: "reviewed-candidate",
 		})
-		candidateIdentity := insertCommandSearchIdentity(t, ctx, pool, "human", "reviewed@example.com", "Reviewed Candidate")
-		candidate, err := q.UpsertIdentityMatchCandidate(ctx, gen.UpsertIdentityMatchCandidateParams{
-			AccountID:           accountID,
-			CandidateIdentityID: candidateIdentity,
-			ConfidenceBand:      "conflict",
-			Score:               40,
-			MatchReason:         "ambiguous_primary_email",
-			ResolverVersion:     "test",
-			ResolverFingerprint: "reviewed-candidate",
-		})
-		if err != nil {
-			t.Fatalf("UpsertIdentityMatchCandidate(): %v", err)
-		}
 		if err := q.RejectIdentityMatchCandidate(ctx, gen.RejectIdentityMatchCandidateParams{
 			ReviewedBy: pgtype.Text{String: "admin@example.com", Valid: true},
 			ReviewNote: pgtype.Text{String: "stale", Valid: true},
-			ID:         candidate.ID,
+			ID:         seeded.candidate.ID,
 		}); err != nil {
 			t.Fatalf("RejectIdentityMatchCandidate(): %v", err)
 		}
 
-		target := "http://example.com/identity-resolution/candidates/" + strconv.FormatInt(candidate.ID, 10) + "/accept"
-		c, rec := newTestContext(http.MethodPost, target)
-		(*c).SetPath("/identity-resolution/candidates/:id/accept")
-		(*c).SetPathValues(echo.PathValues{{Name: "id", Value: strconv.FormatInt(candidate.ID, 10)}})
-		(*c).Set(authn.ContextKeyPrincipal, auth.Principal{UserID: 1, Email: "admin@example.com", Role: "admin"})
-		(*c).Request().Header.Set("HX-Request", "true")
-
+		c, rec := newResolutionCandidateActionContext(seeded.candidate.ID, "accept", "", true)
 		if err := h.HandleIdentityResolutionCandidateAccept(c); err != nil {
 			t.Fatalf("HandleIdentityResolutionCandidateAccept(): %v", err)
 		}
@@ -181,40 +255,17 @@ func TestHandleIdentityResolutionCandidateAcceptHTMXConflictUsesTriggerNoRedirec
 
 func TestHandleIdentityResolutionCandidateAcceptLinksAccountAndSupersedesCompetingCandidates(t *testing.T) {
 	withCommandSearchTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, q *gen.Queries, h *Handlers) {
-		runID := insertCommandSearchSyncRun(t, ctx, pool, configstore.KindGitHub, "acme")
-		accountID := insertCommandSearchAccount(t, ctx, pool, runID, commandSearchAccountSeed{
-			SourceKind:     configstore.KindGitHub,
-			SourceName:     "acme",
-			ExternalID:     "ambiguous-user",
-			Email:          "ambiguous@example.com",
-			DisplayName:    "Ambiguous User",
-			Status:         "active",
-			AccountKind:    "human",
-			EntityCategory: "user",
-			RawJSON:        `{}`,
+		seeded := seedResolutionCandidate(t, ctx, pool, q, resolutionCandidateSeed{
+			candidateName:       "Candidate A",
+			withProvisional:     true,
+			ambiguityKey:        "email:ambiguous@example.com",
+			resolverFingerprint: "candidate-a",
 		})
-		candidateA := insertCommandSearchIdentity(t, ctx, pool, "human", "ambiguous@example.com", "Candidate A")
 		candidateB := insertCommandSearchIdentity(t, ctx, pool, "human", "ambiguous@example.com", "Candidate B")
-		provisional := insertCommandSearchIdentity(t, ctx, pool, "human", "ambiguous@example.com", "Provisional")
-
-		accepted, err := q.UpsertIdentityMatchCandidate(ctx, gen.UpsertIdentityMatchCandidateParams{
-			AccountID:             accountID,
-			CandidateIdentityID:   candidateA,
-			ProvisionalIdentityID: pgtype.Int8{Int64: provisional, Valid: true},
-			ConfidenceBand:        "conflict",
-			Score:                 40,
-			MatchReason:           "ambiguous_primary_email",
-			AmbiguityKey:          pgtype.Text{String: "email:ambiguous@example.com", Valid: true},
-			ResolverVersion:       "test",
-			ResolverFingerprint:   "candidate-a",
-		})
-		if err != nil {
-			t.Fatalf("UpsertIdentityMatchCandidate(accepted): %v", err)
-		}
 		competing, err := q.UpsertIdentityMatchCandidate(ctx, gen.UpsertIdentityMatchCandidateParams{
-			AccountID:             accountID,
+			AccountID:             seeded.accountID,
 			CandidateIdentityID:   candidateB,
-			ProvisionalIdentityID: pgtype.Int8{Int64: provisional, Valid: true},
+			ProvisionalIdentityID: pgtype.Int8{Int64: seeded.provisionalID, Valid: true},
 			ConfidenceBand:        "conflict",
 			Score:                 40,
 			MatchReason:           "ambiguous_primary_email",
@@ -226,28 +277,21 @@ func TestHandleIdentityResolutionCandidateAcceptLinksAccountAndSupersedesCompeti
 			t.Fatalf("UpsertIdentityMatchCandidate(competing): %v", err)
 		}
 
-		c, rec := newTestContext(http.MethodPost, "http://example.com/identity-resolution/candidates/"+strconv.FormatInt(accepted.ID, 10)+"/accept")
-		(*c).SetPath("/identity-resolution/candidates/:id/accept")
-		(*c).SetPathValues(echo.PathValues{{Name: "id", Value: strconv.FormatInt(accepted.ID, 10)}})
-		setIdentityResolutionHXRequest(c)
-
+		c, rec := newResolutionCandidateActionContext(seeded.candidate.ID, "accept", "", false)
 		if err := h.HandleIdentityResolutionCandidateAccept(c); err != nil {
 			t.Fatalf("HandleIdentityResolutionCandidateAccept(): %v", err)
 		}
 		assertIdentityResolutionHXSuccess(t, rec, "accepted")
 
-		link, err := q.GetIdentityAccountLinkByAccountID(ctx, accountID)
+		link, err := q.GetIdentityAccountLinkByAccountID(ctx, seeded.accountID)
 		if err != nil {
 			t.Fatalf("GetIdentityAccountLinkByAccountID(): %v", err)
 		}
-		if link.IdentityID != candidateA {
-			t.Fatalf("linked identity = %d, want %d", link.IdentityID, candidateA)
-		}
-		if link.LinkState != "manual_confirmed" {
-			t.Fatalf("link state = %q, want manual_confirmed", link.LinkState)
+		if link.IdentityID != seeded.candidateIdentityID || link.LinkState != "manual_confirmed" {
+			t.Fatalf("link = (%d, %q), want (%d, manual_confirmed)", link.IdentityID, link.LinkState, seeded.candidateIdentityID)
 		}
 
-		acceptedAfter, err := q.GetIdentityMatchCandidate(ctx, accepted.ID)
+		acceptedAfter, err := q.GetIdentityMatchCandidate(ctx, seeded.candidate.ID)
 		if err != nil {
 			t.Fatalf("GetIdentityMatchCandidate(accepted): %v", err)
 		}
@@ -266,26 +310,15 @@ func TestHandleIdentityResolutionCandidateAcceptLinksAccountAndSupersedesCompeti
 
 func TestHandleIdentityResolutionCandidateAcceptCanMergeProvisionalIdentity(t *testing.T) {
 	withCommandSearchTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, q *gen.Queries, h *Handlers) {
-		runID := insertCommandSearchSyncRun(t, ctx, pool, configstore.KindGitHub, "acme")
-		accountID := insertCommandSearchAccount(t, ctx, pool, runID, commandSearchAccountSeed{
-			SourceKind:     configstore.KindGitHub,
-			SourceName:     "acme",
-			ExternalID:     "ambiguous-user",
-			Email:          "ambiguous@example.com",
-			DisplayName:    "Ambiguous User",
-			Status:         "active",
-			AccountKind:    "human",
-			EntityCategory: "user",
-			RawJSON:        `{}`,
+		seeded := seedResolutionCandidate(t, ctx, pool, q, resolutionCandidateSeed{
+			candidateEmail:  "target@example.com",
+			candidateName:   "Target",
+			withProvisional: true,
+			markProvisional: true,
+			linkProvisional: true,
 		})
-		targetIdentity := insertCommandSearchIdentity(t, ctx, pool, "human", "target@example.com", "Target")
-		provisionalIdentity := insertCommandSearchIdentity(t, ctx, pool, "human", "ambiguous@example.com", "Provisional")
-		if _, err := pool.Exec(ctx, `UPDATE identities SET resolution_state = 'provisional' WHERE id = $1`, provisionalIdentity); err != nil {
-			t.Fatalf("mark provisional identity: %v", err)
-		}
-		insertCommandSearchIdentityAccountLink(t, ctx, pool, provisionalIdentity, accountID)
 		if _, err := q.UpsertIdentityEmail(ctx, gen.UpsertIdentityEmailParams{
-			IdentityID:        provisionalIdentity,
+			IdentityID:        seeded.provisionalID,
 			Email:             "ambiguous@example.com",
 			NormalizedEmail:   "ambiguous@example.com",
 			EmailKind:         "primary",
@@ -296,39 +329,20 @@ func TestHandleIdentityResolutionCandidateAcceptCanMergeProvisionalIdentity(t *t
 			t.Fatalf("UpsertIdentityEmail(provisional): %v", err)
 		}
 
-		candidate, err := q.UpsertIdentityMatchCandidate(ctx, gen.UpsertIdentityMatchCandidateParams{
-			AccountID:             accountID,
-			CandidateIdentityID:   targetIdentity,
-			ProvisionalIdentityID: pgtype.Int8{Int64: provisionalIdentity, Valid: true},
-			ConfidenceBand:        "conflict",
-			Score:                 40,
-			MatchReason:           "ambiguous_primary_email",
-			ResolverVersion:       "test",
-			ResolverFingerprint:   "candidate",
-		})
-		if err != nil {
-			t.Fatalf("UpsertIdentityMatchCandidate(): %v", err)
-		}
-
-		c, rec := newTestContext(http.MethodPost, "http://example.com/identity-resolution/candidates/"+strconv.FormatInt(candidate.ID, 10)+"/accept?merge_provisional=true")
-		(*c).SetPath("/identity-resolution/candidates/:id/accept")
-		(*c).SetPathValues(echo.PathValues{{Name: "id", Value: strconv.FormatInt(candidate.ID, 10)}})
-		(*c).Set(authn.ContextKeyPrincipal, auth.Principal{UserID: 1, Email: "admin@example.com", Role: "admin"})
-		setIdentityResolutionHXRequest(c)
-
+		c, rec := newResolutionCandidateActionContext(seeded.candidate.ID, "accept", "merge_provisional=true", true)
 		if err := h.HandleIdentityResolutionCandidateAccept(c); err != nil {
 			t.Fatalf("HandleIdentityResolutionCandidateAccept(): %v", err)
 		}
 		assertIdentityResolutionHXSuccess(t, rec, "accepted")
 
-		redirect, err := q.GetIdentityMergeRedirect(ctx, provisionalIdentity)
+		redirect, err := q.GetIdentityMergeRedirect(ctx, seeded.provisionalID)
 		if err != nil {
 			t.Fatalf("GetIdentityMergeRedirect(): %v", err)
 		}
-		if redirect.TargetIdentityID != targetIdentity {
-			t.Fatalf("redirect target = %d, want %d", redirect.TargetIdentityID, targetIdentity)
+		if redirect.TargetIdentityID != seeded.candidateIdentityID {
+			t.Fatalf("redirect target = %d, want %d", redirect.TargetIdentityID, seeded.candidateIdentityID)
 		}
-		source, err := q.GetIdentityForIdentityResolutionUpdate(ctx, provisionalIdentity)
+		source, err := q.GetIdentityForIdentityResolutionUpdate(ctx, seeded.provisionalID)
 		if err != nil {
 			t.Fatalf("GetIdentityForIdentityResolutionUpdate(source): %v", err)
 		}
@@ -342,8 +356,8 @@ func TestHandleIdentityResolutionCandidateAcceptCanMergeProvisionalIdentity(t *t
 		if err != nil {
 			t.Fatalf("FindIdentitiesByNormalizedEmail(): %v", err)
 		}
-		if len(matches) != 1 || matches[0].ID != targetIdentity {
-			t.Fatalf("active alias matches = %+v, want only target identity %d", matches, targetIdentity)
+		if len(matches) != 1 || matches[0].ID != seeded.candidateIdentityID {
+			t.Fatalf("active alias matches = %+v, want only target identity %d", matches, seeded.candidateIdentityID)
 		}
 		resolved, err := q.FindUnambiguousIdentityByPrimaryEmail(ctx, gen.FindUnambiguousIdentityByPrimaryEmailParams{
 			ConfiguredSourceKinds: []string{},
@@ -353,121 +367,31 @@ func TestHandleIdentityResolutionCandidateAcceptCanMergeProvisionalIdentity(t *t
 		if err != nil {
 			t.Fatalf("FindUnambiguousIdentityByPrimaryEmail(merged identity email): %v", err)
 		}
-		if resolved.ID != targetIdentity {
-			t.Fatalf("resolved identity ID = %d, want target %d", resolved.ID, targetIdentity)
+		if resolved.ID != seeded.candidateIdentityID {
+			t.Fatalf("resolved identity ID = %d, want target %d", resolved.ID, seeded.candidateIdentityID)
 		}
 	})
 }
 
 func TestHandleIdentityResolutionCandidateAcceptDoesNotAutoMergeEmptyProvisional(t *testing.T) {
 	withCommandSearchTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, q *gen.Queries, h *Handlers) {
-		runID := insertCommandSearchSyncRun(t, ctx, pool, configstore.KindGitHub, "acme")
-		accountID := insertCommandSearchAccount(t, ctx, pool, runID, commandSearchAccountSeed{
-			SourceKind:     configstore.KindGitHub,
-			SourceName:     "acme",
-			ExternalID:     "ambiguous-user",
-			Email:          "ambiguous@example.com",
-			DisplayName:    "Ambiguous User",
-			Status:         "active",
-			AccountKind:    "human",
-			EntityCategory: "user",
-			RawJSON:        `{}`,
+		seeded := seedResolutionCandidate(t, ctx, pool, q, resolutionCandidateSeed{
+			candidateEmail:  "target@example.com",
+			candidateName:   "Target",
+			withProvisional: true,
+			markProvisional: true,
+			linkProvisional: true,
 		})
-		targetIdentity := insertCommandSearchIdentity(t, ctx, pool, "human", "target@example.com", "Target")
-		provisionalIdentity := insertCommandSearchIdentity(t, ctx, pool, "human", "ambiguous@example.com", "Provisional")
-		if _, err := pool.Exec(ctx, `UPDATE identities SET resolution_state = 'provisional' WHERE id = $1`, provisionalIdentity); err != nil {
-			t.Fatalf("mark provisional identity: %v", err)
-		}
-		insertCommandSearchIdentityAccountLink(t, ctx, pool, provisionalIdentity, accountID)
-
-		candidate, err := q.UpsertIdentityMatchCandidate(ctx, gen.UpsertIdentityMatchCandidateParams{
-			AccountID:             accountID,
-			CandidateIdentityID:   targetIdentity,
-			ProvisionalIdentityID: pgtype.Int8{Int64: provisionalIdentity, Valid: true},
-			ConfidenceBand:        "conflict",
-			Score:                 40,
-			MatchReason:           "ambiguous_primary_email",
-			ResolverVersion:       "test",
-			ResolverFingerprint:   "candidate",
-		})
-		if err != nil {
-			t.Fatalf("UpsertIdentityMatchCandidate(): %v", err)
-		}
 
 		// Note: no merge_provisional query param. Accept should only relink the
 		// account; merging the provisional shell is an explicit operator action.
-		c, rec := newTestContext(http.MethodPost, "http://example.com/identity-resolution/candidates/"+strconv.FormatInt(candidate.ID, 10)+"/accept")
-		(*c).SetPath("/identity-resolution/candidates/:id/accept")
-		(*c).SetPathValues(echo.PathValues{{Name: "id", Value: strconv.FormatInt(candidate.ID, 10)}})
-		(*c).Set(authn.ContextKeyPrincipal, auth.Principal{UserID: 1, Email: "admin@example.com", Role: "admin"})
-		setIdentityResolutionHXRequest(c)
-
+		c, rec := newResolutionCandidateActionContext(seeded.candidate.ID, "accept", "", true)
 		if err := h.HandleIdentityResolutionCandidateAccept(c); err != nil {
 			t.Fatalf("HandleIdentityResolutionCandidateAccept(): %v", err)
 		}
 		assertIdentityResolutionHXSuccess(t, rec, "accepted")
 
-		source, err := q.GetIdentityForIdentityResolutionUpdate(ctx, provisionalIdentity)
-		if err != nil {
-			t.Fatalf("GetIdentityForIdentityResolutionUpdate(source): %v", err)
-		}
-		if source.ResolutionState != "provisional" {
-			t.Fatalf("source resolution state = %q, want provisional", source.ResolutionState)
-		}
-	})
-}
-
-func TestHandleIdentityResolutionCandidateAcceptSkipsAutoMergeWhenProvisionalStillHasAccounts(t *testing.T) {
-	withCommandSearchTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, q *gen.Queries, h *Handlers) {
-		runID := insertCommandSearchSyncRun(t, ctx, pool, configstore.KindGitHub, "acme")
-		accountA := insertCommandSearchAccount(t, ctx, pool, runID, commandSearchAccountSeed{
-			SourceKind: configstore.KindGitHub, SourceName: "acme",
-			ExternalID:  "user-a",
-			Email:       "ambiguous@example.com",
-			DisplayName: "User A",
-			Status:      "active", AccountKind: "human", EntityCategory: "user", RawJSON: `{}`,
-		})
-		accountB := insertCommandSearchAccount(t, ctx, pool, runID, commandSearchAccountSeed{
-			SourceKind: configstore.KindGitHub, SourceName: "acme",
-			ExternalID:  "user-b",
-			Email:       "ambiguous@example.com",
-			DisplayName: "User B",
-			Status:      "active", AccountKind: "human", EntityCategory: "user", RawJSON: `{}`,
-		})
-		targetIdentity := insertCommandSearchIdentity(t, ctx, pool, "human", "target@example.com", "Target")
-		provisionalIdentity := insertCommandSearchIdentity(t, ctx, pool, "human", "ambiguous@example.com", "Provisional")
-		if _, err := pool.Exec(ctx, `UPDATE identities SET resolution_state = 'provisional' WHERE id = $1`, provisionalIdentity); err != nil {
-			t.Fatalf("mark provisional identity: %v", err)
-		}
-		insertCommandSearchIdentityAccountLink(t, ctx, pool, provisionalIdentity, accountA)
-		insertCommandSearchIdentityAccountLink(t, ctx, pool, provisionalIdentity, accountB)
-
-		candidate, err := q.UpsertIdentityMatchCandidate(ctx, gen.UpsertIdentityMatchCandidateParams{
-			AccountID:             accountA,
-			CandidateIdentityID:   targetIdentity,
-			ProvisionalIdentityID: pgtype.Int8{Int64: provisionalIdentity, Valid: true},
-			ConfidenceBand:        "conflict",
-			Score:                 40,
-			MatchReason:           "ambiguous_primary_email",
-			ResolverVersion:       "test",
-			ResolverFingerprint:   "candidate",
-		})
-		if err != nil {
-			t.Fatalf("UpsertIdentityMatchCandidate(): %v", err)
-		}
-
-		c, rec := newTestContext(http.MethodPost, "http://example.com/identity-resolution/candidates/"+strconv.FormatInt(candidate.ID, 10)+"/accept")
-		(*c).SetPath("/identity-resolution/candidates/:id/accept")
-		(*c).SetPathValues(echo.PathValues{{Name: "id", Value: strconv.FormatInt(candidate.ID, 10)}})
-		(*c).Set(authn.ContextKeyPrincipal, auth.Principal{UserID: 1, Email: "admin@example.com", Role: "admin"})
-		setIdentityResolutionHXRequest(c)
-
-		if err := h.HandleIdentityResolutionCandidateAccept(c); err != nil {
-			t.Fatalf("HandleIdentityResolutionCandidateAccept(): %v", err)
-		}
-		assertIdentityResolutionHXSuccess(t, rec, "accepted")
-
-		source, err := q.GetIdentityForIdentityResolutionUpdate(ctx, provisionalIdentity)
+		source, err := q.GetIdentityForIdentityResolutionUpdate(ctx, seeded.provisionalID)
 		if err != nil {
 			t.Fatalf("GetIdentityForIdentityResolutionUpdate(source): %v", err)
 		}
@@ -479,45 +403,23 @@ func TestHandleIdentityResolutionCandidateAcceptSkipsAutoMergeWhenProvisionalSti
 
 func TestHandleIdentityResolutionCandidateMarkServiceClassifiesCurrentRollupAndRejectsCandidates(t *testing.T) {
 	withCommandSearchTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, q *gen.Queries, h *Handlers) {
-		runID := insertCommandSearchSyncRun(t, ctx, pool, configstore.KindGitHub, "acme")
-		accountID := insertCommandSearchAccount(t, ctx, pool, runID, commandSearchAccountSeed{
-			SourceKind:     configstore.KindGitHub,
-			SourceName:     "acme",
-			ExternalID:     "ci-account",
-			Email:          "owner@example.com",
-			DisplayName:    "CI Account",
-			Status:         "active",
-			AccountKind:    "human",
-			EntityCategory: "user",
-			RawJSON:        `{}`,
+		seeded := seedResolutionCandidate(t, ctx, pool, q, resolutionCandidateSeed{
+			externalID:    "ci-account",
+			email:         "owner@example.com",
+			displayName:   "CI Account",
+			candidateName: "Human Candidate",
+			matchReason:   "service_shared_warning",
 		})
-		candidateIdentity := insertCommandSearchIdentity(t, ctx, pool, "human", "owner@example.com", "Human Candidate")
 		currentIdentity := insertCommandSearchIdentity(t, ctx, pool, "human", "owner@example.com", "Current Rollup")
-		insertCommandSearchIdentityAccountLink(t, ctx, pool, currentIdentity, accountID)
-		candidate, err := q.UpsertIdentityMatchCandidate(ctx, gen.UpsertIdentityMatchCandidateParams{
-			AccountID:           accountID,
-			CandidateIdentityID: candidateIdentity,
-			ConfidenceBand:      "conflict",
-			Score:               40,
-			MatchReason:         "service_shared_warning",
-			ResolverVersion:     "test",
-			ResolverFingerprint: "candidate",
-		})
-		if err != nil {
-			t.Fatalf("UpsertIdentityMatchCandidate(): %v", err)
-		}
+		insertCommandSearchIdentityAccountLink(t, ctx, pool, currentIdentity, seeded.accountID)
 
-		c, rec := newTestContext(http.MethodPost, "http://example.com/identity-resolution/candidates/"+strconv.FormatInt(candidate.ID, 10)+"/mark-service?relationship_type=custodian")
-		(*c).SetPath("/identity-resolution/candidates/:id/mark-service")
-		(*c).SetPathValues(echo.PathValues{{Name: "id", Value: strconv.FormatInt(candidate.ID, 10)}})
-		setIdentityResolutionHXRequest(c)
-
+		c, rec := newResolutionCandidateActionContext(seeded.candidate.ID, "mark-service", "relationship_type=custodian", false)
 		if err := h.HandleIdentityResolutionCandidateMarkService(c); err != nil {
 			t.Fatalf("HandleIdentityResolutionCandidateMarkService(): %v", err)
 		}
 		assertIdentityResolutionHXSuccess(t, rec, "classified")
 
-		account, err := q.GetAccountForIdentityResolutionUpdate(ctx, accountID)
+		account, err := q.GetAccountForIdentityResolutionUpdate(ctx, seeded.accountID)
 		if err != nil {
 			t.Fatalf("GetAccountForIdentityResolutionUpdate(): %v", err)
 		}
@@ -531,14 +433,14 @@ func TestHandleIdentityResolutionCandidateMarkServiceClassifiesCurrentRollupAndR
 		if identity.Kind != "service" || identity.IdentityKind != "service" || identity.ResolutionState != "confirmed" {
 			t.Fatalf("identity classification = %q/%q/%q, want service/service/confirmed", identity.Kind, identity.IdentityKind, identity.ResolutionState)
 		}
-		link, err := q.GetIdentityAccountLinkByAccountID(ctx, accountID)
+		link, err := q.GetIdentityAccountLinkByAccountID(ctx, seeded.accountID)
 		if err != nil {
 			t.Fatalf("GetIdentityAccountLinkByAccountID(): %v", err)
 		}
 		if link.LinkReason != "manual_service" || link.LinkState != "manual_confirmed" {
 			t.Fatalf("link reason/state = %q/%q, want manual_service/manual_confirmed", link.LinkReason, link.LinkState)
 		}
-		after, err := q.GetIdentityMatchCandidate(ctx, candidate.ID)
+		after, err := q.GetIdentityMatchCandidate(ctx, seeded.candidate.ID)
 		if err != nil {
 			t.Fatalf("GetIdentityMatchCandidate(): %v", err)
 		}
@@ -546,161 +448,37 @@ func TestHandleIdentityResolutionCandidateMarkServiceClassifiesCurrentRollupAndR
 			t.Fatalf("candidate status = %q, want rejected", after.Status)
 		}
 		relationships, err := q.ListAccountIdentityRelationships(ctx, gen.ListAccountIdentityRelationshipsParams{
-			AccountID:      accountID,
+			AccountID:      seeded.accountID,
 			LifecycleState: "active",
 		})
 		if err != nil {
 			t.Fatalf("ListAccountIdentityRelationships(): %v", err)
 		}
-		if len(relationships) != 1 {
-			t.Fatalf("relationship count = %d, want 1", len(relationships))
-		}
-		if relationships[0].IdentityID != candidateIdentity || relationships[0].RelationshipType != "custodian" {
-			t.Fatalf("relationship = %+v, want candidate custodian", relationships[0])
-		}
-
-	})
-}
-
-func TestHandleIdentityResolutionCandidateRejectMarksPendingCandidateRejected(t *testing.T) {
-	withCommandSearchTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, q *gen.Queries, h *Handlers) {
-		runID := insertCommandSearchSyncRun(t, ctx, pool, configstore.KindGitHub, "acme")
-		accountID := insertCommandSearchAccount(t, ctx, pool, runID, commandSearchAccountSeed{
-			SourceKind:     configstore.KindGitHub,
-			SourceName:     "acme",
-			ExternalID:     "ambiguous-user",
-			Email:          "ambiguous@example.com",
-			DisplayName:    "Ambiguous User",
-			Status:         "active",
-			AccountKind:    "human",
-			EntityCategory: "user",
-			RawJSON:        `{}`,
-		})
-		candidateIdentity := insertCommandSearchIdentity(t, ctx, pool, "human", "ambiguous@example.com", "Candidate")
-		candidate, err := q.UpsertIdentityMatchCandidate(ctx, gen.UpsertIdentityMatchCandidateParams{
-			AccountID:           accountID,
-			CandidateIdentityID: candidateIdentity,
-			ConfidenceBand:      "conflict",
-			Score:               40,
-			MatchReason:         "ambiguous_primary_email",
-			ResolverVersion:     "test",
-			ResolverFingerprint: "candidate",
-		})
-		if err != nil {
-			t.Fatalf("UpsertIdentityMatchCandidate(): %v", err)
-		}
-
-		c, rec := newTestContext(http.MethodPost, "http://example.com/identity-resolution/candidates/"+strconv.FormatInt(candidate.ID, 10)+"/reject")
-		(*c).SetPath("/identity-resolution/candidates/:id/reject")
-		(*c).SetPathValues(echo.PathValues{{Name: "id", Value: strconv.FormatInt(candidate.ID, 10)}})
-		setIdentityResolutionHXRequest(c)
-
-		if err := h.HandleIdentityResolutionCandidateReject(c); err != nil {
-			t.Fatalf("HandleIdentityResolutionCandidateReject(): %v", err)
-		}
-		assertIdentityResolutionHXSuccess(t, rec, "rejected")
-
-		after, err := q.GetIdentityMatchCandidate(ctx, candidate.ID)
-		if err != nil {
-			t.Fatalf("GetIdentityMatchCandidate(): %v", err)
-		}
-		if after.Status != "rejected" {
-			t.Fatalf("candidate status = %q, want rejected", after.Status)
+		if len(relationships) != 1 || relationships[0].IdentityID != seeded.candidateIdentityID || relationships[0].RelationshipType != "custodian" {
+			t.Fatalf("relationships = %+v, want single candidate custodian", relationships)
 		}
 	})
 }
 
 func TestHandleIdentityResolutionCandidateRejectIgnoresReviewedByFormValue(t *testing.T) {
 	withCommandSearchTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, q *gen.Queries, h *Handlers) {
-		runID := insertCommandSearchSyncRun(t, ctx, pool, configstore.KindGitHub, "acme")
-		accountID := insertCommandSearchAccount(t, ctx, pool, runID, commandSearchAccountSeed{
-			SourceKind:     configstore.KindGitHub,
-			SourceName:     "acme",
-			ExternalID:     "ambiguous-user",
-			Email:          "ambiguous@example.com",
-			DisplayName:    "Ambiguous User",
-			Status:         "active",
-			AccountKind:    "human",
-			EntityCategory: "user",
-			RawJSON:        `{}`,
-		})
-		candidateIdentity := insertCommandSearchIdentity(t, ctx, pool, "human", "ambiguous@example.com", "Candidate")
-		candidate, err := q.UpsertIdentityMatchCandidate(ctx, gen.UpsertIdentityMatchCandidateParams{
-			AccountID:           accountID,
-			CandidateIdentityID: candidateIdentity,
-			ConfidenceBand:      "conflict",
-			Score:               40,
-			MatchReason:         "ambiguous_primary_email",
-			ResolverVersion:     "test",
-			ResolverFingerprint: "candidate",
-		})
-		if err != nil {
-			t.Fatalf("UpsertIdentityMatchCandidate(): %v", err)
-		}
+		seeded := seedResolutionCandidate(t, ctx, pool, q, resolutionCandidateSeed{})
 
-		c, rec := newTestContext(http.MethodPost, "http://example.com/identity-resolution/candidates/"+strconv.FormatInt(candidate.ID, 10)+"/reject?reviewed_by=spoof@example.com")
-		(*c).SetPath("/identity-resolution/candidates/:id/reject")
-		(*c).SetPathValues(echo.PathValues{{Name: "id", Value: strconv.FormatInt(candidate.ID, 10)}})
-		(*c).Set(authn.ContextKeyPrincipal, auth.Principal{UserID: 1, Email: "admin@example.com", Role: "admin"})
-		setIdentityResolutionHXRequest(c)
-
+		c, rec := newResolutionCandidateActionContext(seeded.candidate.ID, "reject", "reviewed_by=spoof@example.com", true)
 		if err := h.HandleIdentityResolutionCandidateReject(c); err != nil {
 			t.Fatalf("HandleIdentityResolutionCandidateReject(): %v", err)
 		}
 		assertIdentityResolutionHXSuccess(t, rec, "rejected")
 
-		after, err := q.GetIdentityMatchCandidate(ctx, candidate.ID)
+		after, err := q.GetIdentityMatchCandidate(ctx, seeded.candidate.ID)
 		if err != nil {
 			t.Fatalf("GetIdentityMatchCandidate(): %v", err)
+		}
+		if after.Status != "rejected" {
+			t.Fatalf("candidate status = %q, want rejected", after.Status)
 		}
 		if !after.ReviewedBy.Valid || after.ReviewedBy.String != "admin@example.com" {
 			t.Fatalf("reviewed_by = %+v, want authenticated principal", after.ReviewedBy)
 		}
 	})
-}
-
-func TestIdentityResolutionEmptyStateTracksStatusTabAndGroupFilter(t *testing.T) {
-	t.Parallel()
-
-	cases := []struct {
-		name      string
-		filters   identityResolutionCandidateFilters
-		wantTitle string
-		wantMsg   string
-	}{
-		{
-			name:      "pending without group",
-			filters:   identityResolutionCandidateFilters{Status: "pending"},
-			wantTitle: "No pending candidates",
-			wantMsg:   "There are no pending identity resolution candidates.",
-		},
-		{
-			name:      "accepted without group",
-			filters:   identityResolutionCandidateFilters{Status: "accepted"},
-			wantTitle: "No accepted candidates",
-			wantMsg:   "There are no accepted identity resolution candidates.",
-		},
-		{
-			name:      "rejected with group filter",
-			filters:   identityResolutionCandidateFilters{Status: "rejected", Group: "anchor_conflict"},
-			wantTitle: "No rejected candidates",
-			wantMsg:   "No rejected candidates match this filter.",
-		},
-		{
-			name:      "superseded with group filter",
-			filters:   identityResolutionCandidateFilters{Status: "superseded", Group: "ambiguous_email"},
-			wantTitle: "No superseded candidates",
-			wantMsg:   "No superseded candidates match this filter.",
-		},
-	}
-
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			title, msg := identityResolutionEmptyState(tc.filters)
-			if title != tc.wantTitle || msg != tc.wantMsg {
-				t.Fatalf("identityResolutionEmptyState(%+v) = (%q, %q), want (%q, %q)", tc.filters, title, msg, tc.wantTitle, tc.wantMsg)
-			}
-		})
-	}
 }

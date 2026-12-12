@@ -42,96 +42,68 @@ func staticTestComponent(body string) templ.Component {
 }
 
 func TestAddVary(t *testing.T) {
-	c, _ := newTestContext(http.MethodGet, "http://example.com/")
-	c.Response().Header().Set(echo.HeaderVary, "Accept-Encoding")
+	t.Run("merges deduplicated headers", func(t *testing.T) {
+		c, _ := newTestContext(http.MethodGet, "http://example.com/")
+		c.Response().Header().Set(echo.HeaderVary, "Accept-Encoding")
+		addVary(c, "HX-Request", "hx-target", "Accept-Encoding")
 
-	addVary(c, "HX-Request", "hx-target", "Accept-Encoding")
+		got := parseVaryHeader(c.Response().Header().Get(echo.HeaderVary))
+		for _, key := range []string{"accept-encoding", "hx-request", "hx-target"} {
+			if got[key] != 1 {
+				t.Fatalf("Vary missing %s: %v", key, got)
+			}
+		}
+	})
 
-	got := parseVaryHeader(c.Response().Header().Get(echo.HeaderVary))
-	if got["accept-encoding"] != 1 {
-		t.Fatalf("Vary missing accept-encoding: %v", got)
-	}
-	if got["hx-request"] != 1 {
-		t.Fatalf("Vary missing hx-request: %v", got)
-	}
-	if got["hx-target"] != 1 {
-		t.Fatalf("Vary missing hx-target: %v", got)
-	}
+	t.Run("preserves wildcard", func(t *testing.T) {
+		c, _ := newTestContext(http.MethodGet, "http://example.com/")
+		c.Response().Header().Set(echo.HeaderVary, "*")
+		addVary(c, "HX-Request")
+
+		if got := c.Response().Header().Get(echo.HeaderVary); got != "*" {
+			t.Fatalf("Vary = %q, want *", got)
+		}
+	})
 }
 
-func TestAddVaryPreservesWildcard(t *testing.T) {
-	c, _ := newTestContext(http.MethodGet, "http://example.com/")
-	c.Response().Header().Set(echo.HeaderVary, "*")
-
-	addVary(c, "HX-Request")
-
-	if got := c.Response().Header().Get(echo.HeaderVary); got != "*" {
-		t.Fatalf("Vary = %q, want *", got)
-	}
-}
-
-func TestRenderListWithHXUsesFullPageForNonHTMX(t *testing.T) {
-	c, rec := newTestContext(http.MethodGet, "http://example.com/accounts/okta")
-	h := &Handlers{}
-
-	err := h.renderListWithHX(c, "okta-accounts-results", staticTestComponent("fragment"), staticTestComponent("full"))
-	if err != nil {
-		t.Fatalf("renderListWithHX() error = %v", err)
+func TestRenderListWithHX(t *testing.T) {
+	cases := []struct {
+		name       string
+		targetID   string
+		headers    map[string]string
+		wantStatus int
+		wantBody   string
+	}{
+		{name: "non-htmx renders full", targetID: "okta-accounts-results", wantStatus: http.StatusOK, wantBody: "full"},
+		{name: "matching target renders fragment", targetID: "okta-accounts-results", headers: map[string]string{"HX-Request": "true", "HX-Target": "okta-accounts-results"}, wantStatus: http.StatusOK, wantBody: "fragment"},
+		{name: "mismatched target rejects with 400", targetID: "okta-accounts-results", headers: map[string]string{"HX-Request": "true", "HX-Target": "other-results"}, wantStatus: http.StatusBadRequest},
+		{name: "boosted request renders full", targetID: "identity-resolution-results", headers: map[string]string{"HX-Request": "true", "HX-Boosted": "true"}, wantStatus: http.StatusOK, wantBody: "full"},
 	}
 
-	if got := rec.Body.String(); got != "full" {
-		t.Fatalf("body = %q, want full", got)
-	}
-}
-
-func TestRenderListWithHXRendersFragmentForMatchingTarget(t *testing.T) {
-	c, rec := newTestContext(http.MethodGet, "http://example.com/accounts/okta")
-	c.Request().Header.Set("HX-Request", "true")
-	c.Request().Header.Set("HX-Target", "okta-accounts-results")
-	h := &Handlers{}
-
-	err := h.renderListWithHX(c, "okta-accounts-results", staticTestComponent("fragment"), staticTestComponent("full"))
-	if err != nil {
-		t.Fatalf("renderListWithHX() error = %v", err)
-	}
-
-	if got := rec.Body.String(); got != "fragment" {
-		t.Fatalf("body = %q, want fragment", got)
-	}
-}
-
-func TestRenderListWithHXRejectsMismatchedTarget(t *testing.T) {
-	c, rec := newTestContext(http.MethodGet, "http://example.com/accounts/okta")
-	c.Request().Header.Set("HX-Request", "true")
-	c.Request().Header.Set("HX-Target", "other-results")
-	h := &Handlers{}
-
-	err := h.renderListWithHX(c, "okta-accounts-results", staticTestComponent("fragment"), staticTestComponent("full"))
-	if err != nil {
-		t.Fatalf("renderListWithHX() error = %v", err)
-	}
-
-	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("status = %d, want %d", rec.Code, http.StatusBadRequest)
-	}
-	if body := rec.Body.String(); strings.Contains(body, "full") || strings.Contains(body, "fragment") {
-		t.Fatalf("body rendered page content for mismatched target: %q", body)
-	}
-}
-
-func TestRenderListWithHXReturnsFullPageForBoostedRequest(t *testing.T) {
-	c, rec := newTestContext(http.MethodGet, "http://example.com/identity-resolution")
-	c.Request().Header.Set("HX-Request", "true")
-	c.Request().Header.Set("HX-Boosted", "true")
-	h := &Handlers{}
-
-	err := h.renderListWithHX(c, "identity-resolution-results", staticTestComponent("fragment"), staticTestComponent("full"))
-	if err != nil {
-		t.Fatalf("renderListWithHX() error = %v", err)
-	}
-
-	if got := rec.Body.String(); got != "full" {
-		t.Fatalf("body = %q, want full", got)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			c, rec := newTestContext(http.MethodGet, "http://example.com/accounts/okta")
+			for k, v := range tc.headers {
+				c.Request().Header.Set(k, v)
+			}
+			if err := (&Handlers{}).renderListWithHX(c, tc.targetID, staticTestComponent("fragment"), staticTestComponent("full")); err != nil {
+				t.Fatalf("renderListWithHX() error = %v", err)
+			}
+			if rec.Code != tc.wantStatus {
+				t.Fatalf("status = %d, want %d", rec.Code, tc.wantStatus)
+			}
+			vary := parseVaryHeader(rec.Header().Get(echo.HeaderVary))
+			if vary["hx-request"] != 1 || vary["hx-target"] != 1 {
+				t.Fatalf("Vary missing HX-Request/HX-Target: %q", rec.Header().Get(echo.HeaderVary))
+			}
+			body := rec.Body.String()
+			if tc.wantBody != "" && body != tc.wantBody {
+				t.Fatalf("body = %q, want %q", body, tc.wantBody)
+			}
+			if tc.wantStatus == http.StatusBadRequest && (strings.Contains(body, "full") || strings.Contains(body, "fragment")) {
+				t.Fatalf("body rendered page content for mismatched target: %q", body)
+			}
+		})
 	}
 }
 
@@ -171,79 +143,65 @@ func TestAddHXTriggerMergesPlainExistingTriggerHeader(t *testing.T) {
 	}
 }
 
-func TestRedirectWithFlashUsesHXLocationForBoostedHTMX(t *testing.T) {
-	c, rec := newTestContext(http.MethodPost, "http://example.com/findings/rulesets/demo/override")
-	c.Request().Header.Set("HX-Request", "true")
-	c.Request().Header.Set("HX-Boosted", "true")
-
-	err := redirectWithFlash(c, "/findings/rulesets/demo", viewmodels.ToastViewData{
-		Category: "success",
-		Title:    "Saved",
-	})
-	if err != nil {
-		t.Fatalf("redirectWithFlash() error = %v", err)
+func TestRedirectWithFlash(t *testing.T) {
+	cases := []struct {
+		name           string
+		headers        map[string]string
+		secureCookie   bool
+		wantHXLocation string
+		wantHXRedirect string
+		wantTrigger    bool
+		wantCookie     bool
+	}{
+		{
+			name:           "boosted htmx uses HX-Location and trigger toast",
+			headers:        map[string]string{"HX-Request": "true", "HX-Boosted": "true"},
+			wantHXLocation: "/findings/rulesets/demo",
+			wantTrigger:    true,
+		},
+		{
+			name:           "non-boosted htmx uses HX-Redirect and secure flash cookie",
+			headers:        map[string]string{"HX-Request": "true"},
+			secureCookie:   true,
+			wantHXRedirect: "/findings/rulesets/demo",
+			wantCookie:     true,
+		},
 	}
 
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status = %d, want %d", rec.Code, http.StatusOK)
-	}
-	if got := rec.Header().Get("HX-Location"); got != "/findings/rulesets/demo" {
-		t.Fatalf("HX-Location = %q, want %q", got, "/findings/rulesets/demo")
-	}
-	if got := rec.Header().Get("HX-Redirect"); got != "" {
-		t.Fatalf("HX-Redirect = %q, want empty for boosted request", got)
-	}
-	if trigger := rec.Header().Get("HX-Trigger"); !strings.Contains(trigger, `"osspm:toast"`) {
-		t.Fatalf("HX-Trigger missing toast: %q", trigger)
-	}
-}
-
-func TestRedirectWithFlashUsesFlashCookieForNonBoostedHTMX(t *testing.T) {
-	c, rec := newTestContext(http.MethodPost, "http://example.com/findings/rulesets/demo/override")
-	c.Request().Header.Set("HX-Request", "true")
-	c.Set(ContextKeyAuthCookieSecure, true)
-
-	err := redirectWithFlash(c, "/findings/rulesets/demo", viewmodels.ToastViewData{
-		Category: "success",
-		Title:    "Saved",
-	})
-	if err != nil {
-		t.Fatalf("redirectWithFlash() error = %v", err)
-	}
-
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status = %d, want %d", rec.Code, http.StatusOK)
-	}
-	if got := rec.Header().Get("HX-Redirect"); got != "/findings/rulesets/demo" {
-		t.Fatalf("HX-Redirect = %q, want %q", got, "/findings/rulesets/demo")
-	}
-	if trigger := rec.Header().Get("HX-Trigger"); trigger != "" {
-		t.Fatalf("HX-Trigger = %q, want empty when using HX-Redirect", trigger)
-	}
-	cookie := rec.Header().Get(echo.HeaderSetCookie)
-	if !strings.Contains(cookie, flashToastCookieName+"=") || !strings.Contains(cookie, "Secure") {
-		t.Fatalf("Set-Cookie = %q, want secure %s flash cookie", cookie, flashToastCookieName)
-	}
-}
-
-func TestHandleFindingsRulesetAddsVaryForHTMXVariants(t *testing.T) {
-	c, rec := newTestContext(http.MethodGet, "http://example.com/findings/rulesets/")
-	c.SetPathValues(echo.PathValues{{Name: "rulesetKey", Value: ""}})
-
-	h := &Handlers{}
-	if err := h.HandleFindingsRuleset(c); err != nil {
-		t.Fatalf("HandleFindingsRuleset() error = %v", err)
-	}
-
-	if rec.Code != http.StatusNotFound {
-		t.Fatalf("status = %d, want %d", rec.Code, http.StatusNotFound)
-	}
-
-	vary := parseVaryHeader(rec.Header().Get(echo.HeaderVary))
-	if vary["hx-request"] != 1 {
-		t.Fatalf("Vary header missing hx-request: %v", vary)
-	}
-	if vary["hx-target"] != 1 {
-		t.Fatalf("Vary header missing hx-target: %v", vary)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			c, rec := newTestContext(http.MethodPost, "http://example.com/findings/rulesets/demo/override")
+			for k, v := range tc.headers {
+				c.Request().Header.Set(k, v)
+			}
+			if tc.secureCookie {
+				c.Set(ContextKeyAuthCookieSecure, true)
+			}
+			if err := redirectWithFlash(c, "/findings/rulesets/demo", viewmodels.ToastViewData{Category: "success", Title: "Saved"}); err != nil {
+				t.Fatalf("redirectWithFlash() error = %v", err)
+			}
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status = %d, want %d", rec.Code, http.StatusOK)
+			}
+			if got := rec.Header().Get("HX-Location"); got != tc.wantHXLocation {
+				t.Fatalf("HX-Location = %q, want %q", got, tc.wantHXLocation)
+			}
+			if got := rec.Header().Get("HX-Redirect"); got != tc.wantHXRedirect {
+				t.Fatalf("HX-Redirect = %q, want %q", got, tc.wantHXRedirect)
+			}
+			trigger := rec.Header().Get("HX-Trigger")
+			if tc.wantTrigger && !strings.Contains(trigger, `"osspm:toast"`) {
+				t.Fatalf("HX-Trigger missing toast: %q", trigger)
+			}
+			if !tc.wantTrigger && trigger != "" {
+				t.Fatalf("HX-Trigger = %q, want empty", trigger)
+			}
+			if tc.wantCookie {
+				cookie := rec.Header().Get(echo.HeaderSetCookie)
+				if !strings.Contains(cookie, flashToastCookieName+"=") || !strings.Contains(cookie, "Secure") {
+					t.Fatalf("Set-Cookie = %q, want secure %s flash cookie", cookie, flashToastCookieName)
+				}
+			}
+		})
 	}
 }

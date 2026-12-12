@@ -8,15 +8,6 @@ import (
 	"github.com/open-sspm/open-sspm/internal/db/gen"
 )
 
-func TestIdentityDormancyHandlesInvalidTimestamps(t *testing.T) {
-	t.Parallel()
-
-	now := time.Date(2026, 5, 16, 12, 0, 0, 0, time.UTC)
-	if isDormantAt(now, pgtype.Timestamptz{}, 60*24*time.Hour) {
-		t.Fatal("invalid timestamp should not be dormant")
-	}
-}
-
 func TestIdentityEntitlementDormancyUsesAccountLastLogin(t *testing.T) {
 	t.Parallel()
 

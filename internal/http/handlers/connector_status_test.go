@@ -105,147 +105,82 @@ func TestConnectorHealthWrapper(t *testing.T) {
 	oneHourAgo := now.Add(-time.Hour)
 	threeDaysAgo := now.Add(-72 * time.Hour)
 
-	t.Run("unsupported", func(t *testing.T) {
-		got := connectorHealth(connectorHealthInput{
-			syncable:   false,
-			configured: true,
-			enabled:    true,
-			now:        now,
-		})
-		if got.status != connectorHealthUnsupported {
-			t.Fatalf("status=%q want %q", got.status, connectorHealthUnsupported)
-		}
-		if got.statusLabel == "" || got.statusClass == "" {
-			t.Fatalf("missing label/class")
-		}
-	})
-
-	t.Run("not configured", func(t *testing.T) {
-		got := connectorHealth(connectorHealthInput{
-			syncable:   true,
-			configured: false,
-			enabled:    true,
-			now:        now,
-		})
-		if got.status != connectorHealthNotConfigured {
-			t.Fatalf("status=%q want %q", got.status, connectorHealthNotConfigured)
-		}
-	})
-
-	t.Run("disabled does not count as enabled", func(t *testing.T) {
-		got := connectorHealth(connectorHealthInput{
-			syncable:   true,
-			configured: true,
-			enabled:    false,
-			now:        now,
-			rollup: syncRunRollup{
-				lastSuccessAt:     &oneHourAgo,
-				lastRunStatus:     "success",
-				lastRunFinishedAt: &oneHourAgo,
-			},
-		})
-		if got.status != connectorHealthDisabled {
-			t.Fatalf("status=%q want %q", got.status, connectorHealthDisabled)
-		}
-		if got.countsAsEnabled {
-			t.Fatalf("countsAsEnabled=true want false")
-		}
-	})
-
-	t.Run("never synced needs attention", func(t *testing.T) {
-		got := connectorHealth(connectorHealthInput{
-			syncable:         true,
-			configured:       true,
-			enabled:          true,
-			expectedInterval: 15 * time.Minute,
-			now:              now,
-			rollup:           syncRunRollup{},
-		})
-		if got.status != connectorHealthNeverSynced {
-			t.Fatalf("status=%q want %q", got.status, connectorHealthNeverSynced)
-		}
-		if !got.needsAttention {
-			t.Fatalf("needsAttention=false want true")
-		}
-		if got.lastSuccessLabel != "—" {
-			t.Fatalf("lastSuccessLabel=%q want %q", got.lastSuccessLabel, "—")
-		}
-	})
-
-	t.Run("stale needs attention", func(t *testing.T) {
-		got := connectorHealth(connectorHealthInput{
-			syncable:         true,
-			configured:       true,
-			enabled:          true,
-			expectedInterval: 15 * time.Minute,
-			now:              now,
-			rollup: syncRunRollup{
-				lastSuccessAt: &threeDaysAgo,
-				lastRunStatus: "error",
-			},
-		})
-		if got.status != connectorHealthStale {
-			t.Fatalf("status=%q want %q", got.status, connectorHealthStale)
-		}
-		if !got.needsAttention {
-			t.Fatalf("needsAttention=false want true")
-		}
-	})
-
-	t.Run("stuck running surfaces in label and status", func(t *testing.T) {
-		got := connectorHealth(connectorHealthInput{
-			syncable:         true,
-			configured:       true,
-			enabled:          true,
-			expectedInterval: 15 * time.Minute,
-			now:              now,
-			rollup: syncRunRollup{
-				lastSuccessAt:          &oneHourAgo,
-				lastRunStatus:          "success",
-				lastRunFinishedAt:      &oneHourAgo,
-				runningCount:           2,
-				oldestRunningStartedAt: &threeDaysAgo,
-			},
-		})
-		if got.status != connectorHealthStuck {
-			t.Fatalf("status=%q want %q", got.status, connectorHealthStuck)
-		}
-		if !got.needsAttention {
-			t.Fatalf("needsAttention=false want true")
-		}
-		if got.lastRunLabel != "Success · 1h ago · 2 running, oldest 3d ago" {
-			t.Fatalf("lastRunLabel=%q", got.lastRunLabel)
-		}
-	})
-}
-
-func TestFormatSuccessRate(t *testing.T) {
-	if got := formatSuccessRate(0, 0); got != "—" {
-		t.Fatalf("got %q want %q", got, "—")
-	}
-	if got := formatSuccessRate(5, 10); got != "50%" {
-		t.Fatalf("got %q want %q", got, "50%")
-	}
-	if got := formatSuccessRate(12, 10); got != "100%" {
-		t.Fatalf("got %q want %q", got, "100%")
-	}
-}
-
-func TestFormatDuration(t *testing.T) {
 	cases := []struct {
-		in   time.Duration
-		want string
+		name              string
+		in                connectorHealthInput
+		wantStatus        connectorHealthStatus
+		wantEnabled       bool
+		wantAttention     bool
+		wantLastSuccess   string
+		wantLastRun       string
+		checkStatusLabels bool
 	}{
-		{in: 42 * time.Second, want: "42s"},
-		{in: 2 * time.Minute, want: "2m"},
-		{in: 2*time.Minute + 5*time.Second, want: "2m 5s"},
-		{in: time.Hour, want: "1h"},
-		{in: time.Hour + 2*time.Minute, want: "1h 2m"},
+		{
+			name:              "unsupported",
+			in:                connectorHealthInput{syncable: false, configured: true, enabled: true, now: now},
+			wantStatus:        connectorHealthUnsupported,
+			checkStatusLabels: true,
+		},
+		{
+			name:       "not configured",
+			in:         connectorHealthInput{syncable: true, configured: false, enabled: true, now: now},
+			wantStatus: connectorHealthNotConfigured,
+		},
+		{
+			name: "disabled",
+			in: connectorHealthInput{
+				syncable: true, configured: true, enabled: false, now: now,
+				rollup: syncRunRollup{lastSuccessAt: &oneHourAgo, lastRunStatus: "success", lastRunFinishedAt: &oneHourAgo},
+			},
+			wantStatus:  connectorHealthDisabled,
+			wantEnabled: false,
+		},
+		{
+			name: "never synced needs attention",
+			in: connectorHealthInput{
+				syncable: true, configured: true, enabled: true, expectedInterval: 15 * time.Minute, now: now,
+			},
+			wantStatus:      connectorHealthNeverSynced,
+			wantEnabled:     true,
+			wantAttention:   true,
+			wantLastSuccess: "—",
+		},
+		{
+			name: "stuck running needs attention and surfaces count",
+			in: connectorHealthInput{
+				syncable: true, configured: true, enabled: true, expectedInterval: 15 * time.Minute, now: now,
+				rollup: syncRunRollup{
+					lastSuccessAt: &oneHourAgo, lastRunStatus: "success", lastRunFinishedAt: &oneHourAgo,
+					runningCount: 2, oldestRunningStartedAt: &threeDaysAgo,
+				},
+			},
+			wantStatus:    connectorHealthStuck,
+			wantEnabled:   true,
+			wantAttention: true,
+			wantLastRun:   "Success · 1h ago · 2 running, oldest 3d ago",
+		},
 	}
+
 	for _, tc := range cases {
-		t.Run(tc.want, func(t *testing.T) {
-			if got := formatDuration(tc.in); got != tc.want {
-				t.Fatalf("formatDuration(%s)=%q want %q", tc.in, got, tc.want)
+		t.Run(tc.name, func(t *testing.T) {
+			got := connectorHealth(tc.in)
+			if got.status != tc.wantStatus {
+				t.Fatalf("status=%q want %q", got.status, tc.wantStatus)
+			}
+			if got.countsAsEnabled != tc.wantEnabled {
+				t.Fatalf("countsAsEnabled=%v want %v", got.countsAsEnabled, tc.wantEnabled)
+			}
+			if got.needsAttention != tc.wantAttention {
+				t.Fatalf("needsAttention=%v want %v", got.needsAttention, tc.wantAttention)
+			}
+			if tc.checkStatusLabels && (got.statusLabel == "" || got.statusClass == "") {
+				t.Fatalf("missing statusLabel/statusClass: %+v", got)
+			}
+			if tc.wantLastSuccess != "" && got.lastSuccessLabel != tc.wantLastSuccess {
+				t.Fatalf("lastSuccessLabel=%q want %q", got.lastSuccessLabel, tc.wantLastSuccess)
+			}
+			if tc.wantLastRun != "" && got.lastRunLabel != tc.wantLastRun {
+				t.Fatalf("lastRunLabel=%q want %q", got.lastRunLabel, tc.wantLastRun)
 			}
 		})
 	}

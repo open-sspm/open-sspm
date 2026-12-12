@@ -20,42 +20,47 @@ type fakeCloudTrail struct {
 	err    error
 }
 
-func (f fakeCloudTrail) LookupEvents(ctx context.Context, in *cloudtrail.LookupEventsInput, optFns ...func(*cloudtrail.Options)) (*cloudtrail.LookupEventsOutput, error) {
-	_ = ctx
-	_ = in
-	_ = optFns
+func (f fakeCloudTrail) LookupEvents(context.Context, *cloudtrail.LookupEventsInput, ...func(*cloudtrail.Options)) (*cloudtrail.LookupEventsOutput, error) {
 	if f.err != nil {
 		return nil, f.err
 	}
 	return &cloudtrail.LookupEventsOutput{Events: f.events}, nil
 }
 
-func TestAWSCloudTrailTailWritesCanonicalEventsAndAdvancesCursor(t *testing.T) {
-	testdb.WithDatabase(t, testdb.Options{NamePrefix: "aws_cloudtrail_tail"}, func(ctx context.Context, pool *pgxpool.Pool, migrator *migrate.Migrate) {
+func withCloudTrailTailDB(t *testing.T, namePrefix string, fn func(ctx context.Context, pool *pgxpool.Pool, q *gen.Queries, sourceName string, runID int64)) {
+	t.Helper()
+	testdb.WithDatabase(t, testdb.Options{NamePrefix: namePrefix}, func(ctx context.Context, pool *pgxpool.Pool, migrator *migrate.Migrate) {
 		testdb.MigrateUp(t, migrator)
 		q := gen.New(pool)
-
 		sourceName := "prod"
 		runID, err := registry.StartSyncRunWithMode(ctx, q, "aws", sourceName, registry.RunModeTail)
 		if err != nil {
 			t.Fatalf("StartSyncRun() err = %v", err)
 		}
+		fn(ctx, pool, q, sourceName, runID)
+	})
+}
 
+func cloudTrailEventFixture(id, name string, at time.Time, raw string) cloudtrailtypes.Event {
+	return cloudtrailtypes.Event{
+		EventId:         awssdk.String(id),
+		EventName:       awssdk.String(name),
+		EventSource:     awssdk.String("sso.amazonaws.com"),
+		EventTime:       awssdk.Time(at),
+		Username:        awssdk.String("alice"),
+		CloudTrailEvent: awssdk.String(raw),
+	}
+}
+
+func TestAWSCloudTrailTailWritesCanonicalEventsAndAdvancesCursor(t *testing.T) {
+	withCloudTrailTailDB(t, "aws_cloudtrail_tail", func(ctx context.Context, pool *pgxpool.Pool, q *gen.Queries, sourceName string, runID int64) {
 		occurredAt := time.Date(2026, time.May, 16, 12, 0, 0, 0, time.UTC)
-		client := &Client{
+		integration := NewAWSIntegration(&Client{
 			region: "us-east-1",
 			cloudtrail: fakeCloudTrail{events: []cloudtrailtypes.Event{
-				{
-					EventId:         awssdk.String("evt-1"),
-					EventName:       awssdk.String("CreateAccountAssignment"),
-					EventSource:     awssdk.String("sso.amazonaws.com"),
-					EventTime:       awssdk.Time(occurredAt),
-					Username:        awssdk.String("alice"),
-					CloudTrailEvent: awssdk.String(`{"eventID":"evt-1","eventSource":"sso.amazonaws.com","eventName":"CreateAccountAssignment"}`),
-				},
+				cloudTrailEventFixture("evt-1", "CreateAccountAssignment", occurredAt, `{"eventID":"evt-1","eventSource":"sso.amazonaws.com","eventName":"CreateAccountAssignment"}`),
 			}},
-		}
-		integration := NewAWSIntegration(client, sourceName)
+		}, sourceName)
 
 		stats, err := integration.tailCloudTrailWithCursor(ctx, pool, runID, AWSCloudTrailTailResource)
 		if err != nil {
@@ -72,11 +77,8 @@ func TestAWSCloudTrailTailWritesCanonicalEventsAndAdvancesCursor(t *testing.T) {
 		if err := pool.QueryRow(ctx, `SELECT count(*) FROM event_targets`).Scan(&targetCount); err != nil {
 			t.Fatalf("count event targets: %v", err)
 		}
-		if eventCount != 1 {
-			t.Fatalf("event count = %d, want 1", eventCount)
-		}
-		if targetCount != 1 {
-			t.Fatalf("target count = %d, want 1", targetCount)
+		if eventCount != 1 || targetCount != 1 {
+			t.Fatalf("counts = (events=%d, targets=%d), want (1, 1)", eventCount, targetCount)
 		}
 
 		cursor, err := q.GetConnectorCursorState(ctx, gen.GetConnectorCursorStateParams{
@@ -100,39 +102,15 @@ func TestAWSCloudTrailTailWritesCanonicalEventsAndAdvancesCursor(t *testing.T) {
 }
 
 func TestAWSCloudTrailTailDoesNotAdvanceCursorAfterPartialWriteFailure(t *testing.T) {
-	testdb.WithDatabase(t, testdb.Options{NamePrefix: "aws_cloudtrail_tail_failure"}, func(ctx context.Context, pool *pgxpool.Pool, migrator *migrate.Migrate) {
-		testdb.MigrateUp(t, migrator)
-		q := gen.New(pool)
-
-		sourceName := "prod"
-		runID, err := registry.StartSyncRunWithMode(ctx, q, "aws", sourceName, registry.RunModeTail)
-		if err != nil {
-			t.Fatalf("StartSyncRun() err = %v", err)
-		}
-
+	withCloudTrailTailDB(t, "aws_cloudtrail_tail_failure", func(ctx context.Context, pool *pgxpool.Pool, q *gen.Queries, sourceName string, runID int64) {
 		occurredAt := time.Date(2026, time.May, 16, 12, 0, 0, 0, time.UTC)
-		client := &Client{
+		integration := NewAWSIntegration(&Client{
 			region: "us-east-1",
 			cloudtrail: fakeCloudTrail{events: []cloudtrailtypes.Event{
-				{
-					EventId:         awssdk.String("evt-good"),
-					EventName:       awssdk.String("CreateAccountAssignment"),
-					EventSource:     awssdk.String("sso.amazonaws.com"),
-					EventTime:       awssdk.Time(occurredAt),
-					Username:        awssdk.String("alice"),
-					CloudTrailEvent: awssdk.String(`{"eventID":"evt-good","eventSource":"sso.amazonaws.com","eventName":"CreateAccountAssignment"}`),
-				},
-				{
-					EventId:         awssdk.String("evt-bad"),
-					EventName:       awssdk.String("DeleteAccountAssignment"),
-					EventSource:     awssdk.String("sso.amazonaws.com"),
-					EventTime:       awssdk.Time(occurredAt.Add(time.Minute)),
-					Username:        awssdk.String("alice"),
-					CloudTrailEvent: awssdk.String(`{`),
-				},
+				cloudTrailEventFixture("evt-good", "CreateAccountAssignment", occurredAt, `{"eventID":"evt-good","eventSource":"sso.amazonaws.com","eventName":"CreateAccountAssignment"}`),
+				cloudTrailEventFixture("evt-bad", "DeleteAccountAssignment", occurredAt.Add(time.Minute), `{`),
 			}},
-		}
-		integration := NewAWSIntegration(client, sourceName)
+		}, sourceName)
 
 		stats, err := integration.tailCloudTrailWithCursor(ctx, pool, runID, AWSCloudTrailTailResource)
 		if err == nil {
@@ -158,11 +136,8 @@ func TestAWSCloudTrailTailDoesNotAdvanceCursorAfterPartialWriteFailure(t *testin
 		if err != nil {
 			t.Fatalf("GetConnectorCursorState() err = %v", err)
 		}
-		if cursor.Watermark.Valid {
-			t.Fatalf("cursor watermark = %+v, want no success watermark after failure", cursor.Watermark)
-		}
-		if cursor.LastSuccessAt.Valid {
-			t.Fatalf("cursor last_success_at = %+v, want invalid after failure", cursor.LastSuccessAt)
+		if cursor.Watermark.Valid || cursor.LastSuccessAt.Valid {
+			t.Fatalf("cursor watermark=%+v last_success_at=%+v, want invalid after failure", cursor.Watermark, cursor.LastSuccessAt)
 		}
 		if cursor.LastError == "" {
 			t.Fatalf("cursor last_error is empty, want failure recorded")

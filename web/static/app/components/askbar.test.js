@@ -89,14 +89,6 @@ describe("askbar", () => {
     vi.useRealTimers();
   });
 
-  it("submits free text as a native named GET control without JavaScript", () => {
-    const root = renderAskbar({ search: "alice" });
-    const data = new FormData(root.closest("form"));
-
-    expect(data.get("q")).toBe("alice");
-    expect(root.querySelector('[data-osspm-askbar-input][name="q"]')).not.toBeNull();
-  });
-
   it("never duplicates q in the enhanced hidden-input bank", () => {
     const root = renderAskbar({
       search: "alice",
@@ -104,16 +96,9 @@ describe("askbar", () => {
     });
     initAskbar(root);
 
+    expect(root.closest("form").dataset.enterOnlyQuery).toBe("q");
     expect(root.querySelector('[data-osspm-askbar-bank] input[name="q"]')).toBeNull();
     expect(bankValues(root)).toEqual({ source_kind: "github", source_name: "primary" });
-  });
-
-  it("marks its form so draft text is only applied on submit", () => {
-    const root = renderAskbar();
-
-    initAskbar(root);
-
-    expect(root.closest("form").dataset.enterOnlyQuery).toBe("q");
   });
 
   it("submits trimmed free text when Enter is pressed", () => {
@@ -131,25 +116,17 @@ describe("askbar", () => {
     expect(submitted).toHaveBeenCalledOnce();
   });
 
-  it("opens a separate filter dialog and focuses its search field", () => {
-    const root = renderAskbar();
-    initAskbar(root);
-
-    const button = root.querySelector("[data-osspm-askbar-add-filter]");
-    button.click();
-
-    expect(root.querySelector("[data-osspm-askbar-filter-panel]").hidden).toBe(false);
-    expect(button.getAttribute("aria-expanded")).toBe("true");
-    expect(document.activeElement).toBe(root.querySelector("[data-osspm-askbar-filter-input]"));
-    expect(root.querySelectorAll("[data-osspm-askbar-suggest] button").length).toBe(2);
-  });
-
-  it("leaves Tab native and closes the filter dialog on Escape", () => {
+  it("opens the filter dialog, focuses its input, leaves Tab native, and closes on Escape", () => {
     const root = renderAskbar();
     initAskbar(root);
     const button = root.querySelector("[data-osspm-askbar-add-filter]");
     const input = root.querySelector("[data-osspm-askbar-filter-input]");
     button.click();
+
+    expect(root.querySelector("[data-osspm-askbar-filter-panel]").hidden).toBe(false);
+    expect(button.getAttribute("aria-expanded")).toBe("true");
+    expect(document.activeElement).toBe(input);
+    expect(root.querySelectorAll("[data-osspm-askbar-suggest] button")).toHaveLength(2);
 
     const tab = new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true });
     expect(input.dispatchEvent(tab)).toBe(true);
@@ -350,43 +327,34 @@ describe("askbar", () => {
     expect(requested.searchParams.get("q")).toBe("rev");
   });
 
-  it("cancels pending suggestion requests when the chooser is closed", async () => {
+  it("cancels pending suggestion requests when closing chooser or returning to categories", async () => {
     vi.useFakeTimers();
     const fetchSpy = vi.fn();
     vi.stubGlobal("fetch", fetchSpy);
-    const root = renderAskbar({ overrides: { suggestEndpoint: "/askbar/suggestions?scope=state" } });
-    initAskbar(root);
-    root.querySelector("[data-osspm-askbar-add-filter]").click();
-    root.querySelector("[data-osspm-askbar-filter-close]").click();
 
+    const flatRoot = renderAskbar({ overrides: { suggestEndpoint: "/askbar/suggestions?scope=state" } });
+    initAskbar(flatRoot);
+    flatRoot.querySelector("[data-osspm-askbar-add-filter]").click();
+    flatRoot.querySelector("[data-osspm-askbar-filter-close]").click();
     await vi.advanceTimersByTimeAsync(80);
-
     expect(fetchSpy).not.toHaveBeenCalled();
-  });
 
-  it("cancels pending suggestions when returning to filter categories", async () => {
-    vi.useFakeTimers();
-    const fetchSpy = vi.fn();
-    vi.stubGlobal("fetch", fetchSpy);
-    const root = renderAskbar({
+    const groupedRoot = renderAskbar({
       groups: '<button type="button" data-osspm-askbar-filter-group data-field="status" data-query="status:" data-label="Status">Status</button>',
       overrides: { suggestEndpoint: "/askbar/suggestions?scope=state" },
     });
-    initAskbar(root);
-    root.querySelector("[data-osspm-askbar-add-filter]").click();
-    root.querySelector("[data-osspm-askbar-filter-group]").click();
-    root.querySelector("[data-osspm-askbar-filter-back]").click();
-
+    initAskbar(groupedRoot);
+    groupedRoot.querySelector("[data-osspm-askbar-add-filter]").click();
+    groupedRoot.querySelector("[data-osspm-askbar-filter-group]").click();
+    groupedRoot.querySelector("[data-osspm-askbar-filter-back]").click();
     await vi.advanceTimersByTimeAsync(80);
 
     expect(fetchSpy).not.toHaveBeenCalled();
-    expect(document.activeElement).toBe(root.querySelector("[data-osspm-askbar-filter-group]"));
+    expect(document.activeElement).toBe(groupedRoot.querySelector("[data-osspm-askbar-filter-group]"));
   });
 
-  it("invalidates an old request as soon as the filter query changes", async () => {
+  const startStaleSuggestionRace = async (fetchSpy, { settleSecond = true } = {}) => {
     vi.useFakeTimers();
-    const oldRequest = deferred();
-    const fetchSpy = vi.fn().mockReturnValueOnce(oldRequest.promise);
     vi.stubGlobal("fetch", fetchSpy);
     const root = renderAskbar({ overrides: { suggestEndpoint: "/askbar/suggestions?scope=state" } });
     initAskbar(root);
@@ -395,53 +363,39 @@ describe("askbar", () => {
     const input = root.querySelector("[data-osspm-askbar-filter-input]");
     input.value = "rev";
     input.dispatchEvent(new InputEvent("input", { bubbles: true }));
+    if (settleSecond) await vi.advanceTimersByTimeAsync(80);
+    return root;
+  };
 
-    expect(fetchSpy.mock.calls[0][1].signal.aborted).toBe(true);
+  it("ignores stale suggestion responses, slow bodies, and failures after query changes", async () => {
+    const oldRequest = deferred();
+    const abortedFetch = vi.fn().mockReturnValueOnce(oldRequest.promise);
+    const abortedRoot = await startStaleSuggestionRace(abortedFetch, { settleSecond: false });
+    expect(abortedFetch.mock.calls[0][1].signal.aborted).toBe(true);
     oldRequest.resolve({ ok: true, text: async () => suggestionHTML("active") });
     await vi.advanceTimersByTimeAsync(0);
+    expect(abortedRoot.querySelector("[data-osspm-askbar-suggest]").textContent).toBe("");
 
-    expect(root.querySelector("[data-osspm-askbar-suggest]").textContent).toBe("");
-  });
-
-  it("does not let a slow old response body replace newer filter values", async () => {
-    vi.useFakeTimers();
+    cleanups.splice(0).forEach((cleanup) => cleanup());
     const oldBody = deferred();
-    const fetchSpy = vi.fn()
-      .mockResolvedValueOnce({ ok: true, text: () => oldBody.promise })
-      .mockResolvedValueOnce({ ok: true, text: async () => suggestionHTML("revoked") });
-    vi.stubGlobal("fetch", fetchSpy);
-    const root = renderAskbar({ overrides: { suggestEndpoint: "/askbar/suggestions?scope=state" } });
-    initAskbar(root);
-    root.querySelector("[data-osspm-askbar-add-filter]").click();
-    await vi.advanceTimersByTimeAsync(80);
-    const input = root.querySelector("[data-osspm-askbar-filter-input]");
-    input.value = "rev";
-    input.dispatchEvent(new InputEvent("input", { bubbles: true }));
-    await vi.advanceTimersByTimeAsync(80);
+    const slowBodyRoot = await startStaleSuggestionRace(
+      vi.fn()
+        .mockResolvedValueOnce({ ok: true, text: () => oldBody.promise })
+        .mockResolvedValueOnce({ ok: true, text: async () => suggestionHTML("revoked") }),
+    );
     oldBody.resolve(suggestionHTML("active"));
     await vi.advanceTimersByTimeAsync(0);
+    expect(slowBodyRoot.querySelector("[data-osspm-askbar-suggest]").textContent).toBe("revoked");
 
-    expect(root.querySelector("[data-osspm-askbar-suggest]").textContent).toBe("revoked");
-  });
-
-  it("ignores an old request failure after newer filter values are shown", async () => {
-    vi.useFakeTimers();
-    const oldRequest = deferred();
-    const fetchSpy = vi.fn()
-      .mockReturnValueOnce(oldRequest.promise)
-      .mockResolvedValueOnce({ ok: true, text: async () => suggestionHTML("revoked") });
-    vi.stubGlobal("fetch", fetchSpy);
-    const root = renderAskbar({ overrides: { suggestEndpoint: "/askbar/suggestions?scope=state" } });
-    initAskbar(root);
-    root.querySelector("[data-osspm-askbar-add-filter]").click();
-    await vi.advanceTimersByTimeAsync(80);
-    const input = root.querySelector("[data-osspm-askbar-filter-input]");
-    input.value = "rev";
-    input.dispatchEvent(new InputEvent("input", { bubbles: true }));
-    await vi.advanceTimersByTimeAsync(80);
-    oldRequest.reject(new Error("Network failure"));
+    cleanups.splice(0).forEach((cleanup) => cleanup());
+    const failingOld = deferred();
+    const failingRoot = await startStaleSuggestionRace(
+      vi.fn()
+        .mockReturnValueOnce(failingOld.promise)
+        .mockResolvedValueOnce({ ok: true, text: async () => suggestionHTML("revoked") }),
+    );
+    failingOld.reject(new Error("Network failure"));
     await vi.advanceTimersByTimeAsync(0);
-
-    expect(root.querySelector("[data-osspm-askbar-suggest]").textContent).toBe("revoked");
+    expect(failingRoot.querySelector("[data-osspm-askbar-suggest]").textContent).toBe("revoked");
   });
 });

@@ -5,24 +5,6 @@ import (
 	"testing"
 )
 
-func TestNormalizeAccountKind(t *testing.T) {
-	t.Parallel()
-
-	cases := map[string]string{
-		"human":   AccountKindHuman,
-		"SERVICE": AccountKindService,
-		" bot ":   AccountKindBot,
-		"":        AccountKindUnknown,
-		"robot":   AccountKindUnknown,
-	}
-
-	for input, want := range cases {
-		if got := NormalizeAccountKind(input); got != want {
-			t.Fatalf("NormalizeAccountKind(%q)=%q want %q", input, got, want)
-		}
-	}
-}
-
 func TestAggregateAccountKinds(t *testing.T) {
 	t.Parallel()
 

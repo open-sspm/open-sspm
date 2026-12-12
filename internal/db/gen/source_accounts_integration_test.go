@@ -9,80 +9,41 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-func TestUpsertSourceAccountsBulkBySourcePreservesExistingEmailWhenIncomingEmailMissing(t *testing.T) {
+func TestUpsertSourceAccountsBulkBySourceCoalescesEmail(t *testing.T) {
 	t.Parallel()
 
 	withEntityCategoryTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, q *Queries, migrator *migrate.Migrate) {
 		migrateUp(t, migrator)
 
-		sourceKind := "github"
-		sourceName := "acme"
-		externalID := "user-1"
-
-		initialRunID := insertSyncRun(t, ctx, pool, sourceKind, sourceName)
-		upsertSourceAccountForTest(t, ctx, pool, q, initialRunID, sourceKind, sourceName, externalID, new("known@example.com"))
-
+		const (
+			sourceKind = "github"
+			sourceName = "acme"
+		)
 		cases := []struct {
-			name  string
-			email *string
+			name         string
+			externalID   string
+			initialEmail string
+			incoming     *string
+			wantEmail    string
 		}{
-			{name: "blank", email: new("   ")},
-			{name: "null", email: nil},
+			{name: "preserves existing when incoming blank", externalID: "user-1", initialEmail: "known@example.com", incoming: new("   "), wantEmail: "known@example.com"},
+			{name: "preserves existing when incoming null", externalID: "user-2", initialEmail: "known@example.com", incoming: nil, wantEmail: "known@example.com"},
+			{name: "populates blank when incoming present", externalID: "user-3", initialEmail: "", incoming: new("filled@example.com"), wantEmail: "filled@example.com"},
+			{name: "overwrites existing when incoming present", externalID: "user-4", initialEmail: "old@example.com", incoming: new("new@example.com"), wantEmail: "new@example.com"},
 		}
 
 		for _, tc := range cases {
 			t.Run(tc.name, func(t *testing.T) {
-				updateRunID := insertSyncRun(t, ctx, pool, sourceKind, sourceName)
-				upsertSourceAccountForTest(t, ctx, pool, q, updateRunID, sourceKind, sourceName, externalID, tc.email)
+				initialRunID := insertSyncRun(t, ctx, pool, sourceKind, sourceName)
+				upsertSourceAccountForTest(t, ctx, pool, q, initialRunID, sourceKind, sourceName, tc.externalID, new(tc.initialEmail))
 
-				if got := fetchSourceAccountEmail(t, ctx, pool, sourceKind, sourceName, externalID); got != "known@example.com" {
-					t.Fatalf("email = %q, want %q", got, "known@example.com")
+				updateRunID := insertSyncRun(t, ctx, pool, sourceKind, sourceName)
+				upsertSourceAccountForTest(t, ctx, pool, q, updateRunID, sourceKind, sourceName, tc.externalID, tc.incoming)
+
+				if got := fetchSourceAccountEmail(t, ctx, pool, sourceKind, sourceName, tc.externalID); got != tc.wantEmail {
+					t.Fatalf("email = %q, want %q", got, tc.wantEmail)
 				}
 			})
-		}
-	})
-}
-
-func TestUpsertSourceAccountsBulkBySourcePopulatesBlankEmailWhenIncomingEmailPresent(t *testing.T) {
-	t.Parallel()
-
-	withEntityCategoryTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, q *Queries, migrator *migrate.Migrate) {
-		migrateUp(t, migrator)
-
-		sourceKind := "github"
-		sourceName := "acme"
-		externalID := "user-2"
-
-		initialRunID := insertSyncRun(t, ctx, pool, sourceKind, sourceName)
-		upsertSourceAccountForTest(t, ctx, pool, q, initialRunID, sourceKind, sourceName, externalID, new(""))
-
-		updateRunID := insertSyncRun(t, ctx, pool, sourceKind, sourceName)
-		upsertSourceAccountForTest(t, ctx, pool, q, updateRunID, sourceKind, sourceName, externalID, new("filled@example.com"))
-
-		if got := fetchSourceAccountEmail(t, ctx, pool, sourceKind, sourceName, externalID); got != "filled@example.com" {
-			t.Fatalf("email = %q, want %q", got, "filled@example.com")
-		}
-	})
-}
-
-func TestUpsertSourceAccountsBulkBySourceOverwritesExistingEmailWhenIncomingEmailPresent(t *testing.T) {
-	t.Parallel()
-
-	withEntityCategoryTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, q *Queries, migrator *migrate.Migrate) {
-		migrateUp(t, migrator)
-
-		sourceKind := "github"
-		sourceName := "acme"
-		externalID := "user-3"
-
-		initialRunID := insertSyncRun(t, ctx, pool, sourceKind, sourceName)
-		upsertSourceAccountForTest(t, ctx, pool, q, initialRunID, sourceKind, sourceName, externalID, new("old@example.com"))
-
-		updateRunID := insertSyncRun(t, ctx, pool, sourceKind, sourceName)
-		upsertSourceAccountForTest(t, ctx, pool, q, updateRunID, sourceKind, sourceName, externalID, new("new@example.com"))
-
-		if got := fetchSourceAccountEmail(t, ctx, pool, sourceKind, sourceName, externalID); got != "new@example.com" {
-			t.Fatalf("email = %q, want %q", got, "new@example.com")
 		}
 	})
 }

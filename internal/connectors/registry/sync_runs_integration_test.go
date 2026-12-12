@@ -23,9 +23,7 @@ const syncRunsTestConnectorSecretKey = "0123456789abcdef0123456789abcdef"
 func TestReclaimRunningSyncRunsBySourcePreservesLatestFinishedRun(t *testing.T) {
 	t.Parallel()
 
-	withSyncRunsTestDB(t, func(ctx context.Context, pool *pgxpool.Pool, q *gen.Queries, migrator *migrate.Migrate) {
-		migrateUp(t, migrator)
-
+	withSyncRunsTestDB(t, func(ctx context.Context, pool *pgxpool.Pool, q *gen.Queries) {
 		startedAt := time.Now().Add(-96 * time.Hour).UTC().Truncate(time.Microsecond)
 		oldRunID := insertSyncRunRow(t, ctx, pool, syncRunSeed{
 			SourceKind: "okta",
@@ -96,9 +94,7 @@ func TestReclaimRunningSyncRunsBySourcePreservesLatestFinishedRun(t *testing.T) 
 func TestSyncRunTransitionsNoOpAfterReclaim(t *testing.T) {
 	t.Parallel()
 
-	withSyncRunsTestDB(t, func(ctx context.Context, pool *pgxpool.Pool, q *gen.Queries, migrator *migrate.Migrate) {
-		migrateUp(t, migrator)
-
+	withSyncRunsTestDB(t, func(ctx context.Context, pool *pgxpool.Pool, q *gen.Queries) {
 		startedAt := time.Now().Add(-24 * time.Hour).UTC().Truncate(time.Microsecond)
 		runID := insertSyncRunRow(t, ctx, pool, syncRunSeed{
 			SourceKind: "github",
@@ -147,156 +143,65 @@ func TestSyncRunTransitionsNoOpAfterReclaim(t *testing.T) {
 	})
 }
 
-func TestStartSyncRunReclaimsExistingRunningRows(t *testing.T) {
-	t.Parallel()
-
-	withSyncRunsTestDB(t, func(ctx context.Context, pool *pgxpool.Pool, q *gen.Queries, migrator *migrate.Migrate) {
-		migrateUp(t, migrator)
-
-		oldRunID := insertSyncRunRow(t, ctx, pool, syncRunSeed{
-			SourceKind: "google_workspace",
-			SourceName: "C0123",
-			Status:     "running",
-			StartedAt:  time.Now().Add(-2 * time.Hour).UTC().Truncate(time.Microsecond),
-		})
-
-		newRunID, err := StartSyncRun(ctx, q, "google_workspace", "C0123")
-		if err != nil {
-			t.Fatalf("StartSyncRun() err = %v", err)
-		}
-		if newRunID == 0 {
-			t.Fatalf("StartSyncRun() returned zero id")
-		}
-
-		oldState := fetchSyncRunState(t, ctx, pool, oldRunID)
-		if oldState.Status != SyncStatusCanceled {
-			t.Fatalf("old run status = %q, want %q", oldState.Status, SyncStatusCanceled)
-		}
-		if oldState.ErrorKind != SyncErrorKindStaleReclaimed {
-			t.Fatalf("old run error_kind = %q, want %q", oldState.ErrorKind, SyncErrorKindStaleReclaimed)
-		}
-
-		newState := fetchSyncRunState(t, ctx, pool, newRunID)
-		if newState.Status != "running" {
-			t.Fatalf("new run status = %q, want running", newState.Status)
-		}
-		if newState.FinishedAt.Valid {
-			t.Fatalf("new run finished_at = %+v, want NULL", newState.FinishedAt)
-		}
-
-		var (
-			runningCount int
-			runningID    int64
-		)
-		if err := pool.QueryRow(ctx, `
-			SELECT count(*), COALESCE(max(id), 0)
-			FROM sync_runs
-			WHERE source_kind = $1
-			  AND source_name = $2
-			  AND status = 'running'
-		`, "google_workspace", "C0123").Scan(&runningCount, &runningID); err != nil {
-			t.Fatalf("count running sync_runs: %v", err)
-		}
-		if runningCount != 1 {
-			t.Fatalf("running sync_runs = %d, want 1", runningCount)
-		}
-		if runningID != newRunID {
-			t.Fatalf("running sync_run id = %d, want %d", runningID, newRunID)
-		}
-	})
-}
-
 func TestStartSyncRunReclaimsCrossLaneRunningRows(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
 		name         string
-		existingKind string
-		existingMode RunMode
-		startSource  string
-		startMode    RunMode
+		sourceKind   string
 		sourceName   string
+		existingMode RunMode
+		startMode    RunMode
 	}{
-		{
-			name:         "starting full reclaims discovery",
-			existingKind: "okta",
-			existingMode: RunModeDiscovery,
-			startSource:  "okta",
-			startMode:    RunModeFull,
-			sourceName:   "acme",
-		},
-		{
-			name:         "starting discovery reclaims full",
-			existingKind: "okta",
-			existingMode: RunModeFull,
-			startSource:  "okta",
-			startMode:    RunModeDiscovery,
-			sourceName:   "acme",
-		},
-		{
-			name:         "starting tail reclaims full",
-			existingKind: "okta",
-			existingMode: RunModeFull,
-			startSource:  "okta",
-			startMode:    RunModeTail,
-			sourceName:   "acme",
-		},
-		{
-			name:         "starting full reclaims tail",
-			existingKind: "okta",
-			existingMode: RunModeTail,
-			startSource:  "okta",
-			startMode:    RunModeFull,
-			sourceName:   "acme",
-		},
+		{"same-lane full reclaims full", "google_workspace", "C0123", RunModeFull, RunModeFull},
+		{"starting full reclaims discovery", "okta", "acme", RunModeDiscovery, RunModeFull},
+		{"starting discovery reclaims full", "okta", "acme", RunModeFull, RunModeDiscovery},
+		{"starting tail reclaims full", "okta", "acme", RunModeFull, RunModeTail},
+		{"starting full reclaims tail", "okta", "acme", RunModeTail, RunModeFull},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			withSyncRunsTestDB(t, func(ctx context.Context, pool *pgxpool.Pool, q *gen.Queries, migrator *migrate.Migrate) {
-				migrateUp(t, migrator)
-
+			withSyncRunsTestDB(t, func(ctx context.Context, pool *pgxpool.Pool, q *gen.Queries) {
 				oldRunID := insertSyncRunRow(t, ctx, pool, syncRunSeed{
-					SourceKind: tt.existingKind,
+					SourceKind: tt.sourceKind,
 					SourceName: tt.sourceName,
 					RunMode:    tt.existingMode,
 					Status:     "running",
 					StartedAt:  time.Now().Add(-2 * time.Hour).UTC().Truncate(time.Microsecond),
 				})
 
-				newRunID, err := StartSyncRunWithMode(ctx, q, tt.startSource, tt.sourceName, tt.startMode)
+				newRunID, err := StartSyncRunWithMode(ctx, q, tt.sourceKind, tt.sourceName, tt.startMode)
 				if err != nil {
-					t.Fatalf("StartSyncRun() err = %v", err)
+					t.Fatalf("StartSyncRunWithMode() err = %v", err)
+				}
+				if newRunID == 0 {
+					t.Fatalf("StartSyncRunWithMode() returned zero id")
 				}
 
 				oldState := fetchSyncRunState(t, ctx, pool, oldRunID)
-				if oldState.Status != SyncStatusCanceled {
-					t.Fatalf("old run status = %q, want %q", oldState.Status, SyncStatusCanceled)
-				}
-				if oldState.ErrorKind != SyncErrorKindStaleReclaimed {
-					t.Fatalf("old run error_kind = %q, want %q", oldState.ErrorKind, SyncErrorKindStaleReclaimed)
+				if oldState.Status != SyncStatusCanceled || oldState.ErrorKind != SyncErrorKindStaleReclaimed {
+					t.Fatalf("old run state = %+v, want canceled/stale_reclaimed", oldState)
 				}
 
 				newState := fetchSyncRunState(t, ctx, pool, newRunID)
-				if newState.Status != "running" {
-					t.Fatalf("new run status = %q, want running", newState.Status)
+				if newState.Status != "running" || newState.FinishedAt.Valid {
+					t.Fatalf("new run state = %+v, want running with NULL finished_at", newState)
 				}
 
-				scopeKinds := []string{strings.ToLower(strings.TrimSpace(tt.startSource))}
 				var runningCount int
+				var runningID int64
 				if err := pool.QueryRow(ctx, `
-					SELECT count(*)
+					SELECT count(*), COALESCE(max(id), 0)
 					FROM sync_runs
-					WHERE source_kind = ANY($1::text[])
-					  AND source_name = $2
-					  AND status = 'running'
-				`, scopeKinds, tt.sourceName).Scan(&runningCount); err != nil {
-					t.Fatalf("count running sync_runs in family: %v", err)
+					WHERE source_kind = $1 AND source_name = $2 AND status = 'running'
+				`, strings.ToLower(strings.TrimSpace(tt.sourceKind)), tt.sourceName).Scan(&runningCount, &runningID); err != nil {
+					t.Fatalf("count running sync_runs: %v", err)
 				}
-				if runningCount != 1 {
-					t.Fatalf("running sync_runs in family = %d, want 1", runningCount)
+				if runningCount != 1 || runningID != newRunID {
+					t.Fatalf("running sync_runs = (%d, max_id=%d), want (1, %d)", runningCount, runningID, newRunID)
 				}
 			})
 		})
@@ -306,9 +211,7 @@ func TestStartSyncRunReclaimsCrossLaneRunningRows(t *testing.T) {
 func TestFinalizeAppRunRollsBackSuccessWhenReadModelRefreshFails(t *testing.T) {
 	t.Parallel()
 
-	withSyncRunsTestDB(t, func(ctx context.Context, pool *pgxpool.Pool, q *gen.Queries, migrator *migrate.Migrate) {
-		migrateUp(t, migrator)
-
+	withSyncRunsTestDB(t, func(ctx context.Context, pool *pgxpool.Pool, q *gen.Queries) {
 		runID, err := StartSyncRun(ctx, q, "github", "acme")
 		if err != nil {
 			t.Fatalf("StartSyncRun() err = %v", err)
@@ -348,9 +251,7 @@ func TestFinalizeAppRunRollsBackSuccessWhenReadModelRefreshFails(t *testing.T) {
 func TestFinalizeAppRunRefreshesNonHumanFreshnessFromCurrentSuccess(t *testing.T) {
 	t.Parallel()
 
-	withSyncRunsTestDB(t, func(ctx context.Context, pool *pgxpool.Pool, q *gen.Queries, migrator *migrate.Migrate) {
-		migrateUp(t, migrator)
-
+	withSyncRunsTestDB(t, func(ctx context.Context, pool *pgxpool.Pool, q *gen.Queries) {
 		upsertSyncRunsTestConnectorConfig(t, ctx, pool, configstore.KindGitHub, true, configstore.GitHubConfig{Org: "acme"})
 
 		runID, err := StartSyncRun(ctx, q, configstore.KindGitHub, "acme")
@@ -388,9 +289,7 @@ func TestFinalizeAppRunRefreshesNonHumanFreshnessFromCurrentSuccess(t *testing.T
 func TestFinalizeDiscoveryRunWithHooksRollsBackOnHookError(t *testing.T) {
 	t.Parallel()
 
-	withSyncRunsTestDB(t, func(ctx context.Context, pool *pgxpool.Pool, q *gen.Queries, migrator *migrate.Migrate) {
-		migrateUp(t, migrator)
-
+	withSyncRunsTestDB(t, func(ctx context.Context, pool *pgxpool.Pool, q *gen.Queries) {
 		runID, err := StartSyncRunWithMode(ctx, q, "okta", "acme", RunModeDiscovery)
 		if err != nil {
 			t.Fatalf("StartSyncRunWithMode() err = %v", err)
@@ -426,9 +325,7 @@ func TestFinalizeDiscoveryRunWithHooksRollsBackOnHookError(t *testing.T) {
 func TestFinalizeDiscoveryRunWithHooksPromotesBeforeHookAndCommitsBindings(t *testing.T) {
 	t.Parallel()
 
-	withSyncRunsTestDB(t, func(ctx context.Context, pool *pgxpool.Pool, q *gen.Queries, migrator *migrate.Migrate) {
-		migrateUp(t, migrator)
-
+	withSyncRunsTestDB(t, func(ctx context.Context, pool *pgxpool.Pool, q *gen.Queries) {
 		runID, err := StartSyncRunWithMode(ctx, q, "entra", "tenant-a", RunModeDiscovery)
 		if err != nil {
 			t.Fatalf("StartSyncRunWithMode() err = %v", err)
@@ -480,9 +377,7 @@ func TestFinalizeDiscoveryRunWithHooksPromotesBeforeHookAndCommitsBindings(t *te
 func TestFinalizeDiscoveryRunWithHooksConcurrentBindingElectionCommitsBothRuns(t *testing.T) {
 	t.Parallel()
 
-	withSyncRunsTestDB(t, func(ctx context.Context, pool *pgxpool.Pool, q *gen.Queries, migrator *migrate.Migrate) {
-		migrateUp(t, migrator)
-
+	withSyncRunsTestDB(t, func(ctx context.Context, pool *pgxpool.Pool, q *gen.Queries) {
 		entraRunID, err := StartSyncRunWithMode(ctx, q, "entra", "tenant-a", RunModeDiscovery)
 		if err != nil {
 			t.Fatalf("StartSyncRunWithMode(entra) err = %v", err)
@@ -582,18 +477,13 @@ type syncRunState struct {
 	ErrorKind  string
 }
 
-func withSyncRunsTestDB(t *testing.T, fn func(context.Context, *pgxpool.Pool, *gen.Queries, *migrate.Migrate)) {
+func withSyncRunsTestDB(t *testing.T, fn func(context.Context, *pgxpool.Pool, *gen.Queries)) {
 	t.Helper()
 
 	testdb.WithDatabase(t, testdb.Options{NamePrefix: "opensspm_syncruns"}, func(ctx context.Context, pool *pgxpool.Pool, migrator *migrate.Migrate) {
-		fn(ctx, pool, gen.New(pool), migrator)
+		testdb.MigrateUp(t, migrator)
+		fn(ctx, pool, gen.New(pool))
 	})
-}
-
-func migrateUp(t *testing.T, migrator *migrate.Migrate) {
-	t.Helper()
-
-	testdb.MigrateUp(t, migrator)
 }
 
 func insertSyncRunRow(t *testing.T, ctx context.Context, pool *pgxpool.Pool, seed syncRunSeed) int64 {

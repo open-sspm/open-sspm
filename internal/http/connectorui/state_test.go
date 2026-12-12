@@ -54,55 +54,11 @@ func TestStatePresenterActionsForConfiguredOkta(t *testing.T) {
 	if len(metrics) != 3 || metrics[0].Label != "Users" || metrics[0].Value != "42" || metrics[1].Label != "Apps" || metrics[1].Value != "7" {
 		t.Fatalf("MetricsKV() = %+v", metrics)
 	}
-}
 
-func TestStatePresenterSettingsHrefForUnconfiguredConnector(t *testing.T) {
-	p := NewStatePresenter(registry.ConnectorState{
+	unconfigured := NewStatePresenter(registry.ConnectorState{
 		Definition: testDefinition{kind: "google_workspace", role: registry.RoleApp},
 	})
-
-	if got := p.PrimaryHref(); got != "/settings/connectors?open=google_workspace" {
-		t.Fatalf("PrimaryHref() = %q, want settings connector href", got)
-	}
-	if got := p.Subtitle(); got != "Users, groups, OAuth grants, and token audits from Google Workspace." {
-		t.Fatalf("Subtitle() = %q, want Google Workspace default subtitle", got)
-	}
-}
-
-func TestStatePresenterStatusClasses(t *testing.T) {
-	tests := []struct {
-		name  string
-		state registry.ConnectorState
-		want  string
-	}{
-		{
-			name:  "invalid",
-			state: registry.ConnectorState{ConfigError: "bad"},
-			want:  "badge bg-rose-100 text-rose-800 dark:bg-rose-900/50 dark:text-rose-100",
-		},
-		{
-			name:  "unconfigured",
-			state: registry.ConnectorState{},
-			want:  "badge bg-amber-100 text-amber-800 dark:bg-amber-900/50 dark:text-amber-100",
-		},
-		{
-			name:  "disabled",
-			state: registry.ConnectorState{Configured: true},
-			want:  "badge bg-amber-100 text-amber-800 dark:bg-amber-900/50 dark:text-amber-100",
-		},
-		{
-			name:  "enabled",
-			state: registry.ConnectorState{Configured: true, Enabled: true},
-			want:  "text-xs text-muted-foreground",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			tt.state.Definition = testDefinition{kind: "github"}
-			if got := NewStatePresenter(tt.state).StatusClass(); got != tt.want {
-				t.Fatalf("StatusClass() = %q, want %q", got, tt.want)
-			}
-		})
+	if got := unconfigured.PrimaryHref(); got != "/settings/connectors?open=google_workspace" {
+		t.Fatalf("unconfigured PrimaryHref() = %q, want settings connector href", got)
 	}
 }

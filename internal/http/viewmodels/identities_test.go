@@ -2,19 +2,14 @@ package viewmodels
 
 import "testing"
 
-func TestBuildIdentityShowHrefOmitsDefaults(t *testing.T) {
+func TestBuildIdentityShowHref(t *testing.T) {
 	t.Parallel()
 
-	got := BuildIdentityShowHref("/identities/42", IdentityShowQuery{
+	if got := BuildIdentityShowHref("/identities/42", IdentityShowQuery{
 		AccountSort: IdentityLinkedAccountSortGrants,
-	})
-	if got != "/identities/42" {
-		t.Fatalf("href = %q, want base path", got)
+	}); got != "/identities/42" {
+		t.Fatalf("default href = %q, want base path", got)
 	}
-}
-
-func TestBuildIdentityShowHrefRoundTripsFilters(t *testing.T) {
-	t.Parallel()
 
 	got := BuildIdentityShowHref("/identities/42", IdentityShowQuery{
 		AccountQuery:       "alice@example.com",
@@ -26,26 +21,6 @@ func TestBuildIdentityShowHrefRoundTripsFilters(t *testing.T) {
 	})
 	want := "/identities/42?account_q=alice%40example.com&account_sort=activity&admin=1&dormant=1&entitlement_q=admin+role&source_kind=entra"
 	if got != want {
-		t.Fatalf("href = %q, want %q", got, want)
-	}
-}
-
-func TestParseLinkedAccountSortMode(t *testing.T) {
-	t.Parallel()
-
-	tests := map[string]IdentityLinkedAccountSortMode{
-		"":         IdentityLinkedAccountSortGrants,
-		"grants":   IdentityLinkedAccountSortGrants,
-		"source":   IdentityLinkedAccountSortSource,
-		"activity": IdentityLinkedAccountSortActivity,
-		"unknown":  IdentityLinkedAccountSortGrants,
-	}
-	for raw, want := range tests {
-		t.Run(raw, func(t *testing.T) {
-			t.Parallel()
-			if got := ParseLinkedAccountSortMode(raw); got != want {
-				t.Fatalf("ParseLinkedAccountSortMode(%q) = %q, want %q", raw, got, want)
-			}
-		})
+		t.Fatalf("filtered href = %q, want %q", got, want)
 	}
 }

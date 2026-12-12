@@ -56,13 +56,13 @@ func TestLockfileUpstreamMatchesGoMod(t *testing.T) {
 		t.Fatalf("parse lockfile: %v", err)
 	}
 
-	moduleVersion, ok := findGoModRequiredVersion(t, "github.com/open-sspm/open-sspm-spec")
-	if !ok {
-		t.Fatalf("missing required module version for github.com/open-sspm/open-sspm-spec")
+	const specModule = "github.com/open-sspm/open-sspm-spec"
+	moduleVersion, replaceTarget := parseGoModModule(t, specModule)
+	if moduleVersion == "" {
+		t.Fatalf("missing required module version for %s", specModule)
 	}
-
-	if replaceTarget, ok := findGoModReplaceTarget(t, "github.com/open-sspm/open-sspm-spec"); ok {
-		t.Fatalf("go.mod must not replace github.com/open-sspm/open-sspm-spec (found target %q); pin a remote module version instead", replaceTarget)
+	if replaceTarget != "" {
+		t.Fatalf("go.mod must not replace %s (found target %q); pin a remote module version instead", specModule, replaceTarget)
 	}
 
 	if commit, ok := pseudoVersionCommitSuffix(moduleVersion); ok {
@@ -88,93 +88,46 @@ func TestLockfileUpstreamMatchesGoMod(t *testing.T) {
 	}
 }
 
-func findGoModRequiredVersion(t *testing.T, modulePath string) (string, bool) {
+func parseGoModModule(t *testing.T, modulePath string) (version, replaceTarget string) {
 	t.Helper()
 
-	repoRoot := repoRootFromThisFile(t)
-
-	goModPath := filepath.Join(repoRoot, "go.mod")
+	goModPath := filepath.Join(repoRootFromThisFile(t), "go.mod")
 	b, err := os.ReadFile(goModPath)
 	if err != nil {
 		t.Fatalf("read %s: %v", goModPath, err)
 	}
 
-	lines := strings.SplitSeq(string(b), "\n")
-	for line := range lines {
-		line, _, _ = strings.Cut(line, "//")
-		line = strings.TrimSpace(line)
-		if line == "" {
-			continue
-		}
-
-		fields := strings.Fields(line)
-		if len(fields) < 2 {
-			continue
-		}
-		if fields[0] != modulePath {
-			continue
-		}
-		return fields[1], true
-	}
-
-	return "", false
-}
-
-func findGoModReplaceTarget(t *testing.T, modulePath string) (string, bool) {
-	t.Helper()
-
-	repoRoot := repoRootFromThisFile(t)
-
-	goModPath := filepath.Join(repoRoot, "go.mod")
-	b, err := os.ReadFile(goModPath)
-	if err != nil {
-		t.Fatalf("read %s: %v", goModPath, err)
-	}
-
-	lines := strings.Split(string(b), "\n")
 	inReplaceBlock := false
-	for _, line := range lines {
+	for line := range strings.SplitSeq(string(b), "\n") {
 		line, _, _ = strings.Cut(line, "//")
 		line = strings.TrimSpace(line)
-		if line == "" {
-			continue
-		}
-
 		switch line {
+		case "":
+			continue
 		case "replace (":
 			inReplaceBlock = true
 			continue
 		case ")":
-			if inReplaceBlock {
-				inReplaceBlock = false
-				continue
+			inReplaceBlock = false
+			continue
+		}
+
+		if inReplaceBlock || strings.HasPrefix(line, "replace ") {
+			entry := strings.TrimSpace(strings.TrimPrefix(line, "replace "))
+			if before, after, ok := strings.Cut(entry, "=>"); ok {
+				left, right := strings.Fields(before), strings.Fields(after)
+				if len(left) > 0 && left[0] == modulePath && len(right) > 0 && replaceTarget == "" {
+					replaceTarget = right[0]
+				}
 			}
-		}
-
-		if !inReplaceBlock {
-			if !strings.HasPrefix(line, "replace ") {
-				continue
-			}
-			line = strings.TrimSpace(strings.TrimPrefix(line, "replace "))
-		}
-
-		before, after, found := strings.Cut(line, "=>")
-		if !found {
-			continue
-		}
-		leftFields := strings.Fields(strings.TrimSpace(before))
-		if len(leftFields) == 0 || leftFields[0] != modulePath {
 			continue
 		}
 
-		rightFields := strings.Fields(strings.TrimSpace(after))
-		if len(rightFields) == 0 {
-			continue
+		if fields := strings.Fields(line); len(fields) >= 2 && fields[0] == modulePath && version == "" {
+			version = fields[1]
 		}
-		return strings.TrimSpace(rightFields[0]), true
 	}
-
-	return "", false
+	return version, replaceTarget
 }
 
 func repoRootFromThisFile(t *testing.T) string {
@@ -182,44 +135,31 @@ func repoRootFromThisFile(t *testing.T) string {
 
 	_, thisFile, _, ok := runtime.Caller(0)
 	if !ok {
-		t.Fatalf("runtime.Caller failed")
+		t.Fatal("runtime.Caller failed")
 	}
-
-	dir := filepath.Dir(thisFile)
-	for {
-		goModPath := filepath.Join(dir, "go.mod")
-		if _, err := os.Stat(goModPath); err == nil {
+	for dir := filepath.Dir(thisFile); ; dir = filepath.Dir(dir) {
+		if _, err := os.Stat(filepath.Join(dir, "go.mod")); err == nil {
 			return dir
 		}
-
-		parent := filepath.Dir(dir)
-		if parent == dir {
+		if filepath.Dir(dir) == dir {
 			t.Fatalf("could not find repo root (go.mod) starting from %s", thisFile)
 		}
-		dir = parent
 	}
 }
 
 func pseudoVersionCommitSuffix(version string) (string, bool) {
 	i := strings.LastIndex(version, "-")
-	if i == -1 || i+1 >= len(version) {
+	if i == -1 {
 		return "", false
 	}
-
 	suffix := version[i+1:]
 	if len(suffix) != 12 {
 		return "", false
 	}
-
 	for _, r := range suffix {
-		switch {
-		case '0' <= r && r <= '9':
-		case 'a' <= r && r <= 'f':
-		case 'A' <= r && r <= 'F':
-		default:
+		if !((r >= '0' && r <= '9') || (r >= 'a' && r <= 'f') || (r >= 'A' && r <= 'F')) {
 			return "", false
 		}
 	}
-
 	return suffix, true
 }

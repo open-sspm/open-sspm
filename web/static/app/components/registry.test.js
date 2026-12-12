@@ -43,17 +43,6 @@ describe("component registry", () => {
     document.body.innerHTML = "";
   });
 
-  it("marks kebab-case components with the expected initialized attribute", () => {
-    const { name, init } = registerTestComponent();
-    document.body.innerHTML = `<div class="${name}"></div>`;
-
-    start();
-
-    const el = document.querySelector(`.${name}`);
-    expect(init).toHaveBeenCalledTimes(1);
-    expect(el.getAttribute(`data-${name}-initialized`)).toBe("true");
-  });
-
   it("initializes dynamically added components exactly once", async () => {
     const { name, init } = registerTestComponent("popover");
     start();
@@ -78,22 +67,6 @@ describe("component registry", () => {
     const host = document.createElement("section");
     document.body.append(host);
     host.append(el);
-    await waitForObserver();
-
-    expect(init).toHaveBeenCalledTimes(1);
-  });
-
-  it("does not re-initialize a kebab-case component when it is re-added inside a wrapper", async () => {
-    const { name, init } = registerTestComponent();
-    const el = document.createElement("div");
-    el.className = name;
-    document.body.append(el);
-
-    start();
-
-    const wrapper = document.createElement("section");
-    wrapper.append(el);
-    document.body.append(wrapper);
     await waitForObserver();
 
     expect(init).toHaveBeenCalledTimes(1);

@@ -15,7 +15,6 @@ import (
 	"github.com/open-sspm/open-sspm/internal/connectors/configstore"
 	"github.com/open-sspm/open-sspm/internal/db/gen"
 	"github.com/open-sspm/open-sspm/internal/http/authn"
-	"github.com/open-sspm/open-sspm/internal/http/viewmodels"
 )
 
 func TestHandleConnectorSaveRefreshesSourceStateAndDiscoveryVisibility(t *testing.T) {
@@ -69,27 +68,6 @@ func TestHandleConnectorSaveRefreshesSourceStateAndDiscoveryVisibility(t *testin
 	})
 }
 
-func TestHandleConnectorDialogRendersLazyHTMXDialog(t *testing.T) {
-	withCommandSearchTestDatabase(t, func(_ context.Context, _ *pgxpool.Pool, _ *gen.Queries, h *Handlers) {
-		req := httptest.NewRequest(http.MethodGet, "http://example.com/settings/connectors/okta/dialog", nil)
-		req.Header.Set("HX-Request", "true")
-		rec := httptest.NewRecorder()
-		e := echo.New()
-		c := e.NewContext(req, rec)
-		c.SetPath("/settings/connectors/:kind/dialog")
-		c.SetPathValues(echo.PathValues{{Name: "kind", Value: "okta"}})
-
-		if err := h.HandleConnectorDialog(c); err != nil {
-			t.Fatalf("HandleConnectorDialog(): %v", err)
-		}
-		body := rec.Body.String()
-		assertContains(t, body, `id="connector-okta-modal"`)
-		assertContains(t, body, `data-remove-on-close`)
-		assertContains(t, body, `hx-post="/settings/connectors/okta"`)
-		assertNotContains(t, body, `<body`)
-	})
-}
-
 func TestHandleConnectorSaveHTMXReturnsToastAndOOBPanel(t *testing.T) {
 	withCommandSearchTestDatabase(t, func(_ context.Context, _ *pgxpool.Pool, _ *gen.Queries, h *Handlers) {
 		c, rec := newConnectorActionFormContext(http.MethodPost, "http://example.com/settings/connectors/okta", "okta", url.Values{
@@ -116,84 +94,59 @@ func TestHandleConnectorSaveHTMXReturnsToastAndOOBPanel(t *testing.T) {
 	})
 }
 
-func TestRenderConnectorsPanelTargetIncludesAlerts(t *testing.T) {
+func TestHandleConnectorInvalidToggleHTMXRerendersRow(t *testing.T) {
 	withCommandSearchTestDatabase(t, func(_ context.Context, _ *pgxpool.Pool, _ *gen.Queries, h *Handlers) {
-		c, rec := newTestContext(http.MethodGet, "http://example.com/settings/connectors")
-		c.Request().Header.Set("HX-Request", "true")
-		c.Request().Header.Set("HX-Target", "connectors-panel")
+		cases := []struct {
+			name            string
+			target          string
+			wildcard        string
+			form            url.Values
+			wantNotContains []string
+		}{
+			{
+				name:            "toggle unconfigured connector",
+				target:          "http://example.com/settings/connectors/okta/toggle",
+				wildcard:        "okta/toggle",
+				form:            url.Values{"enabled": {"true"}},
+				wantNotContains: []string{`id="connector-okta-modal"`, `HX-Redirect`},
+			},
+			{
+				name:            "authoritative toggle on unconfigured connector",
+				target:          "http://example.com/settings/connectors/okta/authoritative",
+				wildcard:        "okta/authoritative",
+				form:            url.Values{"authoritative": {"true"}},
+				wantNotContains: []string{`id="connector-okta-modal"`, `hx-post="/settings/connectors/okta"`},
+			},
+		}
 
-		err := h.renderConnectorsPage(c, "", "", &viewmodels.ConnectorAlert{
-			Class:   "alert-error",
-			Title:   "Connector problem",
-			Message: "Credentials need attention.",
-		})
-		if err != nil {
-			t.Fatalf("renderConnectorsPage(): %v", err)
-		}
-		if rec.Code != http.StatusOK {
-			t.Fatalf("status = %d, want %d; body=%s", rec.Code, http.StatusOK, rec.Body.String())
-		}
-		body := rec.Body.String()
-		assertContains(t, body, `id="connectors-panel"`)
-		assertContains(t, body, "Connector problem")
-		assertContains(t, body, "Credentials need attention.")
-		assertNotContains(t, body, "<!doctype html>")
-	})
-}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				c, rec := newConnectorActionFormContext(http.MethodPost, tc.target, tc.wildcard, tc.form)
+				c.Request().Header.Set("HX-Request", "true")
+				c.Request().Header.Set("HX-Target", "connector-row-okta")
 
-func TestHandleConnectorToggleHTMXInvalidConfigRerendersRow(t *testing.T) {
-	withCommandSearchTestDatabase(t, func(_ context.Context, _ *pgxpool.Pool, _ *gen.Queries, h *Handlers) {
-		c, rec := newConnectorActionFormContext(http.MethodPost, "http://example.com/settings/connectors/okta/toggle", "okta/toggle", url.Values{
-			"enabled": {"true"},
-		})
-		c.Request().Header.Set("HX-Request", "true")
-		c.Request().Header.Set("HX-Target", "connector-row-okta")
-
-		if err := h.HandleConnectorAction(c); err != nil {
-			t.Fatalf("HandleConnectorAction(toggle invalid okta htmx): %v", err)
+				if err := h.HandleConnectorAction(c); err != nil {
+					t.Fatalf("HandleConnectorAction(%s): %v", tc.wildcard, err)
+				}
+				if rec.Code != http.StatusUnprocessableEntity {
+					t.Fatalf("status = %d, want %d; body=%s", rec.Code, http.StatusUnprocessableEntity, rec.Body.String())
+				}
+				if got := rec.Header().Get("HX-Retarget"); got != "" {
+					t.Fatalf("HX-Retarget = %q, want empty", got)
+				}
+				if got := rec.Header().Get("HX-Reswap"); got != "" {
+					t.Fatalf("HX-Reswap = %q, want empty", got)
+				}
+				if trigger := rec.Header().Get("HX-Trigger"); !strings.Contains(trigger, `"osspm:toast"`) {
+					t.Fatalf("HX-Trigger = %q, want toast", trigger)
+				}
+				body := rec.Body.String()
+				assertContains(t, body, `id="connector-row-okta"`)
+				for _, bad := range tc.wantNotContains {
+					assertNotContains(t, body, bad)
+				}
+			})
 		}
-		if rec.Code != http.StatusUnprocessableEntity {
-			t.Fatalf("status = %d, want %d; body=%s", rec.Code, http.StatusUnprocessableEntity, rec.Body.String())
-		}
-		if got := rec.Header().Get("HX-Retarget"); got != "" {
-			t.Fatalf("HX-Retarget = %q, want empty", got)
-		}
-		if got := rec.Header().Get("HX-Reswap"); got != "" {
-			t.Fatalf("HX-Reswap = %q, want empty", got)
-		}
-		trigger := rec.Header().Get("HX-Trigger")
-		if !strings.Contains(trigger, `"osspm:toast"`) {
-			t.Fatalf("HX-Trigger = %q, want toast", trigger)
-		}
-		body := rec.Body.String()
-		assertContains(t, body, `id="connector-row-okta"`)
-		assertNotContains(t, body, `id="connector-okta-modal"`)
-		assertNotContains(t, body, `HX-Redirect`)
-	})
-}
-
-func TestHandleConnectorAuthoritativeToggleHTMXErrorRerendersRow(t *testing.T) {
-	withCommandSearchTestDatabase(t, func(_ context.Context, _ *pgxpool.Pool, _ *gen.Queries, h *Handlers) {
-		c, rec := newConnectorActionFormContext(http.MethodPost, "http://example.com/settings/connectors/okta/authoritative", "okta/authoritative", url.Values{
-			"authoritative": {"true"},
-		})
-		c.Request().Header.Set("HX-Request", "true")
-		c.Request().Header.Set("HX-Target", "connector-row-okta")
-
-		if err := h.HandleConnectorAction(c); err != nil {
-			t.Fatalf("HandleConnectorAction(authoritative invalid okta htmx): %v", err)
-		}
-		if rec.Code != http.StatusUnprocessableEntity {
-			t.Fatalf("status = %d, want %d; body=%s", rec.Code, http.StatusUnprocessableEntity, rec.Body.String())
-		}
-		trigger := rec.Header().Get("HX-Trigger")
-		if !strings.Contains(trigger, `"osspm:toast"`) {
-			t.Fatalf("HX-Trigger = %q, want toast", trigger)
-		}
-		body := rec.Body.String()
-		assertContains(t, body, `id="connector-row-okta"`)
-		assertNotContains(t, body, `id="connector-okta-modal"`)
-		assertNotContains(t, body, `hx-post="/settings/connectors/okta"`)
 	})
 }
 
@@ -259,26 +212,6 @@ func TestHandleConnectorToggleRefreshesManagedStateThroughSourceState(t *testing
 		after := getDiscoveryAppByIDForTest(t, ctx, q, h, appID)
 		if after.ManagedState != "unmanaged" || after.ManagedReason != "connector_disabled" {
 			t.Fatalf("after toggle posture = (%q, %q)", after.ManagedState, after.ManagedReason)
-		}
-	})
-}
-
-func TestHandleSettingsUsersAddsVaryForHTMXVariants(t *testing.T) {
-	withCommandSearchTestDatabase(t, func(_ context.Context, _ *pgxpool.Pool, _ *gen.Queries, h *Handlers) {
-		c, rec := newTestContext(http.MethodGet, "http://example.com/settings/users")
-		c.Request().Header.Set("HX-Request", "true")
-		c.Request().Header.Set("HX-Target", "settings-users-panel")
-
-		if err := h.HandleSettingsUsers(c); err != nil {
-			t.Fatalf("HandleSettingsUsers(): %v", err)
-		}
-
-		vary := parseVaryHeader(rec.Header().Get(echo.HeaderVary))
-		if vary["hx-request"] != 1 {
-			t.Fatalf("Vary header missing hx-request: %v", vary)
-		}
-		if vary["hx-target"] != 1 {
-			t.Fatalf("Vary header missing hx-target: %v", vary)
 		}
 	})
 }

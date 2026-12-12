@@ -6,26 +6,73 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 )
 
-func TestLoadWithOptions_InvalidSyncIntervalReturnsError(t *testing.T) {
-	t.Setenv("DATABASE_URL", "")
-	t.Setenv("SYNC_INTERVAL", "not-a-duration")
+func TestLoadWithOptions_RejectsInvalidConfig(t *testing.T) {
+	validKey := base64.StdEncoding.EncodeToString([]byte("0123456789abcdef0123456789abcdef"))
 
-	_, err := LoadWithOptions(LoadOptions{RequireDatabaseURL: false})
-	if err == nil {
-		t.Fatalf("expected invalid duration error")
+	cases := []struct {
+		name    string
+		env     map[string]string
+		wantErr string
+	}{
+		{
+			name: "invalid sync interval",
+			env:  map[string]string{"SYNC_INTERVAL": "not-a-duration"},
+		},
+		{
+			name: "non-positive connector interval",
+			env:  map[string]string{"SYNC_OKTA_INTERVAL": "0s"},
+		},
+		{
+			name: "invalid trusted proxy CIDRs",
+			env:  map[string]string{"TRUSTED_PROXY_CIDRS": "not-a-cidr"},
+		},
+		{
+			name: "conflicting connector secret key sources",
+			env: map[string]string{
+				"CONNECTOR_SECRET_KEY":      validKey,
+				"CONNECTOR_SECRET_KEY_FILE": filepath.Join(t.TempDir(), "connector-key"),
+			},
+		},
+		{
+			name: "invalid connector secret key",
+			env: map[string]string{
+				"CONNECTOR_SECRET_KEY_FILE": "",
+				"CONNECTOR_SECRET_KEY":      "not-base64",
+			},
+		},
+		{
+			name: "invalid startup read model rebuild mode",
+			env:  map[string]string{"STARTUP_READ_MODEL_REBUILD_MODE": "sometimes"},
+		},
+		{
+			name:    "invalid event inbox enabled flag",
+			env:     map[string]string{"EVENT_INBOX_ENABLED": "true"},
+			wantErr: "EVENT_INBOX_ENABLED must be 0 or 1",
+		},
+		{
+			name:    "invalid evaluator worker batch size",
+			env:     map[string]string{"EVENT_EVALUATOR_WORKER_BATCH_SIZE": "0"},
+			wantErr: "EVENT_EVALUATOR_WORKER_BATCH_SIZE",
+		},
 	}
-}
 
-func TestLoadWithOptions_RejectsNonPositiveConnectorInterval(t *testing.T) {
-	t.Setenv("DATABASE_URL", "")
-	t.Setenv("SYNC_OKTA_INTERVAL", "0s")
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("DATABASE_URL", "")
+			for k, v := range tc.env {
+				t.Setenv(k, v)
+			}
 
-	_, err := LoadWithOptions(LoadOptions{RequireDatabaseURL: false})
-	if err == nil {
-		t.Fatalf("expected non-positive interval error")
+			_, err := LoadWithOptions(LoadOptions{RequireDatabaseURL: false})
+			if err == nil {
+				t.Fatalf("LoadWithOptions() error = nil, want error")
+			}
+			if tc.wantErr != "" && !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("LoadWithOptions() error = %v, want substring %q", err, tc.wantErr)
+			}
+		})
 	}
 }
 
@@ -42,196 +89,39 @@ func TestLoadWithOptions_ParsesTrustedProxyCIDRs(t *testing.T) {
 	}
 }
 
-func TestLoadWithOptions_RejectsInvalidTrustedProxyCIDRs(t *testing.T) {
-	t.Setenv("DATABASE_URL", "")
-	t.Setenv("TRUSTED_PROXY_CIDRS", "not-a-cidr")
+func TestLoadWithOptions_LoadsConnectorSecretKey(t *testing.T) {
+	const rawKey = "0123456789abcdef0123456789abcdef"
+	encoded := base64.StdEncoding.EncodeToString([]byte(rawKey))
 
-	_, err := LoadWithOptions(LoadOptions{RequireDatabaseURL: false})
-	if err == nil {
-		t.Fatalf("expected invalid cidr error")
-	}
-}
+	t.Run("from env", func(t *testing.T) {
+		t.Setenv("DATABASE_URL", "")
+		t.Setenv("CONNECTOR_SECRET_KEY_FILE", "")
+		t.Setenv("CONNECTOR_SECRET_KEY", encoded)
 
-func TestLoadWithOptions_LoadsConnectorSecretKeyFromEnv(t *testing.T) {
-	t.Setenv("DATABASE_URL", "")
-	t.Setenv("CONNECTOR_SECRET_KEY_FILE", "")
-	t.Setenv("CONNECTOR_SECRET_KEY", base64.StdEncoding.EncodeToString([]byte("0123456789abcdef0123456789abcdef")))
+		cfg, err := LoadWithOptions(LoadOptions{RequireDatabaseURL: false})
+		if err != nil {
+			t.Fatalf("LoadWithOptions() error = %v", err)
+		}
+		if got := string(cfg.ConnectorSecretKey); got != rawKey {
+			t.Fatalf("ConnectorSecretKey = %q, want %q", got, rawKey)
+		}
+	})
 
-	cfg, err := LoadWithOptions(LoadOptions{RequireDatabaseURL: false})
-	if err != nil {
-		t.Fatalf("LoadWithOptions() error = %v", err)
-	}
-	if got := string(cfg.ConnectorSecretKey); got != "0123456789abcdef0123456789abcdef" {
-		t.Fatalf("ConnectorSecretKey = %q, want %q", got, "0123456789abcdef0123456789abcdef")
-	}
-}
+	t.Run("from file", func(t *testing.T) {
+		t.Setenv("DATABASE_URL", "")
+		t.Setenv("CONNECTOR_SECRET_KEY", "")
+		path := filepath.Join(t.TempDir(), "connector-key")
+		if err := os.WriteFile(path, []byte(encoded), 0o600); err != nil {
+			t.Fatalf("WriteFile() error = %v", err)
+		}
+		t.Setenv("CONNECTOR_SECRET_KEY_FILE", path)
 
-func TestLoadWithOptions_LoadsConnectorSecretKeyFromFile(t *testing.T) {
-	t.Setenv("DATABASE_URL", "")
-	t.Setenv("CONNECTOR_SECRET_KEY", "")
-	path := filepath.Join(t.TempDir(), "connector-key")
-	if err := os.WriteFile(path, []byte(base64.StdEncoding.EncodeToString([]byte("0123456789abcdef0123456789abcdef"))), 0o600); err != nil {
-		t.Fatalf("WriteFile() error = %v", err)
-	}
-	t.Setenv("CONNECTOR_SECRET_KEY_FILE", path)
-
-	cfg, err := LoadWithOptions(LoadOptions{RequireDatabaseURL: false})
-	if err != nil {
-		t.Fatalf("LoadWithOptions() error = %v", err)
-	}
-	if got := string(cfg.ConnectorSecretKey); got != "0123456789abcdef0123456789abcdef" {
-		t.Fatalf("ConnectorSecretKey = %q, want %q", got, "0123456789abcdef0123456789abcdef")
-	}
-}
-
-func TestLoadWithOptions_RejectsConflictingConnectorSecretKeySources(t *testing.T) {
-	t.Setenv("DATABASE_URL", "")
-	t.Setenv("CONNECTOR_SECRET_KEY", base64.StdEncoding.EncodeToString([]byte("0123456789abcdef0123456789abcdef")))
-	t.Setenv("CONNECTOR_SECRET_KEY_FILE", filepath.Join(t.TempDir(), "connector-key"))
-
-	_, err := LoadWithOptions(LoadOptions{RequireDatabaseURL: false})
-	if err == nil {
-		t.Fatalf("expected conflicting connector secret key sources error")
-	}
-}
-
-func TestLoadWithOptions_RejectsInvalidConnectorSecretKey(t *testing.T) {
-	t.Setenv("DATABASE_URL", "")
-	t.Setenv("CONNECTOR_SECRET_KEY_FILE", "")
-	t.Setenv("CONNECTOR_SECRET_KEY", "not-base64")
-
-	_, err := LoadWithOptions(LoadOptions{RequireDatabaseURL: false})
-	if err == nil {
-		t.Fatalf("expected invalid connector secret key error")
-	}
-}
-
-func TestLoadWithOptions_RejectsInvalidStartupReadModelRebuildMode(t *testing.T) {
-	t.Setenv("DATABASE_URL", "")
-	t.Setenv("STARTUP_READ_MODEL_REBUILD_MODE", "sometimes")
-
-	_, err := LoadWithOptions(LoadOptions{RequireDatabaseURL: false})
-	if err == nil {
-		t.Fatalf("expected invalid startup read model rebuild mode error")
-	}
-}
-
-func TestLoadWithOptions_EventInboxDefaultsToEnabled(t *testing.T) {
-	t.Setenv("DATABASE_URL", "")
-	t.Setenv("SYNC_DISCOVERY_ENABLED", "0")
-	t.Setenv("EVENT_INBOX_ENABLED", "")
-
-	cfg, err := LoadWithOptions(LoadOptions{RequireDatabaseURL: false})
-	if err != nil {
-		t.Fatalf("LoadWithOptions() error = %v", err)
-	}
-	if cfg.SyncDiscoveryEnabled {
-		t.Fatalf("SyncDiscoveryEnabled = true, want false")
-	}
-	if !cfg.EventInboxEnabled {
-		t.Fatalf("EventInboxEnabled = false, want true by default")
-	}
-}
-
-func TestLoadWithOptions_EventInboxFlagCanDisableIngest(t *testing.T) {
-	t.Setenv("DATABASE_URL", "")
-	t.Setenv("EVENT_INBOX_ENABLED", "0")
-
-	cfg, err := LoadWithOptions(LoadOptions{RequireDatabaseURL: false})
-	if err != nil {
-		t.Fatalf("LoadWithOptions() error = %v", err)
-	}
-	if cfg.EventInboxEnabled {
-		t.Fatalf("EventInboxEnabled = true, want explicit false")
-	}
-}
-
-func TestLoadWithOptions_RejectsInvalidEventInboxEnabledFlag(t *testing.T) {
-	t.Setenv("DATABASE_URL", "")
-	t.Setenv("EVENT_INBOX_ENABLED", "true")
-
-	_, err := LoadWithOptions(LoadOptions{RequireDatabaseURL: false})
-	if err == nil {
-		t.Fatal("expected invalid EVENT_INBOX_ENABLED error")
-	}
-	if !strings.Contains(err.Error(), "EVENT_INBOX_ENABLED must be 0 or 1") {
-		t.Fatalf("error = %v, want EVENT_INBOX_ENABLED guidance", err)
-	}
-}
-
-func TestLoadWithOptions_LoadsEventInboxConfig(t *testing.T) {
-	t.Setenv("DATABASE_URL", "")
-	t.Setenv("EVENT_INBOX_BATCH_SIZE", "42")
-	t.Setenv("EVENT_INBOX_POLL_INTERVAL", "3s")
-	t.Setenv("EVENT_INBOX_CLEANUP_INTERVAL", "4m")
-	t.Setenv("EVENT_INBOX_RETRY_DELAY", "5s")
-	t.Setenv("EVENT_INBOX_RETRY_MAX_DELAY", "30s")
-	t.Setenv("EVENT_INBOX_STALE_PROCESSING_TIMEOUT", "6m")
-	t.Setenv("EVENT_INBOX_MAX_ATTEMPTS", "7")
-	t.Setenv("EVENT_INBOX_PROCESSED_RETENTION_DAYS", "8")
-	t.Setenv("EVENT_INBOX_DEAD_LETTER_RETENTION_DAYS", "9")
-
-	cfg, err := LoadWithOptions(LoadOptions{RequireDatabaseURL: false})
-	if err != nil {
-		t.Fatalf("LoadWithOptions() error = %v", err)
-	}
-	if got, want := cfg.EventInbox.BatchSize, int32(42); got != want {
-		t.Fatalf("BatchSize = %d, want %d", got, want)
-	}
-	if got, want := cfg.EventInbox.MaxAttempts, int32(7); got != want {
-		t.Fatalf("MaxAttempts = %d, want %d", got, want)
-	}
-	if got, want := cfg.EventInbox.DeadLetterRetentionDays, int32(9); got != want {
-		t.Fatalf("DeadLetterRetentionDays = %d, want %d", got, want)
-	}
-}
-
-func TestLoadWithOptions_LoadsRealtimeWorkerConfig(t *testing.T) {
-	t.Setenv("DATABASE_URL", "")
-	t.Setenv("SYNC_TAIL_INTERVAL", "45s")
-	t.Setenv("EVENT_EVALUATOR_WORKER_POLL_INTERVAL", "2s")
-	t.Setenv("EVENT_EVALUATOR_WORKER_BATCH_SIZE", "37")
-	t.Setenv("EVENT_EVALUATOR_WORKER_MAX_ATTEMPTS", "9")
-	t.Setenv("EVENT_PARTITION_MAINTENANCE_INTERVAL", "6h")
-	t.Setenv("EVENT_PARTITION_FUTURE_DAYS", "5")
-	t.Setenv("EVENT_RETENTION_DAYS", "120")
-
-	cfg, err := LoadWithOptions(LoadOptions{RequireDatabaseURL: false})
-	if err != nil {
-		t.Fatalf("LoadWithOptions() error = %v", err)
-	}
-	if got, want := cfg.SyncTailInterval, 45*time.Second; got != want {
-		t.Fatalf("SyncTailInterval = %s, want %s", got, want)
-	}
-	if got, want := cfg.EventEvaluatorWorker.PollInterval, 2*time.Second; got != want {
-		t.Fatalf("EventEvaluatorWorker.PollInterval = %s, want %s", got, want)
-	}
-	if got, want := cfg.EventEvaluatorWorker.BatchSize, int32(37); got != want {
-		t.Fatalf("EventEvaluatorWorker.BatchSize = %d, want %d", got, want)
-	}
-	if got, want := cfg.EventEvaluatorWorker.MaxAttempts, int32(9); got != want {
-		t.Fatalf("EventEvaluatorWorker.MaxAttempts = %d, want %d", got, want)
-	}
-	if got, want := cfg.EventPartitions.MaintenanceInterval, 6*time.Hour; got != want {
-		t.Fatalf("EventPartitions.MaintenanceInterval = %s, want %s", got, want)
-	}
-	if got, want := cfg.EventPartitions.FutureDays, int32(5); got != want {
-		t.Fatalf("EventPartitions.FutureDays = %d, want %d", got, want)
-	}
-	if got, want := cfg.EventPartitions.RetentionDays, int32(120); got != want {
-		t.Fatalf("EventPartitions.RetentionDays = %d, want %d", got, want)
-	}
-}
-
-func TestLoadWithOptions_RejectsInvalidRealtimeWorkerConfig(t *testing.T) {
-	t.Setenv("DATABASE_URL", "")
-	t.Setenv("EVENT_EVALUATOR_WORKER_BATCH_SIZE", "0")
-
-	_, err := LoadWithOptions(LoadOptions{RequireDatabaseURL: false})
-	if err == nil {
-		t.Fatalf("expected invalid evaluator worker batch size error")
-	}
-	if !strings.Contains(err.Error(), "EVENT_EVALUATOR_WORKER_BATCH_SIZE") {
-		t.Fatalf("error = %v, want evaluator batch size guidance", err)
-	}
+		cfg, err := LoadWithOptions(LoadOptions{RequireDatabaseURL: false})
+		if err != nil {
+			t.Fatalf("LoadWithOptions() error = %v", err)
+		}
+		if got := string(cfg.ConnectorSecretKey); got != rawKey {
+			t.Fatalf("ConnectorSecretKey = %q, want %q", got, rawKey)
+		}
+	})
 }

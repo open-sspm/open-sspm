@@ -46,8 +46,52 @@ describe("sidebar", () => {
     vi.restoreAllMocks();
   });
 
+  const setViewportWidth = (width) => {
+    Object.defineProperty(window, "innerWidth", { value: width, configurable: true, writable: true });
+  };
+
+  const renderToggleSidebar = ({ width = 1280, ariaHidden = "false", extraHtml = "" } = {}) => {
+    setViewportWidth(width);
+    document.body.innerHTML = `
+      <aside id="app-sidebar" data-breakpoint="1024" data-sidebar-initialized="true" aria-hidden="${ariaHidden}">
+        <nav><a href="#">Link</a></nav>
+      </aside>
+      <button id="sidebar-toggle" type="button"></button>
+      ${extraHtml}
+    `;
+    return {
+      sidebar: document.getElementById("app-sidebar"),
+      toggle: document.getElementById("sidebar-toggle"),
+    };
+  };
+
+  const renderDesktopSidebar = (initialOpen) => {
+    setViewportWidth(1280);
+    document.body.innerHTML = `
+      <aside
+        id="app-sidebar"
+        class="sidebar"
+        data-breakpoint="1024"
+        data-initial-open="${initialOpen}"
+        data-initial-mobile-open="false"
+      >
+        <nav><a href="#">Link</a></nav>
+      </aside>
+      <div data-sidebar-content>
+        <button id="sidebar-toggle" type="button">Navigation</button>
+        <main></main>
+      </div>
+    `;
+    start();
+    return {
+      sidebar: document.getElementById("app-sidebar"),
+      nav: document.querySelector("#app-sidebar nav"),
+      content: document.querySelector("[data-sidebar-content]"),
+    };
+  };
+
   const renderIntegratedMobileSidebar = () => {
-    Object.defineProperty(window, "innerWidth", { value: 500, configurable: true, writable: true });
+    setViewportWidth(500);
     document.body.innerHTML = `
       <aside
         id="app-sidebar"
@@ -108,64 +152,42 @@ describe("sidebar", () => {
     expect(document.activeElement).not.toBe(toggle);
   });
 
-  it("closes on backdrop click and returns focus to the toggle", async () => {
-    const { sidebar, content, toggle } = renderIntegratedMobileSidebar();
+  it.each([
+    ["backdrop click", ({ sidebar }) => sidebar.click()],
+    ["mobile close control", ({ close }) => close.click()],
+    ["Escape key", () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))],
+  ])("closes on %s and returns focus to the toggle", async (_label, dismiss) => {
+    const ctx = renderIntegratedMobileSidebar();
     await waitForAsyncWork();
 
-    sidebar.click();
+    dismiss(ctx);
     await waitForAsyncWork();
 
-    expect(sidebar.getAttribute("aria-hidden")).toBe("true");
-    expect(content.inert).toBe(false);
-    expect(document.activeElement).toBe(toggle);
+    expect(ctx.sidebar.getAttribute("aria-hidden")).toBe("true");
+    expect(ctx.content.inert).toBe(false);
+    expect(document.activeElement).toBe(ctx.toggle);
   });
 
-  it("closes from the mobile close control and returns focus to the toggle", async () => {
-    const { sidebar, close, toggle } = renderIntegratedMobileSidebar();
-    await waitForAsyncWork();
+  it("toggles desktop nav.inert with sidebar visibility", () => {
+    const closed = renderDesktopSidebar(false);
+    expect(closed.sidebar.getAttribute("aria-hidden")).toBe("true");
+    expect(closed.nav.inert).toBe(true);
 
-    close.click();
-    await waitForAsyncWork();
+    stop();
+    const open = renderDesktopSidebar(true);
+    expect(open.sidebar.getAttribute("aria-hidden")).toBe("false");
+    expect(open.nav.inert).toBe(false);
 
-    expect(sidebar.getAttribute("aria-hidden")).toBe("true");
-    expect(document.activeElement).toBe(toggle);
-  });
-
-  it("closes on Escape and returns focus to the toggle", async () => {
-    const { sidebar, toggle } = renderIntegratedMobileSidebar();
-    await waitForAsyncWork();
-
-    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
-    await waitForAsyncWork();
-
-    expect(sidebar.getAttribute("aria-hidden")).toBe("true");
-    expect(document.activeElement).toBe(toggle);
+    document.dispatchEvent(new CustomEvent("osspm:sidebar", { detail: { id: "app-sidebar", action: "close" } }));
+    expect(open.sidebar.getAttribute("aria-hidden")).toBe("true");
+    expect(open.nav.inert).toBe(true);
   });
 
   it("closes an open desktop sidebar when the viewport crosses into mobile", async () => {
-    Object.defineProperty(window, "innerWidth", { value: 1280, configurable: true, writable: true });
-    document.body.innerHTML = `
-      <aside
-        id="app-sidebar"
-        class="sidebar"
-        data-breakpoint="1024"
-        data-initial-open="true"
-        data-initial-mobile-open="false"
-      >
-        <nav><a href="#">Link</a></nav>
-      </aside>
-      <div data-sidebar-content>
-        <button id="sidebar-toggle" type="button">Navigation</button>
-        <main></main>
-      </div>
-    `;
-
-    start();
+    const { sidebar, content } = renderDesktopSidebar(true);
     wireSidebarToggle(document);
     await waitForAsyncWork();
 
-    const sidebar = document.getElementById("app-sidebar");
-    const content = document.querySelector("[data-sidebar-content]");
     expect(sidebar.getAttribute("aria-hidden")).toBe("false");
 
     window.innerWidth = 900;
@@ -179,15 +201,7 @@ describe("sidebar", () => {
   });
 
   it("syncs toggle aria state and label with sidebar visibility", async () => {
-    document.body.innerHTML = `
-      <aside id="app-sidebar" data-breakpoint="1024" data-sidebar-initialized="true" aria-hidden="true">
-        <nav><a href="#">Link</a></nav>
-      </aside>
-      <button id="sidebar-toggle" type="button"></button>
-    `;
-
-    const sidebar = document.getElementById("app-sidebar");
-    const toggle = document.getElementById("sidebar-toggle");
+    const { sidebar, toggle } = renderToggleSidebar({ ariaHidden: "true" });
 
     wireSidebarToggle(document);
 
@@ -201,48 +215,17 @@ describe("sidebar", () => {
     expect(toggle.getAttribute("aria-label")).toBe("Close navigation");
   });
 
-  it("dispatches a close action on Escape in mobile view", () => {
-    Object.defineProperty(window, "innerWidth", { value: 500, configurable: true, writable: true });
-    document.body.innerHTML = `
-      <aside id="app-sidebar" data-breakpoint="1024" data-sidebar-initialized="true" aria-hidden="false">
-        <nav><a href="#">Link</a></nav>
-      </aside>
-      <button id="sidebar-toggle" type="button"></button>
-    `;
-
-    const listener = vi.fn();
-    document.addEventListener("osspm:sidebar", listener);
-
-    wireSidebarToggle(document);
-
-    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
-
-    expect(listener).toHaveBeenCalledWith(
-      expect.objectContaining({
-        detail: expect.objectContaining({ id: "app-sidebar", action: "close" }),
-      }),
-    );
-
-    document.removeEventListener("osspm:sidebar", listener);
-  });
-
   it("does not close sidebar on Escape when a dialog is open", () => {
-    Object.defineProperty(window, "innerWidth", { value: 500, configurable: true, writable: true });
-    document.body.innerHTML = `
-      <aside id="app-sidebar" data-breakpoint="1024" data-sidebar-initialized="true" aria-hidden="false">
-        <nav><a href="#">Link</a></nav>
-      </aside>
-      <button id="sidebar-toggle" type="button"></button>
-      <dialog open><button id="dialog-button" type="button">Inside</button></dialog>
-    `;
+    renderToggleSidebar({
+      width: 500,
+      extraHtml: '<dialog open><button id="dialog-button" type="button">Inside</button></dialog>',
+    });
 
     const listener = vi.fn();
     document.addEventListener("osspm:sidebar", listener);
-
     wireSidebarToggle(document);
 
-    const dialogButton = document.getElementById("dialog-button");
-    dialogButton.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    document.getElementById("dialog-button").dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
 
     expect(listener).not.toHaveBeenCalledWith(
       expect.objectContaining({
@@ -254,15 +237,7 @@ describe("sidebar", () => {
   });
 
   it("persists desktop sidebar state when visibility changes", async () => {
-    Object.defineProperty(window, "innerWidth", { value: 1280, configurable: true, writable: true });
-    document.body.innerHTML = `
-      <aside id="app-sidebar" data-breakpoint="1024" data-sidebar-initialized="true" aria-hidden="false">
-        <nav><a href="#">Link</a></nav>
-      </aside>
-      <button id="sidebar-toggle" type="button"></button>
-    `;
-
-    const sidebar = document.getElementById("app-sidebar");
+    const { sidebar } = renderToggleSidebar({ width: 1280 });
 
     wireSidebarToggle(document);
     await waitForAsyncWork();
@@ -279,16 +254,8 @@ describe("sidebar", () => {
   });
 
   it("does not overwrite desktop preference from mobile interactions", async () => {
-    Object.defineProperty(window, "innerWidth", { value: 500, configurable: true, writable: true });
     localStorage.setItem(DESKTOP_SIDEBAR_STATE_KEY, "true");
-    document.body.innerHTML = `
-      <aside id="app-sidebar" data-breakpoint="1024" data-sidebar-initialized="true" aria-hidden="false">
-        <nav><a href="#">Link</a></nav>
-      </aside>
-      <button id="sidebar-toggle" type="button"></button>
-    `;
-
-    const sidebar = document.getElementById("app-sidebar");
+    const { sidebar } = renderToggleSidebar({ width: 500 });
 
     wireSidebarToggle(document);
     await waitForAsyncWork();
@@ -300,14 +267,8 @@ describe("sidebar", () => {
   });
 
   it("dispatches explicit close action on init when desktop preference differs", async () => {
-    Object.defineProperty(window, "innerWidth", { value: 1280, configurable: true, writable: true });
     localStorage.setItem(DESKTOP_SIDEBAR_STATE_KEY, "false");
-    document.body.innerHTML = `
-      <aside id="app-sidebar" data-breakpoint="1024" data-sidebar-initialized="true" aria-hidden="false">
-        <nav><a href="#">Link</a></nav>
-      </aside>
-      <button id="sidebar-toggle" type="button"></button>
-    `;
+    renderToggleSidebar({ width: 1280 });
 
     const listener = vi.fn();
     document.addEventListener("osspm:sidebar", listener);

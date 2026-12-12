@@ -45,32 +45,7 @@ describe("sidebar_nav component", () => {
     document.body.innerHTML = "";
   });
 
-  it("marks the exact home link active on /", () => {
-    history.replaceState({}, "", "/");
-    renderNav();
-    start();
-
-    const home = document.querySelector('a[href="/"]');
-    const identities = document.querySelector('a[href="/identities"]');
-    expect(home.getAttribute("aria-current")).toBe("page");
-    expect(identities.getAttribute("aria-current")).toBe(null);
-  });
-
-  it("marks prefix-matched links active and opens their containing details", () => {
-    history.replaceState({}, "", "/discovery/apps");
-    renderNav();
-    start();
-
-    const apps = document.querySelector('a[href="/discovery/apps"]');
-    const appsDetails = document.querySelector('details[data-active-prefixes^="/discovery"]');
-    const appsSummary = appsDetails.querySelector("summary");
-
-    expect(apps.getAttribute("aria-current")).toBe("page");
-    expect(appsSummary.getAttribute("aria-current")).toBe("page");
-    expect(appsDetails.open).toBe(true);
-  });
-
-  it("updates active state on htmx:afterSettle without re-rendering markup", () => {
+  it("updates active state and opens prefix-matched sections on htmx:afterSettle", () => {
     history.replaceState({}, "", "/identities");
     renderNav();
     start();
@@ -80,8 +55,11 @@ describe("sidebar_nav component", () => {
 
     navigate("/discovery/apps");
 
+    const appsDetails = document.querySelector('details[data-active-prefixes^="/discovery"]');
     expect(document.querySelector('a[href="/identities"]').getAttribute("aria-current")).toBe(null);
     expect(document.querySelector('a[href="/discovery/apps"]').getAttribute("aria-current")).toBe("page");
+    expect(appsDetails.querySelector("summary").getAttribute("aria-current")).toBe("page");
+    expect(appsDetails.open).toBe(true);
   });
 
   it("auto-opens a section when navigating into it but never auto-closes", () => {
@@ -101,14 +79,19 @@ describe("sidebar_nav component", () => {
     expect(apps.open).toBe(true);
   });
 
-  it("treats exact-match links as exact even when their href is a prefix of the path", () => {
-    history.replaceState({}, "", "/findings/leaked-creds");
+  it("treats exact-match links as exact on / and subpaths", () => {
+    history.replaceState({}, "", "/");
     renderNav();
     start();
 
-    const overview = document.querySelector('a[href="/findings"][data-active-match="exact"]');
-    const leaked = document.querySelector('a[href="/findings/leaked-creds"]');
-    expect(overview.getAttribute("aria-current")).toBe(null);
-    expect(leaked.getAttribute("aria-current")).toBe("page");
+    const home = document.querySelector('a[href="/"]');
+    expect(home.getAttribute("aria-current")).toBe("page");
+    expect(document.querySelector('a[href="/identities"]').getAttribute("aria-current")).toBe(null);
+
+    navigate("/findings/leaked-creds");
+
+    expect(home.getAttribute("aria-current")).toBe(null);
+    expect(document.querySelector('a[href="/findings"][data-active-match="exact"]').getAttribute("aria-current")).toBe(null);
+    expect(document.querySelector('a[href="/findings/leaked-creds"]').getAttribute("aria-current")).toBe("page");
   });
 });

@@ -17,46 +17,65 @@ import (
 	"github.com/open-sspm/open-sspm/internal/http/authn"
 )
 
-func TestHandleNonHumanIdentitiesRendersUnifiedInventory(t *testing.T) {
+type entraServicePrincipalFixture struct {
+	runID             int64
+	serviceAccountID  int64
+	serviceIdentityID int64
+	serviceAssetID    int64
+}
+
+func seedEntraServicePrincipalFixture(t *testing.T, ctx context.Context, pool *pgxpool.Pool, q *gen.Queries) entraServicePrincipalFixture {
+	t.Helper()
+
+	upsertCommandSearchConnectorConfig(t, ctx, pool, configstore.KindEntra, true, configstore.EntraConfig{
+		TenantID:     "tenant-1",
+		ClientID:     "client-1",
+		ClientSecret: "secret-1",
+	})
+	runID := insertCommandSearchSyncRun(t, ctx, pool, configstore.KindEntra, "tenant-1")
+	insertCommandSearchIdentitySourceSetting(t, ctx, pool, configstore.KindEntra, "tenant-1", true)
+
+	serviceAccountID := insertCommandSearchAccount(t, ctx, pool, runID, commandSearchAccountSeed{
+		SourceKind:     configstore.KindEntra,
+		SourceName:     "tenant-1",
+		ExternalID:     "sp:svc-123",
+		Email:          "service.principal@example.com",
+		DisplayName:    "Azure Service Principal",
+		Status:         "active",
+		AccountKind:    "service",
+		EntityCategory: "service_principal",
+		RawJSON:        `{"status":"active"}`,
+	})
+	serviceIdentityID := insertCommandSearchIdentity(t, ctx, pool, "service", "service.principal@example.com", "Azure Service Principal")
+	insertCommandSearchIdentityAccountLink(t, ctx, pool, serviceIdentityID, serviceAccountID)
+	serviceAssetID := insertCommandSearchAppAsset(t, ctx, q, runID, configstore.KindEntra, "tenant-1", "entra_service_principal", "svc-123", "azure-enterprise-app", "Azure Service Principal", "active")
+
+	return entraServicePrincipalFixture{
+		runID:             runID,
+		serviceAccountID:  serviceAccountID,
+		serviceIdentityID: serviceIdentityID,
+		serviceAssetID:    serviceAssetID,
+	}
+}
+
+func TestHandleNonHumanIdentitiesRendersUnifiedInventoryAndHTMXFragment(t *testing.T) {
 	withCommandSearchTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, q *gen.Queries, h *Handlers) {
-		upsertCommandSearchConnectorConfig(t, ctx, pool, configstore.KindEntra, true, configstore.EntraConfig{
-			TenantID:     "tenant-1",
-			ClientID:     "client-1",
-			ClientSecret: "secret-1",
-		})
+		entra := seedEntraServicePrincipalFixture(t, ctx, pool, q)
 		upsertCommandSearchConnectorConfig(t, ctx, pool, configstore.KindGitHub, true, configstore.GitHubConfig{
 			Org:   "acme",
 			Token: "token-1",
 		})
 
 		ownerID := insertCommandSearchIdentity(t, ctx, pool, "human", "owner@example.com", "Owner User")
-		entraRunID := insertCommandSearchSyncRun(t, ctx, pool, configstore.KindEntra, "tenant-1")
-		githubRunID := insertCommandSearchSyncRun(t, ctx, pool, configstore.KindGitHub, "acme")
-		insertCommandSearchIdentitySourceSetting(t, ctx, pool, configstore.KindEntra, "tenant-1", true)
-
-		serviceAccountID := insertCommandSearchAccount(t, ctx, pool, entraRunID, commandSearchAccountSeed{
-			SourceKind:     configstore.KindEntra,
-			SourceName:     "tenant-1",
-			ExternalID:     "sp:svc-123",
-			Email:          "service.principal@example.com",
-			DisplayName:    "Azure Service Principal",
-			Status:         "active",
-			AccountKind:    "service",
-			EntityCategory: "service_principal",
-			RawJSON:        `{"status":"active"}`,
-		})
-		serviceIdentityID := insertCommandSearchIdentity(t, ctx, pool, "service", "service.principal@example.com", "Azure Service Principal")
-		insertCommandSearchIdentityAccountLink(t, ctx, pool, serviceIdentityID, serviceAccountID)
-
-		serviceAssetID := insertCommandSearchAppAsset(t, ctx, q, entraRunID, configstore.KindEntra, "tenant-1", "entra_service_principal", "svc-123", "azure-enterprise-app", "Azure Service Principal", "active")
 		if _, err := q.UpsertAppAssetGovernance(ctx, gen.UpsertAppAssetGovernanceParams{
-			AppAssetID:      serviceAssetID,
+			AppAssetID:      entra.serviceAssetID,
 			GovernanceState: "approved",
 			OwnerIdentityID: pgtype.Int8{Int64: ownerID, Valid: true},
 		}); err != nil {
 			t.Fatalf("UpsertAppAssetGovernance(service): %v", err)
 		}
 
+		githubRunID := insertCommandSearchSyncRun(t, ctx, pool, configstore.KindGitHub, "acme")
 		githubAssetID := insertCommandSearchAppAsset(t, ctx, q, githubRunID, configstore.KindGitHub, "acme", "github_app", "github-actions", "", "GitHub Actions", "active")
 		insertNonHumanCredentialArtifact(t, ctx, pool, githubRunID, nonHumanCredentialArtifactSeed{
 			SourceKind:           configstore.KindGitHub,
@@ -73,96 +92,48 @@ func TestHandleNonHumanIdentitiesRendersUnifiedInventory(t *testing.T) {
 		})
 		refreshCommandSearchSourceReadModels(t, ctx, q, configstore.KindGitHub, "acme")
 
-		c, rec := newTestContext(http.MethodGet, "http://example.com/non-human-identities?owner_presence=unknown")
+		t.Run("full page filtered by unknown owner", func(t *testing.T) {
+			c, rec := newTestContext(http.MethodGet, "http://example.com/non-human-identities?owner_presence=unknown")
+			if err := h.HandleNonHumanIdentities(c); err != nil {
+				t.Fatalf("HandleNonHumanIdentities(): %v", err)
+			}
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status = %d, want %d; body=%s", rec.Code, http.StatusOK, rec.Body.String())
+			}
 
-		if err := h.HandleNonHumanIdentities(c); err != nil {
-			t.Fatalf("HandleNonHumanIdentities(): %v", err)
-		}
-		if rec.Code != http.StatusOK {
-			t.Fatalf("status = %d, want %d; body=%s", rec.Code, http.StatusOK, rec.Body.String())
-		}
-
-		body := rec.Body.String()
-		assertContains(t, body, "Non-Human Identities")
-		assertContains(t, body, `id="non-human-identities-results"`)
-		assertContains(t, body, `id="non-human-identities-filters"`)
-		assertContains(t, body, `id="non-human-identities-inventory"`)
-		assertContains(t, body, `data-enter-only-query="q"`)
-		assertContains(t, body, `hx-target="#non-human-identities-inventory"`)
-		assertContains(t, body, `hx-get="/non-human-identities?owner_presence=unknown&amp;page=1"`)
-		assertContains(t, body, "/non-human-identities/app-asset-"+fmt.Sprint(githubAssetID))
-		assertContains(t, body, "GitHub Actions")
-		assertContains(t, body, "Unassigned")
-		assertNotContains(t, body, "/non-human-identities/identity-"+fmt.Sprint(serviceIdentityID))
-	})
-}
-
-func TestHandleNonHumanIdentitiesHTMXReturnsInventoryOnly(t *testing.T) {
-	withCommandSearchTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, _ *gen.Queries, h *Handlers) {
-		upsertCommandSearchConnectorConfig(t, ctx, pool, configstore.KindGitHub, true, configstore.GitHubConfig{
-			Org:   "acme",
-			Token: "token-1",
+			body := rec.Body.String()
+			assertContains(t, body, "Non-Human Identities")
+			assertContains(t, body, `id="non-human-identities-results"`)
+			assertContains(t, body, `id="non-human-identities-filters"`)
+			assertContains(t, body, `id="non-human-identities-inventory"`)
+			assertContains(t, body, `data-enter-only-query="q"`)
+			assertContains(t, body, `hx-target="#non-human-identities-inventory"`)
+			assertContains(t, body, `hx-get="/non-human-identities?owner_presence=unknown&amp;page=1"`)
+			assertContains(t, body, "/non-human-identities/app-asset-"+fmt.Sprint(githubAssetID))
+			assertContains(t, body, "GitHub Actions")
+			assertContains(t, body, "Unassigned")
+			assertNotContains(t, body, "/non-human-identities/identity-"+fmt.Sprint(entra.serviceIdentityID))
 		})
 
-		c, rec := newTestContext(http.MethodGet, "http://example.com/non-human-identities")
-		(*c).Request().Header.Set("HX-Request", "true")
-		(*c).Request().Header.Set("HX-Target", "non-human-identities-inventory")
+		t.Run("htmx request returns inventory fragment only", func(t *testing.T) {
+			c, rec := newTestContext(http.MethodGet, "http://example.com/non-human-identities")
+			(*c).Request().Header.Set("HX-Request", "true")
+			(*c).Request().Header.Set("HX-Target", "non-human-identities-inventory")
+			if err := h.HandleNonHumanIdentities(c); err != nil {
+				t.Fatalf("HandleNonHumanIdentities(): %v", err)
+			}
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status = %d, want %d; body=%s", rec.Code, http.StatusOK, rec.Body.String())
+			}
 
-		if err := h.HandleNonHumanIdentities(c); err != nil {
-			t.Fatalf("HandleNonHumanIdentities(): %v", err)
-		}
-		if rec.Code != http.StatusOK {
-			t.Fatalf("status = %d, want %d; body=%s", rec.Code, http.StatusOK, rec.Body.String())
-		}
-
-		body := rec.Body.String()
-		assertContains(t, body, `id="non-human-identities-inventory"`)
-		assertContains(t, body, `data-busy-inline-indicator`)
-		assertNotContains(t, body, `id="non-human-identities-filters"`)
-		assertNotContains(t, body, `hx-swap-oob="outerHTML"`)
-		assertNotContains(t, body, `data-osspm-askbar`)
-		assertNotContains(t, body, "<!doctype html>")
-	})
-}
-
-func TestRefreshCommandSearchSourceReadModelsPopulatesNonHumanPrincipals(t *testing.T) {
-	withCommandSearchTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, q *gen.Queries, _ *Handlers) {
-		upsertCommandSearchConnectorConfig(t, ctx, pool, configstore.KindGitHub, true, configstore.GitHubConfig{
-			Org:   "acme",
-			Token: "token-1",
+			body := rec.Body.String()
+			assertContains(t, body, `id="non-human-identities-inventory"`)
+			assertContains(t, body, `data-busy-inline-indicator`)
+			assertNotContains(t, body, `id="non-human-identities-filters"`)
+			assertNotContains(t, body, `hx-swap-oob="outerHTML"`)
+			assertNotContains(t, body, `data-osspm-askbar`)
+			assertNotContains(t, body, "<!doctype html>")
 		})
-
-		runID := insertCommandSearchSyncRun(t, ctx, pool, configstore.KindGitHub, "acme")
-		insertCommandSearchAppAsset(t, ctx, q, runID, configstore.KindGitHub, "acme", "github_app", "github-actions", "", "GitHub Actions", "active")
-		insertNonHumanCredentialArtifact(t, ctx, pool, runID, nonHumanCredentialArtifactSeed{
-			SourceKind:         configstore.KindGitHub,
-			SourceName:         "acme",
-			AssetRefKind:       "app_asset",
-			AssetRefExternalID: "github_app:github-actions",
-			CredentialKind:     "github_pat_fine_grained",
-			ExternalID:         "pat-123",
-			DisplayName:        "GitHub Actions PAT",
-			Status:             "active",
-		})
-
-		refreshCommandSearchSourceReadModels(t, ctx, q, configstore.KindGitHub, "acme")
-
-		rows, err := q.ListNonHumanPrincipalsPageByFilters(ctx, gen.ListNonHumanPrincipalsPageByFiltersParams{
-			PageLimit:             20,
-			ConfiguredSourceKinds: []string{configstore.KindGitHub},
-			ConfiguredSourceNames: []string{"acme"},
-			SourceKind:            configstore.KindGitHub,
-			SourceName:            "acme",
-		})
-		if err != nil {
-			t.Fatalf("ListNonHumanPrincipalsPageByFilters(): %v", err)
-		}
-		if len(rows) != 1 {
-			t.Fatalf("rows len = %d, want 1 (%+v)", len(rows), rows)
-		}
-		if rows[0].DisplayName != "GitHub Actions" {
-			t.Fatalf("display name = %q, want %q", rows[0].DisplayName, "GitHub Actions")
-		}
 	})
 }
 
@@ -202,7 +173,6 @@ func TestHandleNonHumanIdentitiesFallsBackWhenConfiguredSourceNameDrifts(t *test
 		}
 
 		c, rec := newTestContext(http.MethodGet, "http://example.com/non-human-identities")
-
 		if err := h.HandleNonHumanIdentities(c); err != nil {
 			t.Fatalf("HandleNonHumanIdentities(): %v", err)
 		}
@@ -218,40 +188,29 @@ func TestHandleNonHumanIdentitiesFallsBackWhenConfiguredSourceNameDrifts(t *test
 
 func TestHandleNonHumanIdentityShowRendersDetailLinksAndRiskReasons(t *testing.T) {
 	withCommandSearchTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, q *gen.Queries, h *Handlers) {
-		upsertCommandSearchConnectorConfig(t, ctx, pool, configstore.KindEntra, true, configstore.EntraConfig{
-			TenantID:     "tenant-1",
-			ClientID:     "client-1",
-			ClientSecret: "secret-1",
-		})
-
+		entra := seedEntraServicePrincipalFixture(t, ctx, pool, q)
 		ownerID := insertCommandSearchIdentity(t, ctx, pool, "human", "owner@example.com", "Owner User")
-		entraRunID := insertCommandSearchSyncRun(t, ctx, pool, configstore.KindEntra, "tenant-1")
-		insertCommandSearchIdentitySourceSetting(t, ctx, pool, configstore.KindEntra, "tenant-1", true)
 
-		serviceAccountID := insertCommandSearchAccount(t, ctx, pool, entraRunID, commandSearchAccountSeed{
-			SourceKind:     configstore.KindEntra,
-			SourceName:     "tenant-1",
-			ExternalID:     "sp:svc-123",
-			Email:          "service.principal@example.com",
-			DisplayName:    "Azure Service Principal",
-			Status:         "active",
-			AccountKind:    "service",
-			EntityCategory: "service_principal",
-			RawJSON:        `{"status":"active"}`,
-		})
-		serviceIdentityID := insertCommandSearchIdentity(t, ctx, pool, "service", "service.principal@example.com", "Azure Service Principal")
-		insertCommandSearchIdentityAccountLink(t, ctx, pool, serviceIdentityID, serviceAccountID)
-
-		serviceAssetID := insertCommandSearchAppAsset(t, ctx, q, entraRunID, configstore.KindEntra, "tenant-1", "entra_service_principal", "svc-123", "azure-enterprise-app", "Azure Service Principal", "active")
 		if _, err := q.UpsertAppAssetGovernance(ctx, gen.UpsertAppAssetGovernanceParams{
-			AppAssetID:      serviceAssetID,
+			AppAssetID:      entra.serviceAssetID,
 			GovernanceState: "action_required",
 			OwnerIdentityID: pgtype.Int8{Int64: ownerID, Valid: true},
 		}); err != nil {
 			t.Fatalf("UpsertAppAssetGovernance(service): %v", err)
 		}
+		if _, err := q.UpsertAccountIdentityRelationship(ctx, gen.UpsertAccountIdentityRelationshipParams{
+			AccountID:        entra.serviceAccountID,
+			IdentityID:       ownerID,
+			RelationshipType: "custodian",
+			SourceKind:       pgtype.Text{String: configstore.KindEntra, Valid: true},
+			SourceName:       pgtype.Text{String: "tenant-1", Valid: true},
+			Confidence:       70,
+			LifecycleState:   "active",
+		}); err != nil {
+			t.Fatalf("UpsertAccountIdentityRelationship(): %v", err)
+		}
 
-		credentialID := insertNonHumanCredentialArtifact(t, ctx, pool, entraRunID, nonHumanCredentialArtifactSeed{
+		credentialID := insertNonHumanCredentialArtifact(t, ctx, pool, entra.runID, nonHumanCredentialArtifactSeed{
 			SourceKind:            configstore.KindEntra,
 			SourceName:            "tenant-1",
 			AssetRefKind:          "app_asset",
@@ -269,73 +228,11 @@ func TestHandleNonHumanIdentityShowRendersDetailLinksAndRiskReasons(t *testing.T
 		})
 		refreshCommandSearchSourceReadModels(t, ctx, q, configstore.KindEntra, "tenant-1")
 
-		c, rec := newTestContext(http.MethodGet, "http://example.com/non-human-identities/identity-"+fmt.Sprint(serviceIdentityID))
-		(*c).SetPath("/non-human-identities/:ref")
-		(*c).SetPathValues(echo.PathValues{{Name: "ref", Value: "identity-" + fmt.Sprint(serviceIdentityID)}})
-
-		if err := h.HandleNonHumanIdentityShow(c); err != nil {
-			t.Fatalf("HandleNonHumanIdentityShow(): %v", err)
-		}
-		if rec.Code != http.StatusOK {
-			t.Fatalf("status = %d, want %d; body=%s", rec.Code, http.StatusOK, rec.Body.String())
-		}
-
-		body := rec.Body.String()
-		assertContains(t, body, "Azure Service Principal")
-		assertContains(t, body, "Owner User")
-		assertContains(t, body, "Linked credential is expired")
-		assertContains(t, body, "Principal has stale or aging evidence")
-		assertContains(t, body, "/identities/"+fmt.Sprint(serviceIdentityID))
-		assertContains(t, body, "/app-assets/"+fmt.Sprint(serviceAssetID))
-		assertContains(t, body, "/credentials/"+fmt.Sprint(credentialID))
-	})
-}
-
-func TestHandleNonHumanIdentityShowRendersAccountRelationships(t *testing.T) {
-	withCommandSearchTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, q *gen.Queries, h *Handlers) {
-		upsertCommandSearchConnectorConfig(t, ctx, pool, configstore.KindEntra, true, configstore.EntraConfig{
-			TenantID:     "tenant-1",
-			ClientID:     "client-1",
-			ClientSecret: "secret-1",
-		})
-
-		ownerID := insertCommandSearchIdentity(t, ctx, pool, "human", "owner@example.com", "Service Owner")
-		entraRunID := insertCommandSearchSyncRun(t, ctx, pool, configstore.KindEntra, "tenant-1")
-		insertCommandSearchIdentitySourceSetting(t, ctx, pool, configstore.KindEntra, "tenant-1", true)
-
-		serviceAccountID := insertCommandSearchAccount(t, ctx, pool, entraRunID, commandSearchAccountSeed{
-			SourceKind:     configstore.KindEntra,
-			SourceName:     "tenant-1",
-			ExternalID:     "sp:svc-123",
-			Email:          "service.principal@example.com",
-			DisplayName:    "Azure Service Principal",
-			Status:         "active",
-			AccountKind:    "service",
-			EntityCategory: "service_principal",
-			RawJSON:        `{"status":"active"}`,
-		})
-		serviceIdentityID := insertCommandSearchIdentity(t, ctx, pool, "service", "service.principal@example.com", "Azure Service Principal")
-		insertCommandSearchIdentityAccountLink(t, ctx, pool, serviceIdentityID, serviceAccountID)
-
-		insertCommandSearchAppAsset(t, ctx, q, entraRunID, configstore.KindEntra, "tenant-1", "entra_service_principal", "svc-123", "azure-enterprise-app", "Azure Service Principal", "active")
-		refreshCommandSearchSourceReadModels(t, ctx, q, configstore.KindEntra, "tenant-1")
-
-		if _, err := q.UpsertAccountIdentityRelationship(ctx, gen.UpsertAccountIdentityRelationshipParams{
-			AccountID:        serviceAccountID,
-			IdentityID:       ownerID,
-			RelationshipType: "custodian",
-			SourceKind:       pgtype.Text{String: configstore.KindEntra, Valid: true},
-			SourceName:       pgtype.Text{String: "tenant-1", Valid: true},
-			Confidence:       70,
-			LifecycleState:   "active",
-		}); err != nil {
-			t.Fatalf("UpsertAccountIdentityRelationship(): %v", err)
-		}
-
 		adminUserID := insertDiscoveryAuthUser(t, ctx, pool, "admin@example.com", "admin")
-		c, rec := newTestContext(http.MethodGet, "http://example.com/non-human-identities/identity-"+fmt.Sprint(serviceIdentityID))
+		ref := "identity-" + fmt.Sprint(entra.serviceIdentityID)
+		c, rec := newTestContext(http.MethodGet, "http://example.com/non-human-identities/"+ref)
 		(*c).SetPath("/non-human-identities/:ref")
-		(*c).SetPathValues(echo.PathValues{{Name: "ref", Value: "identity-" + fmt.Sprint(serviceIdentityID)}})
+		(*c).SetPathValues(echo.PathValues{{Name: "ref", Value: ref}})
 		(*c).Set(authn.ContextKeyPrincipal, auth.Principal{UserID: adminUserID, Email: "admin@example.com", Role: "admin"})
 
 		if err := h.HandleNonHumanIdentityShow(c); err != nil {
@@ -346,156 +243,106 @@ func TestHandleNonHumanIdentityShowRendersAccountRelationships(t *testing.T) {
 		}
 
 		body := rec.Body.String()
-		assertContains(t, body, "Account relationships")
-		assertContains(t, body, "Service Owner")
-		assertContains(t, body, "owner@example.com")
-		assertContains(t, body, "Custodian")
-		assertContains(t, body, "Identity email")
-		assertContains(t, body, "/non-human-identities/identity-"+fmt.Sprint(serviceIdentityID)+"/relationships")
+		for _, want := range []string{
+			"Azure Service Principal",
+			"Owner User",
+			"owner@example.com",
+			"Linked credential is expired",
+			"Principal has stale or aging evidence",
+			"/identities/" + fmt.Sprint(entra.serviceIdentityID),
+			"/app-assets/" + fmt.Sprint(entra.serviceAssetID),
+			"/credentials/" + fmt.Sprint(credentialID),
+			"Account relationships",
+			"Custodian",
+			"Identity email",
+			"/non-human-identities/" + ref + "/relationships",
+		} {
+			assertContains(t, body, want)
+		}
 	})
 }
 
-func TestHandleNonHumanIdentityRelationshipCreateStoresAccountScopedRelationship(t *testing.T) {
+func TestHandleNonHumanIdentityRelationshipCreate(t *testing.T) {
 	withCommandSearchTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, q *gen.Queries, h *Handlers) {
-		upsertCommandSearchConnectorConfig(t, ctx, pool, configstore.KindEntra, true, configstore.EntraConfig{
-			TenantID:     "tenant-1",
-			ClientID:     "client-1",
-			ClientSecret: "secret-1",
-		})
-
+		entra := seedEntraServicePrincipalFixture(t, ctx, pool, q)
+		insertCommandSearchIdentity(t, ctx, pool, "human", "ambiguous@example.com", "Owner A")
+		insertCommandSearchIdentity(t, ctx, pool, "human", "ambiguous@example.com", "Owner B")
 		ownerID := insertCommandSearchIdentity(t, ctx, pool, "human", "owner@example.com", "Service Owner")
-		entraRunID := insertCommandSearchSyncRun(t, ctx, pool, configstore.KindEntra, "tenant-1")
-		insertCommandSearchIdentitySourceSetting(t, ctx, pool, configstore.KindEntra, "tenant-1", true)
-
-		serviceAccountID := insertCommandSearchAccount(t, ctx, pool, entraRunID, commandSearchAccountSeed{
-			SourceKind:     configstore.KindEntra,
-			SourceName:     "tenant-1",
-			ExternalID:     "sp:svc-123",
-			Email:          "service.principal@example.com",
-			DisplayName:    "Azure Service Principal",
-			Status:         "active",
-			AccountKind:    "service",
-			EntityCategory: "service_principal",
-			RawJSON:        `{"status":"active"}`,
-		})
-		serviceIdentityID := insertCommandSearchIdentity(t, ctx, pool, "service", "service.principal@example.com", "Azure Service Principal")
-		insertCommandSearchIdentityAccountLink(t, ctx, pool, serviceIdentityID, serviceAccountID)
-		insertCommandSearchAppAsset(t, ctx, q, entraRunID, configstore.KindEntra, "tenant-1", "entra_service_principal", "svc-123", "azure-enterprise-app", "Azure Service Principal", "active")
 		refreshCommandSearchSourceReadModels(t, ctx, q, configstore.KindEntra, "tenant-1")
 
-		form := url.Values{"identity_email": {"owner@example.com"}, "relationship_type": {"owner"}}
-		c, rec := newFormTestContext(http.MethodPost, "http://example.com/non-human-identities/identity-"+fmt.Sprint(serviceIdentityID)+"/relationships", form)
-		(*c).SetPath("/non-human-identities/:ref/relationships")
-		(*c).SetPathValues(echo.PathValues{{Name: "ref", Value: "identity-" + fmt.Sprint(serviceIdentityID)}})
-
-		if err := h.HandleNonHumanIdentityRelationshipCreate(c); err != nil {
-			t.Fatalf("HandleNonHumanIdentityRelationshipCreate(): %v", err)
-		}
-		if rec.Code != http.StatusSeeOther {
-			t.Fatalf("status = %d, want %d; body=%s", rec.Code, http.StatusSeeOther, rec.Body.String())
-		}
-
-		relationships, err := q.ListIdentityScopedAccountRelationships(ctx, gen.ListIdentityScopedAccountRelationshipsParams{
-			IdentityID:     serviceIdentityID,
-			LifecycleState: "active",
-		})
-		if err != nil {
-			t.Fatalf("ListIdentityScopedAccountRelationships(): %v", err)
-		}
-		if len(relationships) != 1 {
-			t.Fatalf("relationships len = %d, want 1 (%+v)", len(relationships), relationships)
-		}
-		if relationships[0].AccountID != serviceAccountID || relationships[0].IdentityID != ownerID || relationships[0].RelationshipType != "owner" {
-			t.Fatalf("relationship = %+v", relationships[0])
+		ref := "identity-" + fmt.Sprint(entra.serviceIdentityID)
+		postRelationship := func(t *testing.T, email string) {
+			t.Helper()
+			form := url.Values{"identity_email": {email}, "relationship_type": {"owner"}}
+			c, rec := newFormTestContext(http.MethodPost, "http://example.com/non-human-identities/"+ref+"/relationships", form)
+			(*c).SetPath("/non-human-identities/:ref/relationships")
+			(*c).SetPathValues(echo.PathValues{{Name: "ref", Value: ref}})
+			if err := h.HandleNonHumanIdentityRelationshipCreate(c); err != nil {
+				t.Fatalf("HandleNonHumanIdentityRelationshipCreate(): %v", err)
+			}
+			if rec.Code != http.StatusSeeOther {
+				t.Fatalf("status = %d, want %d; body=%s", rec.Code, http.StatusSeeOther, rec.Body.String())
+			}
 		}
 
-		ownedRows, err := q.ListNonHumanPrincipalsPageByFilters(ctx, gen.ListNonHumanPrincipalsPageByFiltersParams{
-			PageLimit:             20,
-			OwnerPresence:         "owned",
-			ConfiguredSourceKinds: []string{configstore.KindEntra},
-			ConfiguredSourceNames: []string{"tenant-1"},
-		})
-		if err != nil {
-			t.Fatalf("ListNonHumanPrincipalsPageByFilters(owned): %v", err)
-		}
-		if len(ownedRows) != 1 {
-			t.Fatalf("owned rows len = %d, want 1 (%+v)", len(ownedRows), ownedRows)
-		}
-		if ownedRows[0].AccountableOwnerIdentityID != ownerID || ownedRows[0].AccountableOwnerDisplayName != "Service Owner" || ownedRows[0].OwnerPresence != "owned" {
-			t.Fatalf("owned row = %+v", ownedRows[0])
-		}
-		unknownCount, err := q.CountNonHumanPrincipalsByFilters(ctx, gen.CountNonHumanPrincipalsByFiltersParams{
-			OwnerPresence:         "unknown",
-			ConfiguredSourceKinds: []string{configstore.KindEntra},
-			ConfiguredSourceNames: []string{"tenant-1"},
-		})
-		if err != nil {
-			t.Fatalf("CountNonHumanPrincipalsByFilters(unknown): %v", err)
-		}
-		if unknownCount != 0 {
-			t.Fatalf("unknown count = %d, want 0", unknownCount)
-		}
-		coverage, err := q.CountConfiguredNonHumanPrincipalOwnerCoverage(ctx)
-		if err != nil {
-			t.Fatalf("CountConfiguredNonHumanPrincipalOwnerCoverage(): %v", err)
-		}
-		if coverage.PrincipalCount != 1 || coverage.WithOwnerCount != 1 {
-			t.Fatalf("coverage = %+v, want 1/1", coverage)
-		}
-	})
-}
-
-func TestHandleNonHumanIdentityRelationshipCreateRejectsAmbiguousEmail(t *testing.T) {
-	withCommandSearchTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, q *gen.Queries, h *Handlers) {
-		upsertCommandSearchConnectorConfig(t, ctx, pool, configstore.KindEntra, true, configstore.EntraConfig{
-			TenantID:     "tenant-1",
-			ClientID:     "client-1",
-			ClientSecret: "secret-1",
+		t.Run("rejects ambiguous email", func(t *testing.T) {
+			postRelationship(t, "ambiguous@example.com")
+			relationships, err := q.ListIdentityScopedAccountRelationships(ctx, gen.ListIdentityScopedAccountRelationshipsParams{
+				IdentityID:     entra.serviceIdentityID,
+				LifecycleState: "active",
+			})
+			if err != nil {
+				t.Fatalf("ListIdentityScopedAccountRelationships(): %v", err)
+			}
+			if len(relationships) != 0 {
+				t.Fatalf("relationships len = %d, want 0 (%+v)", len(relationships), relationships)
+			}
 		})
 
-		insertCommandSearchIdentity(t, ctx, pool, "human", "owner@example.com", "Owner A")
-		insertCommandSearchIdentity(t, ctx, pool, "human", "owner@example.com", "Owner B")
-		entraRunID := insertCommandSearchSyncRun(t, ctx, pool, configstore.KindEntra, "tenant-1")
-		insertCommandSearchIdentitySourceSetting(t, ctx, pool, configstore.KindEntra, "tenant-1", true)
+		t.Run("stores account-scoped relationship and refreshes owner coverage", func(t *testing.T) {
+			postRelationship(t, "owner@example.com")
+			relationships, err := q.ListIdentityScopedAccountRelationships(ctx, gen.ListIdentityScopedAccountRelationshipsParams{
+				IdentityID:     entra.serviceIdentityID,
+				LifecycleState: "active",
+			})
+			if err != nil {
+				t.Fatalf("ListIdentityScopedAccountRelationships(): %v", err)
+			}
+			if len(relationships) != 1 || relationships[0].AccountID != entra.serviceAccountID || relationships[0].IdentityID != ownerID || relationships[0].RelationshipType != "owner" {
+				t.Fatalf("relationships = %+v", relationships)
+			}
 
-		serviceAccountID := insertCommandSearchAccount(t, ctx, pool, entraRunID, commandSearchAccountSeed{
-			SourceKind:     configstore.KindEntra,
-			SourceName:     "tenant-1",
-			ExternalID:     "sp:svc-123",
-			Email:          "service.principal@example.com",
-			DisplayName:    "Azure Service Principal",
-			Status:         "active",
-			AccountKind:    "service",
-			EntityCategory: "service_principal",
-			RawJSON:        `{"status":"active"}`,
+			ownedRows, err := q.ListNonHumanPrincipalsPageByFilters(ctx, gen.ListNonHumanPrincipalsPageByFiltersParams{
+				PageLimit:             20,
+				OwnerPresence:         "owned",
+				ConfiguredSourceKinds: []string{configstore.KindEntra},
+				ConfiguredSourceNames: []string{"tenant-1"},
+			})
+			if err != nil {
+				t.Fatalf("ListNonHumanPrincipalsPageByFilters(owned): %v", err)
+			}
+			if len(ownedRows) != 1 || ownedRows[0].AccountableOwnerIdentityID != ownerID || ownedRows[0].AccountableOwnerDisplayName != "Service Owner" || ownedRows[0].OwnerPresence != "owned" {
+				t.Fatalf("owned rows = %+v", ownedRows)
+			}
+			unknownCount, err := q.CountNonHumanPrincipalsByFilters(ctx, gen.CountNonHumanPrincipalsByFiltersParams{
+				OwnerPresence:         "unknown",
+				ConfiguredSourceKinds: []string{configstore.KindEntra},
+				ConfiguredSourceNames: []string{"tenant-1"},
+			})
+			if err != nil {
+				t.Fatalf("CountNonHumanPrincipalsByFilters(unknown): %v", err)
+			}
+			if unknownCount != 0 {
+				t.Fatalf("unknown count = %d, want 0", unknownCount)
+			}
+			coverage, err := q.CountConfiguredNonHumanPrincipalOwnerCoverage(ctx)
+			if err != nil {
+				t.Fatalf("CountConfiguredNonHumanPrincipalOwnerCoverage(): %v", err)
+			}
+			if coverage.PrincipalCount != 1 || coverage.WithOwnerCount != 1 {
+				t.Fatalf("coverage = %+v, want 1/1", coverage)
+			}
 		})
-		serviceIdentityID := insertCommandSearchIdentity(t, ctx, pool, "service", "service.principal@example.com", "Azure Service Principal")
-		insertCommandSearchIdentityAccountLink(t, ctx, pool, serviceIdentityID, serviceAccountID)
-		insertCommandSearchAppAsset(t, ctx, q, entraRunID, configstore.KindEntra, "tenant-1", "entra_service_principal", "svc-123", "azure-enterprise-app", "Azure Service Principal", "active")
-		refreshCommandSearchSourceReadModels(t, ctx, q, configstore.KindEntra, "tenant-1")
-
-		form := url.Values{"identity_email": {"owner@example.com"}, "relationship_type": {"owner"}}
-		c, rec := newFormTestContext(http.MethodPost, "http://example.com/non-human-identities/identity-"+fmt.Sprint(serviceIdentityID)+"/relationships", form)
-		(*c).SetPath("/non-human-identities/:ref/relationships")
-		(*c).SetPathValues(echo.PathValues{{Name: "ref", Value: "identity-" + fmt.Sprint(serviceIdentityID)}})
-
-		if err := h.HandleNonHumanIdentityRelationshipCreate(c); err != nil {
-			t.Fatalf("HandleNonHumanIdentityRelationshipCreate(): %v", err)
-		}
-		if rec.Code != http.StatusSeeOther {
-			t.Fatalf("status = %d, want %d; body=%s", rec.Code, http.StatusSeeOther, rec.Body.String())
-		}
-
-		relationships, err := q.ListIdentityScopedAccountRelationships(ctx, gen.ListIdentityScopedAccountRelationshipsParams{
-			IdentityID:     serviceIdentityID,
-			LifecycleState: "active",
-		})
-		if err != nil {
-			t.Fatalf("ListIdentityScopedAccountRelationships(): %v", err)
-		}
-		if len(relationships) != 0 {
-			t.Fatalf("relationships len = %d, want 0 (%+v)", len(relationships), relationships)
-		}
 	})
 }
 
@@ -544,32 +391,10 @@ func TestHandleNonHumanIdentityShowUsesBestAvailableAttribution(t *testing.T) {
 
 func TestNonHumanIdentitiesHandlersTrackUsageEvents(t *testing.T) {
 	withCommandSearchTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, q *gen.Queries, h *Handlers) {
-		upsertCommandSearchConnectorConfig(t, ctx, pool, configstore.KindEntra, true, configstore.EntraConfig{
-			TenantID:     "tenant-1",
-			ClientID:     "client-1",
-			ClientSecret: "secret-1",
-		})
-
+		entra := seedEntraServicePrincipalFixture(t, ctx, pool, q)
 		adminUserID := insertDiscoveryAuthUser(t, ctx, pool, "admin@example.com", "admin")
-		entraRunID := insertCommandSearchSyncRun(t, ctx, pool, configstore.KindEntra, "tenant-1")
-		insertCommandSearchIdentitySourceSetting(t, ctx, pool, configstore.KindEntra, "tenant-1", true)
 
-		serviceAccountID := insertCommandSearchAccount(t, ctx, pool, entraRunID, commandSearchAccountSeed{
-			SourceKind:     configstore.KindEntra,
-			SourceName:     "tenant-1",
-			ExternalID:     "sp:svc-123",
-			Email:          "service.principal@example.com",
-			DisplayName:    "Azure Service Principal",
-			Status:         "active",
-			AccountKind:    "service",
-			EntityCategory: "service_principal",
-			RawJSON:        `{"status":"active"}`,
-		})
-		serviceIdentityID := insertCommandSearchIdentity(t, ctx, pool, "service", "service.principal@example.com", "Azure Service Principal")
-		insertCommandSearchIdentityAccountLink(t, ctx, pool, serviceIdentityID, serviceAccountID)
-
-		insertCommandSearchAppAsset(t, ctx, q, entraRunID, configstore.KindEntra, "tenant-1", "entra_service_principal", "svc-123", "azure-enterprise-app", "Azure Service Principal", "active")
-		credentialID := insertNonHumanCredentialArtifact(t, ctx, pool, entraRunID, nonHumanCredentialArtifactSeed{
+		credentialID := insertNonHumanCredentialArtifact(t, ctx, pool, entra.runID, nonHumanCredentialArtifactSeed{
 			SourceKind:           configstore.KindEntra,
 			SourceName:           "tenant-1",
 			AssetRefKind:         "app_asset",
@@ -583,10 +408,12 @@ func TestNonHumanIdentitiesHandlersTrackUsageEvents(t *testing.T) {
 		})
 		refreshCommandSearchSourceReadModels(t, ctx, q, configstore.KindEntra, "tenant-1")
 
+		ref := "identity-" + fmt.Sprint(entra.serviceIdentityID)
+		principal := auth.Principal{UserID: adminUserID, Email: "admin@example.com", Role: "admin"}
+
 		listCtx, listRec := newTestContext(http.MethodGet, "http://example.com/non-human-identities?owner_presence=unknown")
 		(*listCtx).Request().Header.Set("Referer", "http://example.com/non-human-identities?freshness_state=stale")
-		(*listCtx).Set(authn.ContextKeyPrincipal, auth.Principal{UserID: adminUserID, Email: "admin@example.com", Role: "admin"})
-
+		(*listCtx).Set(authn.ContextKeyPrincipal, principal)
 		if err := h.HandleNonHumanIdentities(listCtx); err != nil {
 			t.Fatalf("HandleNonHumanIdentities(): %v", err)
 		}
@@ -594,10 +421,10 @@ func TestNonHumanIdentitiesHandlersTrackUsageEvents(t *testing.T) {
 			t.Fatalf("list status = %d, want %d", listRec.Code, http.StatusOK)
 		}
 
-		showCtx, showRec := newTestContext(http.MethodGet, "http://example.com/non-human-identities/identity-"+fmt.Sprint(serviceIdentityID))
+		showCtx, showRec := newTestContext(http.MethodGet, "http://example.com/non-human-identities/"+ref)
 		(*showCtx).SetPath("/non-human-identities/:ref")
-		(*showCtx).SetPathValues(echo.PathValues{{Name: "ref", Value: "identity-" + fmt.Sprint(serviceIdentityID)}})
-		(*showCtx).Set(authn.ContextKeyPrincipal, auth.Principal{UserID: adminUserID, Email: "admin@example.com", Role: "admin"})
+		(*showCtx).SetPathValues(echo.PathValues{{Name: "ref", Value: ref}})
+		(*showCtx).Set(authn.ContextKeyPrincipal, principal)
 		if err := h.HandleNonHumanIdentityShow(showCtx); err != nil {
 			t.Fatalf("HandleNonHumanIdentityShow(): %v", err)
 		}
@@ -606,10 +433,10 @@ func TestNonHumanIdentitiesHandlersTrackUsageEvents(t *testing.T) {
 		}
 
 		credentialCtx, credentialRec := newTestContext(http.MethodGet, "http://example.com/credentials/"+fmt.Sprint(credentialID))
-		(*credentialCtx).Request().Header.Set("Referer", "http://example.com/non-human-identities/identity-"+fmt.Sprint(serviceIdentityID))
+		(*credentialCtx).Request().Header.Set("Referer", "http://example.com/non-human-identities/"+ref)
 		(*credentialCtx).SetPath("/credentials/:id")
 		(*credentialCtx).SetPathValues(echo.PathValues{{Name: "id", Value: fmt.Sprint(credentialID)}})
-		(*credentialCtx).Set(authn.ContextKeyPrincipal, auth.Principal{UserID: adminUserID, Email: "admin@example.com", Role: "admin"})
+		(*credentialCtx).Set(authn.ContextKeyPrincipal, principal)
 		if err := h.HandleCredentialShow(credentialCtx); err != nil {
 			t.Fatalf("HandleCredentialShow(): %v", err)
 		}
@@ -627,14 +454,11 @@ func TestNonHumanIdentitiesHandlersTrackUsageEvents(t *testing.T) {
 		if events[1].EventKind != "filter_use" || events[1].FilterSignature != "owner_presence=unknown" {
 			t.Fatalf("event[1] = %+v", events[1])
 		}
-		if events[2].EventKind != "detail_open" || events[2].PrincipalRef != "identity-"+fmt.Sprint(serviceIdentityID) {
+		if events[2].EventKind != "detail_open" || events[2].PrincipalRef != ref {
 			t.Fatalf("event[2] = %+v", events[2])
 		}
-		if events[3].EventKind != "outbound_click" || events[3].PrincipalRef != "identity-"+fmt.Sprint(serviceIdentityID) || events[3].TargetKind != "credential" || events[3].TargetRef != fmt.Sprint(credentialID) {
+		if events[3].EventKind != "outbound_click" || events[3].PrincipalRef != ref || events[3].TargetKind != "credential" || events[3].TargetRef != fmt.Sprint(credentialID) || events[3].AuthUserID != adminUserID || events[3].AuthUserRole != "admin" {
 			t.Fatalf("event[3] = %+v", events[3])
-		}
-		if events[3].AuthUserID != adminUserID || events[3].AuthUserRole != "admin" {
-			t.Fatalf("event[3] auth = %+v", events[3])
 		}
 	})
 }

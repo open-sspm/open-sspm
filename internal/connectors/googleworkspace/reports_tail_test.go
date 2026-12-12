@@ -14,18 +14,23 @@ import (
 	"github.com/open-sspm/open-sspm/internal/testdb"
 )
 
-func TestGoogleWorkspaceReportsTailWritesCanonicalEventsAndAdvancesCursor(t *testing.T) {
-	testdb.WithDatabase(t, testdb.Options{NamePrefix: "google_reports_tail"}, func(ctx context.Context, pool *pgxpool.Pool, migrator *migrate.Migrate) {
-		testdb.MigrateUp(t, migrator)
+func withGoogleWorkspaceReportsTailDB(t *testing.T, namePrefix string, fn func(ctx context.Context, pool *pgxpool.Pool, q *gen.Queries, sourceName string, runID int64, occurredAt time.Time)) {
+	t.Helper()
 
+	testdb.WithDatabase(t, testdb.Options{NamePrefix: namePrefix}, func(ctx context.Context, pool *pgxpool.Pool, migrator *migrate.Migrate) {
+		testdb.MigrateUp(t, migrator)
 		q := gen.New(pool)
 		sourceName := "C0123"
 		runID, err := registry.StartSyncRunWithMode(ctx, q, configstore.KindGoogleWorkspace, sourceName, registry.RunModeTail)
 		if err != nil {
 			t.Fatalf("StartSyncRun() err = %v", err)
 		}
+		fn(ctx, pool, q, sourceName, runID, time.Date(2026, time.May, 16, 12, 0, 0, 0, time.UTC))
+	})
+}
 
-		occurredAt := time.Date(2026, time.May, 16, 12, 0, 0, 0, time.UTC)
+func TestGoogleWorkspaceReportsTailWritesCanonicalEventsAndAdvancesCursor(t *testing.T) {
+	withGoogleWorkspaceReportsTailDB(t, "google_reports_tail", func(ctx context.Context, pool *pgxpool.Pool, q *gen.Queries, sourceName string, runID int64, occurredAt time.Time) {
 		activity := googleWorkspaceReportsActivityFixture(t, occurredAt)
 		var requestedSince time.Time
 		integration := &GoogleWorkspaceIntegration{
@@ -57,14 +62,8 @@ func TestGoogleWorkspaceReportsTailWritesCanonicalEventsAndAdvancesCursor(t *tes
 		if err := pool.QueryRow(ctx, `SELECT count(*) FROM event_evaluation_queue`).Scan(&queueCount); err != nil {
 			t.Fatalf("count event evaluation queue rows: %v", err)
 		}
-		if eventCount != 1 {
-			t.Fatalf("event count = %d, want 1", eventCount)
-		}
-		if targetCount != 2 {
-			t.Fatalf("target count = %d, want 2", targetCount)
-		}
-		if queueCount != 1 {
-			t.Fatalf("event evaluation queue count = %d, want 1", queueCount)
+		if eventCount != 1 || targetCount != 2 || queueCount != 1 {
+			t.Fatalf("counts = (events=%d targets=%d queue=%d), want (1, 2, 1)", eventCount, targetCount, queueCount)
 		}
 
 		cursor, err := q.GetConnectorCursorState(ctx, gen.GetConnectorCursorStateParams{
@@ -75,37 +74,22 @@ func TestGoogleWorkspaceReportsTailWritesCanonicalEventsAndAdvancesCursor(t *tes
 		if err != nil {
 			t.Fatalf("GetConnectorCursorState() err = %v", err)
 		}
-		if !cursor.Watermark.Valid || !cursor.Watermark.Time.Equal(occurredAt) {
-			t.Fatalf("cursor watermark = %v, want %v", cursor.Watermark, occurredAt)
-		}
-		if !cursor.LastRunID.Valid || cursor.LastRunID.Int64 != runID {
-			t.Fatalf("cursor last_run_id = %+v, want %d", cursor.LastRunID, runID)
-		}
-		if cursor.LastProviderEventID == "" {
-			t.Fatalf("expected last provider event id to be recorded")
+		if !cursor.Watermark.Valid || !cursor.Watermark.Time.Equal(occurredAt) ||
+			!cursor.LastRunID.Valid || cursor.LastRunID.Int64 != runID || cursor.LastProviderEventID == "" {
+			t.Fatalf("unexpected cursor state: %+v", cursor)
 		}
 	})
 }
 
 func TestGoogleWorkspaceReportsTailDoesNotAdvanceCursorAfterPartialWriteFailure(t *testing.T) {
-	testdb.WithDatabase(t, testdb.Options{NamePrefix: "google_reports_tail_failure"}, func(ctx context.Context, pool *pgxpool.Pool, migrator *migrate.Migrate) {
-		testdb.MigrateUp(t, migrator)
-
-		q := gen.New(pool)
-		sourceName := "C0123"
-		runID, err := registry.StartSyncRunWithMode(ctx, q, configstore.KindGoogleWorkspace, sourceName, registry.RunModeTail)
-		if err != nil {
-			t.Fatalf("StartSyncRun() err = %v", err)
-		}
-
-		occurredAt := time.Date(2026, time.May, 16, 12, 0, 0, 0, time.UTC)
+	withGoogleWorkspaceReportsTailDB(t, "google_reports_tail_failure", func(ctx context.Context, pool *pgxpool.Pool, q *gen.Queries, sourceName string, runID int64, occurredAt time.Time) {
 		good := googleWorkspaceReportsActivityFixture(t, occurredAt)
 		bad := googleWorkspaceReportsActivityFixture(t, occurredAt.Add(time.Minute))
 		bad.ID.UniqueQualifier = "activity-bad"
 		bad.RawJSON = []byte(`{`)
 		integration := &GoogleWorkspaceIntegration{
 			customerID: sourceName,
-			reportsActivityLister: func(_ context.Context, since time.Time) ([]WorkspaceActivity, error) {
+			reportsActivityLister: func(_ context.Context, _ time.Time) ([]WorkspaceActivity, error) {
 				return []WorkspaceActivity{good, bad}, nil
 			},
 		}
@@ -134,14 +118,8 @@ func TestGoogleWorkspaceReportsTailDoesNotAdvanceCursorAfterPartialWriteFailure(
 		if err != nil {
 			t.Fatalf("GetConnectorCursorState() err = %v", err)
 		}
-		if cursor.Watermark.Valid {
-			t.Fatalf("cursor watermark = %+v, want no success watermark after failure", cursor.Watermark)
-		}
-		if cursor.LastSuccessAt.Valid {
-			t.Fatalf("cursor last_success_at = %+v, want invalid after failure", cursor.LastSuccessAt)
-		}
-		if cursor.LastError == "" {
-			t.Fatalf("cursor last_error is empty, want failure recorded")
+		if cursor.Watermark.Valid || cursor.LastSuccessAt.Valid || cursor.LastError == "" {
+			t.Fatalf("unexpected failure cursor state: %+v", cursor)
 		}
 	})
 }
@@ -156,21 +134,16 @@ func googleWorkspaceReportsActivityFixture(t *testing.T, occurredAt time.Time) W
 			"applicationName": "token",
 			"customerId": "C0123"
 		},
-		"actor": {
-			"email": "Alice@Example.com",
-			"profileId": "u-1"
-		},
+		"actor": {"email": "Alice@Example.com", "profileId": "u-1"},
 		"ipAddress": "203.0.113.10",
-		"events": [
-			{
-				"name": "authorize",
-				"type": "access",
-				"parameters": [
-					{"name": "client_id", "value": "client-1"},
-					{"name": "app_name", "value": "Payroll"}
-				]
-			}
-		]
+		"events": [{
+			"name": "authorize",
+			"type": "access",
+			"parameters": [
+				{"name": "client_id", "value": "client-1"},
+				{"name": "app_name", "value": "Payroll"}
+			]
+		}]
 	}`)
 	var activity WorkspaceActivity
 	if err := json.Unmarshal(raw, &activity); err != nil {

@@ -15,210 +15,186 @@ import (
 	"github.com/open-sspm/open-sspm/internal/http/viewmodels"
 )
 
-func TestRenderErrorDoesNotLeakError(t *testing.T) {
-	e := echo.New()
-	e.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))
-
-	req := httptest.NewRequest(http.MethodGet, "http://example.com/test", nil)
-	rec := httptest.NewRecorder()
-	c := e.NewContext(req, rec)
-	c.Set(ContextKeyRequestID, "req-123")
-
-	h := &Handlers{}
-	if err := h.RenderError(c, errors.New("db password=secret")); err != nil {
-		t.Fatalf("RenderError: %v", err)
+func TestRenderErrorVariants(t *testing.T) {
+	cases := []struct {
+		name            string
+		url             string
+		headers         map[string]string
+		browser         bool
+		requestID       string
+		raw             bool
+		err             error
+		wantContentType string
+		wantErrorPage   string
+		wantContains    []string
+		wantNotContains []string
+	}{
+		{
+			name:            "plain request hides internal details",
+			url:             "http://example.com/test",
+			requestID:       "req-123",
+			err:             errors.New("db password=secret"),
+			wantContentType: echo.MIMETextPlainCharsetUTF8,
+			wantContains:    []string{"Internal server error", "Reference: req-123", "Code: " + InternalErrorCode},
+			wantNotContains: []string{"db password", "secret"},
+		},
+		{
+			name:            "browser navigation renders styled error page without leaking details",
+			url:             "http://example.com/test",
+			headers:         map[string]string{echo.HeaderAccept: echo.MIMETextHTML},
+			browser:         true,
+			requestID:       "req-123",
+			err:             errors.New("db password=secret"),
+			wantContentType: echo.MIMETextHTMLCharsetUTF8,
+			wantErrorPage:   "1",
+			wantContains:    []string{"Something went wrong", "Reference:", "req-123", "Go to dashboard"},
+			wantNotContains: []string{"db password", "secret"},
+		},
+		{
+			name:            "boosted navigation renders styled error page",
+			url:             "http://example.com/test",
+			headers:         map[string]string{"HX-Request": "true", "HX-Boosted": "true"},
+			browser:         true,
+			err:             errors.New("database unavailable"),
+			wantContentType: echo.MIMETextHTMLCharsetUTF8,
+			wantErrorPage:   "1",
+		},
+		{
+			name:            "targeted htmx request stays plain text",
+			url:             "http://example.com/test",
+			headers:         map[string]string{echo.HeaderAccept: echo.MIMETextHTML, "HX-Request": "true", "HX-Target": "results"},
+			browser:         true,
+			err:             errors.New("database unavailable"),
+			wantContentType: echo.MIMETextPlainCharsetUTF8,
+		},
+		{
+			name:            "raw error keeps browser download plain text",
+			url:             "http://example.com/export",
+			headers:         map[string]string{echo.HeaderAccept: echo.MIMETextHTML},
+			browser:         true,
+			raw:             true,
+			err:             errors.New("database unavailable"),
+			wantContentType: echo.MIMETextPlainCharsetUTF8,
+		},
 	}
 
-	if rec.Code != http.StatusInternalServerError {
-		t.Fatalf("status=%d want %d", rec.Code, http.StatusInternalServerError)
-	}
-	if got := rec.Header().Get(echo.HeaderContentType); got != echo.MIMETextPlainCharsetUTF8 {
-		t.Fatalf("content-type=%q want %q", got, echo.MIMETextPlainCharsetUTF8)
-	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			e := echo.New()
+			e.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))
 
-	body := rec.Body.String()
-	if strings.Contains(body, "db password") || strings.Contains(body, "secret") {
-		t.Fatalf("response leaked error details: %q", body)
-	}
-	if !strings.Contains(body, "Internal server error") {
-		t.Fatalf("response missing generic message: %q", body)
-	}
-	if !strings.Contains(body, "Reference: req-123") {
-		t.Fatalf("response missing request reference: %q", body)
-	}
-	if !strings.Contains(body, "Code: "+InternalErrorCode) {
-		t.Fatalf("response missing error code: %q", body)
+			req := httptest.NewRequest(http.MethodGet, tc.url, nil)
+			for k, v := range tc.headers {
+				req.Header.Set(k, v)
+			}
+			rec := httptest.NewRecorder()
+			c := e.NewContext(req, rec)
+			if tc.browser {
+				c.Set(ContextKeyBrowserRequest, true)
+			}
+			if tc.requestID != "" {
+				c.Set(ContextKeyRequestID, tc.requestID)
+			}
+
+			h := &Handlers{}
+			var err error
+			if tc.raw {
+				err = h.RenderRawError(c, tc.err)
+			} else {
+				err = h.RenderError(c, tc.err)
+			}
+			if err != nil {
+				t.Fatalf("render error: %v", err)
+			}
+			if rec.Code != http.StatusInternalServerError {
+				t.Fatalf("status=%d want %d", rec.Code, http.StatusInternalServerError)
+			}
+			if got := rec.Header().Get(echo.HeaderContentType); got != tc.wantContentType {
+				t.Fatalf("content-type=%q want %q", got, tc.wantContentType)
+			}
+			if got := rec.Header().Get(HeaderErrorPage); got != tc.wantErrorPage {
+				t.Fatalf("%s=%q want %q", HeaderErrorPage, got, tc.wantErrorPage)
+			}
+			body := rec.Body.String()
+			for _, want := range tc.wantContains {
+				if !strings.Contains(body, want) {
+					t.Fatalf("response missing %q: %s", want, body)
+				}
+			}
+			for _, bad := range tc.wantNotContains {
+				if strings.Contains(body, bad) {
+					t.Fatalf("response leaked %q: %q", bad, body)
+				}
+			}
+		})
 	}
 }
 
-func TestRenderErrorRendersStyledPageForBrowserNavigation(t *testing.T) {
-	e := echo.New()
-	e.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))
-
-	req := httptest.NewRequest(http.MethodGet, "http://example.com/test", nil)
-	req.Header.Set(echo.HeaderAccept, echo.MIMETextHTML)
-	rec := httptest.NewRecorder()
-	c := e.NewContext(req, rec)
-	c.Set(ContextKeyBrowserRequest, true)
-	c.Set(ContextKeyRequestID, "req-123")
-
-	h := &Handlers{}
-	if err := h.RenderError(c, errors.New("db password=secret")); err != nil {
-		t.Fatalf("RenderError: %v", err)
+func TestRenderNotFoundVariants(t *testing.T) {
+	cases := []struct {
+		name            string
+		headers         map[string]string
+		render          func(*Handlers, *echo.Context) error
+		wantContentType string
+		wantErrorPage   string
+		wantContains    []string
+	}{
+		{
+			name: "plain not found",
+			render: func(_ *Handlers, c *echo.Context) error {
+				return RenderNotFound(c)
+			},
+			wantContentType: echo.MIMETextPlainCharsetUTF8,
+		},
+		{
+			name: "full not found page",
+			render: func(h *Handlers, c *echo.Context) error {
+				return h.renderNotFoundPage(c, viewmodels.LayoutData{Title: "Not found"})
+			},
+			wantContentType: echo.MIMETextHTMLCharsetUTF8,
+			wantErrorPage:   "1",
+			wantContains:    []string{"Page not found", "Go to dashboard"},
+		},
+		{
+			name:    "targeted htmx page not found stays plain text",
+			headers: map[string]string{echo.HeaderAccept: echo.MIMETextHTML, "HX-Request": "true", "HX-Target": "results"},
+			render: func(h *Handlers, c *echo.Context) error {
+				return h.RenderPageNotFound(c)
+			},
+			wantContentType: echo.MIMETextPlainCharsetUTF8,
+		},
 	}
 
-	if rec.Code != http.StatusInternalServerError {
-		t.Fatalf("status=%d want %d", rec.Code, http.StatusInternalServerError)
-	}
-	if got := rec.Header().Get(echo.HeaderContentType); got != echo.MIMETextHTMLCharsetUTF8 {
-		t.Fatalf("content-type=%q want %q", got, echo.MIMETextHTMLCharsetUTF8)
-	}
-	if got := rec.Header().Get(HeaderErrorPage); got != "1" {
-		t.Fatalf("%s=%q want 1", HeaderErrorPage, got)
-	}
-	body := rec.Body.String()
-	for _, want := range []string{"Something went wrong", "Reference:", "req-123", "Go to dashboard"} {
-		if !strings.Contains(body, want) {
-			t.Fatalf("response missing %q: %s", want, body)
-		}
-	}
-	if strings.Contains(body, "db password") || strings.Contains(body, "secret") {
-		t.Fatalf("response leaked error details: %q", body)
-	}
-}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			e := echo.New()
+			e.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))
 
-func TestRenderErrorRendersStyledPageForBoostedNavigation(t *testing.T) {
-	e := echo.New()
-	e.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))
+			req := httptest.NewRequest(http.MethodGet, "http://example.com/missing", nil)
+			for k, v := range tc.headers {
+				req.Header.Set(k, v)
+			}
+			rec := httptest.NewRecorder()
+			c := e.NewContext(req, rec)
 
-	req := httptest.NewRequest(http.MethodGet, "http://example.com/test", nil)
-	req.Header.Set("HX-Request", "true")
-	req.Header.Set("HX-Boosted", "true")
-	rec := httptest.NewRecorder()
-	c := e.NewContext(req, rec)
-	c.Set(ContextKeyBrowserRequest, true)
-
-	h := &Handlers{}
-	if err := h.RenderError(c, errors.New("database unavailable")); err != nil {
-		t.Fatalf("RenderError: %v", err)
-	}
-	if got := rec.Header().Get(HeaderErrorPage); got != "1" {
-		t.Fatalf("%s=%q want 1", HeaderErrorPage, got)
-	}
-	if got := rec.Header().Get(echo.HeaderContentType); got != echo.MIMETextHTMLCharsetUTF8 {
-		t.Fatalf("content-type=%q want %q", got, echo.MIMETextHTMLCharsetUTF8)
-	}
-}
-
-func TestRenderErrorKeepsTargetedHTMXResponsePlain(t *testing.T) {
-	e := echo.New()
-	e.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))
-
-	req := httptest.NewRequest(http.MethodGet, "http://example.com/test", nil)
-	req.Header.Set(echo.HeaderAccept, echo.MIMETextHTML)
-	req.Header.Set("HX-Request", "true")
-	req.Header.Set("HX-Target", "results")
-	rec := httptest.NewRecorder()
-	c := e.NewContext(req, rec)
-	c.Set(ContextKeyBrowserRequest, true)
-
-	h := &Handlers{}
-	if err := h.RenderError(c, errors.New("database unavailable")); err != nil {
-		t.Fatalf("RenderError: %v", err)
-	}
-	if got := rec.Header().Get(HeaderErrorPage); got != "" {
-		t.Fatalf("%s=%q want empty", HeaderErrorPage, got)
-	}
-	if got := rec.Header().Get(echo.HeaderContentType); got != echo.MIMETextPlainCharsetUTF8 {
-		t.Fatalf("content-type=%q want %q", got, echo.MIMETextPlainCharsetUTF8)
-	}
-}
-
-func TestRenderRawErrorKeepsBrowserDownloadResponsePlain(t *testing.T) {
-	e := echo.New()
-	e.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))
-
-	req := httptest.NewRequest(http.MethodGet, "http://example.com/export", nil)
-	req.Header.Set(echo.HeaderAccept, echo.MIMETextHTML)
-	rec := httptest.NewRecorder()
-	c := e.NewContext(req, rec)
-	c.Set(ContextKeyBrowserRequest, true)
-
-	h := &Handlers{}
-	if err := h.RenderRawError(c, errors.New("database unavailable")); err != nil {
-		t.Fatalf("RenderRawError: %v", err)
-	}
-	if got := rec.Header().Get(HeaderErrorPage); got != "" {
-		t.Fatalf("%s=%q want empty", HeaderErrorPage, got)
-	}
-	if got := rec.Header().Get(echo.HeaderContentType); got != echo.MIMETextPlainCharsetUTF8 {
-		t.Fatalf("content-type=%q want %q", got, echo.MIMETextPlainCharsetUTF8)
-	}
-}
-
-func TestRenderNotFoundSetsPlainTextContentType(t *testing.T) {
-	e := echo.New()
-	e.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))
-
-	req := httptest.NewRequest(http.MethodGet, "http://example.com/missing", nil)
-	rec := httptest.NewRecorder()
-	c := e.NewContext(req, rec)
-
-	if err := RenderNotFound(c); err != nil {
-		t.Fatalf("RenderNotFound: %v", err)
-	}
-	if rec.Code != http.StatusNotFound {
-		t.Fatalf("status=%d want %d", rec.Code, http.StatusNotFound)
-	}
-	if got := rec.Header().Get(echo.HeaderContentType); got != echo.MIMETextPlainCharsetUTF8 {
-		t.Fatalf("content-type=%q want %q", got, echo.MIMETextPlainCharsetUTF8)
-	}
-}
-
-func TestRenderNotFoundPageMarksFullDocument(t *testing.T) {
-	e := echo.New()
-	req := httptest.NewRequest(http.MethodGet, "http://example.com/missing", nil)
-	rec := httptest.NewRecorder()
-	c := e.NewContext(req, rec)
-
-	h := &Handlers{}
-	if err := h.renderNotFoundPage(c, viewmodels.LayoutData{Title: "Not found"}); err != nil {
-		t.Fatalf("renderNotFoundPage: %v", err)
-	}
-	if rec.Code != http.StatusNotFound {
-		t.Fatalf("status=%d want %d", rec.Code, http.StatusNotFound)
-	}
-	if got := rec.Header().Get(HeaderErrorPage); got != "1" {
-		t.Fatalf("%s=%q want 1", HeaderErrorPage, got)
-	}
-	if got := rec.Header().Get(echo.HeaderContentType); got != echo.MIMETextHTMLCharsetUTF8 {
-		t.Fatalf("content-type=%q want %q", got, echo.MIMETextHTMLCharsetUTF8)
-	}
-	for _, want := range []string{"Page not found", "Go to dashboard"} {
-		if !strings.Contains(rec.Body.String(), want) {
-			t.Fatalf("response missing %q: %s", want, rec.Body.String())
-		}
-	}
-}
-
-func TestRenderPageNotFoundKeepsTargetedHTMXResponsePlain(t *testing.T) {
-	e := echo.New()
-	req := httptest.NewRequest(http.MethodGet, "http://example.com/missing", nil)
-	req.Header.Set(echo.HeaderAccept, echo.MIMETextHTML)
-	req.Header.Set("HX-Request", "true")
-	req.Header.Set("HX-Target", "results")
-	rec := httptest.NewRecorder()
-	c := e.NewContext(req, rec)
-
-	h := &Handlers{}
-	if err := h.RenderPageNotFound(c); err != nil {
-		t.Fatalf("RenderPageNotFound: %v", err)
-	}
-	if got := rec.Header().Get(HeaderErrorPage); got != "" {
-		t.Fatalf("%s=%q want empty", HeaderErrorPage, got)
-	}
-	if got := rec.Header().Get(echo.HeaderContentType); got != echo.MIMETextPlainCharsetUTF8 {
-		t.Fatalf("content-type=%q want %q", got, echo.MIMETextPlainCharsetUTF8)
+			if err := tc.render(&Handlers{}, c); err != nil {
+				t.Fatalf("render not found: %v", err)
+			}
+			if rec.Code != http.StatusNotFound {
+				t.Fatalf("status=%d want %d", rec.Code, http.StatusNotFound)
+			}
+			if got := rec.Header().Get(echo.HeaderContentType); got != tc.wantContentType {
+				t.Fatalf("content-type=%q want %q", got, tc.wantContentType)
+			}
+			if got := rec.Header().Get(HeaderErrorPage); got != tc.wantErrorPage {
+				t.Fatalf("%s=%q want %q", HeaderErrorPage, got, tc.wantErrorPage)
+			}
+			for _, want := range tc.wantContains {
+				if !strings.Contains(rec.Body.String(), want) {
+					t.Fatalf("response missing %q: %s", want, rec.Body.String())
+				}
+			}
+		})
 	}
 }
 

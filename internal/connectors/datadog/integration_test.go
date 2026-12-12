@@ -44,22 +44,67 @@ func (a stubDatadogAdapter) ListAuditEvents(context.Context, time.Time) ([]Audit
 	return a.auditEvents, a.listAuditEventsErr
 }
 
-func TestDatadogIntegrationRunWritesAccountsAndEntitlements(t *testing.T) {
+func TestDatadogIntegrationRunWritesAccountsEntitlementsAndPreservesLinks(t *testing.T) {
 	t.Parallel()
 
-	withDatadogTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, q *gen.Queries, migrator *migrate.Migrate) {
-		migrateDatadogUp(t, migrator)
+	withDatadogTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, q *gen.Queries) {
+		seedRunID, err := registry.StartSyncRun(ctx, q, "seed", "seed")
+		if err != nil {
+			t.Fatalf("StartSyncRun(seed): %v", err)
+		}
+
+		var existingAccountID int64
+		if err := pool.QueryRow(ctx, `
+			INSERT INTO accounts (
+				source_kind, source_name, external_id, email, display_name, status, account_kind, entity_category,
+				raw_json, seen_in_run_id, seen_at, last_observed_run_id, last_observed_at, updated_at
+			)
+			VALUES (
+				'datadog', 'datadoghq.com', 'u-1', 'reference@example.com', 'Reference Name', 'Inactive', 'human', 'user',
+				'{"user_name":"Reference Name","status":"Inactive"}'::jsonb, $1, now(), $1, now(), now()
+			)
+			RETURNING id
+		`, seedRunID).Scan(&existingAccountID); err != nil {
+			t.Fatalf("insert existing datadog account: %v", err)
+		}
+
+		var identityID int64
+		if err := pool.QueryRow(ctx, `
+			INSERT INTO identities (kind, display_name, primary_email, created_at, updated_at)
+			VALUES ('human', 'Alice Identity', 'alice@example.com', now(), now())
+			RETURNING id
+		`).Scan(&identityID); err != nil {
+			t.Fatalf("insert identity: %v", err)
+		}
+		if _, err := pool.Exec(ctx, `
+			INSERT INTO identity_accounts (identity_id, account_id, link_reason, confidence, created_at, updated_at)
+			VALUES ($1, $2, 'seed', 1.0, now(), now())
+		`, identityID, existingAccountID); err != nil {
+			t.Fatalf("insert identity account link: %v", err)
+		}
+		if _, err := pool.Exec(ctx, `
+			INSERT INTO entitlements (
+				app_user_id, kind, resource, permission, raw_json,
+				seen_in_run_id, seen_at, last_observed_run_id, last_observed_at, updated_at
+			)
+			VALUES (
+				$1, 'datadog_role', 'datadog_role:admin', 'member',
+				'{"role_id":"admin","role_name":"Reference Admin"}'::jsonb, $2, now(), $2, now(), now()
+			)
+		`, existingAccountID, seedRunID); err != nil {
+			t.Fatalf("insert reference entitlement: %v", err)
+		}
 
 		adapter := stubDatadogAdapter{
 			accounts: []Account{
 				{
 					ExternalID:     "u-1",
 					Email:          "alice@example.com",
-					DisplayName:    "alice@example.com",
+					DisplayName:    "Alice Example",
 					Status:         "Active",
 					AccountKind:    registry.AccountKindHuman,
 					EntityCategory: registry.EntityCategoryUser,
-					RawJSON:        []byte(`{"user_name":"alice@example.com","status":"Active"}`),
+					RawJSON:        []byte(`{"user_name":"Alice Example","status":"Active"}`),
 				},
 				{
 					ExternalID:     "service_account:sa-1",
@@ -71,13 +116,8 @@ func TestDatadogIntegrationRunWritesAccountsAndEntitlements(t *testing.T) {
 					RawJSON:        []byte(`{"name":"CI Service Account","email":"ci@example.com","status":"Active"}`),
 				},
 			},
-			roles: []Role{
-				{ID: "admin", Name: "Admin", RawJSON: []byte(`{"name":"Admin"}`)},
-			},
-			roleMembersByRoleID: map[string][]string{
-				"admin": {"u-1", "service_account:sa-1"},
-			},
-			listRoleMembersErr: map[string]error{},
+			roles:               []Role{{ID: "admin", Name: "Admin", RawJSON: []byte(`{"name":"Admin"}`)}},
+			roleMembersByRoleID: map[string][]string{"admin": {"u-1", "service_account:sa-1"}},
 		}
 
 		integration := NewDatadogIntegration(adapter, "datadoghq.com", 2)
@@ -103,23 +143,24 @@ func TestDatadogIntegrationRunWritesAccountsAndEntitlements(t *testing.T) {
 		}
 
 		user := byExternalID["u-1"]
-		if user.EntityCategory != registry.EntityCategoryUser {
-			t.Fatalf("user entity category = %q, want %q", user.EntityCategory, registry.EntityCategoryUser)
+		if user.ID != existingAccountID || user.Email != "alice@example.com" || user.DisplayName != "Alice Example" ||
+			user.Status != "Active" || user.EntityCategory != registry.EntityCategoryUser {
+			t.Fatalf("unexpected user row: %+v (want id=%d)", user, existingAccountID)
 		}
-		if user.Status != "Active" {
-			t.Fatalf("user status = %q, want %q", user.Status, "Active")
+
+		link, err := q.GetIdentityAccountLinkByAccountID(ctx, existingAccountID)
+		if err != nil {
+			t.Fatalf("GetIdentityAccountLinkByAccountID(): %v", err)
+		}
+		if link.IdentityID != identityID || link.AccountID != existingAccountID {
+			t.Fatalf("link = (%d, %d), want (%d, %d)", link.IdentityID, link.AccountID, identityID, existingAccountID)
 		}
 
 		serviceAccount := byExternalID["service_account:sa-1"]
-		if serviceAccount.EntityCategory != registry.EntityCategoryServiceAccount {
-			t.Fatalf("service entity category = %q, want %q", serviceAccount.EntityCategory, registry.EntityCategoryServiceAccount)
+		if serviceAccount.EntityCategory != registry.EntityCategoryServiceAccount || serviceAccount.AccountKind != registry.AccountKindService {
+			t.Fatalf("unexpected service account row: %+v", serviceAccount)
 		}
-		if serviceAccount.AccountKind != registry.AccountKindService {
-			t.Fatalf("service account kind = %q, want %q", serviceAccount.AccountKind, registry.AccountKindService)
-		}
-
-		role := byExternalID["role:admin"]
-		if role.EntityCategory != registry.EntityCategoryRole {
+		if role := byExternalID["role:admin"]; role.EntityCategory != registry.EntityCategoryRole {
 			t.Fatalf("role entity category = %q, want %q", role.EntityCategory, registry.EntityCategoryRole)
 		}
 
@@ -131,18 +172,14 @@ func TestDatadogIntegrationRunWritesAccountsAndEntitlements(t *testing.T) {
 		if len(ents) != 2 {
 			t.Fatalf("len(ents) = %d, want 2", len(ents))
 		}
-
 		entByAccountID := make(map[int64]gen.ListEntitlementsForAccountIDsRow, len(ents))
 		for _, ent := range ents {
 			entByAccountID[ent.AccountID] = ent
 		}
 		for _, accountID := range accountIDs {
 			ent := entByAccountID[accountID]
-			if ent.Kind != "datadog_role" {
-				t.Fatalf("entitlement kind = %q, want datadog_role", ent.Kind)
-			}
-			if ent.Resource != "datadog_role:admin" {
-				t.Fatalf("entitlement resource = %q, want datadog_role:admin", ent.Resource)
+			if ent.Kind != "datadog_role" || ent.Resource != "datadog_role:admin" {
+				t.Fatalf("unexpected entitlement: %+v", ent)
 			}
 			var payload map[string]string
 			if err := json.Unmarshal(ent.RawJson, &payload); err != nil {
@@ -168,226 +205,22 @@ func TestDatadogIntegrationRunWritesAccountsAndEntitlements(t *testing.T) {
 	})
 }
 
-func TestDatadogIntegrationRunPreservesExistingLinkedAccount(t *testing.T) {
-	t.Parallel()
-
-	withDatadogTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, q *gen.Queries, migrator *migrate.Migrate) {
-		migrateDatadogUp(t, migrator)
-
-		seedRunID, err := registry.StartSyncRun(ctx, q, "seed", "seed")
-		if err != nil {
-			t.Fatalf("StartSyncRun(seed): %v", err)
-		}
-
-		var existingAccountID int64
-		if err := pool.QueryRow(ctx, `
-			INSERT INTO accounts (
-				source_kind,
-				source_name,
-				external_id,
-				email,
-				display_name,
-				status,
-				account_kind,
-				entity_category,
-				raw_json,
-				seen_in_run_id,
-				seen_at,
-				last_observed_run_id,
-				last_observed_at,
-				updated_at
-			)
-			VALUES (
-				'datadog',
-				'datadoghq.com',
-				'u-1',
-				'reference@example.com',
-				'Reference Name',
-				'Inactive',
-				'human',
-				'user',
-				'{"user_name":"Reference Name","status":"Inactive"}'::jsonb,
-				$1,
-				now(),
-				$1,
-				now(),
-				now()
-			)
-			RETURNING id
-		`, seedRunID).Scan(&existingAccountID); err != nil {
-			t.Fatalf("insert current datadog account: %v", err)
-		}
-
-		var identityID int64
-		if err := pool.QueryRow(ctx, `
-			INSERT INTO identities (kind, display_name, primary_email, created_at, updated_at)
-			VALUES ('human', 'Alice Identity', 'alice@example.com', now(), now())
-			RETURNING id
-		`).Scan(&identityID); err != nil {
-			t.Fatalf("insert identity: %v", err)
-		}
-
-		if _, err := pool.Exec(ctx, `
-			INSERT INTO identity_accounts (identity_id, account_id, link_reason, confidence, created_at, updated_at)
-			VALUES ($1, $2, 'seed', 1.0, now(), now())
-		`, identityID, existingAccountID); err != nil {
-			t.Fatalf("insert identity account link: %v", err)
-		}
-
-		if _, err := pool.Exec(ctx, `
-			INSERT INTO entitlements (
-				app_user_id,
-				kind,
-				resource,
-				permission,
-				raw_json,
-				seen_in_run_id,
-				seen_at,
-				last_observed_run_id,
-				last_observed_at,
-				updated_at
-			)
-			VALUES (
-				$1,
-				'datadog_role',
-				'datadog_role:admin',
-				'member',
-				'{"role_id":"admin","role_name":"Reference Admin"}'::jsonb,
-				$2,
-				now(),
-				$2,
-				now(),
-				now()
-			)
-		`, existingAccountID, seedRunID); err != nil {
-			t.Fatalf("insert reference entitlement: %v", err)
-		}
-
-		adapter := stubDatadogAdapter{
-			accounts: []Account{
-				{
-					ExternalID:     "u-1",
-					Email:          "alice@example.com",
-					DisplayName:    "Alice Example",
-					Status:         "Active",
-					AccountKind:    registry.AccountKindHuman,
-					EntityCategory: registry.EntityCategoryUser,
-					RawJSON:        []byte(`{"user_name":"Alice Example","status":"Active"}`),
-				},
-			},
-			roles: []Role{
-				{ID: "admin", Name: "Admin", RawJSON: []byte(`{"name":"Admin"}`)},
-			},
-			roleMembersByRoleID: map[string][]string{
-				"admin": {"u-1"},
-			},
-			listRoleMembersErr: map[string]error{},
-		}
-
-		integration := NewDatadogIntegration(adapter, "datadoghq.com", 1)
-		if err := integration.Run(ctx, q, pool, func(registry.Event) {}, registry.RunModeFull); err != nil {
-			t.Fatalf("Run(): %v", err)
-		}
-
-		rows, err := q.ListSourceAccountsPageBySourceAndQueryWithEntitlementCounts(ctx, gen.ListSourceAccountsPageBySourceAndQueryWithEntitlementCountsParams{
-			SourceKind: "datadog",
-			SourceName: "datadoghq.com",
-			PageLimit:  20,
-		})
-		if err != nil {
-			t.Fatalf("ListSourceAccountsPageBySourceAndQueryWithEntitlementCounts(): %v", err)
-		}
-		if len(rows) != 2 {
-			t.Fatalf("len(rows) = %d, want 2", len(rows))
-		}
-
-		byExternalID := make(map[string]gen.ListSourceAccountsPageBySourceAndQueryWithEntitlementCountsRow, len(rows))
-		for _, row := range rows {
-			byExternalID[row.ExternalID] = row
-		}
-
-		user := byExternalID["u-1"]
-		if user.ID != existingAccountID {
-			t.Fatalf("user id = %d, want existing id %d", user.ID, existingAccountID)
-		}
-		if user.Email != "alice@example.com" {
-			t.Fatalf("user email = %q, want %q", user.Email, "alice@example.com")
-		}
-		if user.DisplayName != "Alice Example" {
-			t.Fatalf("user display name = %q, want %q", user.DisplayName, "Alice Example")
-		}
-		if user.Status != "Active" {
-			t.Fatalf("user status = %q, want %q", user.Status, "Active")
-		}
-		if user.EntityCategory != registry.EntityCategoryUser {
-			t.Fatalf("user entity category = %q, want %q", user.EntityCategory, registry.EntityCategoryUser)
-		}
-
-		link, err := q.GetIdentityAccountLinkByAccountID(ctx, existingAccountID)
-		if err != nil {
-			t.Fatalf("GetIdentityAccountLinkByAccountID(): %v", err)
-		}
-		if link.IdentityID != identityID {
-			t.Fatalf("link identity id = %d, want %d", link.IdentityID, identityID)
-		}
-		if link.AccountID != existingAccountID {
-			t.Fatalf("link account id = %d, want %d", link.AccountID, existingAccountID)
-		}
-
-		role := byExternalID["role:admin"]
-		if role.EntityCategory != registry.EntityCategoryRole {
-			t.Fatalf("role entity category = %q, want %q", role.EntityCategory, registry.EntityCategoryRole)
-		}
-
-		ents, err := q.ListEntitlementsForAccountIDs(ctx, []int64{existingAccountID})
-		if err != nil {
-			t.Fatalf("ListEntitlementsForAccountIDs(): %v", err)
-		}
-		if len(ents) != 1 {
-			t.Fatalf("len(ents) = %d, want 1", len(ents))
-		}
-		if ents[0].Kind != "datadog_role" {
-			t.Fatalf("entitlement kind = %q, want datadog_role", ents[0].Kind)
-		}
-		if ents[0].Resource != "datadog_role:admin" {
-			t.Fatalf("entitlement resource = %q, want %q", ents[0].Resource, "datadog_role:admin")
-		}
-
-		var payload map[string]string
-		if err := json.Unmarshal(ents[0].RawJson, &payload); err != nil {
-			t.Fatalf("json.Unmarshal(ent.RawJson): %v", err)
-		}
-		if payload["role_id"] != "admin" || payload["role_name"] != "Admin" {
-			t.Fatalf("unexpected entitlement payload: %#v", payload)
-		}
-	})
-}
-
 func TestDatadogIntegrationRunFailsWhenRoleMemberFetchFails(t *testing.T) {
 	t.Parallel()
 
-	withDatadogTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, q *gen.Queries, migrator *migrate.Migrate) {
-		migrateDatadogUp(t, migrator)
-
+	withDatadogTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, q *gen.Queries) {
 		adapter := stubDatadogAdapter{
-			accounts: []Account{
-				{
-					ExternalID:     "u-1",
-					Email:          "alice@example.com",
-					DisplayName:    "alice@example.com",
-					Status:         "Active",
-					AccountKind:    registry.AccountKindHuman,
-					EntityCategory: registry.EntityCategoryUser,
-					RawJSON:        []byte(`{"user_name":"alice@example.com","status":"Active"}`),
-				},
-			},
-			roles: []Role{
-				{ID: "admin", Name: "Admin", RawJSON: []byte(`{"name":"Admin"}`)},
-			},
-			roleMembersByRoleID: map[string][]string{},
-			listRoleMembersErr: map[string]error{
-				"admin": errors.New("boom"),
-			},
+			accounts: []Account{{
+				ExternalID:     "u-1",
+				Email:          "alice@example.com",
+				DisplayName:    "alice@example.com",
+				Status:         "Active",
+				AccountKind:    registry.AccountKindHuman,
+				EntityCategory: registry.EntityCategoryUser,
+				RawJSON:        []byte(`{"user_name":"alice@example.com","status":"Active"}`),
+			}},
+			roles:              []Role{{ID: "admin", Name: "Admin", RawJSON: []byte(`{"name":"Admin"}`)}},
+			listRoleMembersErr: map[string]error{"admin": errors.New("boom")},
 		}
 
 		integration := NewDatadogIntegration(adapter, "datadoghq.com", 1)
@@ -419,45 +252,15 @@ func TestDatadogIntegrationRunFailsWhenRoleMemberFetchFails(t *testing.T) {
 		if err != nil {
 			t.Fatalf("ListRecentFinishedSyncRunsBySource(): %v", err)
 		}
-		if len(recentRuns) != 1 {
-			t.Fatalf("len(recentRuns) = %d, want 1", len(recentRuns))
-		}
-		if recentRuns[0].Status != registry.SyncStatusError {
-			t.Fatalf("run status = %q, want %q", recentRuns[0].Status, registry.SyncStatusError)
-		}
-		if recentRuns[0].ErrorKind != registry.SyncErrorKindAPI {
-			t.Fatalf("run error_kind = %q, want %q", recentRuns[0].ErrorKind, registry.SyncErrorKindAPI)
+		if len(recentRuns) != 1 || recentRuns[0].Status != registry.SyncStatusError || recentRuns[0].ErrorKind != registry.SyncErrorKindAPI {
+			t.Fatalf("recentRuns = %#v, want single API error run", recentRuns)
 		}
 	})
 }
 
 func TestDatadogAuditTailWritesCanonicalEventsAndAdvancesCursor(t *testing.T) {
-	withDatadogTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, q *gen.Queries, migrator *migrate.Migrate) {
-		migrateDatadogUp(t, migrator)
-
-		sourceName := "datadoghq.com"
-		runID, err := registry.StartSyncRunWithMode(ctx, q, "datadog", sourceName, registry.RunModeTail)
-		if err != nil {
-			t.Fatalf("StartSyncRun() err = %v", err)
-		}
-
-		occurredAt := time.Date(2026, time.May, 16, 12, 0, 0, 0, time.UTC)
-		event := AuditEvent{
-			ID:         "audit-1",
-			Timestamp:  occurredAt,
-			Action:     "role.updated",
-			Message:    "role updated",
-			Service:    "datadog",
-			ActorEmail: "alice@example.com",
-			ActorName:  "Alice",
-			TargetID:   "role-1",
-			TargetName: "Admins",
-			Attributes: map[string]any{"evt.name": "role.updated"},
-			RawJSON:    []byte(`{"id":"audit-1","attributes":{"message":"role updated"}}`),
-		}
-		integration := NewDatadogIntegration(stubDatadogAdapter{
-			auditEvents: []AuditEvent{event, event},
-		}, sourceName, 1)
+	withDatadogAuditTailRun(t, func(ctx context.Context, pool *pgxpool.Pool, q *gen.Queries, sourceName string, runID int64, occurredAt time.Time, baseEvent AuditEvent) {
+		integration := NewDatadogIntegration(stubDatadogAdapter{auditEvents: []AuditEvent{baseEvent, baseEvent}}, sourceName, 1)
 
 		stats, err := integration.tailAuditEventsWithCursor(ctx, pool, runID, DatadogAuditTailResource)
 		if err != nil {
@@ -474,11 +277,8 @@ func TestDatadogAuditTailWritesCanonicalEventsAndAdvancesCursor(t *testing.T) {
 		if err := pool.QueryRow(ctx, `SELECT count(*) FROM event_targets`).Scan(&targetCount); err != nil {
 			t.Fatalf("count event targets: %v", err)
 		}
-		if eventCount != 1 {
-			t.Fatalf("event count = %d, want 1", eventCount)
-		}
-		if targetCount != 1 {
-			t.Fatalf("target count = %d, want 1", targetCount)
+		if eventCount != 1 || targetCount != 1 {
+			t.Fatalf("counts = (events=%d, targets=%d), want (1, 1)", eventCount, targetCount)
 		}
 
 		cursor, err := q.GetConnectorCursorState(ctx, gen.GetConnectorCursorStateParams{
@@ -489,49 +289,23 @@ func TestDatadogAuditTailWritesCanonicalEventsAndAdvancesCursor(t *testing.T) {
 		if err != nil {
 			t.Fatalf("GetConnectorCursorState() err = %v", err)
 		}
-		if !cursor.Watermark.Valid || !cursor.Watermark.Time.Equal(occurredAt) {
-			t.Fatalf("cursor watermark = %v, want %v", cursor.Watermark, occurredAt)
-		}
-		if !cursor.LastRunID.Valid || cursor.LastRunID.Int64 != runID {
-			t.Fatalf("cursor last_run_id = %+v, want %d", cursor.LastRunID, runID)
-		}
-		if cursor.LastProviderEventID != "audit-1" {
-			t.Fatalf("last provider event id = %q, want audit-1", cursor.LastProviderEventID)
+		if !cursor.Watermark.Valid || !cursor.Watermark.Time.Equal(occurredAt) ||
+			!cursor.LastRunID.Valid || cursor.LastRunID.Int64 != runID || cursor.LastProviderEventID != "audit-1" {
+			t.Fatalf("unexpected cursor state: %+v", cursor)
 		}
 	})
 }
 
 func TestDatadogAuditTailDoesNotAdvanceCursorAfterPartialWriteFailure(t *testing.T) {
-	withDatadogTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, q *gen.Queries, migrator *migrate.Migrate) {
-		migrateDatadogUp(t, migrator)
-
-		sourceName := "datadoghq.com"
-		runID, err := registry.StartSyncRunWithMode(ctx, q, "datadog", sourceName, registry.RunModeTail)
-		if err != nil {
-			t.Fatalf("StartSyncRun() err = %v", err)
-		}
-
-		occurredAt := time.Date(2026, time.May, 16, 12, 0, 0, 0, time.UTC)
-		good := AuditEvent{
-			ID:         "audit-good",
-			Timestamp:  occurredAt,
-			Action:     "role.updated",
-			Message:    "role updated",
-			Service:    "datadog",
-			ActorEmail: "alice@example.com",
-			ActorName:  "Alice",
-			TargetID:   "role-1",
-			TargetName: "Admins",
-			Attributes: map[string]any{"evt.name": "role.updated"},
-			RawJSON:    []byte(`{"id":"audit-good","attributes":{"message":"role updated"}}`),
-		}
+	withDatadogAuditTailRun(t, func(ctx context.Context, pool *pgxpool.Pool, q *gen.Queries, sourceName string, runID int64, occurredAt time.Time, baseEvent AuditEvent) {
+		good := baseEvent
+		good.ID = "audit-good"
+		good.RawJSON = []byte(`{"id":"audit-good","attributes":{"message":"role updated"}}`)
 		bad := good
 		bad.ID = "audit-bad"
 		bad.Timestamp = occurredAt.Add(time.Minute)
 		bad.RawJSON = []byte(`{`)
-		integration := NewDatadogIntegration(stubDatadogAdapter{
-			auditEvents: []AuditEvent{good, bad},
-		}, sourceName, 1)
+		integration := NewDatadogIntegration(stubDatadogAdapter{auditEvents: []AuditEvent{good, bad}}, sourceName, 1)
 
 		stats, err := integration.tailAuditEventsWithCursor(ctx, pool, runID, DatadogAuditTailResource)
 		if err == nil {
@@ -557,19 +331,40 @@ func TestDatadogAuditTailDoesNotAdvanceCursorAfterPartialWriteFailure(t *testing
 		if err != nil {
 			t.Fatalf("GetConnectorCursorState() err = %v", err)
 		}
-		if cursor.Watermark.Valid {
-			t.Fatalf("cursor watermark = %+v, want no success watermark after failure", cursor.Watermark)
-		}
-		if cursor.LastSuccessAt.Valid {
-			t.Fatalf("cursor last_success_at = %+v, want invalid after failure", cursor.LastSuccessAt)
-		}
-		if cursor.LastError == "" {
-			t.Fatalf("cursor last_error is empty, want failure recorded")
+		if cursor.Watermark.Valid || cursor.LastSuccessAt.Valid || cursor.LastError == "" {
+			t.Fatalf("unexpected failure cursor state: %+v", cursor)
 		}
 	})
 }
 
-func withDatadogTestDatabase(t *testing.T, fn func(context.Context, *pgxpool.Pool, *gen.Queries, *migrate.Migrate)) {
+func withDatadogAuditTailRun(t *testing.T, fn func(ctx context.Context, pool *pgxpool.Pool, q *gen.Queries, sourceName string, runID int64, occurredAt time.Time, baseEvent AuditEvent)) {
+	t.Helper()
+
+	withDatadogTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, q *gen.Queries) {
+		sourceName := "datadoghq.com"
+		runID, err := registry.StartSyncRunWithMode(ctx, q, "datadog", sourceName, registry.RunModeTail)
+		if err != nil {
+			t.Fatalf("StartSyncRun() err = %v", err)
+		}
+		occurredAt := time.Date(2026, time.May, 16, 12, 0, 0, 0, time.UTC)
+		baseEvent := AuditEvent{
+			ID:         "audit-1",
+			Timestamp:  occurredAt,
+			Action:     "role.updated",
+			Message:    "role updated",
+			Service:    "datadog",
+			ActorEmail: "alice@example.com",
+			ActorName:  "Alice",
+			TargetID:   "role-1",
+			TargetName: "Admins",
+			Attributes: map[string]any{"evt.name": "role.updated"},
+			RawJSON:    []byte(`{"id":"audit-1","attributes":{"message":"role updated"}}`),
+		}
+		fn(ctx, pool, q, sourceName, runID, occurredAt, baseEvent)
+	})
+}
+
+func withDatadogTestDatabase(t *testing.T, fn func(context.Context, *pgxpool.Pool, *gen.Queries)) {
 	t.Helper()
 
 	testdb.WithDatabase(t, testdb.Options{
@@ -577,12 +372,7 @@ func withDatadogTestDatabase(t *testing.T, fn func(context.Context, *pgxpool.Poo
 		NamePrefix:      "test_datadog",
 		Timeout:         90 * time.Second,
 	}, func(ctx context.Context, pool *pgxpool.Pool, migrator *migrate.Migrate) {
-		fn(ctx, pool, gen.New(pool), migrator)
+		testdb.MigrateUp(t, migrator)
+		fn(ctx, pool, gen.New(pool))
 	})
-}
-
-func migrateDatadogUp(t *testing.T, migrator *migrate.Migrate) {
-	t.Helper()
-
-	testdb.MigrateUp(t, migrator)
 }

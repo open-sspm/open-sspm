@@ -3,6 +3,8 @@ package vault
 import (
 	"encoding/json"
 	"testing"
+
+	"github.com/open-sspm/open-sspm/internal/connectors/registry"
 )
 
 func TestBuildVaultAccountRows(t *testing.T) {
@@ -12,8 +14,19 @@ func TestBuildVaultAccountRows(t *testing.T) {
 		{
 			ID:       "e-1",
 			Name:     "Entity One",
+			Metadata: map[string]string{"email": "alice@example.com"},
 			Policies: []string{"default"},
 			RawJSON:  []byte(`{"id":"e-1"}`),
+		},
+		{
+			ID:      "e-svc",
+			Name:    "ci-service-account",
+			RawJSON: []byte(`{"id":"e-svc"}`),
+		},
+		{
+			ID:      "e-bot",
+			Name:    "release-bot",
+			RawJSON: []byte(`{"id":"e-bot"}`),
 		},
 	}
 	groups := []Group{
@@ -33,8 +46,8 @@ func TestBuildVaultAccountRows(t *testing.T) {
 	}
 
 	rows := buildVaultAccountRows(entities, groups, authRoles)
-	if len(rows) != 4 {
-		t.Fatalf("expected 4 account rows, got %d", len(rows))
+	if len(rows) != 6 {
+		t.Fatalf("expected 6 account rows, got %d", len(rows))
 	}
 
 	byExternalID := make(map[string]vaultAccountUpsertRow, len(rows))
@@ -47,6 +60,15 @@ func TestBuildVaultAccountRows(t *testing.T) {
 	}
 	if got := byExternalID["entity:e-1"].EntityCategory; got != "entity" {
 		t.Fatalf("entity:e-1 entity category = %q, want %q", got, "entity")
+	}
+	if got := byExternalID["entity:e-1"].AccountKind; got != registry.AccountKindHuman {
+		t.Fatalf("entity:e-1 account kind = %q, want %q", got, registry.AccountKindHuman)
+	}
+	if got := byExternalID["entity:e-svc"].AccountKind; got != registry.AccountKindService {
+		t.Fatalf("entity:e-svc account kind = %q, want %q", got, registry.AccountKindService)
+	}
+	if got := byExternalID["entity:e-bot"].AccountKind; got != registry.AccountKindBot {
+		t.Fatalf("entity:e-bot account kind = %q, want %q", got, registry.AccountKindBot)
 	}
 	if _, ok := byExternalID["entity:e-2"]; !ok {
 		t.Fatalf("expected placeholder entity:e-2 account row from group membership")
