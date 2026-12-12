@@ -27,29 +27,17 @@ func TestBuildCredentialAuditEventRowsMapsCredentialAuditFields(t *testing.T) {
 	if err != nil {
 		t.Fatalf("buildCredentialAuditEventRows() error = %v", err)
 	}
-
 	if len(rows) != 1 {
 		t.Fatalf("len(rows)=%d want 1", len(rows))
 	}
 
 	row := rows[0]
-	if row.EventExternalID != "event-1" {
-		t.Fatalf("EventExternalID=%q want event-1", row.EventExternalID)
-	}
-	if row.ActorKind != "entra_user" || row.ActorExternalID != "user-1" {
-		t.Fatalf("unexpected actor mapping kind=%q external_id=%q", row.ActorKind, row.ActorExternalID)
-	}
-	if row.TargetKind != "entra_application" || row.TargetExternalID != "app-1" {
-		t.Fatalf("unexpected target mapping kind=%q external_id=%q", row.TargetKind, row.TargetExternalID)
-	}
-	if row.CredentialKind != "entra_client_secret" {
-		t.Fatalf("CredentialKind=%q want entra_client_secret", row.CredentialKind)
-	}
-	if row.CredentialExternalID != "cred-1" {
-		t.Fatalf("CredentialExternalID=%q want cred-1", row.CredentialExternalID)
-	}
-	if !row.EventTime.Valid {
-		t.Fatalf("expected valid event timestamp")
+	if row.EventExternalID != "event-1" ||
+		row.ActorKind != "entra_user" || row.ActorExternalID != "user-1" ||
+		row.TargetKind != "entra_application" || row.TargetExternalID != "app-1" ||
+		row.CredentialKind != "entra_client_secret" || row.CredentialExternalID != "cred-1" ||
+		!row.EventTime.Valid {
+		t.Fatalf("unexpected credential audit row: %+v", row)
 	}
 }
 
@@ -63,7 +51,6 @@ func TestBuildCredentialAuditEventRowsSkipsInvalidOrIrrelevantEvents(t *testing.
 	if err != nil {
 		t.Fatalf("buildCredentialAuditEventRows() error = %v", err)
 	}
-
 	if len(rows) != 0 {
 		t.Fatalf("len(rows)=%d want 0", len(rows))
 	}
@@ -84,19 +71,14 @@ func TestGraphObservedAtOrNowUsesValidity(t *testing.T) {
 
 	fallback := time.Date(2026, 2, 8, 12, 34, 56, 0, time.UTC)
 
-	invalid := graphObservedAtOrNow("not-a-time", fallback)
-	if !invalid.Equal(fallback) {
+	if invalid := graphObservedAtOrNow("not-a-time", fallback); !invalid.Equal(fallback) {
 		t.Fatalf("invalid timestamp fallback = %s want %s", invalid.Format(time.RFC3339Nano), fallback.Format(time.RFC3339Nano))
 	}
-
-	zero := graphObservedAtOrNow("0001-01-01T00:00:00Z", fallback)
-	if !zero.IsZero() {
+	if zero := graphObservedAtOrNow("0001-01-01T00:00:00Z", fallback); !zero.IsZero() {
 		t.Fatalf("valid zero timestamp parsed as %s, expected zero value", zero.Format(time.RFC3339Nano))
 	}
-
-	valid := graphObservedAtOrNow("2026-02-08T11:22:33Z", fallback)
 	want := time.Date(2026, 2, 8, 11, 22, 33, 0, time.UTC)
-	if !valid.Equal(want) {
+	if valid := graphObservedAtOrNow("2026-02-08T11:22:33Z", fallback); !valid.Equal(want) {
 		t.Fatalf("valid timestamp parsed as %s want %s", valid.Format(time.RFC3339Nano), want.Format(time.RFC3339Nano))
 	}
 }
@@ -110,16 +92,18 @@ func TestBuildOwnerRowsPrefixesServicePrincipalOwnerExternalID(t *testing.T) {
 	if err != nil {
 		t.Fatalf("buildOwnerRows() error = %v", err)
 	}
-	if len(rows) != 1 {
-		t.Fatalf("len(rows)=%d want 1", len(rows))
-	}
-	if rows[0].OwnerExternalID != entraServicePrincipalExternalID("owner-sp-1") {
-		t.Fatalf("OwnerExternalID=%q want %q", rows[0].OwnerExternalID, entraServicePrincipalExternalID("owner-sp-1"))
+	if len(rows) != 1 || rows[0].OwnerExternalID != entraServicePrincipalExternalID("owner-sp-1") {
+		t.Fatalf("unexpected owner rows: %+v", rows)
 	}
 }
 
 type stubEntraClient struct {
-	lookupUsersByIDs func(context.Context, []string) ([]User, error)
+	assignmentsBySP            map[string][]ServicePrincipalAppRoleAssignment
+	groupMembersByID           map[string][]User
+	transitiveGroupMembersByID map[string][]User
+	directoryRoles             []DirectoryRole
+	directoryRoleAssignments   []DirectoryRoleAssignment
+	lookupUsersByIDs           func(context.Context, []string) ([]User, error)
 }
 
 func (s stubEntraClient) ListApplications(context.Context) ([]Application, error) {
@@ -130,8 +114,8 @@ func (s stubEntraClient) ListServicePrincipals(context.Context) ([]ServicePrinci
 	panic("unexpected call")
 }
 
-func (s stubEntraClient) ListServicePrincipalAssignedTo(context.Context, string) ([]ServicePrincipalAppRoleAssignment, error) {
-	panic("unexpected call")
+func (s stubEntraClient) ListServicePrincipalAssignedTo(_ context.Context, servicePrincipalID string) ([]ServicePrincipalAppRoleAssignment, error) {
+	return s.assignmentsBySP[servicePrincipalID], nil
 }
 
 func (s stubEntraClient) ListDirectoryAudits(context.Context, *time.Time) ([]DirectoryAuditEvent, error) {
@@ -139,19 +123,22 @@ func (s stubEntraClient) ListDirectoryAudits(context.Context, *time.Time) ([]Dir
 }
 
 func (s stubEntraClient) ListDirectoryRoles(context.Context) ([]DirectoryRole, error) {
-	panic("unexpected call")
+	return s.directoryRoles, nil
 }
 
 func (s stubEntraClient) ListDirectoryRoleAssignments(context.Context) ([]DirectoryRoleAssignment, error) {
-	panic("unexpected call")
+	return s.directoryRoleAssignments, nil
 }
 
-func (s stubEntraClient) ListGroupUserMembers(context.Context, string) ([]User, error) {
-	panic("unexpected call")
+func (s stubEntraClient) ListGroupUserMembers(_ context.Context, groupID string) ([]User, error) {
+	return s.groupMembersByID[groupID], nil
 }
 
-func (s stubEntraClient) ListGroupTransitiveUserMembers(context.Context, string) ([]User, error) {
-	panic("unexpected call")
+func (s stubEntraClient) ListGroupTransitiveUserMembers(_ context.Context, groupID string) ([]User, error) {
+	if s.transitiveGroupMembersByID != nil {
+		return s.transitiveGroupMembersByID[groupID], nil
+	}
+	return s.groupMembersByID[groupID], nil
 }
 
 func (s stubEntraClient) ListApplicationOwners(context.Context, string) ([]DirectoryOwner, error) {
@@ -206,14 +193,10 @@ func TestResolveGrantActorsReturnsDistinctResolvedUsers(t *testing.T) {
 	if len(users) != 1 || entityID(users[0]) != "user-1" {
 		t.Fatalf("users=%v want [{ID:user-1}]", users)
 	}
-	if len(events) != 2 {
-		t.Fatalf("len(events)=%d want 2", len(events))
-	}
-	if events[0].Stage != "resolve-grant-actors" || !strings.Contains(events[0].Message, "resolving 2 Entra grant actors") {
-		t.Fatalf("unexpected start event: %+v", events[0])
-	}
-	if events[1].Stage != "resolve-grant-actors" || !strings.Contains(events[1].Message, "resolved 1 Entra grant actors") || events[1].Err != nil {
-		t.Fatalf("unexpected completion event: %+v", events[1])
+	if len(events) != 2 ||
+		events[0].Stage != "resolve-grant-actors" || !strings.Contains(events[0].Message, "resolving 2 Entra grant actors") ||
+		events[1].Stage != "resolve-grant-actors" || !strings.Contains(events[1].Message, "resolved 1 Entra grant actors") || events[1].Err != nil {
+		t.Fatalf("unexpected events: %+v", events)
 	}
 }
 
@@ -240,16 +223,8 @@ func TestResolveGrantActorsLookupFailureIsNonFatal(t *testing.T) {
 	if users != nil {
 		t.Fatalf("users=%v want nil", users)
 	}
-	if len(events) != 2 {
-		t.Fatalf("len(events)=%d want 2", len(events))
-	}
-	if events[1].Stage != "resolve-grant-actors" {
-		t.Fatalf("unexpected stage: %+v", events[1])
-	}
-	if events[1].Err == nil || !errors.Is(events[1].Err, lookupErr) {
-		t.Fatalf("expected lookup error to be reported, got %+v", events[1])
-	}
-	if !strings.Contains(events[1].Message, "skipping grant actor enrichment") {
-		t.Fatalf("unexpected failure event message: %+v", events[1])
+	if len(events) != 2 || events[1].Stage != "resolve-grant-actors" || !errors.Is(events[1].Err, lookupErr) ||
+		!strings.Contains(events[1].Message, "skipping grant actor enrichment") {
+		t.Fatalf("unexpected events: %+v", events)
 	}
 }

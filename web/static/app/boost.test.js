@@ -41,80 +41,36 @@ describe("boost link scope", () => {
     expect(link.getAttribute("hx-swap")).toBe("outerHTML show:window:top transition:true");
   });
 
-  it("does not decorate links that already have their own hx-target", () => {
-    document.body.innerHTML = `<a id="link" href="/x" hx-get="/x" hx-target="#panel">x</a>`;
+  it.each([
+    ["existing hx-target", `<a id="link" href="/x" hx-get="/x" hx-target="#panel">x</a>`, {}, "#panel", null],
+    ["existing hx-select", `<a id="link" href="/x" hx-select="#panel">x</a>`, {}, null, "#panel"],
+    ["hx-boost=false", `<a id="link" href="/foo" hx-boost="false">foo</a>`, {}, null, null],
+    ["target=_blank", `<a id="link" href="/foo" target="_blank">blank</a>`, {}, null, null],
+    ["download attribute", `<a id="link" href="/foo" download>dl</a>`, {}, null, null],
+    ["modifier key click", `<a id="link" href="/foo">foo</a>`, { metaKey: true }, null, null],
+  ])("does not decorate links opted out via %s", (_label, html, clickOpts, wantTarget, wantSelect) => {
+    document.body.innerHTML = html;
     const link = document.getElementById("link");
 
-    fireClick(link);
+    fireClick(link, clickOpts);
 
-    expect(link.getAttribute("hx-target")).toBe("#panel");
-    expect(link.getAttribute("hx-select")).toBe(null);
+    expect(link.getAttribute("hx-target")).toBe(wantTarget);
+    expect(link.getAttribute("hx-select")).toBe(wantSelect);
     expect(link.getAttribute("hx-swap")).toBe(null);
   });
 
-  it("does not decorate links that already have their own hx-select", () => {
-    document.body.innerHTML = `<a id="link" href="/x" hx-select="#panel">x</a>`;
-    const link = document.getElementById("link");
+  it.each(["#section", "mailto:a@b.c", "data:text/html,hello", "vbscript:msgbox(1)", "https://other.example.com/foo"])(
+    "does not decorate non-navigable or external link %s",
+    (href) => {
+      document.body.innerHTML = `<a id="link" href="${href}">link</a>`;
+      const link = document.getElementById("link");
 
-    fireClick(link);
+      fireClick(link);
 
-    expect(link.getAttribute("hx-select")).toBe("#panel");
-    expect(link.getAttribute("hx-target")).toBe(null);
-    expect(link.getAttribute("hx-swap")).toBe(null);
-  });
-
-  it("does not decorate hash links, non-http links, or external links", () => {
-    document.body.innerHTML = `
-      <a id="hash" href="#section">hash</a>
-      <a id="mail" href="mailto:a@b.c">mail</a>
-      <a id="data" href="data:text/html,hello">data</a>
-      <a id="vbscript" href="vbscript:msgbox(1)">vbscript</a>
-      <a id="ext" href="https://other.example.com/foo">ext</a>
-    `;
-
-    fireClick(document.getElementById("hash"));
-    fireClick(document.getElementById("mail"));
-    fireClick(document.getElementById("data"));
-    fireClick(document.getElementById("vbscript"));
-    fireClick(document.getElementById("ext"));
-
-    for (const id of ["hash", "mail", "data", "vbscript", "ext"]) {
-      const link = document.getElementById(id);
       expect(link.getAttribute("hx-target")).toBe(null);
       expect(link.getAttribute("hx-select")).toBe(null);
-    }
-  });
-
-  it("does not decorate when the user holds a modifier key (open-in-new-tab semantics)", () => {
-    document.body.innerHTML = `<a id="link" href="/foo">foo</a>`;
-    const link = document.getElementById("link");
-
-    fireClick(link, { metaKey: true });
-
-    expect(link.getAttribute("hx-target")).toBe(null);
-  });
-
-  it("does not decorate links opted out via hx-boost=false", () => {
-    document.body.innerHTML = `<a id="link" href="/foo" hx-boost="false">foo</a>`;
-    const link = document.getElementById("link");
-
-    fireClick(link);
-
-    expect(link.getAttribute("hx-target")).toBe(null);
-  });
-
-  it("does not decorate links with target=_blank or download", () => {
-    document.body.innerHTML = `
-      <a id="blank" href="/foo" target="_blank">blank</a>
-      <a id="dl" href="/foo" download>dl</a>
-    `;
-
-    fireClick(document.getElementById("blank"));
-    fireClick(document.getElementById("dl"));
-
-    expect(document.getElementById("blank").getAttribute("hx-target")).toBe(null);
-    expect(document.getElementById("dl").getAttribute("hx-target")).toBe(null);
-  });
+    },
+  );
 
   it("decorates links when clicking a descendant element via event delegation", () => {
     document.body.innerHTML = `

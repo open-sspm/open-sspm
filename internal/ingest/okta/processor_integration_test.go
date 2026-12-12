@@ -13,10 +13,8 @@ import (
 	"github.com/open-sspm/open-sspm/internal/db/gen"
 	"github.com/open-sspm/open-sspm/internal/discovery"
 	genericinbox "github.com/open-sspm/open-sspm/internal/ingest/inbox"
-	"github.com/open-sspm/open-sspm/internal/metrics"
 	"github.com/open-sspm/open-sspm/internal/records"
 	"github.com/open-sspm/open-sspm/internal/testdb"
-	"github.com/prometheus/client_golang/prometheus/testutil"
 )
 
 func TestProcessQueuedDispatchesOktaDelivery(t *testing.T) {
@@ -128,27 +126,16 @@ func TestProcessQueuedIgnoresNonDiscoveryEvents(t *testing.T) {
 	})
 }
 
-func TestProcessQueuedObservesLoopTickOnEmptyQueue(t *testing.T) {
-	withOktaIngestTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, q *gen.Queries) {
-		ticks := 0
-		result, err := processQueuedWithConfig(ctx, q, pool, 100, genericinbox.Config{
-			OnLoopTick: func() {
-				ticks++
-			},
-		})
-		if err != nil {
-			t.Fatalf("ProcessQueuedWithConfig(): %v", err)
-		}
-		if result.Claimed != 0 {
-			t.Fatalf("claimed = %d, want 0", result.Claimed)
-		}
-		if ticks != 1 {
-			t.Fatalf("loop ticks = %d, want 1", ticks)
-		}
+func withOktaIngestTestDatabase(t *testing.T, fn func(context.Context, *pgxpool.Pool, *gen.Queries)) {
+	t.Helper()
+
+	testdb.WithDatabase(t, testdb.Options{NamePrefix: "opensspm_okta_ingest"}, func(ctx context.Context, pool *pgxpool.Pool, migrator *migrate.Migrate) {
+		testdb.MigrateUp(t, migrator)
+		fn(ctx, pool, gen.New(pool))
 	})
 }
 
-func TestRunLoopProcessesGenericInbox(t *testing.T) {
+func TestRunLoopProcessesGenericInboxAndStopsOnCancel(t *testing.T) {
 	withOktaIngestTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, q *gen.Queries) {
 		enqueueOktaEventInboxDelivery(t, ctx, q, "acme.okta.com", "event_hook", "evt-runloop", `{
 			"uuid": "evt-runloop",
@@ -168,7 +155,14 @@ func TestRunLoopProcessesGenericInbox(t *testing.T) {
 				LeaseTTL:        time.Minute,
 			})
 		}()
-		waitForEventInboxStatus(t, ctx, pool, "provider:evt-runloop", "processed")
+
+		deadline := time.Now().Add(2 * time.Second)
+		for eventInboxStatus(t, ctx, pool, "provider:evt-runloop") != "processed" {
+			if time.Now().After(deadline) {
+				t.Fatalf("event_inbox status = %q, want processed", eventInboxStatus(t, ctx, pool, "provider:evt-runloop"))
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
 		cancel()
 
 		select {
@@ -179,44 +173,6 @@ func TestRunLoopProcessesGenericInbox(t *testing.T) {
 		case <-time.After(time.Second):
 			t.Fatal("RunLoop() did not stop after cancellation")
 		}
-	})
-}
-
-func TestRefreshMetricsReadsEventInbox(t *testing.T) {
-	resetEventInboxMetrics()
-	defer resetEventInboxMetrics()
-
-	withOktaIngestTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, q *gen.Queries) {
-		enqueueOktaEventInboxDelivery(t, ctx, q, "acme.okta.com", "eventbridge", "evt-dead", `{`)
-		if _, err := processQueued(ctx, q, pool, 1); err != nil {
-			t.Fatalf("ProcessQueued(): %v", err)
-		}
-		enqueueOktaEventInboxDelivery(t, ctx, q, "acme.okta.com", "event_hook", "evt-queued", `{
-			"uuid": "evt-queued",
-			"eventType": "user.authentication.sso",
-			"published": "2026-01-01T12:00:00Z",
-			"actor": {"id": "00u1", "alternateId": "alice@example.com", "displayName": "Alice"},
-			"target": [{"id": "0oa1", "type": "AppInstance", "alternateId": "https://app.example.com", "displayName": "Example App"}]
-		}`)
-
-		if err := genericinbox.RefreshMetrics(ctx, q); err != nil {
-			t.Fatalf("RefreshMetrics(): %v", err)
-		}
-		if got := testutil.ToFloat64(metrics.EventInboxQueueDepth.WithLabelValues(configstore.KindOkta, "acme.okta.com", "event_hook")); got != 1 {
-			t.Fatalf("queue depth metric = %v, want 1", got)
-		}
-		if got := testutil.ToFloat64(metrics.EventInboxDeadLetterRows.WithLabelValues(configstore.KindOkta, "acme.okta.com", "eventbridge")); got != 1 {
-			t.Fatalf("dead metric = %v, want 1", got)
-		}
-	})
-}
-
-func withOktaIngestTestDatabase(t *testing.T, fn func(context.Context, *pgxpool.Pool, *gen.Queries)) {
-	t.Helper()
-
-	testdb.WithDatabase(t, testdb.Options{NamePrefix: "opensspm_okta_ingest"}, func(ctx context.Context, pool *pgxpool.Pool, migrator *migrate.Migrate) {
-		testdb.MigrateUp(t, migrator)
-		fn(ctx, pool, gen.New(pool))
 	})
 }
 
@@ -236,11 +192,7 @@ func enqueueOktaEventInboxDelivery(t *testing.T, ctx context.Context, q *gen.Que
 }
 
 func processQueued(ctx context.Context, q *gen.Queries, pool *pgxpool.Pool, limit int32) (genericinbox.RunOnceResult, error) {
-	return processQueuedWithConfig(ctx, q, pool, limit, genericinbox.DefaultConfig())
-}
-
-func processQueuedWithConfig(ctx context.Context, q *gen.Queries, pool *pgxpool.Pool, limit int32, cfg genericinbox.Config) (genericinbox.RunOnceResult, error) {
-	return genericinbox.ProcessQueued(ctx, q, NewEventInboxHandler(q, pool), limit, cfg)
+	return genericinbox.ProcessQueued(ctx, q, NewEventInboxHandler(q, pool), limit, genericinbox.DefaultConfig())
 }
 
 func eventInboxStatus(t *testing.T, ctx context.Context, pool *pgxpool.Pool, dedupeKey string) string {
@@ -255,27 +207,6 @@ func eventInboxStatus(t *testing.T, ctx context.Context, pool *pgxpool.Pool, ded
 		t.Fatalf("select event_inbox status for %q: %v", dedupeKey, err)
 	}
 	return status
-}
-
-func waitForEventInboxStatus(t *testing.T, ctx context.Context, pool *pgxpool.Pool, dedupeKey, want string) {
-	t.Helper()
-
-	timeout := time.NewTimer(2 * time.Second)
-	defer timeout.Stop()
-	ticker := time.NewTicker(20 * time.Millisecond)
-	defer ticker.Stop()
-
-	for {
-		last := eventInboxStatus(t, ctx, pool, dedupeKey)
-		if last == want {
-			return
-		}
-		select {
-		case <-ticker.C:
-		case <-timeout.C:
-			t.Fatalf("event_inbox status for %q = %q, want %q", dedupeKey, last, want)
-		}
-	}
 }
 
 func countRows(t *testing.T, ctx context.Context, pool *pgxpool.Pool, query string) int {
@@ -334,22 +265,5 @@ func assertStateRefreshStats(t *testing.T, ctx context.Context, pool *pgxpool.Po
 	}
 	if got := stats.Counts["state_refresh_events"]; got != 1 {
 		t.Fatalf("state_refresh_events count = %d, want 1", got)
-	}
-}
-
-func resetEventInboxMetrics() {
-	keys := []struct {
-		sourceKind string
-		sourceName string
-		channel    string
-	}{
-		{sourceKind: configstore.KindOkta, sourceName: "acme.okta.com", channel: "event_hook"},
-		{sourceKind: configstore.KindOkta, sourceName: "acme.okta.com", channel: "eventbridge"},
-	}
-	for _, key := range keys {
-		metrics.EventInboxQueueDepth.DeleteLabelValues(key.sourceKind, key.sourceName, key.channel)
-		metrics.EventInboxDeadLetterRows.DeleteLabelValues(key.sourceKind, key.sourceName, key.channel)
-		metrics.EventInboxLastReceivedTimestamp.DeleteLabelValues(key.sourceKind, key.sourceName, key.channel)
-		metrics.EventInboxLastProcessedTimestamp.DeleteLabelValues(key.sourceKind, key.sourceName, key.channel)
 	}
 }

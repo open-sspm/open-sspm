@@ -2,12 +2,12 @@ package sync
 
 import (
 	"context"
-	"errors"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/open-sspm/open-sspm/internal/connectors/capabilities"
 	"github.com/open-sspm/open-sspm/internal/connectors/entra"
+	"github.com/open-sspm/open-sspm/internal/connectors/googleworkspace"
 	"github.com/open-sspm/open-sspm/internal/connectors/okta"
 	"github.com/open-sspm/open-sspm/internal/connectors/registry"
 	"github.com/open-sspm/open-sspm/internal/db/gen"
@@ -45,139 +45,122 @@ func (i stubCapabilityIntegration) Capabilities() capabilities.Capabilities {
 	return i.caps
 }
 
-func TestDBRunner_IntegrationRunSourceKindByMode(t *testing.T) {
+func TestDBRunner_IntegrationSupportsRunMode(t *testing.T) {
 	t.Parallel()
 
-	oktaIntegration := stubIntegration{kind: "okta", name: "example.okta.com", role: registry.RoleIdP}
-	entraIntegration := stubIntegration{kind: "entra", name: "tenant", role: registry.RoleApp}
-
-	fullRunner := &DBRunner{mode: registry.RunModeFull}
-	if got := fullRunner.integrationRunSourceKind(oktaIntegration); got != "okta" {
-		t.Fatalf("full okta run kind = %q, want okta", got)
-	}
-	if got := fullRunner.integrationRunSourceKind(entraIntegration); got != "entra" {
-		t.Fatalf("full entra run kind = %q, want entra", got)
-	}
-
-	discoveryRunner := &DBRunner{mode: registry.RunModeDiscovery}
-	if got := discoveryRunner.integrationRunSourceKind(oktaIntegration); got != "okta" {
-		t.Fatalf("discovery okta run kind = %q, want okta", got)
-	}
-	if got := discoveryRunner.integrationRunSourceKind(entraIntegration); got != "entra" {
-		t.Fatalf("discovery entra run kind = %q, want entra", got)
-	}
-
-	tailRunner := &DBRunner{mode: registry.RunModeTail}
-	if got := tailRunner.integrationRunSourceKind(oktaIntegration); got != "okta" {
-		t.Fatalf("tail okta run kind = %q, want okta", got)
-	}
-	if got := tailRunner.integrationRunSourceKind(entraIntegration); got != "entra" {
-		t.Fatalf("tail entra run kind = %q, want entra", got)
-	}
-}
-
-func TestDBRunner_IntegrationSupportsRunModeFromCapabilities(t *testing.T) {
-	t.Parallel()
-
-	tailRunner := &DBRunner{mode: registry.RunModeTail}
-	integration := stubCapabilityIntegration{
-		kind: "okta", name: "example.okta.com", role: registry.RoleIdP,
-		caps: capabilities.Capabilities{Tail: &capabilities.TailCapability{}},
-	}
-	if !tailRunner.integrationSupportsRunMode(integration) {
-		t.Fatalf("capability integration should run in tail mode when tail is declared")
-	}
-
+	oktaBase := stubIntegration{kind: "okta", name: "example.okta.com", role: registry.RoleIdP}
 	fullOnly := stubCapabilityIntegration{
-		kind: "okta", name: "example.okta.com", role: registry.RoleIdP,
-		caps: capabilities.Capabilities{Full: &capabilities.FullCapability{}},
-	}
-	if tailRunner.integrationSupportsRunMode(fullOnly) {
-		t.Fatalf("capability integration without tail should be skipped in tail mode")
+		stubIntegration: oktaBase,
+		caps:            capabilities.Capabilities{Full: &capabilities.FullCapability{}},
 	}
 
-	discoveryRunner := &DBRunner{mode: registry.RunModeDiscovery}
-	discoveryIntegration := stubCapabilityIntegration{
-		kind: "okta", name: "example.okta.com", role: registry.RoleIdP,
-		caps: capabilities.Capabilities{Discovery: &capabilities.DiscoveryCapability{}},
+	cases := []struct {
+		name        string
+		mode        registry.RunMode
+		integration registry.Integration
+		want        bool
+	}{
+		{
+			name:        "tail capability runs in tail mode",
+			mode:        registry.RunModeTail,
+			integration: stubCapabilityIntegration{stubIntegration: oktaBase, caps: capabilities.Capabilities{Tail: &capabilities.TailCapability{}}},
+			want:        true,
+		},
+		{
+			name:        "full-only capability skipped in tail mode",
+			mode:        registry.RunModeTail,
+			integration: fullOnly,
+			want:        false,
+		},
+		{
+			name:        "discovery capability runs in discovery mode",
+			mode:        registry.RunModeDiscovery,
+			integration: stubCapabilityIntegration{stubIntegration: oktaBase, caps: capabilities.Capabilities{Discovery: &capabilities.DiscoveryCapability{}}},
+			want:        true,
+		},
+		{
+			name:        "full-only capability skipped in discovery mode",
+			mode:        registry.RunModeDiscovery,
+			integration: fullOnly,
+			want:        false,
+		},
+		{
+			name:        "plain integration skipped in discovery mode",
+			mode:        registry.RunModeDiscovery,
+			integration: stubIntegration{kind: "github", name: "acme", role: registry.RoleApp},
+			want:        false,
+		},
+		{
+			name:        "mode-aware enabled runs in discovery mode",
+			mode:        registry.RunModeDiscovery,
+			integration: stubModeAwareIntegration{stubIntegration: oktaBase, supported: map[registry.RunMode]bool{registry.RunModeDiscovery: true}},
+			want:        true,
+		},
+		{
+			name:        "mode-aware disabled skipped in discovery mode",
+			mode:        registry.RunModeDiscovery,
+			integration: stubModeAwareIntegration{stubIntegration: oktaBase, supported: map[registry.RunMode]bool{registry.RunModeDiscovery: false}},
+			want:        false,
+		},
+		{
+			name:        "okta with discovery disabled skipped",
+			mode:        registry.RunModeDiscovery,
+			integration: okta.NewOktaIntegrationWithDiscoveryPolling(&okta.Client{}, "example.okta.com", 1, false, true),
+			want:        false,
+		},
+		{
+			name:        "okta with discovery enabled runs",
+			mode:        registry.RunModeDiscovery,
+			integration: okta.NewOktaIntegrationWithDiscoveryPolling(&okta.Client{}, "example.okta.com", 1, true, true),
+			want:        true,
+		},
+		{
+			name:        "entra with discovery disabled skipped",
+			mode:        registry.RunModeDiscovery,
+			integration: entra.NewEntraIntegration(&entra.Client{}, "tenant", false),
+			want:        false,
+		},
+		{
+			name:        "entra with discovery enabled runs",
+			mode:        registry.RunModeDiscovery,
+			integration: entra.NewEntraIntegration(&entra.Client{}, "tenant", true),
+			want:        true,
+		},
+		{
+			name:        "google workspace with discovery disabled skipped",
+			mode:        registry.RunModeDiscovery,
+			integration: googleworkspace.NewGoogleWorkspaceIntegration(&googleworkspace.Client{}, "C0123", "example.com", false),
+			want:        false,
+		},
+		{
+			name:        "google workspace with discovery enabled runs",
+			mode:        registry.RunModeDiscovery,
+			integration: googleworkspace.NewGoogleWorkspaceIntegration(&googleworkspace.Client{}, "C0123", "example.com", true),
+			want:        true,
+		},
 	}
-	if !discoveryRunner.integrationSupportsRunMode(discoveryIntegration) {
-		t.Fatalf("capability integration should run in discovery mode when discovery is declared")
-	}
-	if discoveryRunner.integrationSupportsRunMode(fullOnly) {
-		t.Fatalf("capability integration without discovery should be skipped in discovery mode")
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			runner := &DBRunner{mode: tc.mode}
+			if got := runner.integrationSupportsRunMode(tc.integration); got != tc.want {
+				t.Fatalf("integrationSupportsRunMode() = %v, want %v", got, tc.want)
+			}
+		})
 	}
 }
 
-func TestDBRunner_DiscoveryModeFiltering(t *testing.T) {
+func TestConnectorScopeMatching(t *testing.T) {
 	t.Parallel()
 
-	discoveryRunner := &DBRunner{mode: registry.RunModeDiscovery}
-
-	plain := stubIntegration{kind: "github", name: "acme", role: registry.RoleApp}
-	if discoveryRunner.integrationSupportsRunMode(plain) {
-		t.Fatalf("non-mode-aware integration should be skipped in discovery mode")
+	if !connectorKindMatchesRequestedScope("github", "", false) || !connectorKindMatchesRequestedScope("okta", "github", false) {
+		t.Fatal("unscoped run must match every connector kind")
 	}
-
-	modeAwareEnabled := stubModeAwareIntegration{
-		kind: "okta", name: "example.okta.com", role: registry.RoleIdP,
-		supported: map[registry.RunMode]bool{registry.RunModeDiscovery: true},
+	if !connectorKindMatchesRequestedScope(" GitHub ", "github", true) || connectorKindMatchesRequestedScope("okta", "github", true) {
+		t.Fatal("scoped connectorKindMatchesRequestedScope mismatch")
 	}
-	if !discoveryRunner.integrationSupportsRunMode(modeAwareEnabled) {
-		t.Fatalf("mode-aware integration should run in discovery mode when enabled")
-	}
-
-	modeAwareDisabled := stubModeAwareIntegration{
-		kind: "okta", name: "example.okta.com", role: registry.RoleIdP,
-		supported: map[registry.RunMode]bool{registry.RunModeDiscovery: false},
-	}
-	if discoveryRunner.integrationSupportsRunMode(modeAwareDisabled) {
-		t.Fatalf("mode-aware integration should be skipped in discovery mode when disabled")
-	}
-
-	oktaDiscoveryDisabled := okta.NewOktaIntegrationWithDiscoveryPolling(nil, "example.okta.com", 1, false, true)
-	if discoveryRunner.integrationSupportsRunMode(oktaDiscoveryDisabled) {
-		t.Fatalf("okta integration with discovery disabled should be skipped")
-	}
-
-	entraDiscoveryDisabled := entra.NewEntraIntegration(nil, "tenant", false)
-	if discoveryRunner.integrationSupportsRunMode(entraDiscoveryDisabled) {
-		t.Fatalf("entra integration with discovery disabled should be skipped")
-	}
-}
-
-func TestMatchesRequestedConnectorScope(t *testing.T) {
-	t.Parallel()
-
-	if !matchesRequestedConnectorScope("GitHub", "Acme", "github", "acme") {
-		t.Fatalf("expected case-insensitive scope match")
-	}
-	if matchesRequestedConnectorScope("github", "acme", "okta", "acme") {
-		t.Fatalf("expected connector kind mismatch")
-	}
-	if matchesRequestedConnectorScope("github", "acme", "github", "other") {
-		t.Fatalf("expected source mismatch")
-	}
-}
-
-func TestNoIntegrationRunErrorScopedReturnsNoConnectorsDue(t *testing.T) {
-	t.Parallel()
-
-	if !errors.Is(noIntegrationRunError(nil, nil, true), ErrNoConnectorsDue) {
-		t.Fatalf("expected scoped no-op result to return ErrNoConnectorsDue")
-	}
-}
-
-func TestConnectorKindMatchesRequestedScope(t *testing.T) {
-	t.Parallel()
-
-	if !connectorKindMatchesRequestedScope("github", "github", true) {
-		t.Fatalf("expected matching connector kind")
-	}
-	if connectorKindMatchesRequestedScope("okta", "github", true) {
-		t.Fatalf("expected non-matching connector kind to be skipped")
-	}
-	if !connectorKindMatchesRequestedScope("okta", "github", false) {
-		t.Fatalf("expected unscoped runs to include all connector kinds")
+	if !matchesRequestedConnectorScope("GitHub", "Acme", "github", "acme") || matchesRequestedConnectorScope("github", "acme", "github", "other") {
+		t.Fatal("matchesRequestedConnectorScope mismatch")
 	}
 }

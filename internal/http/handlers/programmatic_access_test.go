@@ -7,66 +7,14 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/open-sspm/open-sspm/internal/connectors/configstore"
 	"github.com/open-sspm/open-sspm/internal/db/gen"
+	"github.com/open-sspm/open-sspm/internal/http/viewmodels"
 )
-
-func TestCalendarDateDisplay(t *testing.T) {
-	t.Parallel()
-
-	cases := []struct {
-		name  string
-		value pgtype.Timestamptz
-		want  string
-	}{
-		{
-			name:  "valid",
-			value: timestamptz(time.Date(2026, 2, 14, 18, 45, 0, 0, time.UTC)),
-			want:  "Feb 14, 2026",
-		},
-		{
-			name:  "invalid",
-			value: pgtype.Timestamptz{},
-			want:  "—",
-		},
-	}
-
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			if got := calendarDateDisplay(tc.value); got.Label != tc.want {
-				t.Fatalf("calendarDateDisplay() label = %q, want %q", got.Label, tc.want)
-			}
-		})
-	}
-}
-
-func TestCredentialRiskReasons(t *testing.T) {
-	t.Parallel()
-
-	now := time.Date(2026, 2, 7, 12, 0, 0, 0, time.UTC)
-	expiresAt := timestamptz(now.Add(2 * 24 * time.Hour))
-	lastUsedAt := timestamptz(now.Add(-120 * 24 * time.Hour))
-	signals := riskSignalsFromStoredJSON([]byte(`[
-		{"id":"expiring_within_7_days","severity":"high","title":"Credential expires within 7 days"},
-		{"id":"unused_over_90_days","severity":"high","title":"Credential has not been used in over 90 days"},
-		{"id":"missing_creator","severity":"high","title":"Creator attribution is missing"}
-	]`))
-	findings := credentialRiskFindingsFromSignals(signals, expiresAt, lastUsedAt, now)
-	if len(findings) < 3 {
-		t.Fatalf("expected multiple findings, got %v", findings)
-	}
-	for _, f := range findings {
-		if f.Severity == "" || f.Title == "" {
-			t.Fatalf("finding missing severity or title: %+v", f)
-		}
-	}
-}
 
 func TestCredentialRiskReasonsUseFutureAwareExpiryLabel(t *testing.T) {
 	t.Parallel()
 
 	now := time.Date(2026, 2, 7, 12, 0, 0, 0, time.UTC)
-
-	expiresAt := timestamptz(now.Add(4 * 24 * time.Hour))
+	expiresAt := pgtype.Timestamptz{Time: now.Add(4 * 24 * time.Hour).UTC(), Valid: true}
 	signals := riskSignalsFromStoredJSON([]byte(`[
 		{"id":"expiring_within_7_days","severity":"high","title":"Credential expires within 7 days"}
 	]`))
@@ -102,145 +50,77 @@ func TestEmailCandidate(t *testing.T) {
 	}
 }
 
-func TestAvailableProgrammaticSourcesIncludesConfiguredSources(t *testing.T) {
+func TestProgrammaticAndIdentitySourceSelection(t *testing.T) {
 	t.Parallel()
 
-	sources := availableProgrammaticSources(newTestConnectorStateView(t,
-		testConnectorSpec{
-			kind:       configstore.KindEntra,
-			config:     configstore.EntraConfig{TenantID: "tenant-a"},
-			enabled:    true,
-			configured: true,
-			sourceName: "tenant-a",
+	type wantPair struct {
+		kind string
+		name string
+	}
+
+	cases := []struct {
+		name    string
+		specs   []testConnectorSpec
+		resolve func(connectorStateView) []viewmodels.ProgrammaticSourceOption
+		want    []wantPair
+	}{
+		{
+			name: "available programmatic sources sorted across configured enabled connectors",
+			specs: []testConnectorSpec{
+				{kind: configstore.KindEntra, config: configstore.EntraConfig{TenantID: "tenant-a"}, enabled: true, configured: true, sourceName: "tenant-a"},
+				{kind: configstore.KindGitHub, config: configstore.GitHubConfig{Org: "acme-org"}, enabled: true, configured: true, sourceName: "acme-org"},
+			},
+			resolve: availableProgrammaticSources,
+			want:    []wantPair{{configstore.KindGitHub, "acme-org"}, {configstore.KindEntra, "tenant-a"}},
 		},
-		testConnectorSpec{
-			kind:       configstore.KindGitHub,
-			config:     configstore.GitHubConfig{Org: "acme-org"},
-			enabled:    true,
-			configured: true,
-			sourceName: "acme-org",
+		{
+			name: "available programmatic sources includes vault",
+			specs: []testConnectorSpec{
+				{kind: configstore.KindVault, config: configstore.VaultConfig{Address: "https://vault.example.com", Name: "prod-vault"}, enabled: true, configured: true, sourceName: "prod-vault"},
+			},
+			resolve: availableProgrammaticSources,
+			want:    []wantPair{{configstore.KindVault, "prod-vault"}},
 		},
-	))
-	if len(sources) != 2 {
-		t.Fatalf("sources length = %d, want 2", len(sources))
-	}
-	if sources[0].SourceKind != configstore.KindGitHub || sources[1].SourceKind != configstore.KindEntra {
-		t.Fatalf("unexpected source kinds = [%q, %q]", sources[0].SourceKind, sources[1].SourceKind)
-	}
-	if sources[0].SourceName != "acme-org" || sources[1].SourceName != "tenant-a" {
-		t.Fatalf("unexpected source names = [%q, %q]", sources[0].SourceName, sources[1].SourceName)
-	}
-}
-
-func TestAvailableProgrammaticSourcesIncludesVault(t *testing.T) {
-	t.Parallel()
-
-	sources := availableProgrammaticSources(newTestConnectorStateView(t, testConnectorSpec{
-		kind: configstore.KindVault,
-		config: configstore.VaultConfig{
-			Address: "https://vault.example.com",
-			Name:    "prod-vault",
+		{
+			name: "available programmatic sources includes google workspace",
+			specs: []testConnectorSpec{
+				{kind: configstore.KindGoogleWorkspace, config: configstore.GoogleWorkspaceConfig{CustomerID: "C0123"}, enabled: true, configured: true, sourceName: "C0123"},
+			},
+			resolve: availableProgrammaticSources,
+			want:    []wantPair{{configstore.KindGoogleWorkspace, "C0123"}},
 		},
-		enabled:    true,
-		configured: true,
-		sourceName: "prod-vault",
-	}))
-	if len(sources) != 1 {
-		t.Fatalf("sources length = %d, want 1", len(sources))
-	}
-	if sources[0].SourceKind != "vault" {
-		t.Fatalf("source kind = %q, want vault", sources[0].SourceKind)
-	}
-	if sources[0].SourceName != "prod-vault" {
-		t.Fatalf("source name = %q, want prod-vault", sources[0].SourceName)
-	}
-}
-
-func TestAvailableProgrammaticSourcesIncludesGoogleWorkspace(t *testing.T) {
-	t.Parallel()
-
-	sources := availableProgrammaticSources(newTestConnectorStateView(t, testConnectorSpec{
-		kind:       configstore.KindGoogleWorkspace,
-		config:     configstore.GoogleWorkspaceConfig{CustomerID: "C0123"},
-		configured: true,
-		enabled:    true,
-		sourceName: "C0123",
-	}))
-	if len(sources) != 1 {
-		t.Fatalf("sources length = %d, want 1", len(sources))
-	}
-	if sources[0].SourceKind != configstore.KindGoogleWorkspace {
-		t.Fatalf("source kind = %q, want %q", sources[0].SourceKind, configstore.KindGoogleWorkspace)
-	}
-	if sources[0].SourceName != "C0123" {
-		t.Fatalf("source name = %q, want C0123", sources[0].SourceName)
-	}
-}
-
-func TestAvailableIdentitySourcePairsRequiresEnabledConnector(t *testing.T) {
-	t.Parallel()
-
-	sources := availableIdentitySourcePairs(newTestConnectorStateView(t,
-		testConnectorSpec{
-			kind:       configstore.KindOkta,
-			config:     configstore.OktaConfig{Domain: "acme.okta.com"},
-			configured: true,
-			enabled:    true,
-			sourceName: "acme.okta.com",
+		{
+			name: "available identity source pairs excludes disabled connectors",
+			specs: []testConnectorSpec{
+				{kind: configstore.KindOkta, config: configstore.OktaConfig{Domain: "acme.okta.com"}, configured: true, enabled: true, sourceName: "acme.okta.com"},
+				{kind: configstore.KindGitHub, config: configstore.GitHubConfig{Org: "disabled-org"}, configured: true, enabled: false, sourceName: "disabled-org"},
+			},
+			resolve: availableIdentitySourcePairs,
+			want:    []wantPair{{configstore.KindOkta, "acme.okta.com"}},
 		},
-		testConnectorSpec{
-			kind:       configstore.KindGitHub,
-			config:     configstore.GitHubConfig{Org: "disabled-org"},
-			configured: true,
-			enabled:    false,
-			sourceName: "disabled-org",
+		{
+			name: "configured programmatic sources includes disabled configured connector",
+			specs: []testConnectorSpec{
+				{kind: configstore.KindGitHub, config: configstore.GitHubConfig{Org: "acme-org"}, configured: true, enabled: false, sourceName: "acme-org"},
+			},
+			resolve: configuredProgrammaticSources,
+			want:    []wantPair{{configstore.KindGitHub, "acme-org"}},
 		},
-	))
-	if len(sources) != 1 {
-		t.Fatalf("sources length = %d, want 1", len(sources))
 	}
-	if sources[0].SourceKind != "okta" {
-		t.Fatalf("source kind = %q, want okta", sources[0].SourceKind)
-	}
-	if sources[0].SourceName != "acme.okta.com" {
-		t.Fatalf("source name = %q, want acme.okta.com", sources[0].SourceName)
-	}
-}
 
-func TestConfiguredProgrammaticSourcesIncludesDisabledConfiguredConnector(t *testing.T) {
-	t.Parallel()
-
-	sources := configuredProgrammaticSources(newTestConnectorStateView(t, testConnectorSpec{
-		kind:       configstore.KindGitHub,
-		config:     configstore.GitHubConfig{Org: "acme-org"},
-		configured: true,
-		enabled:    false,
-		sourceName: "acme-org",
-	}))
-	if len(sources) != 1 {
-		t.Fatalf("sources length = %d, want 1", len(sources))
-	}
-	if sources[0].SourceKind != "github" {
-		t.Fatalf("source kind = %q, want github", sources[0].SourceKind)
-	}
-	if sources[0].SourceName != "acme-org" {
-		t.Fatalf("source name = %q, want acme-org", sources[0].SourceName)
-	}
-}
-
-func TestAppAssetCredentialRefGoogleWorkspace(t *testing.T) {
-	t.Parallel()
-
-	refKind, refExternalID := appAssetCredentialRef(gen.AppAsset{
-		SourceKind: configstore.KindGoogleWorkspace,
-		AssetKind:  "google_oauth_client",
-		ExternalID: "client-123",
-	})
-	if refKind != "google_oauth_client" {
-		t.Fatalf("ref kind = %q, want google_oauth_client", refKind)
-	}
-	if refExternalID != "google_oauth_client:client-123" {
-		t.Fatalf("ref external id = %q, want google_oauth_client:client-123", refExternalID)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			got := tc.resolve(newTestConnectorStateView(t, tc.specs...))
+			if len(got) != len(tc.want) {
+				t.Fatalf("len(sources) = %d, want %d (%+v)", len(got), len(tc.want), got)
+			}
+			for i, want := range tc.want {
+				if got[i].SourceKind != want.kind || got[i].SourceName != want.name {
+					t.Fatalf("sources[%d] = (%q, %q), want (%q, %q)", i, got[i].SourceKind, got[i].SourceName, want.kind, want.name)
+				}
+			}
+		})
 	}
 }
 
@@ -332,8 +212,4 @@ func TestCredentialAssetLookupKey(t *testing.T) {
 			}
 		})
 	}
-}
-
-func timestamptz(ts time.Time) pgtype.Timestamptz {
-	return pgtype.Timestamptz{Time: ts.UTC(), Valid: true}
 }

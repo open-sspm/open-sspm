@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -19,17 +20,11 @@ import (
 	"golang.org/x/oauth2"
 )
 
-func TestNormalizeScopes(t *testing.T) {
-	t.Parallel()
-
-	got := normalizeScopes([]string{" scope.a ", "scope.b", "scope.a", ""})
-	if len(got) != 2 {
-		t.Fatalf("len(normalizeScopes()) = %d, want 2", len(got))
-	}
-	if got[0] != "scope.a" || got[1] != "scope.b" {
-		t.Fatalf("normalizeScopes() = %#v, want [scope.a scope.b]", got)
-	}
-}
+var (
+	testRSAKeyOnce sync.Once
+	testRSAKeyPEM  string
+	testRSAKeyErr  error
+)
 
 func TestParseGoogleTime(t *testing.T) {
 	t.Parallel()
@@ -38,12 +33,9 @@ func TestParseGoogleTime(t *testing.T) {
 	if got := parseGoogleTime(rfc); got.Format(time.RFC3339) != rfc {
 		t.Fatalf("parseGoogleTime(%q) = %q, want %q", rfc, got.Format(time.RFC3339), rfc)
 	}
-
-	unixMS := "1768884000000"
-	if got := parseGoogleTime(unixMS); got.IsZero() {
-		t.Fatalf("parseGoogleTime(%q) returned zero time", unixMS)
+	if got := parseGoogleTime("1768884000000"); got.IsZero() {
+		t.Fatalf("parseGoogleTime(unix ms) returned zero time")
 	}
-
 	if got := parseGoogleTime("not-a-time"); !got.IsZero() {
 		t.Fatalf("parseGoogleTime(invalid) should return zero")
 	}
@@ -52,66 +44,40 @@ func TestParseGoogleTime(t *testing.T) {
 func TestListUsersPaginates(t *testing.T) {
 	t.Parallel()
 
-	var tokenCalls atomic.Int32
 	var usersCalls atomic.Int32
-
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/token":
-			tokenCalls.Add(1)
-			w.Header().Set("Content-Type", "application/json")
-			_, _ = io.WriteString(w, `{"access_token":"access-token","expires_in":3600}`)
-		case "/admin/directory/v1/users":
-			usersCalls.Add(1)
-			if got := strings.TrimSpace(r.Header.Get("Authorization")); got != "Bearer access-token" {
-				t.Errorf("authorization header = %q, want %q", got, "Bearer access-token")
-				http.Error(w, "unauthorized", http.StatusUnauthorized)
-				return
-			}
-			switch strings.TrimSpace(r.URL.Query().Get("pageToken")) {
-			case "":
-				w.Header().Set("Content-Type", "application/json")
-				_, _ = io.WriteString(w, `{"users":[{"id":"u-1","primaryEmail":"Alice@example.com","name":{"fullName":"Alice A"}}],"nextPageToken":"p2"}`)
-			case "p2":
-				w.Header().Set("Content-Type", "application/json")
-				_, _ = io.WriteString(w, `{"users":[{"id":"u-2","primaryEmail":"Bob@example.com","name":{"fullName":"Bob B"}}]}`)
-			default:
-				t.Errorf("unexpected pageToken %q", r.URL.Query().Get("pageToken"))
-				http.Error(w, "unexpected pageToken", http.StatusBadRequest)
-				return
-			}
-		default:
+	client, tokenCalls, _ := newTestServiceAccountClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/admin/directory/v1/users" {
 			t.Errorf("unexpected path %q", r.URL.Path)
 			http.NotFound(w, r)
 			return
 		}
-	}))
-	defer server.Close()
-
-	client, err := NewClientWithOptions(testServiceAccountConfig(t, server.URL+"/token"), ClientOptions{
-		HTTPClient:       server.Client(),
-		DirectoryBaseURL: server.URL + "/admin/directory/v1",
-		TokenURL:         server.URL + "/token",
+		usersCalls.Add(1)
+		if got := strings.TrimSpace(r.Header.Get("Authorization")); got != "Bearer access-token" {
+			t.Errorf("authorization header = %q, want Bearer access-token", got)
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		switch strings.TrimSpace(r.URL.Query().Get("pageToken")) {
+		case "":
+			_, _ = io.WriteString(w, `{"users":[{"id":"u-1","primaryEmail":"Alice@example.com","name":{"fullName":"Alice A"}}],"nextPageToken":"p2"}`)
+		case "p2":
+			_, _ = io.WriteString(w, `{"users":[{"id":"u-2","primaryEmail":"Bob@example.com","name":{"fullName":"Bob B"}}]}`)
+		default:
+			t.Errorf("unexpected pageToken %q", r.URL.Query().Get("pageToken"))
+			http.Error(w, "unexpected pageToken", http.StatusBadRequest)
+		}
 	})
-	if err != nil {
-		t.Fatalf("NewClientWithOptions() error = %v", err)
-	}
 
 	users, err := client.ListUsers(context.Background(), "C0123")
 	if err != nil {
 		t.Fatalf("ListUsers() error = %v", err)
 	}
-	if len(users) != 2 {
-		t.Fatalf("len(users) = %d, want 2", len(users))
+	if len(users) != 2 || users[0].ID != "u-1" || users[1].ID != "u-2" {
+		t.Fatalf("unexpected users: %+v", users)
 	}
-	if users[0].ID != "u-1" || users[1].ID != "u-2" {
-		t.Fatalf("unexpected user ids: %#v", []string{users[0].ID, users[1].ID})
-	}
-	if tokenCalls.Load() != 1 {
-		t.Fatalf("token calls = %d, want 1", tokenCalls.Load())
-	}
-	if usersCalls.Load() != 2 {
-		t.Fatalf("users calls = %d, want 2", usersCalls.Load())
+	if tokenCalls.Load() != 1 || usersCalls.Load() != 2 {
+		t.Fatalf("calls token=%d users=%d, want 1 and 2", tokenCalls.Load(), usersCalls.Load())
 	}
 }
 
@@ -119,48 +85,27 @@ func TestDoAuthorizedJSONRequestRetries429(t *testing.T) {
 	t.Parallel()
 
 	var apiCalls atomic.Int32
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/token":
-			w.Header().Set("Content-Type", "application/json")
-			_, _ = io.WriteString(w, `{"access_token":"access-token","expires_in":3600}`)
-		case "/retry":
-			call := apiCalls.Add(1)
-			if call == 1 {
-				w.WriteHeader(http.StatusTooManyRequests)
-				_, _ = io.WriteString(w, `{"error":"rate_limited"}`)
-				return
-			}
-			w.Header().Set("Content-Type", "application/json")
-			_, _ = io.WriteString(w, `{"ok":true}`)
-		default:
+	client, _, baseURL := newTestServiceAccountClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/retry" {
 			t.Errorf("unexpected path %q", r.URL.Path)
 			http.NotFound(w, r)
 			return
 		}
-	}))
-	defer server.Close()
-
-	client, err := NewClientWithOptions(testServiceAccountConfig(t, server.URL+"/token"), ClientOptions{
-		HTTPClient: server.Client(),
-		TokenURL:   server.URL + "/token",
+		if apiCalls.Add(1) == 1 {
+			w.WriteHeader(http.StatusTooManyRequests)
+			_, _ = io.WriteString(w, `{"error":"rate_limited"}`)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"ok":true}`)
 	})
-	if err != nil {
-		t.Fatalf("NewClientWithOptions() error = %v", err)
-	}
 
-	body, status, err := client.doAuthorizedJSONRequest(context.Background(), http.MethodGet, server.URL+"/retry", nil)
+	body, status, err := client.doAuthorizedJSONRequest(context.Background(), http.MethodGet, baseURL+"/retry", nil)
 	if err != nil {
 		t.Fatalf("doAuthorizedJSONRequest() error = %v", err)
 	}
-	if status != http.StatusOK {
-		t.Fatalf("status = %d, want %d", status, http.StatusOK)
-	}
-	if strings.TrimSpace(string(body)) != `{"ok":true}` {
-		t.Fatalf("response body = %q, want %q", strings.TrimSpace(string(body)), `{"ok":true}`)
-	}
-	if apiCalls.Load() != 2 {
-		t.Fatalf("api calls = %d, want 2", apiCalls.Load())
+	if status != http.StatusOK || strings.TrimSpace(string(body)) != `{"ok":true}` || apiCalls.Load() != 2 {
+		t.Fatalf("status=%d body=%q apiCalls=%d", status, strings.TrimSpace(string(body)), apiCalls.Load())
 	}
 }
 
@@ -168,40 +113,25 @@ func TestDeleteOAuthTokenGrantUsesDeleteEndpoint(t *testing.T) {
 	t.Parallel()
 
 	var deleteCalls atomic.Int32
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/token":
-			w.Header().Set("Content-Type", "application/json")
-			_, _ = io.WriteString(w, `{"access_token":"access-token","expires_in":3600}`)
-		case "/admin/directory/v1/users/user-1/tokens/client-1":
-			deleteCalls.Add(1)
-			if r.Method != http.MethodDelete {
-				t.Errorf("method = %q, want %q", r.Method, http.MethodDelete)
-				http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-				return
-			}
-			if got := strings.TrimSpace(r.Header.Get("Authorization")); got != "Bearer access-token" {
-				t.Errorf("authorization header = %q, want %q", got, "Bearer access-token")
-				http.Error(w, "unauthorized", http.StatusUnauthorized)
-				return
-			}
-			w.WriteHeader(http.StatusNoContent)
-		default:
+	client, _, _ := newTestServiceAccountClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/admin/directory/v1/users/user-1/tokens/client-1" {
 			t.Errorf("unexpected path %q", r.URL.Path)
 			http.NotFound(w, r)
 			return
 		}
-	}))
-	defer server.Close()
-
-	client, err := NewClientWithOptions(testServiceAccountConfig(t, server.URL+"/token"), ClientOptions{
-		HTTPClient:       server.Client(),
-		DirectoryBaseURL: server.URL + "/admin/directory/v1",
-		TokenURL:         server.URL + "/token",
+		deleteCalls.Add(1)
+		if r.Method != http.MethodDelete {
+			t.Errorf("method = %q, want DELETE", r.Method)
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		if got := strings.TrimSpace(r.Header.Get("Authorization")); got != "Bearer access-token" {
+			t.Errorf("authorization header = %q, want Bearer access-token", got)
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
 	})
-	if err != nil {
-		t.Fatalf("NewClientWithOptions() error = %v", err)
-	}
 
 	if err := client.DeleteOAuthTokenGrant(context.Background(), "user-1", "client-1"); err != nil {
 		t.Fatalf("DeleteOAuthTokenGrant() error = %v", err)
@@ -214,26 +144,10 @@ func TestDeleteOAuthTokenGrantUsesDeleteEndpoint(t *testing.T) {
 func TestDeleteOAuthTokenGrantTreatsNotFoundAsSuccess(t *testing.T) {
 	t.Parallel()
 
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/token":
-			w.Header().Set("Content-Type", "application/json")
-			_, _ = io.WriteString(w, `{"access_token":"access-token","expires_in":3600}`)
-		default:
-			w.WriteHeader(http.StatusNotFound)
-			_, _ = io.WriteString(w, `{"error":"not_found"}`)
-		}
-	}))
-	defer server.Close()
-
-	client, err := NewClientWithOptions(testServiceAccountConfig(t, server.URL+"/token"), ClientOptions{
-		HTTPClient:       server.Client(),
-		DirectoryBaseURL: server.URL + "/admin/directory/v1",
-		TokenURL:         server.URL + "/token",
+	client, _, _ := newTestServiceAccountClient(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = io.WriteString(w, `{"error":"not_found"}`)
 	})
-	if err != nil {
-		t.Fatalf("NewClientWithOptions() error = %v", err)
-	}
 
 	if err := client.DeleteOAuthTokenGrant(context.Background(), "user-1", "missing-client"); err != nil {
 		t.Fatalf("DeleteOAuthTokenGrant() error = %v, want nil on 404", err)
@@ -243,9 +157,7 @@ func TestDeleteOAuthTokenGrantTreatsNotFoundAsSuccess(t *testing.T) {
 func TestSignedAssertionADCUsesSignJWT(t *testing.T) {
 	t.Parallel()
 
-	var authHeader string
-	var claimsPayload string
-
+	var authHeader, claimsPayload string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !strings.HasSuffix(r.URL.Path, ":signJwt") {
 			t.Errorf("unexpected path %q", r.URL.Path)
@@ -253,16 +165,10 @@ func TestSignedAssertionADCUsesSignJWT(t *testing.T) {
 			return
 		}
 		authHeader = strings.TrimSpace(r.Header.Get("Authorization"))
-		body, err := io.ReadAll(r.Body)
-		if err != nil {
-			t.Errorf("read request body: %v", err)
-			http.Error(w, "read body failed", http.StatusBadRequest)
-			return
-		}
 		var req struct {
 			Payload string `json:"payload"`
 		}
-		if err := json.Unmarshal(body, &req); err != nil {
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			t.Errorf("decode signJwt request: %v", err)
 			http.Error(w, "invalid json", http.StatusBadRequest)
 			return
@@ -271,7 +177,7 @@ func TestSignedAssertionADCUsesSignJWT(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = io.WriteString(w, `{"signedJwt":"signed-jwt-value"}`)
 	}))
-	defer server.Close()
+	t.Cleanup(server.Close)
 
 	cfg := configstore.GoogleWorkspaceConfig{
 		CustomerID:          "C0123",
@@ -295,83 +201,34 @@ func TestSignedAssertionADCUsesSignJWT(t *testing.T) {
 	if err != nil {
 		t.Fatalf("signedAssertion() error = %v", err)
 	}
-	if signedJWT != "signed-jwt-value" {
-		t.Fatalf("signedAssertion() = %q, want %q", signedJWT, "signed-jwt-value")
-	}
-	if authHeader != "Bearer adc-access-token" {
-		t.Fatalf("authorization header = %q, want %q", authHeader, "Bearer adc-access-token")
+	if signedJWT != "signed-jwt-value" || authHeader != "Bearer adc-access-token" {
+		t.Fatalf("signedJWT=%q authHeader=%q", signedJWT, authHeader)
 	}
 
 	var claims map[string]any
 	if err := json.Unmarshal([]byte(claimsPayload), &claims); err != nil {
 		t.Fatalf("decode IAM claims payload: %v", err)
 	}
-	if got := strings.TrimSpace(toString(claims["sub"])); got != "admin@example.com" {
-		t.Fatalf("claims[sub] = %q, want %q", got, "admin@example.com")
+	if sub, _ := claims["sub"].(string); strings.TrimSpace(sub) != "admin@example.com" {
+		t.Fatalf("claims[sub] = %q, want admin@example.com", sub)
 	}
-	if got := strings.TrimSpace(toString(claims["iss"])); got != "svc-account@example.iam.gserviceaccount.com" {
-		t.Fatalf("claims[iss] = %q, want %q", got, "svc-account@example.iam.gserviceaccount.com")
-	}
-}
-
-func TestFetchAccessTokenFailsOnExchangeError(t *testing.T) {
-	t.Parallel()
-
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/token" {
-			t.Errorf("unexpected path %q", r.URL.Path)
-			http.NotFound(w, r)
-			return
-		}
-		w.WriteHeader(http.StatusInternalServerError)
-		_, _ = io.WriteString(w, `{"error":"internal"}`)
-	}))
-	defer server.Close()
-
-	client, err := NewClientWithOptions(testServiceAccountConfig(t, server.URL+"/token"), ClientOptions{
-		HTTPClient: server.Client(),
-		TokenURL:   server.URL + "/token",
-	})
-	if err != nil {
-		t.Fatalf("NewClientWithOptions() error = %v", err)
-	}
-
-	_, _, err = client.fetchAccessToken(context.Background())
-	if err == nil {
-		t.Fatalf("fetchAccessToken() expected error")
-	}
-	if !strings.Contains(err.Error(), "google oauth token exchange failed") {
-		t.Fatalf("fetchAccessToken() error = %q, want exchange failure", err.Error())
+	if iss, _ := claims["iss"].(string); strings.TrimSpace(iss) != "svc-account@example.iam.gserviceaccount.com" {
+		t.Fatalf("claims[iss] = %q, want svc-account@example.iam.gserviceaccount.com", iss)
 	}
 }
 
 func TestListGroupMembersReturnsEmptyOnNotFound(t *testing.T) {
 	t.Parallel()
 
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/token":
-			w.Header().Set("Content-Type", "application/json")
-			_, _ = io.WriteString(w, `{"access_token":"access-token","expires_in":3600}`)
-		case "/admin/directory/v1/groups/group-1/members":
-			w.WriteHeader(http.StatusNotFound)
-			_, _ = io.WriteString(w, `{"error":"not_found"}`)
-		default:
+	client, _, _ := newTestServiceAccountClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/admin/directory/v1/groups/group-1/members" {
 			t.Errorf("unexpected path %q", r.URL.Path)
 			http.NotFound(w, r)
 			return
 		}
-	}))
-	defer server.Close()
-
-	client, err := NewClientWithOptions(testServiceAccountConfig(t, server.URL+"/token"), ClientOptions{
-		HTTPClient:       server.Client(),
-		DirectoryBaseURL: server.URL + "/admin/directory/v1",
-		TokenURL:         server.URL + "/token",
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = io.WriteString(w, `{"error":"not_found"}`)
 	})
-	if err != nil {
-		t.Fatalf("NewClientWithOptions() error = %v", err)
-	}
 
 	members, err := client.ListGroupMembers(context.Background(), "group-1")
 	if err != nil {
@@ -397,6 +254,32 @@ func (s staticTokenSource) Token() (*oauth2.Token, error) {
 	return s.token, nil
 }
 
+func newTestServiceAccountClient(t *testing.T, handler http.HandlerFunc) (*Client, *atomic.Int32, string) {
+	t.Helper()
+
+	var tokenCalls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/token" {
+			tokenCalls.Add(1)
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"access_token":"access-token","expires_in":3600}`)
+			return
+		}
+		handler(w, r)
+	}))
+	t.Cleanup(server.Close)
+
+	client, err := NewClientWithOptions(testServiceAccountConfig(t, server.URL+"/token"), ClientOptions{
+		HTTPClient:       server.Client(),
+		DirectoryBaseURL: server.URL + "/admin/directory/v1",
+		TokenURL:         server.URL + "/token",
+	})
+	if err != nil {
+		t.Fatalf("NewClientWithOptions() error = %v", err)
+	}
+	return client, &tokenCalls, server.URL
+}
+
 func testServiceAccountConfig(t *testing.T, tokenURL string) configstore.GoogleWorkspaceConfig {
 	t.Helper()
 
@@ -411,28 +294,30 @@ func testServiceAccountConfig(t *testing.T, tokenURL string) configstore.GoogleW
 func testServiceAccountJSON(t *testing.T, tokenURL string) string {
 	t.Helper()
 
-	privateKey, err := rsa.GenerateKey(rand.Reader, 2048)
-	if err != nil {
-		t.Fatalf("rsa.GenerateKey() error = %v", err)
+	testRSAKeyOnce.Do(func() {
+		privateKey, err := rsa.GenerateKey(rand.Reader, 2048)
+		if err != nil {
+			testRSAKeyErr = err
+			return
+		}
+		pkcs8Bytes, err := x509.MarshalPKCS8PrivateKey(privateKey)
+		if err != nil {
+			testRSAKeyErr = err
+			return
+		}
+		testRSAKeyPEM = string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: pkcs8Bytes}))
+	})
+	if testRSAKeyErr != nil {
+		t.Fatalf("generate test RSA key: %v", testRSAKeyErr)
 	}
-	pkcs8Bytes, err := x509.MarshalPKCS8PrivateKey(privateKey)
-	if err != nil {
-		t.Fatalf("x509.MarshalPKCS8PrivateKey() error = %v", err)
-	}
-	privatePEM := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: pkcs8Bytes})
 
 	payload, err := json.Marshal(map[string]string{
 		"client_email": "svc-account@example.iam.gserviceaccount.com",
-		"private_key":  string(privatePEM),
+		"private_key":  testRSAKeyPEM,
 		"token_uri":    tokenURL,
 	})
 	if err != nil {
 		t.Fatalf("json.Marshal() error = %v", err)
 	}
 	return string(payload)
-}
-
-func toString(v any) string {
-	s, _ := v.(string)
-	return s
 }

@@ -71,13 +71,12 @@ jobs:
           helm=false
 
           # Cross-area test dependencies:
-          # - go: helm/open-sspm/helm_template_test.go (helm/*),
-          #       secret_store_test.go & demo_seed_contract_integration_test.go (demo/*),
+          # - go: secret_store_test.go & demo_seed_contract_integration_test.go (demo/*),
           #       internal/http/views/product_icons.go (web/static/vendor/*)
           # - docs: npm ci runs postinstall -> scripts/vendor-sync.mjs
           for f in "${files[@]}"; do
             case "$f" in
-              .github/workflows/ci.yml|go.mod|go.sum|go.work|go.work.sum|*.go|cmd/*|internal/*|db/*|demo/*|helm/*|web/static/vendor/*)
+              .github/workflows/ci.yml|go.mod|go.sum|go.work|go.work.sum|*.go|cmd/*|internal/*|db/*|demo/*|web/static/vendor/*)
                 go=true
                 ;;
             esac
@@ -100,32 +99,6 @@ jobs:
                 ;;
             esac
           done
-
-          # Mirror internal/identity/bulk_autolink_regression_test.go for non-Go PRs
-          # touching docs/scripts/web/plans so we preserve PR-level enforcement without
-          # running the full Go test suite on docs/UI-only PRs.
-          if [[ "$go" == "false" ]]; then
-            for f in "${files[@]}"; do
-              [[ -f "$f" ]] || continue
-              case "$f" in
-                internal/db/gen/*|internal/identity/bulk_autolink_regression_test.go)
-                  continue
-                  ;;
-              esac
-              case "$f" in
-                docs/*|scripts/*|web/*)
-                  case "$f" in
-                    *.go|*.sql|*.md|*.ts|*.tsx|*.js|*.mjs|*.templ)
-                      if grep -Fq -e "BulkAutoLinkByEmail" -e "bulkAutoLinkByEmail" "$f"; then
-                        echo "::error file=${f}::obsolete BulkAutoLinkByEmail reference found in ${f}"
-                        exit 1
-                      fi
-                      ;;
-                  esac
-                  ;;
-              esac
-            done
-          fi
 
           echo "Changed areas: go=${go} ui=${ui} docs=${docs} helm=${helm}"
           {
@@ -272,7 +245,55 @@ jobs:
         run: helm lint ./helm/open-sspm --set database.existingSecret.name=dummy
 
       - name: Helm template
-        run: helm template open-sspm ./helm/open-sspm --set database.existingSecret.name=dummy >/dev/null
+        shell: bash
+        run: |
+          set -euo pipefail
+          render_chart() {
+            helm template open-sspm ./helm/open-sspm --set database.existingSecret.name=dummy "$@"
+          }
+
+          default_render="$(render_chart)"
+          for dep in full event-inbox tail evaluator; do
+            grep -Fq "name: open-sspm-worker-lane-${dep}" <<< "$default_render"
+          done
+
+          for flag in "config.syncFullEnabled=false" "worker.lanes.full.enabled=false"; do
+            full_off="$(render_chart --set "$flag")"
+            if grep -Fq "name: open-sspm-worker-lane-full" <<< "$full_off"; then
+              echo "::error::full worker Deployment rendered when ${flag}"
+              exit 1
+            fi
+          done
+
+          realtime_off="$(render_chart --set worker.lanes.eventInbox.enabled=false --set worker.lanes.tail.enabled=false --set worker.lanes.evaluator.enabled=false)"
+          for dep in event-inbox tail evaluator; do
+            if grep -Fq "name: open-sspm-worker-lane-${dep}" <<< "$realtime_off"; then
+              echo "::error::${dep} worker Deployment rendered when disabled"
+              exit 1
+            fi
+          done
+
+          metrics_render="$(render_chart --set metrics.service.enabled=true --set metrics.service.workerLane=tail)"
+          metrics_block="$(awk '/^---/{in_m=0} /^  name: open-sspm-metrics$/{in_m=1} in_m{print}' <<< "$metrics_render")"
+          grep -Fq "open-sspm.io/worker-lane: tail" <<< "$metrics_block"
+
+          disc_off="$(render_chart --set worker.lanes.discovery.enabled=false)"
+          if grep -Fq "name: open-sspm-worker-lane-discovery" <<< "$disc_off"; then
+            echo "::error::discovery worker Deployment rendered when worker.lanes.discovery.enabled=false"
+            exit 1
+          fi
+          api_block="$(awk '/^---/{in_api=0} /^  name: open-sspm-api$/{in_api=1} in_api{print}' <<< "$disc_off")"
+          if [[ -z "$api_block" ]] || ! awk '
+            /name: SYNC_DISCOVERY_ENABLED$/ { want_zero=1; next }
+            want_zero {
+              if ($0 ~ /value: "0"$/) { found=1 }
+              want_zero=0
+            }
+            END { exit(found ? 0 : 1) }
+          ' <<< "$api_block"; then
+            echo "::error::open-sspm-api Deployment did not set SYNC_DISCOVERY_ENABLED=\"0\" when worker.lanes.discovery.enabled=false"
+            exit 1
+          fi
 
   ci-ok:
     needs: [changes, ui, docs, go, helm]

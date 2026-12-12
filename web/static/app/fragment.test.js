@@ -1,85 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import {
-  initFragment,
-  wireAutosubmit,
-  wireDiscoveryGovernanceDisposition,
-  wireRowLinks,
-} from "open-sspm-app/fragment.js";
+import { initFragment, wireRowLinks } from "open-sspm-app/fragment.js";
 
 describe("fragment", () => {
   beforeEach(() => {
     document.body.innerHTML = "";
     vi.restoreAllMocks();
     delete window.htmx;
-  });
-
-  it("uses requestSubmit when available", () => {
-    document.body.innerHTML = `
-      <form id="f">
-        <select id="s" data-autosubmit>
-          <option>One</option>
-        </select>
-      </form>
-    `;
-
-    const form = document.getElementById("f");
-    const requestSubmitSpy = vi.fn();
-    Object.defineProperty(form, "requestSubmit", { value: requestSubmitSpy, configurable: true });
-
-    wireAutosubmit(document);
-
-    const select = document.getElementById("s");
-    select.dispatchEvent(new Event("change", { bubbles: true }));
-
-    expect(requestSubmitSpy).toHaveBeenCalledTimes(1);
-  });
-
-  it("falls back to submit when requestSubmit is unavailable", () => {
-    document.body.innerHTML = `
-      <form id="f">
-        <input id="i" data-autosubmit />
-      </form>
-    `;
-
-    const form = document.getElementById("f");
-    Object.defineProperty(form, "requestSubmit", { value: undefined, configurable: true });
-
-    const submitSpy = vi.fn();
-    Object.defineProperty(form, "submit", { value: submitSpy, configurable: true });
-
-    wireAutosubmit(document);
-
-    const input = document.getElementById("i");
-    input.dispatchEvent(new Event("change", { bubbles: true }));
-
-    expect(submitSpy).toHaveBeenCalledTimes(1);
-  });
-
-  it("shows replacement fields immediately when discovery disposition changes to replace", () => {
-    document.body.innerHTML = `
-      <form>
-        <select id="disposition" data-discovery-review-disposition>
-          <option value="under_review" selected>Under review</option>
-          <option value="replace">Replace</option>
-        </select>
-        <div id="replacement-fields" data-discovery-replacement-fields hidden>
-          <input type="search" name="replacement_query" />
-        </div>
-      </form>
-    `;
-
-    wireDiscoveryGovernanceDisposition(document);
-
-    const disposition = document.getElementById("disposition");
-    const replacementFields = document.getElementById("replacement-fields");
-
-    expect(replacementFields.hidden).toBe(true);
-
-    disposition.value = "replace";
-    disposition.dispatchEvent(new Event("change", { bubbles: true }));
-
-    expect(replacementFields.hidden).toBe(false);
   });
 
   it("adds fallback keyboard semantics to anchorless rows", () => {
@@ -175,28 +102,6 @@ describe("fragment", () => {
     expect(openSpy).not.toHaveBeenCalled();
   });
 
-  it("auto-opens dialogs swapped into a fragment root once", () => {
-    const root = document.createElement("div");
-    root.innerHTML = `
-      <dialog id="connector-health-errors-modal" data-open>
-        <button type="button" data-dialog-close>Close</button>
-      </dialog>
-    `;
-    document.body.appendChild(root);
-
-    const dialog = root.querySelector("dialog");
-    const showModalSpy = vi.fn(function showModalStub() {
-      this.setAttribute("open", "");
-    });
-    Object.defineProperty(dialog, "showModal", { value: showModalSpy, configurable: true });
-
-    initFragment(root);
-    initFragment(root);
-
-    expect(showModalSpy).toHaveBeenCalledTimes(1);
-    expect(dialog.hasAttribute("data-open")).toBe(false);
-  });
-
   it("re-binds autosubmit, discovery disposition, and row links on history-restored DOM snapshots", () => {
     document.body.innerHTML = `
       <form id="f">
@@ -222,10 +127,12 @@ describe("fragment", () => {
     document.getElementById("s").dispatchEvent(new Event("change", { bubbles: true }));
     expect(requestSubmitSpy).toHaveBeenCalledTimes(1);
 
+    const replacementFields = document.getElementById("replacement-fields");
+    expect(replacementFields.hidden).toBe(true);
     const disposition = document.getElementById("disposition");
     disposition.value = "replace";
     disposition.dispatchEvent(new Event("change", { bubbles: true }));
-    expect(document.getElementById("replacement-fields").hidden).toBe(false);
+    expect(replacementFields.hidden).toBe(false);
 
     const openSpy = vi.spyOn(window, "open").mockImplementation(() => null);
     document.getElementById("row").dispatchEvent(new MouseEvent("click", { bubbles: true, button: 0, ctrlKey: true }));

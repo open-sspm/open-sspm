@@ -8,16 +8,18 @@ describe("toast", () => {
     vi.restoreAllMocks();
   });
 
-  it("appends flash toast to the toaster container", () => {
+  it("appends flash toast once to the toaster container", () => {
     document.body.innerHTML = `
       <section id="toaster" class="toaster" data-align="end"></section>
       <div id="flash-toast" data-category="success" data-title="Saved" data-description="Changes were saved"></div>
     `;
 
     showFlashToast();
+    showFlashToast();
 
-    const toast = document.querySelector("#toaster .toast");
-    expect(toast).not.toBeNull();
+    const toasts = document.querySelectorAll("#toaster .toast");
+    expect(toasts).toHaveLength(1);
+    const toast = toasts[0];
     expect(toast?.getAttribute("data-category")).toBe("success");
     expect(toast?.querySelector("h2")?.textContent).toBe("Saved");
     expect(toast?.querySelector("p")?.textContent).toBe("Changes were saved");
@@ -40,19 +42,6 @@ describe("toast", () => {
     expect(document.getElementById("flash-toast")).toBeNull();
 
     document.removeEventListener("osspm:toast", listener);
-  });
-
-  it("does not duplicate toasts when called more than once", () => {
-    document.body.innerHTML = `
-      <section id="toaster" class="toaster" data-align="end"></section>
-      <div id="flash-toast" data-category="success" data-title="Saved" data-description="Changes were saved"></div>
-    `;
-
-    showFlashToast();
-    showFlashToast();
-
-    expect(document.querySelectorAll("#toaster .toast")).toHaveLength(1);
-    expect(document.getElementById("flash-toast")).toBeNull();
   });
 
   it("falls back to dispatching osspm:toast when toaster is missing", () => {

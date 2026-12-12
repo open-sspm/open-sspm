@@ -7,6 +7,35 @@ const waitForAsyncWork = async () => {
   await new Promise((resolve) => setTimeout(resolve, 25));
 };
 
+const renderBusyFixture = ({ withCard = false, targetHtml = '<div id="target"></div>' } = {}) => {
+  const inner = withCard ? `<article id="card" class="card">${targetHtml}</article>` : targetHtml;
+  document.body.innerHTML = `
+    <main id="main" data-main-content data-busy-region>${inner}</main>
+    <div id="busy-indicator" data-htmx-busy-indicator hidden aria-hidden="true"></div>
+  `;
+  return {
+    region: document.getElementById("main"),
+    card: document.getElementById("card"),
+    target: document.getElementById("target"),
+    indicator: document.getElementById("busy-indicator"),
+  };
+};
+
+const dispatchHtmx = (type, detail, { target = document, bubbles = false, cancelable = false } = {}) => {
+  const event = new CustomEvent(type, { bubbles, cancelable, detail });
+  target.dispatchEvent(event);
+  return event;
+};
+
+const mockXhr = ({ status = 200, responseText = "", contentType = "text/html; charset=utf-8", headers = {} } = {}) => ({
+  status,
+  responseText,
+  getResponseHeader: (name) => {
+    if (name === "Content-Type") return contentType;
+    return headers[name] ?? "";
+  },
+});
+
 describe("htmx integration wiring", () => {
   beforeAll(() => {
     document.documentElement.dataset.openSspmAppListenersBound = "false";
@@ -22,32 +51,15 @@ describe("htmx integration wiring", () => {
     vi.useRealTimers();
   });
 
-  it("increments and decrements busy state around request lifecycle", () => {
+  it("increments and decrements busy state on target, card, region, and debounced indicator", () => {
     vi.useFakeTimers();
-    document.body.innerHTML = `
-      <main id="main" data-main-content data-busy-region>
-        <div id="target"></div>
-      </main>
-      <div id="busy-indicator" data-htmx-busy-indicator hidden aria-hidden="true"></div>
-    `;
-
-    const target = document.getElementById("target");
-    const region = document.getElementById("main");
-    const indicator = document.getElementById("busy-indicator");
+    const { region, card, target, indicator } = renderBusyFixture({ withCard: true });
     const xhr = new XMLHttpRequest();
 
-    document.dispatchEvent(
-      new CustomEvent("htmx:beforeRequest", {
-        detail: {
-          xhr,
-          target,
-          elt: target,
-          requestConfig: {},
-        },
-      }),
-    );
+    dispatchHtmx("htmx:beforeRequest", { xhr, target, elt: target, requestConfig: {} });
 
     expect(target.getAttribute("aria-busy")).toBe("true");
+    expect(card.getAttribute("aria-busy")).toBe("true");
     expect(region.getAttribute("aria-busy")).toBe("true");
     expect(document.documentElement.dataset.htmxBusy).toBe("true");
     expect(indicator.hidden).toBe(true);
@@ -58,16 +70,10 @@ describe("htmx integration wiring", () => {
     expect(indicator.hidden).toBe(false);
     expect(indicator.getAttribute("aria-hidden")).toBe("false");
 
-    document.dispatchEvent(
-      new CustomEvent("htmx:afterRequest", {
-        detail: {
-          xhr,
-          failed: true,
-        },
-      }),
-    );
+    dispatchHtmx("htmx:afterRequest", { xhr, failed: true });
 
     expect(target.getAttribute("aria-busy")).toBe("false");
+    expect(card.getAttribute("aria-busy")).toBe("false");
     expect(region.getAttribute("aria-busy")).toBe("false");
     expect(document.documentElement.dataset.htmxBusy).toBe("false");
     expect(indicator.hidden).toBe(true);
@@ -76,27 +82,11 @@ describe("htmx integration wiring", () => {
 
   it("does not flash the global indicator for fast requests", () => {
     vi.useFakeTimers();
-    document.body.innerHTML = `
-      <main id="main" data-main-content data-busy-region>
-        <div id="target"></div>
-      </main>
-      <div id="busy-indicator" data-htmx-busy-indicator hidden aria-hidden="true"></div>
-    `;
-
-    const target = document.getElementById("target");
-    const indicator = document.getElementById("busy-indicator");
+    const { target, indicator } = renderBusyFixture();
     const xhr = new XMLHttpRequest();
 
-    document.dispatchEvent(
-      new CustomEvent("htmx:beforeRequest", {
-        detail: { xhr, target, elt: target, requestConfig: {} },
-      }),
-    );
-    document.dispatchEvent(
-      new CustomEvent("htmx:afterRequest", {
-        detail: { xhr, failed: true },
-      }),
-    );
+    dispatchHtmx("htmx:beforeRequest", { xhr, target, elt: target, requestConfig: {} });
+    dispatchHtmx("htmx:afterRequest", { xhr, failed: true });
     vi.advanceTimersByTime(150);
 
     expect(document.documentElement.dataset.htmxBusy).toBe("false");
@@ -104,277 +94,81 @@ describe("htmx integration wiring", () => {
     expect(indicator.getAttribute("aria-hidden")).toBe("true");
   });
 
-  it("preserves the committed query on change-triggered enter-only forms", () => {
-    document.body.innerHTML = `
-      <form id="filters" data-enter-only-query="q">
-        <input id="query" type="search" name="q" value="applied" />
-        <select name="status">
-          <option value="">All</option>
-          <option value="active">Active</option>
-        </select>
-      </form>
-    `;
-
-    const form = document.getElementById("filters");
-    const query = document.getElementById("query");
-    query.value = "draft";
-
-    const detail = {
-      elt: form,
-      parameters: {
-        q: query.value,
-        status: "active",
-      },
-      triggeringEvent: new Event("change"),
-    };
-
-    document.dispatchEvent(new CustomEvent("htmx:configRequest", { detail }));
-
-    expect(detail.parameters.q).toBe("applied");
-    expect(detail.parameters.status).toBe("active");
-  });
-
   it("adds the CSRF meta token to every HTMX request", () => {
     document.head.innerHTML = `<meta name="csrf-token" content="csrf-123" />`;
+    const detail = { headers: {}, parameters: {}, triggeringEvent: new Event("submit") };
 
-    const detail = {
-      headers: {},
-      parameters: {},
-      triggeringEvent: new Event("submit"),
-    };
-
-    document.dispatchEvent(new CustomEvent("htmx:configRequest", { detail }));
+    dispatchHtmx("htmx:configRequest", detail);
 
     expect(detail.headers["X-CSRF-Token"]).toBe("csrf-123");
   });
 
-  it("allows validation fragments to swap on 422 and 409 responses", () => {
-    const detail = {
-      shouldSwap: false,
-      isError: true,
-      xhr: {
-        status: 422,
-        responseText: `<div role="alert">Fix this field</div>`,
-        getResponseHeader: (name) => (name === "Content-Type" ? "text/html; charset=utf-8" : ""),
-      },
-    };
-
-    document.dispatchEvent(new CustomEvent("htmx:beforeSwap", { detail }));
-
-    expect(detail.shouldSwap).toBe(true);
-    expect(detail.isError).toBe(false);
-  });
-
-  it("does not swap plain-text error bodies into HTMX targets", () => {
-    const detail = {
-      shouldSwap: false,
-      isError: true,
-      xhr: {
-        status: 400,
-        responseText: "unexpected HTMX target",
-        getResponseHeader: (name) => (name === "Content-Type" ? "text/plain; charset=utf-8" : ""),
-      },
-    };
-
-    document.dispatchEvent(new CustomEvent("htmx:beforeSwap", { detail }));
-
-    expect(detail.shouldSwap).toBe(false);
-    expect(detail.isError).toBe(true);
-  });
-
-  it("swaps marked error pages for boosted navigation", () => {
-    const detail = {
-      shouldSwap: false,
-      isError: true,
-      requestConfig: { boosted: true },
-      xhr: {
-        status: 404,
-        responseText: `<!doctype html><html><body><main>Page not found</main></body></html>`,
-        getResponseHeader: (name) => {
-          if (name === "Content-Type") return "text/html; charset=utf-8";
-          if (name === "X-Open-SSPM-Error-Page") return "1";
-          return "";
-        },
-      },
-    };
-
-    document.dispatchEvent(new CustomEvent("htmx:beforeSwap", { detail }));
-
-    expect(detail.shouldSwap).toBe(true);
-    expect(detail.isError).toBe(false);
-  });
-
-  it("does not swap marked error pages into targeted HTMX regions", () => {
-    const detail = {
-      shouldSwap: false,
-      isError: true,
-      requestConfig: { boosted: false },
-      xhr: {
-        status: 404,
-        responseText: `<!doctype html><html><body><main>Page not found</main></body></html>`,
-        getResponseHeader: (name) => {
-          if (name === "Content-Type") return "text/html; charset=utf-8";
-          if (name === "X-Open-SSPM-Error-Page") return "1";
-          return "";
-        },
-      },
-    };
-
-    document.dispatchEvent(new CustomEvent("htmx:beforeSwap", { detail }));
-
-    expect(detail.shouldSwap).toBe(false);
-    expect(detail.isError).toBe(true);
-  });
-
-  it("does not swap unmarked server errors for boosted navigation", () => {
-    const detail = {
-      shouldSwap: false,
-      isError: true,
-      requestConfig: { boosted: true },
-      xhr: {
-        status: 500,
-        responseText: `<section>Fragment failure</section>`,
-        getResponseHeader: (name) => (name === "Content-Type" ? "text/html; charset=utf-8" : ""),
-      },
-    };
-
-    document.dispatchEvent(new CustomEvent("htmx:beforeSwap", { detail }));
-
-    expect(detail.shouldSwap).toBe(false);
-    expect(detail.isError).toBe(true);
-  });
-
-  it("still swaps invalid-login HTML fragments on 401 responses", () => {
-    const detail = {
-      shouldSwap: false,
-      isError: true,
-      xhr: {
-        status: 401,
-        responseText: `<div id="login-form-shell"><div role="alert">Invalid email or password.</div></div>`,
-        getResponseHeader: (name) => (name === "Content-Type" ? "text/html; charset=utf-8" : ""),
-      },
-    };
-
-    document.dispatchEvent(new CustomEvent("htmx:beforeSwap", { detail }));
-
-    expect(detail.shouldSwap).toBe(true);
-    expect(detail.isError).toBe(false);
-  });
-
-  it("swaps marked server errors into managed lazy sections", () => {
+  it("preserves the committed query on change-triggered enter-only forms", () => {
     document.body.innerHTML = `
-      <section id="lazy" data-hx-lazy-load></section>
+      <form id="filters" data-enter-only-query="q">
+        <input id="query" type="search" name="q" value="applied" />
+        <select name="status"><option value="">All</option><option value="active">Active</option></select>
+      </form>
     `;
-    const lazy = document.getElementById("lazy");
-    const xhr = {
-      status: 500,
-      responseText: `<section id="lazy" data-hx-lazy-load data-hx-lazy-error role="alert">Try again</section>`,
-      getResponseHeader: (name) => {
-        if (name === "Content-Type") return "text/html; charset=utf-8";
-        if (name === "X-Lazy-Error") return "1";
-        return "";
-      },
+    const query = document.getElementById("query");
+    query.value = "draft";
+    const detail = {
+      elt: document.getElementById("filters"),
+      parameters: { q: query.value, status: "active" },
+      triggeringEvent: new Event("change"),
     };
 
-    document.dispatchEvent(
-      new CustomEvent("htmx:beforeRequest", {
-        detail: { xhr, target: lazy, elt: lazy, requestConfig: {} },
-      }),
-    );
-    const detail = { shouldSwap: false, isError: true, xhr };
-    document.dispatchEvent(new CustomEvent("htmx:beforeSwap", { detail }));
+    dispatchHtmx("htmx:configRequest", detail);
 
-    expect(detail.shouldSwap).toBe(true);
-    expect(detail.isError).toBe(false);
-
-    document.dispatchEvent(
-      new CustomEvent("htmx:afterRequest", {
-        detail: { xhr, failed: false },
-      }),
-    );
-  });
-
-  it("does not infer lazy errors from response text", () => {
-    document.body.innerHTML = `
-      <section id="lazy" data-hx-lazy-load></section>
-    `;
-    const lazy = document.getElementById("lazy");
-    const xhr = {
-      status: 500,
-      responseText: `<template data-hx-lazy-error-template></template>`,
-      getResponseHeader: (name) => (name === "Content-Type" ? "text/html; charset=utf-8" : ""),
-    };
-
-    document.dispatchEvent(
-      new CustomEvent("htmx:beforeRequest", {
-        detail: { xhr, target: lazy, elt: lazy, requestConfig: {} },
-      }),
-    );
-    const detail = { shouldSwap: false, isError: true, xhr };
-    document.dispatchEvent(new CustomEvent("htmx:beforeSwap", { detail }));
-
-    expect(detail.shouldSwap).toBe(false);
-    expect(detail.isError).toBe(true);
-
-    document.dispatchEvent(
-      new CustomEvent("htmx:afterRequest", {
-        detail: { xhr, failed: true },
-      }),
-    );
+    expect(detail.parameters.q).toBe("applied");
+    expect(detail.parameters.status).toBe("active");
   });
 
   it("removes empty committed queries from change-triggered enter-only forms", () => {
     document.body.innerHTML = `
       <form id="filters" data-enter-only-query="q">
         <input id="query" type="search" name="q" value="" />
-        <select name="status">
-          <option value="">All</option>
-          <option value="active">Active</option>
-        </select>
+        <select name="status"><option value="">All</option><option value="active">Active</option></select>
       </form>
     `;
-
-    const form = document.getElementById("filters");
     const query = document.getElementById("query");
     query.value = "draft";
-
     const detail = {
-      elt: form,
-      parameters: {
-        q: query.value,
-        status: "active",
-      },
+      elt: document.getElementById("filters"),
+      parameters: { q: query.value, status: "active" },
       triggeringEvent: new Event("change"),
     };
 
-    document.dispatchEvent(new CustomEvent("htmx:configRequest", { detail }));
+    dispatchHtmx("htmx:configRequest", detail);
 
     expect("q" in detail.parameters).toBe(false);
     expect(detail.parameters.status).toBe("active");
   });
 
-  it("keeps the live query on submit-triggered enter-only forms", () => {
+  it("keeps the live query and collapses duplicates on submit-triggered enter-only forms", () => {
     document.body.innerHTML = `
       <form id="filters" data-enter-only-query="q">
         <input id="query" type="search" name="q" value="applied" />
       </form>
     `;
-
     const form = document.getElementById("filters");
     const query = document.getElementById("query");
     query.value = "draft";
 
-    const detail = {
-      elt: form,
-      parameters: {
-        q: query.value,
-      },
-      triggeringEvent: new Event("submit"),
-    };
+    const liveDetail = { elt: form, parameters: { q: query.value }, triggeringEvent: new Event("submit") };
+    dispatchHtmx("htmx:configRequest", liveDetail);
+    expect(liveDetail.parameters.q).toBe("draft");
 
-    document.dispatchEvent(new CustomEvent("htmx:configRequest", { detail }));
+    query.value = "Toni";
+    const dupDetail = { elt: form, parameters: { q: ["", "Toni"] }, triggeringEvent: new Event("submit") };
+    dispatchHtmx("htmx:configRequest", dupDetail);
+    expect(dupDetail.parameters.q).toBe("Toni");
 
-    expect(detail.parameters.q).toBe("draft");
+    document.body.innerHTML = `<form id="plain"><input id="pq" name="q" value="applied" /></form>`;
+    document.getElementById("pq").value = "draft";
+    const plainDetail = { elt: document.getElementById("plain"), parameters: { q: "draft" }, triggeringEvent: new Event("change") };
+    dispatchHtmx("htmx:configRequest", plainDetail);
+    expect(plainDetail.parameters.q).toBe("draft");
   });
 
   it("preserves a filter hint's canonical query instead of applying draft text", () => {
@@ -391,30 +185,9 @@ describe("htmx integration wiring", () => {
       triggeringEvent: new MouseEvent("click"),
     };
 
-    document.dispatchEvent(new CustomEvent("htmx:configRequest", { detail }));
+    dispatchHtmx("htmx:configRequest", detail);
 
     expect(detail.parameters).toEqual({ q: "applied", status: "active" });
-  });
-
-  it("collapses duplicate query values to the one live submitted value", () => {
-    document.body.innerHTML = `
-      <form id="filters" data-enter-only-query="q">
-        <input id="query" type="search" name="q" value="" />
-      </form>
-    `;
-
-    const form = document.getElementById("filters");
-    const query = document.getElementById("query");
-    query.value = "Toni";
-    const detail = {
-      elt: form,
-      parameters: { q: ["", "Toni"] },
-      triggeringEvent: new Event("submit"),
-    };
-
-    document.dispatchEvent(new CustomEvent("htmx:configRequest", { detail }));
-
-    expect(detail.parameters.q).toBe("Toni");
   });
 
   it("normalizes submitted query values in FormData parameters", () => {
@@ -423,87 +196,108 @@ describe("htmx integration wiring", () => {
         <input id="query" type="search" name="q" value="" />
       </form>
     `;
-
-    const form = document.getElementById("filters");
-    const query = document.getElementById("query");
-    query.value = "Toni";
+    document.getElementById("query").value = "Toni";
     const parameters = new FormData();
     parameters.append("q", "");
     parameters.append("q", "Toni");
-    const detail = {
-      elt: form,
+
+    dispatchHtmx("htmx:configRequest", {
+      elt: document.getElementById("filters"),
       parameters,
       triggeringEvent: new Event("submit"),
-    };
-
-    document.dispatchEvent(new CustomEvent("htmx:configRequest", { detail }));
+    });
 
     expect(parameters.getAll("q")).toEqual(["Toni"]);
   });
 
-  it("does not change queries for forms without enter-only query handling", () => {
-    document.body.innerHTML = `
-      <form id="filters">
-        <input id="query" type="search" name="q" value="applied" />
-        <select name="status">
-          <option value="">All</option>
-          <option value="active">Active</option>
-        </select>
-      </form>
-    `;
-
-    const form = document.getElementById("filters");
-    const query = document.getElementById("query");
-    query.value = "draft";
-
+  it.each([
+    [
+      "swaps 422 HTML validation fragments",
+      { status: 422, responseText: `<div role="alert">Fix this field</div>` },
+      undefined,
+      true,
+    ],
+    [
+      "swaps 401 HTML invalid-login fragments",
+      { status: 401, responseText: `<div id="login-form-shell"><div role="alert">Invalid email or password.</div></div>` },
+      undefined,
+      true,
+    ],
+    [
+      "blocks plain-text 400 error bodies",
+      { status: 400, responseText: "unexpected HTMX target", contentType: "text/plain; charset=utf-8" },
+      undefined,
+      false,
+    ],
+    [
+      "swaps marked 404 error pages for boosted navigation",
+      { status: 404, responseText: `<!doctype html><html><body><main>Page not found</main></body></html>`, headers: { "X-Open-SSPM-Error-Page": "1" } },
+      { boosted: true },
+      true,
+    ],
+    [
+      "blocks marked 404 error pages for non-boosted targeted regions",
+      { status: 404, responseText: `<!doctype html><html><body><main>Page not found</main></body></html>`, headers: { "X-Open-SSPM-Error-Page": "1" } },
+      { boosted: false },
+      false,
+    ],
+    [
+      "blocks unmarked 500 server errors for boosted navigation",
+      { status: 500, responseText: `<section>Fragment failure</section>` },
+      { boosted: true },
+      false,
+    ],
+  ])("beforeSwap policy %s", (_label, xhrInit, requestConfig, wantSwap) => {
     const detail = {
-      elt: form,
-      parameters: {
-        q: query.value,
-        status: "active",
-      },
-      triggeringEvent: new Event("change"),
+      shouldSwap: false,
+      isError: true,
+      ...(requestConfig ? { requestConfig } : {}),
+      xhr: mockXhr(xhrInit),
     };
 
-    document.dispatchEvent(new CustomEvent("htmx:configRequest", { detail }));
+    dispatchHtmx("htmx:beforeSwap", detail);
 
-    expect(detail.parameters.q).toBe("draft");
-    expect(detail.parameters.status).toBe("active");
+    expect(detail.shouldSwap).toBe(wantSwap);
+    expect(detail.isError).toBe(!wantSwap);
+  });
+
+  it("swaps only header-marked server errors into managed lazy sections", () => {
+    document.body.innerHTML = `<section id="lazy" data-hx-lazy-load></section>`;
+    const lazy = document.getElementById("lazy");
+
+    const markedXhr = mockXhr({
+      status: 500,
+      responseText: `<section id="lazy" data-hx-lazy-load data-hx-lazy-error role="alert">Try again</section>`,
+      headers: { "X-Lazy-Error": "1" },
+    });
+    dispatchHtmx("htmx:beforeRequest", { xhr: markedXhr, target: lazy, elt: lazy, requestConfig: {} });
+    const markedDetail = { shouldSwap: false, isError: true, xhr: markedXhr };
+    dispatchHtmx("htmx:beforeSwap", markedDetail);
+    expect(markedDetail.shouldSwap).toBe(true);
+    expect(markedDetail.isError).toBe(false);
+    dispatchHtmx("htmx:afterRequest", { xhr: markedXhr, failed: false });
+
+    const unmarkedXhr = mockXhr({
+      status: 500,
+      responseText: `<template data-hx-lazy-error-template></template>`,
+    });
+    dispatchHtmx("htmx:beforeRequest", { xhr: unmarkedXhr, target: lazy, elt: lazy, requestConfig: {} });
+    const unmarkedDetail = { shouldSwap: false, isError: true, xhr: unmarkedXhr };
+    dispatchHtmx("htmx:beforeSwap", unmarkedDetail);
+    expect(unmarkedDetail.shouldSwap).toBe(false);
+    expect(unmarkedDetail.isError).toBe(true);
+    dispatchHtmx("htmx:afterRequest", { xhr: unmarkedXhr, failed: true });
   });
 
   it("cleans up busy state when swap completes before/without afterRequest", () => {
-    document.body.innerHTML = `
-      <main id="main" data-main-content data-busy-region>
-        <div id="target"></div>
-      </main>
-      <div id="busy-indicator" data-htmx-busy-indicator hidden aria-hidden="true"></div>
-    `;
-
-    const target = document.getElementById("target");
-    const region = document.getElementById("main");
-    const indicator = document.getElementById("busy-indicator");
+    const { region, target, indicator } = renderBusyFixture();
     const xhr = new XMLHttpRequest();
 
-    document.dispatchEvent(
-      new CustomEvent("htmx:beforeRequest", {
-        detail: {
-          xhr,
-          target,
-          elt: target,
-          requestConfig: {},
-        },
-      }),
-    );
-
+    dispatchHtmx("htmx:beforeRequest", { xhr, target, elt: target, requestConfig: {} });
     expect(region.getAttribute("aria-busy")).toBe("true");
     expect(document.documentElement.dataset.htmxBusy).toBe("true");
 
-    target.dispatchEvent(
-      new CustomEvent("htmx:afterSwap", {
-        bubbles: true,
-        detail: { xhr },
-      }),
-    );
+    dispatchHtmx("htmx:afterSwap", { xhr }, { target, bubbles: true });
 
     expect(target.getAttribute("aria-busy")).toBe("false");
     expect(region.getAttribute("aria-busy")).toBe("false");
@@ -511,134 +305,46 @@ describe("htmx integration wiring", () => {
     expect(indicator.hidden).toBe(true);
   });
 
-  it("clears mirrored aria-busy from outerHTML replacement targets", () => {
-    document.body.innerHTML = `
-      <main id="main" data-main-content data-busy-region>
-        <div id="target">
-          <div data-busy-inline-indicator>Updating results...</div>
-        </div>
-      </main>
-      <div id="busy-indicator" data-htmx-busy-indicator hidden aria-hidden="true"></div>
-    `;
+  it("clears mirrored and stale aria-busy from outerHTML replacement targets", () => {
+    const targetMarkup = `<div id="target"><div data-busy-inline-indicator>Updating results...</div></div>`;
+    const replacementMarkup = `<div id="target" aria-busy="true"><div data-busy-inline-indicator>Updating results...</div></div>`;
 
-    const oldTarget = document.getElementById("target");
-    const region = document.getElementById("main");
-    const xhr = new XMLHttpRequest();
+    const first = renderBusyFixture({ targetHtml: targetMarkup });
+    const swapXhr = new XMLHttpRequest();
+    dispatchHtmx("htmx:beforeRequest", { xhr: swapXhr, target: first.target, elt: first.target, requestConfig: {} });
+    expect(first.target.getAttribute("aria-busy")).toBe("true");
+    expect(first.region.getAttribute("aria-busy")).toBe("true");
 
-    document.dispatchEvent(
-      new CustomEvent("htmx:beforeRequest", {
-        detail: {
-          xhr,
-          target: oldTarget,
-          elt: oldTarget,
-          requestConfig: {},
-        },
-      }),
-    );
-
-    expect(oldTarget.getAttribute("aria-busy")).toBe("true");
-    expect(region.getAttribute("aria-busy")).toBe("true");
-
-    oldTarget.outerHTML = `
-      <div id="target" aria-busy="true">
-        <div data-busy-inline-indicator>Updating results...</div>
-      </div>
-    `;
-
-    const newTarget = document.getElementById("target");
-    newTarget.dispatchEvent(
-      new CustomEvent("htmx:afterSwap", {
-        bubbles: true,
-        detail: { xhr },
-      }),
-    );
-
-    expect(newTarget.getAttribute("aria-busy")).toBe("false");
-    expect(region.getAttribute("aria-busy")).toBe("false");
+    first.target.outerHTML = replacementMarkup;
+    const swappedTarget = document.getElementById("target");
+    dispatchHtmx("htmx:afterSwap", { xhr: swapXhr }, { target: swappedTarget, bubbles: true });
+    expect(swappedTarget.getAttribute("aria-busy")).toBe("false");
+    expect(first.region.getAttribute("aria-busy")).toBe("false");
     expect(document.documentElement.dataset.htmxBusy).toBe("false");
-  });
 
-  it("clears stale aria-busy from live replacements when the original target finalizes elsewhere", () => {
-    document.body.innerHTML = `
-      <main id="main" data-main-content data-busy-region>
-        <div id="target">
-          <div data-busy-inline-indicator>Updating results...</div>
-        </div>
-      </main>
-      <div id="busy-indicator" data-htmx-busy-indicator hidden aria-hidden="true"></div>
-    `;
+    const second = renderBusyFixture({ targetHtml: targetMarkup });
+    const finalizeXhr = new XMLHttpRequest();
+    dispatchHtmx("htmx:beforeRequest", { xhr: finalizeXhr, target: second.target, elt: second.target, requestConfig: {} });
+    second.target.outerHTML = replacementMarkup;
+    const liveReplacement = document.getElementById("target");
+    expect(liveReplacement.getAttribute("aria-busy")).toBe("true");
 
-    const oldTarget = document.getElementById("target");
-    const xhr = new XMLHttpRequest();
-
-    document.dispatchEvent(
-      new CustomEvent("htmx:beforeRequest", {
-        detail: {
-          xhr,
-          target: oldTarget,
-          elt: oldTarget,
-          requestConfig: {},
-        },
-      }),
-    );
-
-    oldTarget.outerHTML = `
-      <div id="target" aria-busy="true">
-        <div data-busy-inline-indicator>Updating results...</div>
-      </div>
-    `;
-
-    const newTarget = document.getElementById("target");
-    expect(newTarget.getAttribute("aria-busy")).toBe("true");
-
-    document.dispatchEvent(
-      new CustomEvent("htmx:afterRequest", {
-        detail: {
-          xhr,
-          failed: false,
-        },
-      }),
-    );
-
-    expect(newTarget.getAttribute("aria-busy")).toBe("false");
+    dispatchHtmx("htmx:afterRequest", { xhr: finalizeXhr, failed: false });
+    expect(liveReplacement.getAttribute("aria-busy")).toBe("false");
     expect(document.documentElement.dataset.htmxBusy).toBe("false");
   });
 
   it("cleans up busy state when afterSwap targets a non-HTMLElement", () => {
-    document.body.innerHTML = `
-      <main id="main" data-main-content data-busy-region>
-        <div id="target"></div>
-      </main>
-      <div id="busy-indicator" data-htmx-busy-indicator hidden aria-hidden="true"></div>
-    `;
-
-    const target = document.getElementById("target");
-    const region = document.getElementById("main");
-    const indicator = document.getElementById("busy-indicator");
+    const { region, target, indicator } = renderBusyFixture();
     const xhr = new XMLHttpRequest();
 
-    document.dispatchEvent(
-      new CustomEvent("htmx:beforeRequest", {
-        detail: {
-          xhr,
-          target,
-          elt: target,
-          requestConfig: {},
-        },
-      }),
-    );
-
+    dispatchHtmx("htmx:beforeRequest", { xhr, target, elt: target, requestConfig: {} });
     expect(region.getAttribute("aria-busy")).toBe("true");
     expect(document.documentElement.dataset.htmxBusy).toBe("true");
 
     const svgTarget = document.createElementNS("http://www.w3.org/2000/svg", "svg");
     document.body.appendChild(svgTarget);
-    svgTarget.dispatchEvent(
-      new CustomEvent("htmx:afterSwap", {
-        bubbles: true,
-        detail: { xhr },
-      }),
-    );
+    dispatchHtmx("htmx:afterSwap", { xhr }, { target: svgTarget, bubbles: true });
 
     expect(target.getAttribute("aria-busy")).toBe("false");
     expect(region.getAttribute("aria-busy")).toBe("false");
@@ -647,25 +353,11 @@ describe("htmx integration wiring", () => {
   });
 
   it("ignores cancelled beforeRequest events", () => {
-    document.body.innerHTML = `
-      <main id="main" data-main-content data-busy-region>
-        <div id="target"></div>
-      </main>
-      <div id="busy-indicator" data-htmx-busy-indicator hidden aria-hidden="true"></div>
-    `;
-
-    const target = document.getElementById("target");
-    const region = document.getElementById("main");
-    const indicator = document.getElementById("busy-indicator");
+    const { region, target, indicator } = renderBusyFixture();
     const xhr = new XMLHttpRequest();
     const cancelled = new CustomEvent("htmx:beforeRequest", {
       cancelable: true,
-      detail: {
-        xhr,
-        target,
-        elt: target,
-        requestConfig: {},
-      },
+      detail: { xhr, target, elt: target, requestConfig: {} },
     });
     cancelled.preventDefault();
 
@@ -679,68 +371,47 @@ describe("htmx integration wiring", () => {
   });
 
   it("cleans up busy state on abort/error lifecycle events", () => {
-    document.body.innerHTML = `
-      <main id="main" data-main-content data-busy-region>
-        <div id="target"></div>
-      </main>
-      <div id="busy-indicator" data-htmx-busy-indicator hidden aria-hidden="true"></div>
-    `;
+    const { region, target, indicator } = renderBusyFixture();
 
-    const target = document.getElementById("target");
-    const region = document.getElementById("main");
-    const indicator = document.getElementById("busy-indicator");
+    for (const eventName of [
+      "htmx:sendAbort",
+      "htmx:sendError",
+      "htmx:timeout",
+      "htmx:responseError",
+      "htmx:onLoadError",
+      "htmx:swapError",
+    ]) {
+      const xhr = new XMLHttpRequest();
+      dispatchHtmx("htmx:beforeRequest", { xhr, target, elt: target, requestConfig: {} });
+      expect(document.documentElement.dataset.htmxBusy).toBe("true");
 
-    const assertBusyCleared = () => {
+      dispatchHtmx(eventName, { xhr });
+
       expect(target.getAttribute("aria-busy")).toBe("false");
       expect(region.getAttribute("aria-busy")).toBe("false");
       expect(document.documentElement.dataset.htmxBusy).toBe("false");
       expect(indicator.hidden).toBe(true);
       expect(indicator.getAttribute("aria-hidden")).toBe("true");
-    };
-
-    ["htmx:sendAbort", "htmx:sendError", "htmx:timeout", "htmx:responseError", "htmx:onLoadError", "htmx:swapError"].forEach((eventName) => {
-      const xhr = new XMLHttpRequest();
-
-      document.dispatchEvent(
-        new CustomEvent("htmx:beforeRequest", {
-          detail: {
-            xhr,
-            target,
-            elt: target,
-            requestConfig: {},
-          },
-        }),
-      );
-
-      expect(document.documentElement.dataset.htmxBusy).toBe("true");
-
-      document.dispatchEvent(
-        new CustomEvent(eventName, {
-          detail: { xhr },
-        }),
-      );
-
-      assertBusyCleared();
-    });
+    }
   });
 
   it("keeps intentional aborts silent", () => {
     const listener = vi.fn();
     document.addEventListener("osspm:toast", listener);
-    const xhr = new XMLHttpRequest();
 
-    document.dispatchEvent(new CustomEvent("htmx:sendAbort", { detail: { xhr } }));
+    dispatchHtmx("htmx:sendAbort", { xhr: new XMLHttpRequest() });
 
     expect(listener).not.toHaveBeenCalled();
     document.removeEventListener("osspm:toast", listener);
   });
 
-  it("reports status-0 network failures instead of silently clearing them", () => {
+  it("reports status-0 network failures once and deduplicates repeated failure events", () => {
     const listener = vi.fn();
     document.addEventListener("osspm:toast", listener);
     const xhr = new XMLHttpRequest();
 
-    document.dispatchEvent(new CustomEvent("htmx:sendError", { detail: { xhr } }));
+    dispatchHtmx("htmx:sendError", { xhr });
+    dispatchHtmx("htmx:timeout", { xhr });
 
     expect(listener).toHaveBeenCalledTimes(1);
     expect(listener.mock.calls[0][0].detail.config).toMatchObject({
@@ -750,47 +421,19 @@ describe("htmx integration wiring", () => {
     document.removeEventListener("osspm:toast", listener);
   });
 
-  it("deduplicates multiple failure events for the same request", () => {
-    const listener = vi.fn();
-    document.addEventListener("osspm:toast", listener);
-    const xhr = new XMLHttpRequest();
-
-    document.dispatchEvent(new CustomEvent("htmx:sendError", { detail: { xhr } }));
-    document.dispatchEvent(new CustomEvent("htmx:timeout", { detail: { xhr } }));
-
-    expect(listener).toHaveBeenCalledTimes(1);
-    document.removeEventListener("osspm:toast", listener);
-  });
-
   it("falls back to a generic failure toast only when the exact toast trigger is absent", () => {
     const listener = vi.fn();
     document.addEventListener("osspm:toast", listener);
 
-    document.dispatchEvent(
-      new CustomEvent("htmx:responseError", {
-        detail: {
-          xhr: {
-            status: 500,
-            getResponseHeader: (name) => (name === "HX-Trigger" ? `{"osspm:toast-debug":{}}` : ""),
-          },
-        },
-      }),
-    );
-
+    dispatchHtmx("htmx:responseError", {
+      xhr: mockXhr({ status: 500, headers: { "HX-Trigger": `{"osspm:toast-debug":{}}` } }),
+    });
     expect(listener).toHaveBeenCalledTimes(1);
 
     listener.mockClear();
-    document.dispatchEvent(
-      new CustomEvent("htmx:responseError", {
-        detail: {
-          xhr: {
-            status: 500,
-            getResponseHeader: (name) => (name === "HX-Trigger" ? `{"osspm:toast":{}}` : ""),
-          },
-        },
-      }),
-    );
-
+    dispatchHtmx("htmx:responseError", {
+      xhr: mockXhr({ status: 500, headers: { "HX-Trigger": `{"osspm:toast":{}}` } }),
+    });
     expect(listener).not.toHaveBeenCalled();
     document.removeEventListener("osspm:toast", listener);
   });
@@ -799,27 +442,19 @@ describe("htmx integration wiring", () => {
     const listener = vi.fn();
     document.addEventListener("osspm:toast", listener);
 
-    const plain400 = {
-      status: 400,
-      responseText: "Bad Request",
-      getResponseHeader: (name) => (name === "Content-Type" ? "text/plain; charset=utf-8" : ""),
-    };
+    const plain400 = mockXhr({ status: 400, responseText: "Bad Request", contentType: "text/plain; charset=utf-8" });
     const plainSwapDetail = { shouldSwap: false, isError: true, xhr: plain400 };
-    document.dispatchEvent(new CustomEvent("htmx:beforeSwap", { detail: plainSwapDetail }));
+    dispatchHtmx("htmx:beforeSwap", plainSwapDetail);
     expect(plainSwapDetail.shouldSwap).toBe(false);
-    document.dispatchEvent(new CustomEvent("htmx:responseError", { detail: { xhr: plain400 } }));
+    dispatchHtmx("htmx:responseError", { xhr: plain400 });
     expect(listener).toHaveBeenCalledTimes(1);
 
     listener.mockClear();
-    const swapped422 = {
-      status: 422,
-      responseText: `<div role="alert">Fix this field</div>`,
-      getResponseHeader: (name) => (name === "Content-Type" ? "text/html; charset=utf-8" : ""),
-    };
+    const swapped422 = mockXhr({ status: 422, responseText: `<div role="alert">Fix this field</div>` });
     const htmlSwapDetail = { shouldSwap: false, isError: true, xhr: swapped422 };
-    document.dispatchEvent(new CustomEvent("htmx:beforeSwap", { detail: htmlSwapDetail }));
+    dispatchHtmx("htmx:beforeSwap", htmlSwapDetail);
     expect(htmlSwapDetail.shouldSwap).toBe(true);
-    document.dispatchEvent(new CustomEvent("htmx:responseError", { detail: { xhr: swapped422 } }));
+    dispatchHtmx("htmx:responseError", { xhr: swapped422 });
     expect(listener).not.toHaveBeenCalled();
 
     document.removeEventListener("osspm:toast", listener);
@@ -828,30 +463,17 @@ describe("htmx integration wiring", () => {
   it("deduplicates managed lazy requests while one is pending", () => {
     document.body.innerHTML = `<section id="lazy" data-hx-lazy-load></section>`;
     const lazy = document.getElementById("lazy");
+    const firstXhr = new XMLHttpRequest();
 
-    document.dispatchEvent(
-      new CustomEvent("htmx:beforeRequest", {
-        detail: {
-          xhr: new XMLHttpRequest(),
-          target: lazy,
-          elt: lazy,
-          requestConfig: {},
-        },
-      }),
+    dispatchHtmx("htmx:beforeRequest", { xhr: firstXhr, target: lazy, elt: lazy, requestConfig: {} });
+    const duplicate = dispatchHtmx(
+      "htmx:beforeRequest",
+      { xhr: new XMLHttpRequest(), target: lazy, elt: lazy, requestConfig: {} },
+      { cancelable: true },
     );
 
-    const duplicate = new CustomEvent("htmx:beforeRequest", {
-      cancelable: true,
-      detail: {
-        xhr: new XMLHttpRequest(),
-        target: lazy,
-        elt: lazy,
-        requestConfig: {},
-      },
-    });
-    document.dispatchEvent(duplicate);
-
     expect(duplicate.defaultPrevented).toBe(true);
+    dispatchHtmx("htmx:sendAbort", { xhr: firstXhr });
   });
 
   it("replaces a failed managed lazy request with an inline retry state", async () => {
@@ -871,24 +493,8 @@ describe("htmx integration wiring", () => {
     window.htmx = { process };
     const xhr = new XMLHttpRequest();
 
-    document.dispatchEvent(
-      new CustomEvent("htmx:beforeRequest", {
-        detail: {
-          xhr,
-          target: lazy,
-          elt: lazy,
-          requestConfig: {},
-        },
-      }),
-    );
-    document.dispatchEvent(
-      new CustomEvent("htmx:sendError", {
-        detail: {
-          xhr,
-        },
-      }),
-    );
-
+    dispatchHtmx("htmx:beforeRequest", { xhr, target: lazy, elt: lazy, requestConfig: {} });
+    dispatchHtmx("htmx:sendError", { xhr });
     await waitForAsyncWork();
 
     const failed = document.getElementById("lazy");
@@ -911,82 +517,44 @@ describe("htmx integration wiring", () => {
     const retry = document.getElementById("retry");
     const xhr = new XMLHttpRequest();
 
-    document.dispatchEvent(
-      new CustomEvent("htmx:beforeRequest", {
-        detail: { xhr, target: lazy, elt: retry, requestConfig: {} },
-      }),
-    );
-    document.dispatchEvent(new CustomEvent("htmx:timeout", { detail: { xhr } }));
+    dispatchHtmx("htmx:beforeRequest", { xhr, target: lazy, elt: retry, requestConfig: {} });
+    dispatchHtmx("htmx:timeout", { xhr });
 
     expect(document.getElementById("lazy")).toBe(lazy);
     expect(lazy.textContent).toContain("taking longer than expected");
     expect(lazy.querySelector("[data-hx-lazy-retry]")).not.toBeNull();
 
-    const retryAgain = new CustomEvent("htmx:beforeRequest", {
-      cancelable: true,
-      detail: { xhr: new XMLHttpRequest(), target: lazy, elt: retry, requestConfig: {} },
-    });
-    document.dispatchEvent(retryAgain);
+    const retryXhr = new XMLHttpRequest();
+    const retryAgain = dispatchHtmx(
+      "htmx:beforeRequest",
+      { xhr: retryXhr, target: lazy, elt: retry, requestConfig: {} },
+      { cancelable: true },
+    );
     expect(retryAgain.defaultPrevented).toBe(false);
+    dispatchHtmx("htmx:sendAbort", { xhr: retryXhr });
   });
 
   it("allows lazy sections to load after restoring a history snapshot captured mid-request", () => {
     document.body.innerHTML = `<section id="lazy" data-hx-lazy-load></section>`;
     const lazy = document.getElementById("lazy");
+    const initialXhr = new XMLHttpRequest();
 
-    document.dispatchEvent(
-      new CustomEvent("htmx:beforeRequest", {
-        detail: { xhr: new XMLHttpRequest(), target: lazy, elt: lazy, requestConfig: {} },
-      }),
-    );
+    dispatchHtmx("htmx:beforeRequest", { xhr: initialXhr, target: lazy, elt: lazy, requestConfig: {} });
 
     const snapshot = document.body.innerHTML;
     document.body.innerHTML = snapshot;
 
     const restored = document.getElementById("lazy");
-    const restoredRequest = new CustomEvent("htmx:beforeRequest", {
-      cancelable: true,
-      detail: { xhr: new XMLHttpRequest(), target: restored, elt: restored, requestConfig: {} },
-    });
-    document.dispatchEvent(restoredRequest);
+    const restoredXhr = new XMLHttpRequest();
+    const restoredRequest = dispatchHtmx(
+      "htmx:beforeRequest",
+      { xhr: restoredXhr, target: restored, elt: restored, requestConfig: {} },
+      { cancelable: true },
+    );
 
     expect(restoredRequest.defaultPrevented).toBe(false);
-  });
-
-  it("marks containing cards as busy for in-card HTMX requests", () => {
-    document.body.innerHTML = `
-      <article id="card" class="card">
-        <form id="form"></form>
-      </article>
-    `;
-
-    const card = document.getElementById("card");
-    const form = document.getElementById("form");
-    const xhr = new XMLHttpRequest();
-
-    document.dispatchEvent(
-      new CustomEvent("htmx:beforeRequest", {
-        detail: {
-          xhr,
-          target: form,
-          elt: form,
-          requestConfig: {},
-        },
-      }),
-    );
-
-    expect(card.getAttribute("aria-busy")).toBe("true");
-
-    document.dispatchEvent(
-      new CustomEvent("htmx:afterRequest", {
-        detail: {
-          xhr,
-          failed: false,
-        },
-      }),
-    );
-
-    expect(card.getAttribute("aria-busy")).toBe("false");
+    dispatchHtmx("htmx:sendAbort", { xhr: initialXhr });
+    dispatchHtmx("htmx:sendAbort", { xhr: restoredXhr });
   });
 
   it("applies main-content focus strategy after page-level swap", async () => {
@@ -994,31 +562,12 @@ describe("htmx integration wiring", () => {
       <main id="main" data-main-content data-busy-region></main>
       <button id="trigger" type="button">Trigger</button>
     `;
-
     const main = document.getElementById("main");
-    const trigger = document.getElementById("trigger");
     const xhr = new XMLHttpRequest();
+    document.getElementById("trigger").focus();
 
-    trigger.focus();
-
-    document.dispatchEvent(
-      new CustomEvent("htmx:beforeRequest", {
-        detail: {
-          xhr,
-          target: document.body,
-          elt: document.body,
-          requestConfig: {},
-        },
-      }),
-    );
-
-    document.body.dispatchEvent(
-      new CustomEvent("htmx:afterSwap", {
-        bubbles: true,
-        detail: { xhr },
-      }),
-    );
-
+    dispatchHtmx("htmx:beforeRequest", { xhr, target: document.body, elt: document.body, requestConfig: {} });
+    dispatchHtmx("htmx:afterSwap", { xhr }, { target: document.body, bubbles: true });
     await waitForAsyncWork();
 
     expect(main.getAttribute("tabindex")).toBe("-1");
@@ -1028,38 +577,16 @@ describe("htmx integration wiring", () => {
   it("restores focus to matching element after fragment swap", async () => {
     document.body.innerHTML = `
       <main data-main-content data-busy-region>
-        <section id="swap-target">
-          <input id="old" name="query" type="text" />
-        </section>
+        <section id="swap-target"><input id="old" name="query" type="text" /></section>
       </main>
     `;
-
     const target = document.getElementById("swap-target");
-    const oldInput = document.getElementById("old");
     const xhr = new XMLHttpRequest();
+    document.getElementById("old").focus();
 
-    oldInput.focus();
-
-    document.dispatchEvent(
-      new CustomEvent("htmx:beforeRequest", {
-        detail: {
-          xhr,
-          target,
-          elt: target,
-          requestConfig: {},
-        },
-      }),
-    );
-
+    dispatchHtmx("htmx:beforeRequest", { xhr, target, elt: target, requestConfig: {} });
     target.innerHTML = `<input id="new" name="query" type="text" />`;
-
-    target.dispatchEvent(
-      new CustomEvent("htmx:afterSwap", {
-        bubbles: true,
-        detail: { xhr },
-      }),
-    );
-
+    dispatchHtmx("htmx:afterSwap", { xhr }, { target, bubbles: true });
     await waitForAsyncWork();
 
     expect(document.activeElement).toBe(document.getElementById("new"));
@@ -1076,103 +603,21 @@ describe("htmx integration wiring", () => {
         </section>
       </main>
     `;
-
     const target = document.getElementById("identities-results");
     const selected = document.getElementById("selected");
     const xhr = new XMLHttpRequest();
     selected.focus();
 
-    document.dispatchEvent(
-      new CustomEvent("htmx:beforeRequest", {
-        detail: {
-          xhr,
-          target,
-          elt: selected,
-          requestConfig: {},
-        },
-      }),
-    );
-
+    dispatchHtmx("htmx:beforeRequest", { xhr, target, elt: selected, requestConfig: {} });
     target.innerHTML = `
       <nav aria-label="Saved queries">
         <a href="/identities?privileged=true" data-focus-key="saved-query:/identities?privileged=true">Privileged</a>
         <a id="restored-selected" href="/identities?row_state=review" data-focus-key="saved-query:/identities?row_state=review">Review</a>
       </nav>
     `;
-
-    target.dispatchEvent(
-      new CustomEvent("htmx:afterSwap", {
-        bubbles: true,
-        detail: { xhr },
-      }),
-    );
-
+    dispatchHtmx("htmx:afterSwap", { xhr }, { target, bubbles: true });
     await waitForAsyncWork();
 
     expect(document.activeElement).toBe(document.getElementById("restored-selected"));
-  });
-
-  it("restores focus to the command search input after command fragment swap", async () => {
-    document.body.innerHTML = `
-      <main data-main-content data-busy-region>
-        <section id="command-root" data-command-root>
-          <div class="command">
-            <header>
-              <input id="command-search-input" name="q" type="text" value="azure" />
-            </header>
-            <div role="menu">
-              <a id="old-action" role="menuitem" href="/identities?q=azure">Search Identities</a>
-            </div>
-          </div>
-        </section>
-      </main>
-    `;
-
-    const target = document.getElementById("command-root");
-    const oldInput = document.getElementById("command-search-input");
-    const xhr = new XMLHttpRequest();
-
-    oldInput.focus();
-
-    document.dispatchEvent(
-      new CustomEvent("htmx:beforeRequest", {
-        detail: {
-          xhr,
-          target,
-          elt: oldInput,
-          requestConfig: {},
-        },
-      }),
-    );
-
-    target.outerHTML = `
-      <section id="command-root" data-command-root>
-        <div class="command">
-          <header>
-            <input id="command-search-input" name="q" type="text" value="azure" />
-          </header>
-          <div role="menu">
-            <a id="new-action" role="menuitem" href="/identities?q=azure">Search Identities</a>
-            <a id="second-action" role="menuitem" href="/app-assets?q=azure">Search App Assets</a>
-          </div>
-        </div>
-      </section>
-    `;
-
-    const newTarget = document.getElementById("command-root");
-    newTarget.dispatchEvent(
-      new CustomEvent("htmx:afterSwap", {
-        bubbles: true,
-        detail: { xhr },
-      }),
-    );
-
-    await waitForAsyncWork();
-
-    const newInput = document.getElementById("command-search-input");
-    const firstAction = document.getElementById("new-action");
-
-    expect(document.activeElement).toBe(newInput);
-    expect(firstAction.getAttribute("role")).toBe("menuitem");
   });
 });

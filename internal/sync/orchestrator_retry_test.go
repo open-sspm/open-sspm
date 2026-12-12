@@ -39,113 +39,98 @@ type orchestratorTimeoutErr struct{}
 func (orchestratorTimeoutErr) Error() string { return "timeout" }
 func (orchestratorTimeoutErr) Timeout() bool { return true }
 
-func TestOrchestrator_RetriesTimeoutFailures(t *testing.T) {
+func TestOrchestrator_TimeoutRetry(t *testing.T) {
 	t.Parallel()
 
-	orch := NewOrchestrator(&pgxpool.Pool{}, nil)
-	orch.SetLockManager(orchestratorTestLockManager{})
-	orch.SetRunMode(registry.RunModeDiscovery)
-	orch.timeoutRetryAttempts = 2
-	orch.timeoutRetryDelay = 0
-
-	integration := &orchestratorRetryIntegration{
-		kind: "okta",
-		name: "example.okta.com",
-		role: registry.RoleIdP,
-		errs: []error{context.DeadlineExceeded, nil},
-	}
-	if err := orch.AddIntegration(integration); err != nil {
-		t.Fatalf("AddIntegration() error = %v", err)
-	}
-
-	if err := orch.RunOnce(context.Background()); err != nil {
-		t.Fatalf("RunOnce() error = %v", err)
-	}
-	if integration.calls != 2 {
-		t.Fatalf("calls = %d, want 2", integration.calls)
-	}
-}
-
-func TestOrchestrator_DoesNotRetryNonTimeoutFailures(t *testing.T) {
-	t.Parallel()
-
-	orch := NewOrchestrator(&pgxpool.Pool{}, nil)
-	orch.SetLockManager(orchestratorTestLockManager{})
-	orch.SetRunMode(registry.RunModeDiscovery)
-	orch.timeoutRetryAttempts = 2
-	orch.timeoutRetryDelay = 0
-
-	integration := &orchestratorRetryIntegration{
-		kind: "okta",
-		name: "example.okta.com",
-		role: registry.RoleIdP,
-		errs: []error{errors.New("boom")},
-	}
-	if err := orch.AddIntegration(integration); err != nil {
-		t.Fatalf("AddIntegration() error = %v", err)
+	boom := errors.New("boom")
+	cases := []struct {
+		name      string
+		errs      []error
+		wantErr   error
+		wantCalls int
+	}{
+		{
+			name:      "retries timeout failure and succeeds",
+			errs:      []error{context.DeadlineExceeded, nil},
+			wantCalls: 2,
+		},
+		{
+			name:      "does not retry non-timeout failure",
+			errs:      []error{boom},
+			wantErr:   boom,
+			wantCalls: 1,
+		},
+		{
+			name:      "honors max retry attempts on repeated timeouts",
+			errs:      []error{context.DeadlineExceeded, context.DeadlineExceeded},
+			wantErr:   context.DeadlineExceeded,
+			wantCalls: 2,
+		},
 	}
 
-	if err := orch.RunOnce(context.Background()); err == nil {
-		t.Fatalf("RunOnce() error = nil, want non-nil")
-	}
-	if integration.calls != 1 {
-		t.Fatalf("calls = %d, want 1", integration.calls)
-	}
-}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 
-func TestOrchestrator_TimeoutRetryHonorsMaxAttempts(t *testing.T) {
-	t.Parallel()
+			orch := NewOrchestrator(&pgxpool.Pool{}, nil)
+			orch.SetLockManager(orchestratorTestLockManager{})
+			orch.SetRunMode(registry.RunModeDiscovery)
+			orch.timeoutRetryAttempts = 2
+			orch.timeoutRetryDelay = 0
 
-	orch := NewOrchestrator(&pgxpool.Pool{}, nil)
-	orch.SetLockManager(orchestratorTestLockManager{})
-	orch.SetRunMode(registry.RunModeDiscovery)
-	orch.timeoutRetryAttempts = 2
-	orch.timeoutRetryDelay = 0
+			integration := &orchestratorRetryIntegration{
+				kind: "okta",
+				name: "example.okta.com",
+				role: registry.RoleIdP,
+				errs: tc.errs,
+			}
+			if err := orch.AddIntegration(integration); err != nil {
+				t.Fatalf("AddIntegration() error = %v", err)
+			}
 
-	integration := &orchestratorRetryIntegration{
-		kind: "okta",
-		name: "example.okta.com",
-		role: registry.RoleIdP,
-		errs: []error{context.DeadlineExceeded, context.DeadlineExceeded},
-	}
-	if err := orch.AddIntegration(integration); err != nil {
-		t.Fatalf("AddIntegration() error = %v", err)
-	}
-
-	err := orch.RunOnce(context.Background())
-	if !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("RunOnce() error = %v, want deadline exceeded", err)
-	}
-	if integration.calls != 2 {
-		t.Fatalf("calls = %d, want 2", integration.calls)
+			err := orch.RunOnce(context.Background())
+			if tc.wantErr == nil {
+				if err != nil {
+					t.Fatalf("RunOnce() error = %v, want nil", err)
+				}
+			} else if !errors.Is(err, tc.wantErr) {
+				t.Fatalf("RunOnce() error = %v, want %v", err, tc.wantErr)
+			}
+			if integration.calls != tc.wantCalls {
+				t.Fatalf("calls = %d, want %d", integration.calls, tc.wantCalls)
+			}
+		})
 	}
 }
 
 func TestIsRetryableTimeoutError(t *testing.T) {
 	t.Parallel()
 
-	if !isRetryableTimeoutError(context.DeadlineExceeded) {
-		t.Fatalf("deadline exceeded should be retryable")
+	cases := []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{name: "deadline exceeded", err: context.DeadlineExceeded, want: true},
+		{name: "timeout interface", err: orchestratorTimeoutErr{}, want: true},
+		{name: "context canceled", err: context.Canceled, want: false},
+		{name: "generic error", err: errors.New("boom"), want: false},
+		{
+			name: "lock lost wrapping timeout",
+			err: errors.Join(
+				errors.New("integration failed"),
+				fmt.Errorf("%w: %w", errSyncLockLost, context.DeadlineExceeded),
+			),
+			want: false,
+		},
 	}
-	if !isRetryableTimeoutError(orchestratorTimeoutErr{}) {
-		t.Fatalf("timeout-compatible error should be retryable")
-	}
-	if isRetryableTimeoutError(context.Canceled) {
-		t.Fatalf("context canceled should not be retryable")
-	}
-	if isRetryableTimeoutError(errors.New("boom")) {
-		t.Fatalf("generic error should not be retryable")
-	}
-}
 
-func TestOrchestrator_DoesNotRetryLockLostErrors(t *testing.T) {
-	t.Parallel()
-
-	lockLost := errors.Join(
-		errors.New("integration failed"),
-		fmt.Errorf("%w: %w", errSyncLockLost, context.DeadlineExceeded),
-	)
-	if isRetryableTimeoutError(lockLost) {
-		t.Fatalf("lock-lost error should not be retryable")
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if got := isRetryableTimeoutError(tc.err); got != tc.want {
+				t.Fatalf("isRetryableTimeoutError(%v) = %v, want %v", tc.err, got, tc.want)
+			}
+		})
 	}
 }

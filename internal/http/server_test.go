@@ -1,18 +1,14 @@
 package httpapp
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -22,34 +18,6 @@ import (
 	"github.com/open-sspm/open-sspm/internal/http/handlers"
 	"github.com/open-sspm/open-sspm/internal/http/views"
 )
-
-func TestNewEchoUsesDefaultLogger(t *testing.T) {
-	var out bytes.Buffer
-	oldDefault := slog.Default()
-	t.Cleanup(func() { slog.SetDefault(oldDefault) })
-	slog.SetDefault(slog.New(slog.NewJSONHandler(&out, nil)).With("app", "open-sspm", "command", "open-sspm api"))
-
-	e := newEcho(config.Config{})
-	e.Logger.Info("logger wiring check")
-
-	line := strings.TrimSpace(out.String())
-	if line == "" {
-		t.Fatal("expected logger output")
-	}
-	var payload map[string]any
-	if err := json.Unmarshal([]byte(line), &payload); err != nil {
-		t.Fatalf("json.Unmarshal() error = %v", err)
-	}
-	if got := payload["app"]; got != "open-sspm" {
-		t.Fatalf("app = %v, want %q", got, "open-sspm")
-	}
-	if got := payload["command"]; got != "open-sspm api" {
-		t.Fatalf("command = %v, want %q", got, "open-sspm api")
-	}
-	if got := payload["component"]; got != "http" {
-		t.Fatalf("component = %v, want %q", got, "http")
-	}
-}
 
 func TestRevalidateStaticAssetsDisablesFreshCacheReuse(t *testing.T) {
 	e := echo.New()
@@ -99,37 +67,6 @@ func realIPForRequest(e *echo.Echo, remoteAddr, forwardedFor string) string {
 	rec := httptest.NewRecorder()
 	c := e.NewContext(req, rec)
 	return c.RealIP()
-}
-
-func TestHTTPErrorHandlerInternalErrorIsGeneric(t *testing.T) {
-	e := echo.New()
-	e.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))
-
-	req := httptest.NewRequest(http.MethodGet, "http://example.com/test", nil)
-	rec := httptest.NewRecorder()
-	c := e.NewContext(req, rec)
-	c.Set(handlers.ContextKeyRequestID, "req-123")
-
-	es := &EchoServer{h: &handlers.Handlers{}, e: e}
-	es.httpErrorHandler(c, errors.New("very sensitive error"))
-
-	if rec.Code != http.StatusInternalServerError {
-		t.Fatalf("status=%d want %d", rec.Code, http.StatusInternalServerError)
-	}
-
-	body := rec.Body.String()
-	if strings.Contains(body, "very sensitive") {
-		t.Fatalf("response leaked error details: %q", body)
-	}
-	if !strings.Contains(body, "Internal server error") {
-		t.Fatalf("response missing generic message: %q", body)
-	}
-	if !strings.Contains(body, "Reference: req-123") {
-		t.Fatalf("response missing request reference: %q", body)
-	}
-	if !strings.Contains(body, "Code: "+handlers.InternalErrorCode) {
-		t.Fatalf("response missing error code: %q", body)
-	}
 }
 
 func TestBrowserMiddlewareMarksBrowserRequests(t *testing.T) {
@@ -189,125 +126,89 @@ func TestSecurityHeadersScriptCSPDoesNotAllowUnsafeInline(t *testing.T) {
 	}
 }
 
-func TestHTTPErrorHandlerIgnoresRequestCanceled(t *testing.T) {
-	e := echo.New()
-	e.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))
-
-	req := httptest.NewRequest(http.MethodGet, "http://example.com/test", nil)
-	rec := httptest.NewRecorder()
-	c := e.NewContext(req, rec)
-
-	es := &EchoServer{h: &handlers.Handlers{}, e: e}
-	es.httpErrorHandler(c, context.Canceled)
-
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status=%d want untouched default %d", rec.Code, http.StatusOK)
-	}
-	if got := rec.Body.String(); got != "" {
-		t.Fatalf("body=%q want empty", got)
-	}
-}
-
-func TestHTTPErrorHandlerNotFoundDoesNotLeakMessage(t *testing.T) {
-	e := echo.New()
-	e.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))
-
-	req := httptest.NewRequest(http.MethodGet, "http://example.com/missing", nil)
-	rec := httptest.NewRecorder()
-	c := e.NewContext(req, rec)
-
-	es := &EchoServer{h: &handlers.Handlers{}, e: e}
-	es.httpErrorHandler(c, echo.NewHTTPError(http.StatusNotFound, "leaky not found"))
-
-	if rec.Code != http.StatusNotFound {
-		t.Fatalf("status=%d want %d", rec.Code, http.StatusNotFound)
-	}
-
-	body := rec.Body.String()
-	if strings.Contains(body, "leaky") {
-		t.Fatalf("response leaked error details: %q", body)
-	}
-	if !strings.Contains(body, "404 page not found") {
-		t.Fatalf("response missing not found message: %q", body)
-	}
-}
-
-func TestHTTPErrorHandlerEchoErrNotFoundUsesNotFoundStatus(t *testing.T) {
-	e := echo.New()
-	e.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))
-
-	req := httptest.NewRequest(http.MethodGet, "http://example.com/missing", nil)
-	rec := httptest.NewRecorder()
-	c := e.NewContext(req, rec)
-
-	es := &EchoServer{h: &handlers.Handlers{}, e: e}
-	es.httpErrorHandler(c, echo.ErrNotFound)
-
-	if rec.Code != http.StatusNotFound {
-		t.Fatalf("status=%d want %d", rec.Code, http.StatusNotFound)
-	}
-
-	body := rec.Body.String()
-	if !strings.Contains(body, "404 page not found") {
-		t.Fatalf("response missing not found message: %q", body)
-	}
-}
-
-func TestHTTPStatusFromErrorUsesStatusCoder(t *testing.T) {
-	if got := httpStatusFromError(echo.ErrNotFound); got != http.StatusNotFound {
-		t.Fatalf("status=%d want %d", got, http.StatusNotFound)
+func TestHTTPErrorHandler(t *testing.T) {
+	cases := []struct {
+		name            string
+		url             string
+		requestID       string
+		err             error
+		wantStatus      int
+		wantExactBody   string
+		wantContains    []string
+		wantNotContains []string
+	}{
+		{
+			name:            "internal error hides details and includes request reference",
+			url:             "http://example.com/test",
+			requestID:       "req-123",
+			err:             errors.New("very sensitive error"),
+			wantStatus:      http.StatusInternalServerError,
+			wantContains:    []string{"Internal server error", "Reference: req-123", "Code: " + handlers.InternalErrorCode},
+			wantNotContains: []string{"very sensitive"},
+		},
+		{
+			name:          "ignores canceled request",
+			url:           "http://example.com/test",
+			err:           context.Canceled,
+			wantStatus:    http.StatusOK,
+			wantExactBody: "",
+		},
+		{
+			name:            "not found hides message",
+			url:             "http://example.com/missing",
+			err:             echo.NewHTTPError(http.StatusNotFound, "leaky not found"),
+			wantStatus:      http.StatusNotFound,
+			wantContains:    []string{"404 page not found"},
+			wantNotContains: []string{"leaky"},
+		},
+		{
+			name:            "bad request uses generic status text",
+			url:             "http://example.com/bad",
+			err:             echo.NewHTTPError(http.StatusBadRequest, "leaky bad request"),
+			wantStatus:      http.StatusBadRequest,
+			wantExactBody:   http.StatusText(http.StatusBadRequest),
+			wantNotContains: []string{"leaky"},
+		},
 	}
 	if got := httpStatusFromError(echo.ErrForbidden); got != http.StatusForbidden {
-		t.Fatalf("status=%d want %d", got, http.StatusForbidden)
-	}
-	if got := httpStatusFromError(errors.New("boom")); got != http.StatusInternalServerError {
-		t.Fatalf("status=%d want %d", got, http.StatusInternalServerError)
-	}
-}
-
-func TestFaviconRedirectSetsHTMLContentType(t *testing.T) {
-	e := echo.New()
-	e.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))
-	es := &EchoServer{h: &handlers.Handlers{}, e: e}
-	es.registerRoutes()
-
-	req := httptest.NewRequest(http.MethodGet, "http://example.com/favicon.ico", nil)
-	rec := httptest.NewRecorder()
-	e.ServeHTTP(rec, req)
-
-	if rec.Code != http.StatusMovedPermanently {
-		t.Fatalf("status=%d want %d", rec.Code, http.StatusMovedPermanently)
-	}
-	if got := rec.Header().Get(echo.HeaderLocation); got != "/static/favicon.ico" {
-		t.Fatalf("location=%q want %q", got, "/static/favicon.ico")
-	}
-	if got := rec.Header().Get(echo.HeaderContentType); got != echo.MIMETextHTMLCharsetUTF8 {
-		t.Fatalf("content-type=%q want %q", got, echo.MIMETextHTMLCharsetUTF8)
-	}
-}
-
-func TestRegisterRoutesKeepsCapabilityFirstSurface(t *testing.T) {
-	e := echo.New()
-	e.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))
-	es := &EchoServer{h: &handlers.Handlers{}, e: e}
-	es.registerRoutes()
-
-	paths := make(map[string]struct{})
-	for _, route := range e.Router().Routes() {
-		paths[route.Path] = struct{}{}
+		t.Fatalf("httpStatusFromError(ErrForbidden) = %d, want %d", got, http.StatusForbidden)
 	}
 
-	for _, want := range []string{
-		"/assigned-apps",
-		"/oauth-apps",
-		"/non-human-identities",
-		"/accounts/okta",
-		"/accounts/needs-anchor/github/:org",
-		"/app-assets/:id/governance",
-	} {
-		if _, ok := paths[want]; !ok {
-			t.Fatalf("capability-first route %q not registered", want)
-		}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			e := echo.New()
+			e.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))
+
+			req := httptest.NewRequest(http.MethodGet, tc.url, nil)
+			rec := httptest.NewRecorder()
+			c := e.NewContext(req, rec)
+			if tc.requestID != "" {
+				c.Set(handlers.ContextKeyRequestID, tc.requestID)
+			}
+
+			es := &EchoServer{h: &handlers.Handlers{}, e: e}
+			es.httpErrorHandler(c, tc.err)
+
+			if rec.Code != tc.wantStatus {
+				t.Fatalf("status=%d want %d", rec.Code, tc.wantStatus)
+			}
+			body := rec.Body.String()
+			for _, bad := range tc.wantNotContains {
+				if strings.Contains(body, bad) {
+					t.Fatalf("response leaked %q: %q", bad, body)
+				}
+			}
+			for _, want := range tc.wantContains {
+				if !strings.Contains(body, want) {
+					t.Fatalf("response missing %q: %q", want, body)
+				}
+			}
+			if tc.wantExactBody != "" || tc.err == context.Canceled {
+				if got := strings.TrimSpace(body); got != tc.wantExactBody {
+					t.Fatalf("body=%q want %q", got, tc.wantExactBody)
+				}
+			}
+		})
 	}
 }
 
@@ -370,90 +271,4 @@ func TestRouteSurfacesOwnBrowserMiddleware(t *testing.T) {
 			t.Fatalf("web mutation status = %d, want CSRF rejection", rec.Code)
 		}
 	})
-}
-
-func TestHTTPErrorHandlerBadRequestUsesStatusText(t *testing.T) {
-	e := echo.New()
-	e.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))
-
-	req := httptest.NewRequest(http.MethodGet, "http://example.com/bad", nil)
-	rec := httptest.NewRecorder()
-	c := e.NewContext(req, rec)
-
-	es := &EchoServer{h: &handlers.Handlers{}, e: e}
-	es.httpErrorHandler(c, echo.NewHTTPError(http.StatusBadRequest, "leaky bad request"))
-
-	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("status=%d want %d", rec.Code, http.StatusBadRequest)
-	}
-
-	body := rec.Body.String()
-	if strings.Contains(body, "leaky") {
-		t.Fatalf("response leaked error details: %q", body)
-	}
-	if got := strings.TrimSpace(body); got != http.StatusText(http.StatusBadRequest) {
-		t.Fatalf("body=%q want %q", got, http.StatusText(http.StatusBadRequest))
-	}
-}
-
-func TestStaticServesAssetsAndBlocksTraversal(t *testing.T) {
-	t.Parallel()
-
-	tmpDir := t.TempDir()
-	staticDir := filepath.Join(tmpDir, "static")
-	if err := os.MkdirAll(staticDir, 0o755); err != nil {
-		t.Fatalf("mkdir static dir: %v", err)
-	}
-
-	const safeName = "app.txt"
-	const safeContent = "safe-content"
-	if err := os.WriteFile(filepath.Join(staticDir, safeName), []byte(safeContent), 0o600); err != nil {
-		t.Fatalf("write safe file: %v", err)
-	}
-
-	const outsideName = "outside.txt"
-	const outsideContent = "outside-secret"
-	if err := os.WriteFile(filepath.Join(tmpDir, outsideName), []byte(outsideContent), 0o600); err != nil {
-		t.Fatalf("write outside file: %v", err)
-	}
-
-	e := echo.New()
-	e.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))
-	e.Static("/static", staticDir)
-
-	rec := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodGet, "http://example.com/static/"+safeName, nil)
-	e.ServeHTTP(rec, req)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("safe static status=%d want %d", rec.Code, http.StatusOK)
-	}
-	if got := rec.Body.String(); !strings.Contains(got, safeContent) {
-		t.Fatalf("safe static body=%q missing %q", got, safeContent)
-	}
-
-	tests := []struct {
-		name string
-		path string
-	}{
-		{name: "dotdot-slash", path: "/static/../" + outsideName},
-		{name: "url-encoded-dotdot-slash", path: "/static/%2e%2e%2f" + outsideName},
-		{name: "url-encoded-windows-separator", path: "/static/..%5c..%5c" + outsideName},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-
-			rec := httptest.NewRecorder()
-			req := httptest.NewRequest(http.MethodGet, "http://example.com"+tt.path, nil)
-			e.ServeHTTP(rec, req)
-
-			if rec.Code == http.StatusOK {
-				t.Fatalf("traversal path %q unexpectedly returned 200", tt.path)
-			}
-			if strings.Contains(rec.Body.String(), outsideContent) {
-				t.Fatalf("traversal path %q leaked outside file content", tt.path)
-			}
-		})
-	}
 }

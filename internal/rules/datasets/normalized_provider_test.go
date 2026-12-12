@@ -22,147 +22,72 @@ func (s normalizedQueryStub) ListNormalizedEntitlementAssignments(context.Contex
 	return s.entitlementAssignments, nil
 }
 
-func TestNormalizedProviderIdentitiesExposePostureAndAnchor(t *testing.T) {
+func TestNormalizedProviderDatasetsExposePostureAndAnchor(t *testing.T) {
 	t.Parallel()
 
 	provider := &NormalizedProvider{
 		Q: normalizedQueryStub{
 			identities: []gen.ListNormalizedIdentitiesRow{
 				{
-					IdentityID:              1,
-					IdentityKind:            "human",
-					IdentityEmail:           "managed@example.com",
-					IdentityDisplayName:     "Managed Person",
-					IdentityManaged:         true,
-					IdentityPosture:         "managed",
-					IdentityAnchorState:     "anchored",
-					AuthoritativeSourceKind: "okta",
-					AuthoritativeSourceName: "example.okta.com",
-					AuthoritativeExternalID: "00u123",
+					IdentityID: 1, IdentityKind: "human", IdentityEmail: "managed@example.com", IdentityDisplayName: "Managed Person",
+					IdentityManaged: true, IdentityPosture: "managed", IdentityAnchorState: "anchored",
+					AuthoritativeSourceKind: "okta", AuthoritativeSourceName: "example.okta.com", AuthoritativeExternalID: "00u123",
 				},
 				{
-					IdentityID:          2,
-					IdentityKind:        "unknown",
-					IdentityEmail:       "shadow@example.com",
-					IdentityDisplayName: "Shadow User",
-					IdentityManaged:     false,
-					IdentityPosture:     "unmanaged",
-					IdentityAnchorState: "missing_anchor",
+					IdentityID: 2, IdentityKind: "unknown", IdentityEmail: "shadow@example.com", IdentityDisplayName: "Shadow User",
+					IdentityManaged: false, IdentityPosture: "unmanaged", IdentityAnchorState: "missing_anchor",
 				},
 			},
+			entitlementAssignments: []gen.ListNormalizedEntitlementAssignmentsRow{{
+				EntitlementID: 101, IdentityID: 8, IdentityKind: "unknown", IdentityEmail: "shadow@example.com", IdentityDisplayName: "Shadow User",
+				IdentityManaged: false, IdentityPosture: "unmanaged", IdentityAnchorState: "missing_anchor",
+				AccountSourceKind: "github", AccountSourceName: "acme", AccountExternalID: "shadow-gh",
+				EntitlementKind: "repo_role", EntitlementResource: "repo:acme/prod", EntitlementPermission: "owner",
+			}},
 		},
 	}
 
-	res := provider.GetDataset(context.Background(), runtimev2.DatasetRef{
-		Dataset: "normalized:identities",
-		Version: 1,
-	})
-	if res.Error != nil {
-		t.Fatalf("GetDataset() error = %v", res.Error)
-	}
-	if len(res.Rows) != 2 {
-		t.Fatalf("rows = %d, want 2", len(res.Rows))
+	type identityRow struct {
+		Managed bool   `json:"managed"`
+		Posture string `json:"posture"`
+		Anchor  struct {
+			State      string `json:"state"`
+			SourceKind string `json:"source_kind"`
+		} `json:"anchor"`
 	}
 
-	managed := decodeRow(t, res.Rows[0])
-	unmanaged := decodeRow(t, res.Rows[1])
-
-	if got := managed["posture"]; got != "managed" {
-		t.Fatalf("managed row posture = %#v, want %q", got, "managed")
+	res := provider.GetDataset(context.Background(), runtimev2.DatasetRef{Dataset: "normalized:identities", Version: 1})
+	if res.Error != nil || len(res.Rows) != 2 {
+		t.Fatalf("GetDataset(identities) = rows:%d err:%v, want 2/nil", len(res.Rows), res.Error)
 	}
-	managedAnchor, ok := managed["anchor"].(map[string]any)
-	if !ok {
-		t.Fatalf("managed.anchor = %#v, want map", managed["anchor"])
+	var managed, unmanaged identityRow
+	if err := json.Unmarshal(res.Rows[0], &managed); err != nil {
+		t.Fatalf("unmarshal managed row: %v", err)
 	}
-	if got := managedAnchor["state"]; got != "anchored" {
-		t.Fatalf("managed.anchor.state = %#v, want %q", got, "anchored")
+	if err := json.Unmarshal(res.Rows[1], &unmanaged); err != nil {
+		t.Fatalf("unmarshal unmanaged row: %v", err)
 	}
-	if got := managedAnchor["source_kind"]; got != "okta" {
-		t.Fatalf("managed.anchor.source_kind = %#v, want %q", got, "okta")
+	if !managed.Managed || managed.Posture != "managed" || managed.Anchor.State != "anchored" || managed.Anchor.SourceKind != "okta" {
+		t.Fatalf("managed row = %+v", managed)
 	}
-
-	if got := unmanaged["managed"]; got != false {
-		t.Fatalf("unmanaged row managed = %#v, want false", got)
-	}
-	if got := unmanaged["posture"]; got != "unmanaged" {
-		t.Fatalf("unmanaged row posture = %#v, want %q", got, "unmanaged")
-	}
-	unmanagedAnchor, ok := unmanaged["anchor"].(map[string]any)
-	if !ok {
-		t.Fatalf("unmanaged.anchor = %#v, want map", unmanaged["anchor"])
-	}
-	if got := unmanagedAnchor["state"]; got != "missing_anchor" {
-		t.Fatalf("unmanaged.anchor.state = %#v, want %q", got, "missing_anchor")
-	}
-}
-
-func TestNormalizedProviderEntitlementAssignmentsExposeIdentityPosture(t *testing.T) {
-	t.Parallel()
-
-	provider := &NormalizedProvider{
-		Q: normalizedQueryStub{
-			entitlementAssignments: []gen.ListNormalizedEntitlementAssignmentsRow{
-				{
-					EntitlementID:         101,
-					IdentityID:            8,
-					IdentityKind:          "unknown",
-					IdentityEmail:         "shadow@example.com",
-					IdentityDisplayName:   "Shadow User",
-					IdentityManaged:       false,
-					IdentityPosture:       "unmanaged",
-					IdentityAnchorState:   "missing_anchor",
-					AccountSourceKind:     "github",
-					AccountSourceName:     "acme",
-					AccountExternalID:     "shadow-gh",
-					EntitlementKind:       "repo_role",
-					EntitlementResource:   "repo:acme/prod",
-					EntitlementPermission: "owner",
-				},
-			},
-		},
+	if unmanaged.Managed || unmanaged.Posture != "unmanaged" || unmanaged.Anchor.State != "missing_anchor" {
+		t.Fatalf("unmanaged row = %+v", unmanaged)
 	}
 
-	res := provider.GetDataset(context.Background(), runtimev2.DatasetRef{
-		Dataset: "normalized:entitlement_assignments",
-		Version: 1,
-	})
-	if res.Error != nil {
-		t.Fatalf("GetDataset() error = %v", res.Error)
+	res = provider.GetDataset(context.Background(), runtimev2.DatasetRef{Dataset: "normalized:entitlement_assignments", Version: 1})
+	if res.Error != nil || len(res.Rows) != 1 {
+		t.Fatalf("GetDataset(entitlement_assignments) = rows:%d err:%v, want 1/nil", len(res.Rows), res.Error)
 	}
-	if len(res.Rows) != 1 {
-		t.Fatalf("rows = %d, want 1", len(res.Rows))
+	var assignment struct {
+		Identity identityRow `json:"identity"`
+		Account  struct {
+			ExternalID string `json:"external_id"`
+		} `json:"account"`
 	}
-
-	row := decodeRow(t, res.Rows[0])
-	identity, ok := row["identity"].(map[string]any)
-	if !ok {
-		t.Fatalf("identity = %#v, want map", row["identity"])
+	if err := json.Unmarshal(res.Rows[0], &assignment); err != nil {
+		t.Fatalf("unmarshal assignment row: %v", err)
 	}
-	if got := identity["posture"]; got != "unmanaged" {
-		t.Fatalf("identity.posture = %#v, want %q", got, "unmanaged")
+	if assignment.Identity.Posture != "unmanaged" || assignment.Identity.Anchor.State != "missing_anchor" || assignment.Account.ExternalID != "shadow-gh" {
+		t.Fatalf("assignment row = %+v", assignment)
 	}
-	anchor, ok := identity["anchor"].(map[string]any)
-	if !ok {
-		t.Fatalf("identity.anchor = %#v, want map", identity["anchor"])
-	}
-	if got := anchor["state"]; got != "missing_anchor" {
-		t.Fatalf("identity.anchor.state = %#v, want %q", got, "missing_anchor")
-	}
-
-	account, ok := row["account"].(map[string]any)
-	if !ok {
-		t.Fatalf("account = %#v, want map", row["account"])
-	}
-	if got := account["external_id"]; got != "shadow-gh" {
-		t.Fatalf("account.external_id = %#v, want %q", got, "shadow-gh")
-	}
-}
-
-func decodeRow(t *testing.T, raw json.RawMessage) map[string]any {
-	t.Helper()
-	var row map[string]any
-	if err := json.Unmarshal(raw, &row); err != nil {
-		t.Fatalf("json.Unmarshal() error = %v", err)
-	}
-	return row
 }

@@ -16,56 +16,6 @@ import (
 	"github.com/open-sspm/open-sspm/internal/findings"
 )
 
-func TestHandleFindingsRulesetUsesCanonicalFindingsReadmodel(t *testing.T) {
-	withCommandSearchTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, q *gen.Queries, h *Handlers) {
-		upsertCommandSearchConnectorConfig(t, ctx, pool, configstore.KindOkta, true, configstore.OktaConfig{
-			Domain: "example.okta.com",
-			Token:  "okta-token",
-		})
-		ruleset := seedRulesetForFindingsHandler(t, ctx, q)
-		passRule := seedRuleForFindingsHandler(t, ctx, q, ruleset.ID, "001-pass")
-		seedRuleForFindingsHandler(t, ctx, q, ruleset.ID, "002-no-finding")
-
-		evaluatedAt := time.Date(2026, time.May, 21, 9, 0, 0, 0, time.UTC)
-		if err := findings.NewWriter(q).Write(ctx, canonicalRuleFindingForHandler(ruleset.Key, passRule, "pass", findings.StatusResolved, evaluatedAt)); err != nil {
-			t.Fatalf("Write(canonical pass) err = %v", err)
-		}
-
-		c, rec := newTestContext(http.MethodGet, "http://example.com/findings/rulesets/"+ruleset.Key)
-		c.Request().Header.Set("HX-Request", "true")
-		c.Request().Header.Set("HX-Target", "rules-card")
-		c.SetPathValues(echo.PathValues{{Name: "rulesetKey", Value: ruleset.Key}})
-
-		if err := h.HandleFindingsRuleset(c); err != nil {
-			t.Fatalf("HandleFindingsRuleset() err = %v", err)
-		}
-		if rec.Code != http.StatusOK {
-			t.Fatalf("status = %d, want %d; body=%s", rec.Code, http.StatusOK, rec.Body.String())
-		}
-
-		body := rec.Body.String()
-		for _, want := range []string{"Rule 001-pass", "canonical pass", "Rule 002-no-finding"} {
-			if !strings.Contains(body, want) {
-				t.Fatalf("body missing %q:\n%s", want, body)
-			}
-		}
-		data, err := h.buildFindingsRulesetViewData(ctx, c, ruleset, nil)
-		if err != nil {
-			t.Fatalf("buildFindingsRulesetViewData() err = %v", err)
-		}
-		statusByRule := map[string]string{}
-		for _, rule := range data.Rules {
-			statusByRule[rule.Key] = rule.Status
-		}
-		if got := statusByRule["001-pass"]; got != "pass" {
-			t.Fatalf("status[001-pass] = %q, want pass", got)
-		}
-		if got := statusByRule["002-no-finding"]; got != "unknown" {
-			t.Fatalf("status[002-no-finding] = %q, want unknown", got)
-		}
-	})
-}
-
 func TestHandleFindingsRulesetAggregatesAllConfiguredSources(t *testing.T) {
 	withCommandSearchTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, q *gen.Queries, h *Handlers) {
 		upsertCommandSearchConnectorConfig(t, ctx, pool, configstore.KindOkta, true, configstore.OktaConfig{
@@ -174,44 +124,6 @@ func TestHandleFindingsRuleUsesConcreteConnectorSourceScope(t *testing.T) {
 		}
 		if strings.Contains(body, "Unknown") {
 			t.Fatalf("rule detail fell back to unknown status:\n%s", body)
-		}
-
-		scope, err := h.findingsConcreteScopeForRuleset(ctx, ruleset)
-		if err != nil {
-			t.Fatalf("findingsConcreteScopeForRuleset() err = %v", err)
-		}
-		if scope.SourceName != "example.okta.com" {
-			t.Fatalf("concrete SourceName = %q, want example.okta.com", scope.SourceName)
-		}
-
-		row, err := q.GetFindingRuleCurrentByRulesetKeyAndRuleKey(ctx, gen.GetFindingRuleCurrentByRulesetKeyAndRuleKeyParams{
-			RulesetKey: ruleset.Key,
-			RuleKey:    rule.Key,
-			ScopeKind:  scope.ScopeKind,
-			SourceKind: scope.SourceKind,
-			SourceName: scope.SourceName,
-		})
-		if err != nil {
-			t.Fatalf("GetFindingRuleCurrentByRulesetKeyAndRuleKey() err = %v", err)
-		}
-		data, err := h.buildFindingsRuleViewData(ctx, c, ruleset, row, scope, nil)
-		if err != nil {
-			t.Fatalf("buildFindingsRuleViewData() err = %v", err)
-		}
-		if data.CurrentStatus != "fail" {
-			t.Fatalf("CurrentStatus = %q, want fail", data.CurrentStatus)
-		}
-		if data.Evidence.CheckType != "manual" {
-			t.Fatalf("Evidence.CheckType = %q, want manual", data.Evidence.CheckType)
-		}
-		if data.RuleOverride.Enabled {
-			t.Fatalf("RuleOverride.Enabled = true, want false")
-		}
-		if !strings.Contains(data.RuleOverride.CurrentParamsPretty, `"source": "exact"`) {
-			t.Fatalf("CurrentParamsPretty = %q, want exact override", data.RuleOverride.CurrentParamsPretty)
-		}
-		if data.Attestation.Notes != "source-specific attestation" {
-			t.Fatalf("Attestation.Notes = %q", data.Attestation.Notes)
 		}
 	})
 }

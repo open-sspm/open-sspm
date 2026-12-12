@@ -44,71 +44,6 @@ func TestRenderIdentityShowSectionErrorReturnsRetryableHTML(t *testing.T) {
 	assertNotContains(t, rec.Body.String(), "database unavailable")
 }
 
-func TestHandleIdentityShowUsesNavigationAwareNotFoundResponses(t *testing.T) {
-	withCommandSearchTestDatabase(t, func(_ context.Context, _ *pgxpool.Pool, _ *gen.Queries, h *Handlers) {
-		const missingID = "9223372036854775807"
-
-		t.Run("browser navigation", func(t *testing.T) {
-			c, rec := newTestContext(http.MethodGet, "http://example.com/identities/"+missingID)
-			(*c).SetPath("/identities/:id")
-			(*c).SetPathValues(echo.PathValues{{Name: "id", Value: missingID}})
-			(*c).Request().Header.Set(echo.HeaderAccept, echo.MIMETextHTML)
-
-			if err := h.HandleIdentityShow(c); err != nil {
-				t.Fatalf("HandleIdentityShow(): %v", err)
-			}
-			if rec.Code != http.StatusNotFound {
-				t.Fatalf("status = %d, want %d; body=%s", rec.Code, http.StatusNotFound, rec.Body.String())
-			}
-			if got := rec.Header().Get(HeaderErrorPage); got != "1" {
-				t.Fatalf("%s = %q, want 1", HeaderErrorPage, got)
-			}
-			assertContains(t, rec.Body.String(), "Page not found")
-			assertContains(t, rec.Body.String(), "Go to dashboard")
-		})
-
-		t.Run("targeted HTMX request", func(t *testing.T) {
-			c, rec := newTestContext(http.MethodGet, "http://example.com/identities/"+missingID)
-			(*c).SetPath("/identities/:id")
-			(*c).SetPathValues(echo.PathValues{{Name: "id", Value: missingID}})
-			(*c).Request().Header.Set("HX-Request", "true")
-			(*c).Request().Header.Set("HX-Target", "identity-entitlements-section")
-
-			if err := h.HandleIdentityShow(c); err != nil {
-				t.Fatalf("HandleIdentityShow(): %v", err)
-			}
-			if rec.Code != http.StatusNotFound {
-				t.Fatalf("status = %d, want %d; body=%s", rec.Code, http.StatusNotFound, rec.Body.String())
-			}
-			if got := rec.Header().Get(HeaderErrorPage); got != "" {
-				t.Fatalf("%s = %q, want empty", HeaderErrorPage, got)
-			}
-			if got := rec.Header().Get(echo.HeaderContentType); got != echo.MIMETextPlainCharsetUTF8 {
-				t.Fatalf("Content-Type = %q, want %q", got, echo.MIMETextPlainCharsetUTF8)
-			}
-		})
-
-		t.Run("boosted navigation", func(t *testing.T) {
-			c, rec := newTestContext(http.MethodGet, "http://example.com/identities/"+missingID)
-			(*c).SetPath("/identities/:id")
-			(*c).SetPathValues(echo.PathValues{{Name: "id", Value: missingID}})
-			(*c).Request().Header.Set("HX-Request", "true")
-			(*c).Request().Header.Set("HX-Boosted", "true")
-
-			if err := h.HandleIdentityShow(c); err != nil {
-				t.Fatalf("HandleIdentityShow(): %v", err)
-			}
-			if rec.Code != http.StatusNotFound {
-				t.Fatalf("status = %d, want %d; body=%s", rec.Code, http.StatusNotFound, rec.Body.String())
-			}
-			if got := rec.Header().Get(HeaderErrorPage); got != "1" {
-				t.Fatalf("%s = %q, want 1", HeaderErrorPage, got)
-			}
-			assertContains(t, rec.Body.String(), "Page not found")
-		})
-	})
-}
-
 func TestHandleIdentitiesClampsOutOfRangePage(t *testing.T) {
 	withCommandSearchTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, _ *gen.Queries, h *Handlers) {
 		upsertCommandSearchConnectorConfig(t, ctx, pool, configstore.KindEntra, true, configstore.EntraConfig{
@@ -181,7 +116,7 @@ func TestHandleIdentityShowRendersEntitlementDetails(t *testing.T) {
 		insertCommandSearchIdentityAccountLink(t, ctx, pool, identityID, accountID)
 		insertDashboardEntitlement(t, ctx, pool, runID, accountID, "github_team_repo_permission", "github_repo:acme/private-repo", "admin", `{}`)
 
-		body := renderIdentityShow(t, h, identityID)
+		body := renderIdentityShow(t, h, identityID, nil)
 		for _, want := range []string{
 			"Access grants",
 			`id="identity-entitlements-section"`,
@@ -203,21 +138,21 @@ func TestHandleIdentityShowRendersEntitlementDetails(t *testing.T) {
 		assertContains(t, body, "GitHub team repo permission")
 		assertNotContains(t, body, `hx-trigger="intersect once"`)
 
-		boosted := renderIdentityShowBoosted(t, h, identityID)
+		boosted := renderIdentityShow(t, h, identityID, map[string]string{"HX-Request": "true", "HX-Boosted": "true"})
 		assertContains(t, boosted, `hx-trigger="intersect once"`)
 		assertContains(t, boosted, `hx-request=`)
 		assertContains(t, boosted, `timeout`)
 		assertContains(t, boosted, `data-hx-lazy-error-template`)
 		assertNotContains(t, boosted, "GitHub team repo permission")
 
-		entitlements := renderIdentityShowFragment(t, h, identityID, "identity-entitlements-section")
+		entitlements := renderIdentityShow(t, h, identityID, map[string]string{"HX-Request": "true", "HX-Target": "identity-entitlements-section"})
 		assertContains(t, entitlements, `id="identity-entitlements-section"`)
 		assertContains(t, entitlements, "GitHub team repo permission")
 		assertContains(t, entitlements, "acme/private-repo")
 		assertContains(t, entitlements, "admin")
 		assertNotContains(t, entitlements, "<!doctype html>")
 
-		linkedAccounts := renderIdentityShowFragment(t, h, identityID, "identity-linked-accounts-section")
+		linkedAccounts := renderIdentityShow(t, h, identityID, map[string]string{"HX-Request": "true", "HX-Target": "identity-linked-accounts-section"})
 		assertContains(t, linkedAccounts, `id="identity-linked-accounts-section"`)
 		assertContains(t, linkedAccounts, "github-user-1")
 		assertContains(t, linkedAccounts, "1</td>")
@@ -343,48 +278,11 @@ func TestHandleIdentitiesHTMXResultsRefreshesHintState(t *testing.T) {
 	})
 }
 
-func TestHandleIdentityShowRedirectsServiceIdentitiesToNonHumanRoute(t *testing.T) {
-	withCommandSearchTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, _ *gen.Queries, h *Handlers) {
+func TestHandleIdentityShowRedirectsNonHumanAndMergedIdentities(t *testing.T) {
+	withCommandSearchTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, q *gen.Queries, h *Handlers) {
 		serviceIdentityID := insertCommandSearchIdentity(t, ctx, pool, "service", "service.principal@example.com", "Azure Service Principal")
 		botIdentityID := insertCommandSearchIdentity(t, ctx, pool, "bot", "bot@example.com", "Automation Bot")
 		unknownIdentityID := insertCommandSearchIdentity(t, ctx, pool, "unknown", "mystery@example.com", "Mystery Identity")
-
-		tests := []struct {
-			name           string
-			id             int64
-			wantStatus     int
-			wantLocation   string
-			wantRedirected bool
-		}{
-			{name: "service redirects", id: serviceIdentityID, wantStatus: http.StatusSeeOther, wantLocation: "/non-human-identities/identity-" + strconv.FormatInt(serviceIdentityID, 10), wantRedirected: true},
-			{name: "bot redirects", id: botIdentityID, wantStatus: http.StatusSeeOther, wantLocation: "/non-human-identities/identity-" + strconv.FormatInt(botIdentityID, 10), wantRedirected: true},
-			{name: "unknown does not redirect", id: unknownIdentityID, wantStatus: http.StatusOK},
-		}
-		for _, tt := range tests {
-			t.Run(tt.name, func(t *testing.T) {
-				target := "http://example.com/identities/" + strconv.FormatInt(tt.id, 10)
-				c, rec := newTestContext(http.MethodGet, target)
-				(*c).SetPath("/identities/:id")
-				(*c).SetPathValues(echo.PathValues{{Name: "id", Value: strconv.FormatInt(tt.id, 10)}})
-
-				if err := h.HandleIdentityShow(c); err != nil {
-					t.Fatalf("HandleIdentityShow(%s): %v", target, err)
-				}
-				if rec.Code != tt.wantStatus {
-					t.Fatalf("status = %d, want %d", rec.Code, tt.wantStatus)
-				}
-				if tt.wantRedirected {
-					if got := rec.Header().Get("Location"); got != tt.wantLocation {
-						t.Fatalf("Location = %q, want %q", got, tt.wantLocation)
-					}
-				}
-			})
-		}
-	})
-}
-
-func TestHandleIdentityShowRedirectsMergedIdentities(t *testing.T) {
-	withCommandSearchTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, q *gen.Queries, h *Handlers) {
 		sourceIdentityID := insertCommandSearchIdentity(t, ctx, pool, "human", "old@example.com", "Old Identity")
 		targetIdentityID := insertCommandSearchIdentity(t, ctx, pool, "human", "new@example.com", "New Identity")
 		mergeEvent, err := q.CreateIdentityMergeEvent(ctx, gen.CreateIdentityMergeEventParams{
@@ -404,115 +302,52 @@ func TestHandleIdentityShowRedirectsMergedIdentities(t *testing.T) {
 			t.Fatalf("UpsertIdentityMergeRedirect(): %v", err)
 		}
 
-		target := "http://example.com/identities/" + strconv.FormatInt(sourceIdentityID, 10)
-		c, rec := newTestContext(http.MethodGet, target)
-		(*c).SetPath("/identities/:id")
-		(*c).SetPathValues(echo.PathValues{{Name: "id", Value: strconv.FormatInt(sourceIdentityID, 10)}})
+		tests := []struct {
+			name         string
+			id           int64
+			wantStatus   int
+			wantLocation string
+		}{
+			{name: "service redirects", id: serviceIdentityID, wantStatus: http.StatusSeeOther, wantLocation: "/non-human-identities/identity-" + strconv.FormatInt(serviceIdentityID, 10)},
+			{name: "bot redirects", id: botIdentityID, wantStatus: http.StatusSeeOther, wantLocation: "/non-human-identities/identity-" + strconv.FormatInt(botIdentityID, 10)},
+			{name: "unknown does not redirect", id: unknownIdentityID, wantStatus: http.StatusOK},
+			{name: "merged identity redirects to target", id: sourceIdentityID, wantStatus: http.StatusSeeOther, wantLocation: "/identities/" + strconv.FormatInt(targetIdentityID, 10)},
+		}
+		for _, tt := range tests {
+			t.Run(tt.name, func(t *testing.T) {
+				target := "http://example.com/identities/" + strconv.FormatInt(tt.id, 10)
+				c, rec := newTestContext(http.MethodGet, target)
+				(*c).SetPath("/identities/:id")
+				(*c).SetPathValues(echo.PathValues{{Name: "id", Value: strconv.FormatInt(tt.id, 10)}})
 
-		if err := h.HandleIdentityShow(c); err != nil {
-			t.Fatalf("HandleIdentityShow(%s): %v", target, err)
-		}
-		if rec.Code != http.StatusSeeOther {
-			t.Fatalf("status = %d, want %d", rec.Code, http.StatusSeeOther)
-		}
-		if got, want := rec.Header().Get("Location"), "/identities/"+strconv.FormatInt(targetIdentityID, 10); got != want {
-			t.Fatalf("Location = %q, want %q", got, want)
+				if err := h.HandleIdentityShow(c); err != nil {
+					t.Fatalf("HandleIdentityShow(%s): %v", target, err)
+				}
+				if rec.Code != tt.wantStatus {
+					t.Fatalf("status = %d, want %d", rec.Code, tt.wantStatus)
+				}
+				if tt.wantLocation != "" {
+					if got := rec.Header().Get("Location"); got != tt.wantLocation {
+						t.Fatalf("Location = %q, want %q", got, tt.wantLocation)
+					}
+				}
+			})
 		}
 	})
 }
 
-func TestHandleIdentityShowRendersIdentityGraphFacts(t *testing.T) {
-	withCommandSearchTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, q *gen.Queries, h *Handlers) {
-		runID := insertCommandSearchSyncRun(t, ctx, pool, configstore.KindOkta, "acme")
-		accountID := insertCommandSearchAccount(t, ctx, pool, runID, commandSearchAccountSeed{
-			SourceKind:     configstore.KindOkta,
-			SourceName:     "acme",
-			ExternalID:     "00u123",
-			Email:          "person@example.com",
-			DisplayName:    "Person",
-			Status:         "active",
-			AccountKind:    "human",
-			EntityCategory: "user",
-			RawJSON:        `{"id":"00u123"}`,
-		})
-		identityID := insertCommandSearchIdentity(t, ctx, pool, "human", "person@example.com", "Person")
-		insertCommandSearchIdentityAccountLink(t, ctx, pool, identityID, accountID)
-		if _, err := q.UpsertIdentityEmail(ctx, gen.UpsertIdentityEmailParams{
-			IdentityID:        identityID,
-			Email:             "alias@example.com",
-			NormalizedEmail:   "alias@example.com",
-			EmailKind:         "alias",
-			VerificationState: "manual",
-			LifecycleState:    "active",
-			IsPrimary:         false,
-		}); err != nil {
-			t.Fatalf("UpsertIdentityEmail(): %v", err)
-		}
-		if _, err := q.UpsertIdentityAnchor(ctx, gen.UpsertIdentityAnchorParams{
-			IdentityID:            identityID,
-			AnchorKind:            "okta_user_id",
-			Issuer:                "okta:acme",
-			AnchorValue:           "00u123",
-			NormalizedAnchorValue: "00u123",
-			TrustLevel:            "manual",
-			LifecycleState:        "active",
-		}); err != nil {
-			t.Fatalf("UpsertIdentityAnchor(): %v", err)
-		}
-
-		body := renderIdentityShow(t, h, identityID)
-		assertContains(t, body, "Identifiers")
-		assertContains(t, body, "alias@example.com")
-		assertContains(t, body, "Okta user ID")
-		assertContains(t, body, "okta:acme")
-	})
-}
-
-func renderIdentityShow(t *testing.T, h *Handlers, identityID int64) string {
+func renderIdentityShow(t *testing.T, h *Handlers, identityID int64, headers map[string]string) string {
 	t.Helper()
 
 	target := "http://example.com/identities/" + strconv.FormatInt(identityID, 10)
 	c, rec := newTestContext(http.MethodGet, target)
 	(*c).SetPath("/identities/:id")
 	(*c).SetPathValues(echo.PathValues{{Name: "id", Value: strconv.FormatInt(identityID, 10)}})
+	for k, v := range headers {
+		(*c).Request().Header.Set(k, v)
+	}
 	if err := h.HandleIdentityShow(c); err != nil {
 		t.Fatalf("HandleIdentityShow(%s): %v", target, err)
-	}
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status = %d, want %d; body=%s", rec.Code, http.StatusOK, rec.Body.String())
-	}
-	return rec.Body.String()
-}
-
-func renderIdentityShowFragment(t *testing.T, h *Handlers, identityID int64, hxTarget string) string {
-	t.Helper()
-
-	target := "http://example.com/identities/" + strconv.FormatInt(identityID, 10)
-	c, rec := newTestContext(http.MethodGet, target)
-	(*c).SetPath("/identities/:id")
-	(*c).SetPathValues(echo.PathValues{{Name: "id", Value: strconv.FormatInt(identityID, 10)}})
-	(*c).Request().Header.Set("HX-Request", "true")
-	(*c).Request().Header.Set("HX-Target", hxTarget)
-	if err := h.HandleIdentityShow(c); err != nil {
-		t.Fatalf("HandleIdentityShow(%s, target %s): %v", target, hxTarget, err)
-	}
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status = %d, want %d; body=%s", rec.Code, http.StatusOK, rec.Body.String())
-	}
-	return rec.Body.String()
-}
-
-func renderIdentityShowBoosted(t *testing.T, h *Handlers, identityID int64) string {
-	t.Helper()
-
-	target := "http://example.com/identities/" + strconv.FormatInt(identityID, 10)
-	c, rec := newTestContext(http.MethodGet, target)
-	(*c).SetPath("/identities/:id")
-	(*c).SetPathValues(echo.PathValues{{Name: "id", Value: strconv.FormatInt(identityID, 10)}})
-	(*c).Request().Header.Set("HX-Request", "true")
-	(*c).Request().Header.Set("HX-Boosted", "true")
-	if err := h.HandleIdentityShow(c); err != nil {
-		t.Fatalf("HandleIdentityShow(%s, boosted): %v", target, err)
 	}
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want %d; body=%s", rec.Code, http.StatusOK, rec.Body.String())

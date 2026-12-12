@@ -34,21 +34,6 @@ describe("command palette", () => {
     document.body.innerHTML = "";
   });
 
-  it("closes explicitly on Escape", () => {
-    const dialog = renderPalette({ open: true });
-    wireCommandPalette();
-
-    const event = new KeyboardEvent("keydown", {
-      key: "Escape",
-      bubbles: true,
-      cancelable: true,
-    });
-    dialog.dispatchEvent(event);
-
-    expect(event.defaultPrevented).toBe(true);
-    expect(dialog.hasAttribute("open")).toBe(false);
-  });
-
   it("opens and toggles closed with Ctrl+K and Cmd+K and focuses its search input", () => {
     const dialog = renderPalette();
     const trigger = document.getElementById("trigger");

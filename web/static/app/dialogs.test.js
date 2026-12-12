@@ -12,6 +12,24 @@ const waitForAsyncWork = async () => {
   await new Promise((resolve) => setTimeout(resolve, 25));
 };
 
+const stubDialog = (dialog, { showModalImpl, closeImpl } = {}) => {
+  const showModal = vi.fn(
+    showModalImpl ||
+      function showModalStub() {
+        this.setAttribute("open", "");
+      },
+  );
+  const close = vi.fn(
+    closeImpl ||
+      function closeStub() {
+        this.removeAttribute("open");
+      },
+  );
+  Object.defineProperty(dialog, "showModal", { value: showModal, configurable: true });
+  Object.defineProperty(dialog, "close", { value: close, configurable: true });
+  return { showModal, close };
+};
+
 describe("dialogs", () => {
   beforeEach(() => {
     document.body.innerHTML = "";
@@ -21,11 +39,11 @@ describe("dialogs", () => {
   it("falls back to the open attribute when showModal throws", () => {
     const dialog = document.createElement("dialog");
     dialog.setAttribute("data-open", "");
-    const showModal = vi.fn(() => {
-      throw new Error("boom");
+    const { showModal } = stubDialog(dialog, {
+      showModalImpl: () => {
+        throw new Error("boom");
+      },
     });
-    Object.defineProperty(dialog, "showModal", { value: showModal, configurable: true });
-
     document.body.appendChild(dialog);
 
     openServerDialogs(document);
@@ -47,14 +65,7 @@ describe("dialogs", () => {
       </dialog>
     `;
     document.body.appendChild(root);
-
-    const dialog = root.querySelector("dialog");
-    Object.defineProperty(dialog, "close", {
-      value: function closeStub() {
-        this.removeAttribute("open");
-      },
-      configurable: true,
-    });
+    stubDialog(root.querySelector("dialog"));
 
     trigger.focus();
     wireDialogOpenTriggers(root);
@@ -81,14 +92,7 @@ describe("dialogs", () => {
       </dialog>
     `;
     document.body.appendChild(root);
-
-    const dialog = root.querySelector("dialog");
-    Object.defineProperty(dialog, "close", {
-      value: function closeStub() {
-        this.removeAttribute("open");
-      },
-      configurable: true,
-    });
+    stubDialog(root.querySelector("dialog"));
 
     trigger.focus();
     wireDialogOpenTriggers(root);
@@ -102,51 +106,6 @@ describe("dialogs", () => {
     expect(focusSpy).not.toHaveBeenCalled();
   });
 
-  it("binds dialog close buttons only once", () => {
-    const root = document.createElement("div");
-    root.innerHTML = `
-      <dialog open>
-        <button type="button" data-dialog-close>Close</button>
-      </dialog>
-    `;
-    document.body.appendChild(root);
-
-    const dialog = root.querySelector("dialog");
-    const closeSpy = vi.fn();
-    Object.defineProperty(dialog, "close", { value: closeSpy, configurable: true });
-
-    wireDialogCloseButtons(root);
-    wireDialogCloseButtons(root);
-
-    const closeButton = root.querySelector("[data-dialog-close]");
-    closeButton.click();
-
-    expect(closeSpy).toHaveBeenCalledTimes(1);
-  });
-
-  it("binds dialog open triggers only once", () => {
-    const root = document.createElement("div");
-    root.innerHTML = `
-      <button type="button" data-dialog-open="#inside">Open</button>
-      <dialog id="inside"></dialog>
-    `;
-    document.body.appendChild(root);
-
-    const dialog = root.querySelector("#inside");
-    const showModal = vi.fn(function showModalStub() {
-      this.setAttribute("open", "");
-    });
-    Object.defineProperty(dialog, "showModal", { value: showModal, configurable: true });
-
-    wireDialogOpenTriggers(root);
-    wireDialogOpenTriggers(root);
-
-    const trigger = root.querySelector("[data-dialog-open]");
-    trigger.click();
-
-    expect(showModal).toHaveBeenCalledTimes(1);
-  });
-
   it("opens server dialogs in provided root and consumes data-open", () => {
     const root = document.createElement("div");
     root.innerHTML = `<dialog id="inside" data-open></dialog>`;
@@ -158,21 +117,8 @@ describe("dialogs", () => {
     document.body.appendChild(outside);
 
     const insideDialog = root.querySelector("#inside");
-    const insideShowModal = vi.fn(function insideShowModalStub() {
-      this.setAttribute("open", "");
-    });
-    Object.defineProperty(insideDialog, "showModal", {
-      value: insideShowModal,
-      configurable: true,
-    });
-
-    const outsideShowModal = vi.fn(function outsideShowModalStub() {
-      this.setAttribute("open", "");
-    });
-    Object.defineProperty(outside, "showModal", {
-      value: outsideShowModal,
-      configurable: true,
-    });
+    const { showModal: insideShowModal } = stubDialog(insideDialog);
+    const { showModal: outsideShowModal } = stubDialog(outside);
 
     openServerDialogs(root);
     openServerDialogs(root);
@@ -182,9 +128,10 @@ describe("dialogs", () => {
     expect(insideDialog.hasAttribute("data-open")).toBe(false);
   });
 
-  it("binds close-navigation cancel handlers only within the provided root", () => {
+  it("binds root-scoped close-navigation handlers and ignores cross-origin targets", () => {
+    const startHref = window.location.href;
     const root = document.createElement("div");
-    root.innerHTML = `<dialog id="inside" data-close-href="/settings/connector-health"></dialog>`;
+    root.innerHTML = `<dialog id="inside" data-close-href="https://example.com/settings/connectors"></dialog>`;
     document.body.appendChild(root);
 
     const outside = document.createElement("dialog");
@@ -192,32 +139,20 @@ describe("dialogs", () => {
     outside.setAttribute("data-close-href", "/settings/connectors");
     document.body.appendChild(outside);
 
-    const insideDialog = root.querySelector("#inside");
     wireDialogCloseNavigation(root);
 
     const insideCancel = new Event("cancel", { cancelable: true });
-    insideDialog.dispatchEvent(insideCancel);
+    root.querySelector("#inside").dispatchEvent(insideCancel);
+    root.querySelector("#inside").dispatchEvent(new Event("close"));
     expect(insideCancel.defaultPrevented).toBe(true);
+    expect(window.location.href).toBe(startHref);
 
     const outsideCancel = new Event("cancel", { cancelable: true });
     outside.dispatchEvent(outsideCancel);
     expect(outsideCancel.defaultPrevented).toBe(false);
   });
 
-  it("ignores cross-origin close-href navigation targets", () => {
-    const startHref = window.location.href;
-    const root = document.createElement("div");
-    root.innerHTML = `<dialog id="inside" data-close-href="https://example.com/settings/connectors"></dialog>`;
-    document.body.appendChild(root);
-
-    const insideDialog = root.querySelector("#inside");
-    wireDialogCloseNavigation(root);
-    insideDialog.dispatchEvent(new Event("close"));
-
-    expect(window.location.href).toBe(startHref);
-  });
-
-  it("re-binds dialog open and close controls restored from an HTML snapshot", () => {
+  it("re-binds dialog open and close controls once after restoring an HTML snapshot", () => {
     document.body.innerHTML = `
       <button type="button" data-dialog-open="#snapshot-dialog">Open</button>
       <dialog id="snapshot-dialog">
@@ -231,26 +166,19 @@ describe("dialogs", () => {
 
     document.body.innerHTML = snapshot;
     wireDialogOpenTriggers(document);
+    wireDialogOpenTriggers(document);
+    wireDialogCloseButtons(document);
     wireDialogCloseButtons(document);
 
     const dialog = document.getElementById("snapshot-dialog");
-    Object.defineProperty(dialog, "showModal", {
-      value: function showModalStub() {
-        this.setAttribute("open", "");
-      },
-      configurable: true,
-    });
-    Object.defineProperty(dialog, "close", {
-      value: function closeStub() {
-        this.removeAttribute("open");
-      },
-      configurable: true,
-    });
+    const { showModal, close } = stubDialog(dialog);
 
     document.querySelector("[data-dialog-open]").click();
+    expect(showModal).toHaveBeenCalledTimes(1);
     expect(dialog.hasAttribute("open")).toBe(true);
 
     document.querySelector("[data-dialog-close]").click();
+    expect(close).toHaveBeenCalledTimes(1);
     expect(dialog.hasAttribute("open")).toBe(false);
   });
 });

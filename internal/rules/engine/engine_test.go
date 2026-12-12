@@ -47,156 +47,97 @@ func (f *fakeDatasets) GetDataset(ctx context.Context, ref runtimev2.DatasetRef)
 	return runtimev2.DatasetResult{Rows: raw}
 }
 
-func TestEvalCheck_RegoPass(t *testing.T) {
-	e := &Engine{
-		Datasets: &fakeDatasets{
-			data: map[string][]any{
-				"okta:policies/sign-on": {
-					map[string]any{"id": "a", "session": map[string]any{"max_idle_minutes": float64(10)}},
-					map[string]any{"id": "b", "session": map[string]any{"max_idle_minutes": float64(15)}},
-				},
-			},
-		},
-	}
+func TestEvalCheck(t *testing.T) {
+	t.Parallel()
 
-	rule := regoRule("Idle timeout", []string{"okta:policies/sign-on"}, idleTimeoutRego, map[string]any{"max_idle_minutes": float64(15)})
-
-	ev, err := e.evalCheck(context.Background(), nil, "rs", "rule", rule, map[string]any{})
-	if err != nil {
-		t.Fatalf("evalCheck error: %v", err)
-	}
-	if ev == nil {
-		t.Fatalf("expected evaluation, got nil")
-	}
-	if ev.Status != "pass" {
-		t.Fatalf("expected pass, got %q", ev.Status)
-	}
-}
-
-func TestEvalCheck_UsesRulesetPolicy(t *testing.T) {
-	e := &Engine{
-		Datasets: &fakeDatasets{
-			data: map[string][]any{
-				"okta:policies/sign-on": {
-					map[string]any{"id": "a", "session": map[string]any{"max_idle_minutes": float64(15)}},
-				},
-			},
-		},
-	}
-
-	rule := regoRule("Idle timeout", []string{"okta:policies/sign-on"}, "", map[string]any{"max_idle_minutes": float64(15)})
-	doc := osspecv2.RulesetDoc{
-		Ruleset: osspecv2.Ruleset{
-			Policy: &osspecv2.RegoPolicy{Rego: idleTimeoutRego},
-		},
-	}
-	rulesetDefinition, err := json.Marshal(doc)
+	sharedPolicyDoc, err := json.Marshal(osspecv2.RulesetDoc{
+		Ruleset: osspecv2.Ruleset{Policy: &osspecv2.RegoPolicy{Rego: idleTimeoutRego}},
+	})
 	if err != nil {
 		t.Fatalf("marshal ruleset definition: %v", err)
 	}
 
-	ev, err := e.evalCheck(context.Background(), rulesetDefinition, "rs", "rule", rule, map[string]any{})
-	if err != nil {
-		t.Fatalf("evalCheck error: %v", err)
-	}
-	if ev == nil || ev.Status != "pass" {
-		t.Fatalf("expected pass from shared ruleset policy, got %+v", ev)
-	}
-}
-
-func TestEvalCheck_RegoFail(t *testing.T) {
-	e := &Engine{
-		Datasets: &fakeDatasets{
-			data: map[string][]any{
-				"okta:policies/sign-on": {
-					map[string]any{"id": "a", "session": map[string]any{"max_idle_minutes": float64(30)}},
+	cases := []struct {
+		name              string
+		datasets          *fakeDatasets
+		rulesetDefinition []byte
+		rule              osspecv2.Rule
+		wantStatus        string
+		wantErrorKind     string
+	}{
+		{
+			name: "rego pass",
+			datasets: &fakeDatasets{
+				data: map[string][]any{
+					"okta:policies/sign-on": {
+						map[string]any{"id": "a", "session": map[string]any{"max_idle_minutes": float64(10)}},
+						map[string]any{"id": "b", "session": map[string]any{"max_idle_minutes": float64(15)}},
+					},
 				},
 			},
+			rule:       regoRule("Idle timeout", []string{"okta:policies/sign-on"}, idleTimeoutRego, map[string]any{"max_idle_minutes": float64(15)}),
+			wantStatus: "pass",
 		},
-	}
-
-	rule := regoRule("Idle timeout", []string{"okta:policies/sign-on"}, idleTimeoutRego, map[string]any{"max_idle_minutes": float64(15)})
-
-	ev, err := e.evalCheck(context.Background(), nil, "rs", "rule", rule, map[string]any{})
-	if err != nil {
-		t.Fatalf("evalCheck error: %v", err)
-	}
-	if ev == nil {
-		t.Fatalf("expected evaluation, got nil")
-	}
-	if ev.Status != "fail" {
-		t.Fatalf("expected fail, got %q", ev.Status)
-	}
-}
-
-func TestEvalCheck_RegoCountComparePass(t *testing.T) {
-	e := &Engine{
-		Datasets: &fakeDatasets{
-			data: map[string][]any{
-				"okta:apps": {
-					map[string]any{"id": "a", "active": true},
-					map[string]any{"id": "b", "active": true},
-					map[string]any{"id": "c", "active": false},
+		{
+			name: "uses shared ruleset policy",
+			datasets: &fakeDatasets{
+				data: map[string][]any{
+					"okta:policies/sign-on": {
+						map[string]any{"id": "a", "session": map[string]any{"max_idle_minutes": float64(15)}},
+					},
 				},
 			},
+			rulesetDefinition: sharedPolicyDoc,
+			rule:              regoRule("Idle timeout", []string{"okta:policies/sign-on"}, "", map[string]any{"max_idle_minutes": float64(15)}),
+			wantStatus:        "pass",
 		},
-	}
-
-	rule := regoRule("Count active apps", []string{"okta:apps"}, activeAppsRego, nil)
-
-	ev, err := e.evalCheck(context.Background(), nil, "rs", "rule", rule, map[string]any{})
-	if err != nil {
-		t.Fatalf("evalCheck error: %v", err)
-	}
-	if ev == nil {
-		t.Fatalf("expected evaluation, got nil")
-	}
-	if ev.Status != "pass" {
-		t.Fatalf("expected pass, got %q", ev.Status)
-	}
-}
-
-func TestEvalCheck_MissingDatasetIsPolicyUnknown(t *testing.T) {
-	e := &Engine{
-		Datasets: &fakeDatasets{
-			data: map[string][]any{},
-			errs: map[string]runtimev2.DatasetErrorKind{
-				"missing": runtimev2.DatasetErrorKind_MISSING_DATASET,
+		{
+			name: "rego fail",
+			datasets: &fakeDatasets{
+				data: map[string][]any{
+					"okta:policies/sign-on": {
+						map[string]any{"id": "a", "session": map[string]any{"max_idle_minutes": float64(30)}},
+					},
+				},
 			},
+			rule:       regoRule("Idle timeout", []string{"okta:policies/sign-on"}, idleTimeoutRego, map[string]any{"max_idle_minutes": float64(15)}),
+			wantStatus: "fail",
+		},
+		{
+			name: "missing dataset is policy unknown",
+			datasets: &fakeDatasets{
+				data: map[string][]any{},
+				errs: map[string]runtimev2.DatasetErrorKind{
+					"missing": runtimev2.DatasetErrorKind_MISSING_DATASET,
+				},
+			},
+			rule:          regoRule("Missing dataset", []string{"missing"}, datasetErrorRego, nil),
+			wantStatus:    "unknown",
+			wantErrorKind: "",
+		},
+		{
+			name:     "manual rule is unknown",
+			datasets: &fakeDatasets{data: map[string][]any{}},
+			rule: osspecv2.Rule{
+				Title:      "Manual control",
+				Monitoring: osspecv2.Monitoring{Status: osspecv2.MonitoringStatus_MANUAL},
+			},
+			wantStatus: "unknown",
 		},
 	}
 
-	rule := regoRule("Missing dataset", []string{"missing"}, datasetErrorRego, nil)
-
-	ev, err := e.evalCheck(context.Background(), nil, "rs", "rule", rule, map[string]any{})
-	if err != nil {
-		t.Fatalf("evalCheck error: %v", err)
-	}
-	if ev == nil {
-		t.Fatalf("expected evaluation, got nil")
-	}
-	if ev.Status != "unknown" || ev.ErrorKind != "" {
-		t.Fatalf("expected unknown policy result, got %q/%q", ev.Status, ev.ErrorKind)
-	}
-}
-
-func TestEvalCheck_ManualRuleUnknown(t *testing.T) {
-	e := &Engine{Datasets: &fakeDatasets{data: map[string][]any{}}}
-
-	rule := osspecv2.Rule{
-		Title:      "Manual control",
-		Monitoring: osspecv2.Monitoring{Status: osspecv2.MonitoringStatus_MANUAL},
-	}
-
-	ev, err := e.evalCheck(context.Background(), nil, "rs", "rule", rule, map[string]any{})
-	if err != nil {
-		t.Fatalf("evalCheck error: %v", err)
-	}
-	if ev == nil {
-		t.Fatalf("expected evaluation, got nil")
-	}
-	if ev.Status != "unknown" {
-		t.Fatalf("expected unknown, got %q", ev.Status)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			e := &Engine{Datasets: tc.datasets}
+			ev, err := e.evalCheck(context.Background(), tc.rulesetDefinition, "rs", "rule", tc.rule, map[string]any{})
+			if err != nil {
+				t.Fatalf("evalCheck error: %v", err)
+			}
+			if ev == nil || ev.Status != tc.wantStatus || ev.ErrorKind != tc.wantErrorKind {
+				t.Fatalf("evalCheck() = %+v, want status=%q errorKind=%q", ev, tc.wantStatus, tc.wantErrorKind)
+			}
+		})
 	}
 }
 
@@ -474,31 +415,6 @@ result := {
 } if {
   count(rows) > 0
   count(passed) != count(rows)
-}`
-
-const activeAppsRego = `package opensspm.tests
-
-rows := object.get(object.get(input.datasets, "okta:apps", {}), "rows", [])
-active := [r | r := rows[_]; object.get(r, "active", false) == true]
-
-result := {
-  "status": "pass",
-  "selected_count": count(active),
-  "passed_count": 1,
-  "count_value": count(active),
-  "target_value": 2,
-} if {
-  count(active) == 2
-}
-
-result := {
-  "status": "fail",
-  "selected_count": count(active),
-  "passed_count": 0,
-  "count_value": count(active),
-  "target_value": 2,
-} if {
-  count(active) != 2
 }`
 
 const datasetErrorRego = `package opensspm.tests

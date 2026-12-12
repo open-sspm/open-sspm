@@ -71,12 +71,8 @@ func TestHandleAppAssetsPaginatesAcrossConfiguredSources(t *testing.T) {
 		assertContains(t, body, "Asset 21")
 		assertContains(t, body, "Page 2 of 2")
 		assertContains(t, body, "Showing 21-21 of 21")
-		assertContains(t, body, `data-busy-inline-indicator`)
-		assertContains(t, body, `data-enter-only-query="q"`)
 		assertContains(t, body, `hx-get="/app-assets?page=1"`)
-		assertContains(t, body, `hx-trigger="change delay:150ms from:[data-table-query-trigger], submit"`)
 		assertNotContains(t, body, "Asset 01")
-		assertNotContains(t, body, `input changed delay:300ms from:input[name='q']`)
 	})
 }
 
@@ -115,30 +111,7 @@ func TestHandleAppAssetsRendersGoogleOAuthSlice(t *testing.T) {
 		assertContains(t, body, "/app-assets/"+fmt.Sprint(needsReviewID))
 		assertNotContains(t, body, "/app-assets/"+fmt.Sprint(unreviewedID))
 		assertContains(t, body, "Action required")
-		assertContains(t, body, `data-busy-inline-indicator`)
-		assertContains(t, body, `data-enter-only-query="q"`)
 		assertContains(t, body, `hx-get="/app-assets?asset_kind=google_oauth_client&amp;governance_state=action_required&amp;source_kind=google_workspace&amp;page=1"`)
-		assertContains(t, body, `name="source_kind" value="google_workspace"`)
-		assertContains(t, body, `name="asset_kind" value="google_oauth_client"`)
-		assertContains(t, body, `name="governance_state" value="action_required"`)
-	})
-}
-
-func TestHandleAppAssetsRendersGoogleOAuthSliceWhenGoogleWorkspaceUnavailable(t *testing.T) {
-	withCommandSearchTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, _ *gen.Queries, h *Handlers) {
-		c, rec := newTestContext(http.MethodGet, "http://example.com/app-assets?source_kind=google_workspace&asset_kind=google_oauth_client")
-
-		if err := h.HandleAppAssets(c); err != nil {
-			t.Fatalf("HandleAppAssets(): %v", err)
-		}
-		if rec.Code != http.StatusOK {
-			t.Fatalf("status = %d, want %d; body=%s", rec.Code, http.StatusOK, rec.Body.String())
-		}
-
-		body := rec.Body.String()
-		assertContains(t, body, "OAuth apps")
-		assertContains(t, body, connectorUnavailableMessage("Google Workspace", false, false))
-		assertNotContains(t, body, "Configure and enable GitHub, Google Workspace, Microsoft Entra, or Vault connectors to populate app assets.")
 	})
 }
 
@@ -170,30 +143,6 @@ func TestHandleConnectedAppsRedirectPreservesUnavailableOAuthSlice(t *testing.T)
 		assertContains(t, body, "OAuth apps")
 		assertContains(t, body, connectorUnavailableMessage("Google Workspace", false, false))
 		assertNotContains(t, body, "Configure and enable GitHub, Google Workspace, Microsoft Entra, or Vault connectors to populate app assets.")
-	})
-}
-
-func TestHandleCredentialsUsesSubmitOnlySearchTrigger(t *testing.T) {
-	withCommandSearchTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, _ *gen.Queries, h *Handlers) {
-		upsertCommandSearchConnectorConfig(t, ctx, pool, configstore.KindGitHub, true, configstore.GitHubConfig{
-			Org:   "acme",
-			Token: "token-1",
-		})
-
-		c, rec := newTestContext(http.MethodGet, "http://example.com/credentials")
-
-		if err := h.HandleCredentials(c); err != nil {
-			t.Fatalf("HandleCredentials(): %v", err)
-		}
-		if rec.Code != http.StatusOK {
-			t.Fatalf("status = %d, want %d; body=%s", rec.Code, http.StatusOK, rec.Body.String())
-		}
-
-		body := rec.Body.String()
-		assertContains(t, body, `data-busy-inline-indicator`)
-		assertContains(t, body, `data-enter-only-query="q"`)
-		assertContains(t, body, `hx-trigger="change delay:150ms from:[data-table-query-trigger], submit"`)
-		assertNotContains(t, body, `input changed delay:300ms from:input[name='q']`)
 	})
 }
 

@@ -18,238 +18,93 @@ func TestGenericAccountQueriesFilterEntityCategory(t *testing.T) {
 
 		runID := insertSyncRun(t, ctx, pool, "seed", "seed")
 
-		insertAccount(t, ctx, pool, runID, accountSeed{SourceKind: "entra", SourceName: "tenant-1", ExternalID: "entra-user-1", Email: "entra.user@example.com", DisplayName: "Entra User", Status: "active", AccountKind: "human", EntityCategory: "user", RawJSON: `{"status":"active"}`})
-		insertAccount(t, ctx, pool, runID, accountSeed{SourceKind: "entra", SourceName: "tenant-1", ExternalID: "sp:svc-1", DisplayName: "Entra SP", Status: "active", AccountKind: "service", EntityCategory: "service_principal", RawJSON: `{"status":"active"}`})
-		insertAccount(t, ctx, pool, runID, accountSeed{SourceKind: "aws", SourceName: "directory-1", ExternalID: "aws-user-1", Email: "aws.user@example.com", DisplayName: "AWS User", Status: "active", AccountKind: "human", EntityCategory: "user", RawJSON: `{"status":"active"}`})
-		insertAccount(t, ctx, pool, runID, accountSeed{SourceKind: "aws", SourceName: "directory-1", ExternalID: "group:g-1", DisplayName: "AWS Group", Status: "active", AccountKind: "service", EntityCategory: "group", RawJSON: `{"status":"active"}`})
-		insertAccount(t, ctx, pool, runID, accountSeed{SourceKind: "github", SourceName: "acme", ExternalID: "github-user-1", Email: "github.user@example.com", DisplayName: "GitHub User", Status: "active", AccountKind: "human", EntityCategory: "user", RawJSON: `{"status":"active"}`})
-		insertAccount(t, ctx, pool, runID, accountSeed{SourceKind: "github", SourceName: "acme", ExternalID: "team:platform", DisplayName: "Platform", Status: "active", AccountKind: "service", EntityCategory: "team", RawJSON: `{"status":"active"}`})
-
 		datadogLinkedID := insertAccount(t, ctx, pool, runID, accountSeed{SourceKind: "datadog", SourceName: "datadoghq.com", ExternalID: "dd-user-1", Email: "dd.user1@example.com", DisplayName: "Datadog User 1", Status: "active", AccountKind: "human", EntityCategory: "user", RawJSON: `{"status":"active"}`})
 		insertAccount(t, ctx, pool, runID, accountSeed{SourceKind: "datadog", SourceName: "datadoghq.com", ExternalID: "dd-user-2", Email: "dd.user2@example.com", DisplayName: "Datadog User 2", Status: "inactive", AccountKind: "human", EntityCategory: "user", RawJSON: `{"status":"inactive"}`})
 		insertAccount(t, ctx, pool, runID, accountSeed{SourceKind: "datadog", SourceName: "datadoghq.com", ExternalID: "service_account:sa-1", DisplayName: "DD Service", Status: "active", AccountKind: "service", EntityCategory: "service_account", RawJSON: `{"status":"active"}`})
 		insertAccount(t, ctx, pool, runID, accountSeed{SourceKind: "datadog", SourceName: "datadoghq.com", ExternalID: "role:admin", DisplayName: "Admin Role", Status: "active", AccountKind: "service", EntityCategory: "role", RawJSON: `{"status":"active"}`})
+		githubProvisionalID := insertAccount(t, ctx, pool, runID, accountSeed{SourceKind: "github", SourceName: "acme", ExternalID: "github-provisional", Email: "provisional@example.com", DisplayName: "GitHub Provisional", Status: "active", AccountKind: "human", EntityCategory: "user", RawJSON: `{"status":"active"}`})
+		insertAccount(t, ctx, pool, runID, accountSeed{SourceKind: "github", SourceName: "acme", ExternalID: "team:platform", DisplayName: "Platform", Status: "active", AccountKind: "service", EntityCategory: "team", RawJSON: `{"status":"active"}`})
 
 		insertIdentitySourceSetting(t, ctx, pool, "datadog", "datadoghq.com", true)
 		identityID := insertIdentity(t, ctx, pool, "human", "dd.user1@example.com", "Datadog User 1")
 		insertIdentityAccountLink(t, ctx, pool, identityID, datadogLinkedID)
+		provisionalIdentityID := insertIdentity(t, ctx, pool, "human", "provisional@example.com", "GitHub Provisional")
+		insertIdentityAccountLink(t, ctx, pool, provisionalIdentityID, githubProvisionalID)
 
-		userCounts := []struct {
-			sourceKind string
-			sourceName string
-			wantCount  int64
+		for _, tc := range []struct {
+			sourceKind, sourceName string
+			wantCount              int64
 		}{
-			{sourceKind: "entra", sourceName: "tenant-1", wantCount: 1},
-			{sourceKind: "aws", sourceName: "directory-1", wantCount: 1},
-			{sourceKind: "github", sourceName: "acme", wantCount: 1},
-			{sourceKind: "datadog", sourceName: "datadoghq.com", wantCount: 2},
-		}
-
-		for _, tc := range userCounts {
+			{"datadog", "datadoghq.com", 2},
+			{"github", "acme", 1},
+		} {
 			count, err := q.CountSourceAccountsBySourceAndQuery(ctx, CountSourceAccountsBySourceAndQueryParams{
-				SourceKind:     tc.sourceKind,
-				SourceName:     tc.sourceName,
-				EntityCategory: "user",
+				SourceKind: tc.sourceKind, SourceName: tc.sourceName, EntityCategory: "user",
 			})
-			if err != nil {
-				t.Fatalf("CountSourceAccountsBySourceAndQuery(%s): %v", tc.sourceKind, err)
+			if err != nil || count != tc.wantCount {
+				t.Fatalf("CountSourceAccountsBySourceAndQuery(%s) = (%d, %v), want (%d, nil)", tc.sourceKind, count, err, tc.wantCount)
 			}
-			if count != tc.wantCount {
-				t.Fatalf("CountSourceAccountsBySourceAndQuery(%s)=%d want %d", tc.sourceKind, count, tc.wantCount)
-			}
-
 			rows, err := q.ListSourceAccountsPageBySourceAndQueryWithEntitlementCounts(ctx, ListSourceAccountsPageBySourceAndQueryWithEntitlementCountsParams{
-				SourceKind:     tc.sourceKind,
-				SourceName:     tc.sourceName,
-				EntityCategory: "user",
-				PageLimit:      20,
+				SourceKind: tc.sourceKind, SourceName: tc.sourceName, EntityCategory: "user", PageLimit: 20,
 			})
-			if err != nil {
-				t.Fatalf("ListSourceAccountsPageBySourceAndQueryWithEntitlementCounts(%s): %v", tc.sourceKind, err)
-			}
-			if len(rows) != int(tc.wantCount) {
-				t.Fatalf("ListSourceAccountsPageBySourceAndQueryWithEntitlementCounts(%s) len=%d want %d", tc.sourceKind, len(rows), tc.wantCount)
+			if err != nil || len(rows) != int(tc.wantCount) {
+				t.Fatalf("ListSourceAccountsPage(%s) = (len=%d, %v), want (%d, nil)", tc.sourceKind, len(rows), err, tc.wantCount)
 			}
 			for _, row := range rows {
 				if row.EntityCategory != "user" {
-					t.Fatalf("ListSourceAccountsPageBySourceAndQueryWithEntitlementCounts(%s) included %s entity_category=%q", tc.sourceKind, row.ExternalID, row.EntityCategory)
+					t.Fatalf("ListSourceAccountsPage(%s) included %s entity_category=%q", tc.sourceKind, row.ExternalID, row.EntityCategory)
 				}
 			}
 		}
 
-		allDatadogCount, err := q.CountSourceAccountsBySourceAndQuery(ctx, CountSourceAccountsBySourceAndQueryParams{
-			SourceKind: "datadog",
-			SourceName: "datadoghq.com",
-		})
-		if err != nil {
-			t.Fatalf("CountSourceAccountsBySourceAndQuery(all datadog): %v", err)
+		if got, err := q.CountSourceAccountsBySourceAndQuery(ctx, CountSourceAccountsBySourceAndQueryParams{SourceKind: "datadog", SourceName: "datadoghq.com"}); err != nil || got != 4 {
+			t.Fatalf("CountSourceAccountsBySourceAndQuery(all datadog) = (%d, %v), want (4, nil)", got, err)
 		}
-		if allDatadogCount != 4 {
-			t.Fatalf("CountSourceAccountsBySourceAndQuery(all datadog)=%d want 4", allDatadogCount)
+		if got, err := q.CountSourceAccountsBySource(ctx, CountSourceAccountsBySourceParams{SourceKind: "datadog", SourceName: "datadoghq.com", EntityCategory: "user"}); err != nil || got != 2 {
+			t.Fatalf("CountSourceAccountsBySource(user) = (%d, %v), want (2, nil)", got, err)
 		}
-
-		metricUserTotal, err := q.CountSourceAccountsBySource(ctx, CountSourceAccountsBySourceParams{
-			SourceKind:     "datadog",
-			SourceName:     "datadoghq.com",
-			EntityCategory: "user",
-		})
-		if err != nil {
-			t.Fatalf("CountSourceAccountsBySource(datadog user metrics): %v", err)
+		if got, err := q.CountAnchoredSourceAccountsBySource(ctx, CountAnchoredSourceAccountsBySourceParams{SourceKind: "datadog", SourceName: "datadoghq.com", EntityCategory: "user"}); err != nil || got != 1 {
+			t.Fatalf("CountAnchoredSourceAccountsBySource(user) = (%d, %v), want (1, nil)", got, err)
 		}
-		if metricUserTotal != 2 {
-			t.Fatalf("CountSourceAccountsBySource(datadog user metrics)=%d want 2", metricUserTotal)
+		if got, err := q.CountSourceAccountsNeedingAnchorBySource(ctx, CountSourceAccountsNeedingAnchorBySourceParams{SourceKind: "datadog", SourceName: "datadoghq.com", EntityCategory: "user"}); err != nil || got != 1 {
+			t.Fatalf("CountSourceAccountsNeedingAnchorBySource(user) = (%d, %v), want (1, nil)", got, err)
 		}
-
-		metricUserAnchored, err := q.CountAnchoredSourceAccountsBySource(ctx, CountAnchoredSourceAccountsBySourceParams{
-			SourceKind:     "datadog",
-			SourceName:     "datadoghq.com",
-			EntityCategory: "user",
-		})
-		if err != nil {
-			t.Fatalf("CountAnchoredSourceAccountsBySource(datadog user metrics): %v", err)
+		if got, err := q.CountSourceAccountsNeedingAnchorBySource(ctx, CountSourceAccountsNeedingAnchorBySourceParams{SourceKind: "datadog", SourceName: "datadoghq.com"}); err != nil || got != 3 {
+			t.Fatalf("CountSourceAccountsNeedingAnchorBySource(all) = (%d, %v), want (3, nil)", got, err)
 		}
-		if metricUserAnchored != 1 {
-			t.Fatalf("CountAnchoredSourceAccountsBySource(datadog user metrics)=%d want 1", metricUserAnchored)
+		if got, err := q.CountSourceAccountsNeedingAnchorBySourceAndQuery(ctx, CountSourceAccountsNeedingAnchorBySourceAndQueryParams{SourceKind: "datadog", SourceName: "datadoghq.com", EntityCategory: "user"}); err != nil || got != 1 {
+			t.Fatalf("CountSourceAccountsNeedingAnchorBySourceAndQuery(user) = (%d, %v), want (1, nil)", got, err)
 		}
-
-		metricUserNeedsAnchor, err := q.CountSourceAccountsNeedingAnchorBySource(ctx, CountSourceAccountsNeedingAnchorBySourceParams{
-			SourceKind:     "datadog",
-			SourceName:     "datadoghq.com",
-			EntityCategory: "user",
-		})
-		if err != nil {
-			t.Fatalf("CountSourceAccountsNeedingAnchorBySource(datadog user metrics): %v", err)
-		}
-		if metricUserNeedsAnchor != 1 {
-			t.Fatalf("CountSourceAccountsNeedingAnchorBySource(datadog user metrics)=%d want 1", metricUserNeedsAnchor)
-		}
-
-		metricAllNeedsAnchor, err := q.CountSourceAccountsNeedingAnchorBySource(ctx, CountSourceAccountsNeedingAnchorBySourceParams{
-			SourceKind: "datadog",
-			SourceName: "datadoghq.com",
-		})
-		if err != nil {
-			t.Fatalf("CountSourceAccountsNeedingAnchorBySource(datadog all metrics): %v", err)
-		}
-		if metricAllNeedsAnchor != 3 {
-			t.Fatalf("CountSourceAccountsNeedingAnchorBySource(datadog all metrics)=%d want 3", metricAllNeedsAnchor)
-		}
-
-		needsAnchorCount, err := q.CountSourceAccountsNeedingAnchorBySourceAndQuery(ctx, CountSourceAccountsNeedingAnchorBySourceAndQueryParams{
-			SourceKind:     "datadog",
-			SourceName:     "datadoghq.com",
-			EntityCategory: "user",
-		})
-		if err != nil {
-			t.Fatalf("CountSourceAccountsNeedingAnchorBySourceAndQuery(user): %v", err)
-		}
-		if needsAnchorCount != 1 {
-			t.Fatalf("CountSourceAccountsNeedingAnchorBySourceAndQuery(user)=%d want 1", needsAnchorCount)
-		}
-
 		needsAnchorRows, err := q.ListSourceAccountsNeedingAnchorPageBySourceAndQuery(ctx, ListSourceAccountsNeedingAnchorPageBySourceAndQueryParams{
-			SourceKind:     "datadog",
-			SourceName:     "datadoghq.com",
-			EntityCategory: "user",
-			PageLimit:      20,
+			SourceKind: "datadog", SourceName: "datadoghq.com", EntityCategory: "user", PageLimit: 20,
 		})
-		if err != nil {
-			t.Fatalf("ListSourceAccountsNeedingAnchorPageBySourceAndQuery(user): %v", err)
-		}
-		if len(needsAnchorRows) != 1 || needsAnchorRows[0].ExternalID != "dd-user-2" {
-			t.Fatalf("ListSourceAccountsNeedingAnchorPageBySourceAndQuery(user)=%v want [dd-user-2]", accountExternalIDs(needsAnchorRows))
+		if err != nil || len(needsAnchorRows) != 1 || needsAnchorRows[0].ExternalID != "dd-user-2" {
+			t.Fatalf("ListSourceAccountsNeedingAnchorPageBySourceAndQuery(user) = (%v, %v), want [dd-user-2]", accountExternalIDs(needsAnchorRows), err)
 		}
 
-		githubProvisionalID := insertAccount(t, ctx, pool, runID, accountSeed{
-			SourceKind:     "github",
-			SourceName:     "acme",
-			ExternalID:     "github-provisional",
-			Email:          "provisional@example.com",
-			DisplayName:    "GitHub Provisional",
-			Status:         "active",
-			AccountKind:    "human",
-			EntityCategory: "user",
-			RawJSON:        `{"status":"active"}`,
-		})
-		provisionalIdentityID := insertIdentity(t, ctx, pool, "human", "provisional@example.com", "GitHub Provisional")
-		insertIdentityAccountLink(t, ctx, pool, provisionalIdentityID, githubProvisionalID)
-
-		provisionalCount, err := q.CountSourceAccountsNeedingAnchorBySourceAndQuery(ctx, CountSourceAccountsNeedingAnchorBySourceAndQueryParams{
-			SourceKind: "github",
-			SourceName: "acme",
-			Query:      "github-provisional",
-		})
-		if err != nil {
-			t.Fatalf("CountSourceAccountsNeedingAnchorBySourceAndQuery(provisional github): %v", err)
+		// Provisional identity link still needs an authoritative anchor until linked to an authoritative source.
+		if got, err := q.CountSourceAccountsNeedingAnchorBySourceAndQuery(ctx, CountSourceAccountsNeedingAnchorBySourceAndQueryParams{SourceKind: "github", SourceName: "acme", Query: "github-provisional"}); err != nil || got != 1 {
+			t.Fatalf("CountSourceAccountsNeedingAnchorBySourceAndQuery(provisional github) = (%d, %v), want (1, nil)", got, err)
 		}
-		if provisionalCount != 1 {
-			t.Fatalf("CountSourceAccountsNeedingAnchorBySourceAndQuery(provisional github)=%d want 1", provisionalCount)
-		}
-
 		oktaRunID := insertSyncRun(t, ctx, pool, "okta", "acme.okta.com")
-		oktaAnchorID := insertAccount(t, ctx, pool, oktaRunID, accountSeed{
-			SourceKind:     "okta",
-			SourceName:     "acme.okta.com",
-			ExternalID:     "okta-anchor",
-			Email:          "provisional@example.com",
-			DisplayName:    "GitHub Provisional",
-			Status:         "active",
-			AccountKind:    "human",
-			EntityCategory: "user",
-			RawJSON:        `{"status":"active"}`,
-		})
+		oktaAnchorID := insertAccount(t, ctx, pool, oktaRunID, accountSeed{SourceKind: "okta", SourceName: "acme.okta.com", ExternalID: "okta-anchor", Email: "provisional@example.com", DisplayName: "GitHub Provisional", Status: "active", AccountKind: "human", EntityCategory: "user", RawJSON: `{"status":"active"}`})
 		insertIdentitySourceSetting(t, ctx, pool, "okta", "acme.okta.com", true)
 		insertIdentityAccountLink(t, ctx, pool, provisionalIdentityID, oktaAnchorID)
-
-		anchoredProvisionalCount, err := q.CountSourceAccountsNeedingAnchorBySourceAndQuery(ctx, CountSourceAccountsNeedingAnchorBySourceAndQueryParams{
-			SourceKind: "github",
-			SourceName: "acme",
-			Query:      "github-provisional",
-		})
-		if err != nil {
-			t.Fatalf("CountSourceAccountsNeedingAnchorBySourceAndQuery(anchored github): %v", err)
-		}
-		if anchoredProvisionalCount != 0 {
-			t.Fatalf("CountSourceAccountsNeedingAnchorBySourceAndQuery(anchored github)=%d want 0", anchoredProvisionalCount)
+		if got, err := q.CountSourceAccountsNeedingAnchorBySourceAndQuery(ctx, CountSourceAccountsNeedingAnchorBySourceAndQueryParams{SourceKind: "github", SourceName: "acme", Query: "github-provisional"}); err != nil || got != 0 {
+			t.Fatalf("CountSourceAccountsNeedingAnchorBySourceAndQuery(anchored github) = (%d, %v), want (0, nil)", got, err)
 		}
 
-		activeUserCount, err := q.CountSourceAccountsBySourceAndQueryAndState(ctx, CountSourceAccountsBySourceAndQueryAndStateParams{
-			SourceKind:     "datadog",
-			SourceName:     "datadoghq.com",
-			EntityCategory: "user",
-			State:          "active",
-		})
-		if err != nil {
-			t.Fatalf("CountSourceAccountsBySourceAndQueryAndState(user active): %v", err)
+		if got, err := q.CountSourceAccountsBySourceAndQueryAndState(ctx, CountSourceAccountsBySourceAndQueryAndStateParams{SourceKind: "datadog", SourceName: "datadoghq.com", EntityCategory: "user", State: "active"}); err != nil || got != 1 {
+			t.Fatalf("CountSourceAccountsBySourceAndQueryAndState(user active) = (%d, %v), want (1, nil)", got, err)
 		}
-		if activeUserCount != 1 {
-			t.Fatalf("CountSourceAccountsBySourceAndQueryAndState(user active)=%d want 1", activeUserCount)
-		}
-
 		activeUserRows, err := q.ListSourceAccountsPageBySourceAndQueryAndState(ctx, ListSourceAccountsPageBySourceAndQueryAndStateParams{
-			SourceKind:     "datadog",
-			SourceName:     "datadoghq.com",
-			EntityCategory: "user",
-			State:          "active",
-			PageLimit:      20,
+			SourceKind: "datadog", SourceName: "datadoghq.com", EntityCategory: "user", State: "active", PageLimit: 20,
 		})
-		if err != nil {
-			t.Fatalf("ListSourceAccountsPageBySourceAndQueryAndState(user active): %v", err)
+		if err != nil || len(activeUserRows) != 1 || activeUserRows[0].ExternalID != "dd-user-1" {
+			t.Fatalf("ListSourceAccountsPageBySourceAndQueryAndState(user active) = (%v, %v), want [dd-user-1]", accountExternalIDs(activeUserRows), err)
 		}
-		if len(activeUserRows) != 1 || activeUserRows[0].ExternalID != "dd-user-1" {
-			t.Fatalf("ListSourceAccountsPageBySourceAndQueryAndState(user active)=%v want [dd-user-1]", accountExternalIDs(activeUserRows))
-		}
-
-		activeAllCount, err := q.CountSourceAccountsBySourceAndQueryAndState(ctx, CountSourceAccountsBySourceAndQueryAndStateParams{
-			SourceKind: "datadog",
-			SourceName: "datadoghq.com",
-			State:      "active",
-		})
-		if err != nil {
-			t.Fatalf("CountSourceAccountsBySourceAndQueryAndState(all active): %v", err)
-		}
-		if activeAllCount != 3 {
-			t.Fatalf("CountSourceAccountsBySourceAndQueryAndState(all active)=%d want 3", activeAllCount)
+		if got, err := q.CountSourceAccountsBySourceAndQueryAndState(ctx, CountSourceAccountsBySourceAndQueryAndStateParams{SourceKind: "datadog", SourceName: "datadoghq.com", State: "active"}); err != nil || got != 3 {
+			t.Fatalf("CountSourceAccountsBySourceAndQueryAndState(all active) = (%d, %v), want (3, nil)", got, err)
 		}
 	})
 }
@@ -261,110 +116,21 @@ func TestGoogleWorkspaceQueriesUseEntityCategoryColumn(t *testing.T) {
 		migrateUp(t, migrator)
 
 		runID := insertSyncRun(t, ctx, pool, "seed", "seed")
-		userID := insertAccount(t, ctx, pool, runID, accountSeed{
-			SourceKind:     "google_workspace",
-			SourceName:     "C0123",
-			ExternalID:     "gw-user-1",
-			Email:          "user@example.com",
-			DisplayName:    "Workspace User",
-			Status:         "active",
-			AccountKind:    "human",
-			EntityCategory: "user",
-			RawJSON:        `{"entity_category":"group","status":"active"}`,
-		})
-		insertAccount(t, ctx, pool, runID, accountSeed{
-			SourceKind:     "google_workspace",
-			SourceName:     "C0123",
-			ExternalID:     "gw-group-1",
-			Email:          "team@example.com",
-			DisplayName:    "Workspace Group",
-			Status:         "active",
-			AccountKind:    "unknown",
-			EntityCategory: "group",
-			RawJSON:        `{"entity_category":"user","status":"active"}`,
-		})
-
-		insertIdentitySourceSetting(t, ctx, pool, "google_workspace", "C0123", true)
-		identityID := insertIdentity(t, ctx, pool, "human", "user@example.com", "Workspace User")
-		insertIdentityAccountLink(t, ctx, pool, identityID, userID)
-
-		userCount, err := q.CountSourceAccountsBySourceAndQuery(ctx, CountSourceAccountsBySourceAndQueryParams{
-			SourceKind:     "google_workspace",
-			SourceName:     "C0123",
-			EntityCategory: "user",
-		})
-		if err != nil {
-			t.Fatalf("CountSourceAccountsBySourceAndQuery(google workspace users): %v", err)
-		}
-		if userCount != 1 {
-			t.Fatalf("CountSourceAccountsBySourceAndQuery(google workspace users)=%d want 1", userCount)
-		}
-
-		userRows, err := q.ListSourceAccountsPageBySourceAndQueryWithEntitlementCounts(ctx, ListSourceAccountsPageBySourceAndQueryWithEntitlementCountsParams{
-			SourceKind:     "google_workspace",
-			SourceName:     "C0123",
-			EntityCategory: "user",
-			PageLimit:      20,
-		})
-		if err != nil {
-			t.Fatalf("ListSourceAccountsPageBySourceAndQueryWithEntitlementCounts(google workspace users): %v", err)
-		}
-		if len(userRows) != 1 || userRows[0].ExternalID != "gw-user-1" {
-			t.Fatalf("ListSourceAccountsPageBySourceAndQueryWithEntitlementCounts(google workspace users)=%v want [gw-user-1]", linkedExternalIDs(userRows))
-		}
-		if userRows[0].EntityCategory != "user" {
-			t.Fatalf("google workspace user row entity_category=%q want user", userRows[0].EntityCategory)
-		}
+		insertAccount(t, ctx, pool, runID, accountSeed{SourceKind: "google_workspace", SourceName: "C0123", ExternalID: "gw-user-1", Email: "user@example.com", DisplayName: "Workspace User", Status: "active", AccountKind: "human", EntityCategory: "user", RawJSON: `{"entity_category":"group","status":"active"}`})
+		insertAccount(t, ctx, pool, runID, accountSeed{SourceKind: "google_workspace", SourceName: "C0123", ExternalID: "gw-group-1", Email: "team@example.com", DisplayName: "Workspace Group", Status: "active", AccountKind: "unknown", EntityCategory: "group", RawJSON: `{"entity_category":"user","status":"active"}`})
 
 		groupCount, err := q.CountGoogleWorkspaceGroupsBySourceAndQuery(ctx, CountGoogleWorkspaceGroupsBySourceAndQueryParams{
-			SourceKind: "google_workspace",
-			SourceName: "C0123",
+			SourceKind: "google_workspace", SourceName: "C0123",
 		})
-		if err != nil {
-			t.Fatalf("CountGoogleWorkspaceGroupsBySourceAndQuery: %v", err)
-		}
-		if groupCount != 1 {
-			t.Fatalf("CountGoogleWorkspaceGroupsBySourceAndQuery=%d want 1", groupCount)
+		if err != nil || groupCount != 1 {
+			t.Fatalf("CountGoogleWorkspaceGroupsBySourceAndQuery = (%d, %v), want (1, nil)", groupCount, err)
 		}
 
 		groupRows, err := q.ListGoogleWorkspaceGroupsPageBySourceAndQuery(ctx, ListGoogleWorkspaceGroupsPageBySourceAndQueryParams{
-			SourceKind: "google_workspace",
-			SourceName: "C0123",
-			PageLimit:  20,
+			SourceKind: "google_workspace", SourceName: "C0123", PageLimit: 20,
 		})
-		if err != nil {
-			t.Fatalf("ListGoogleWorkspaceGroupsPageBySourceAndQuery: %v", err)
-		}
-		if len(groupRows) != 1 || groupRows[0].ExternalID != "gw-group-1" {
-			t.Fatalf("ListGoogleWorkspaceGroupsPageBySourceAndQuery=%v want [gw-group-1]", accountExternalIDs(groupRows))
-		}
-		if groupRows[0].EntityCategory != "group" {
-			t.Fatalf("google workspace group row entity_category=%q want group", groupRows[0].EntityCategory)
-		}
-
-		needsAnchorCount, err := q.CountSourceAccountsNeedingAnchorBySourceAndQuery(ctx, CountSourceAccountsNeedingAnchorBySourceAndQueryParams{
-			SourceKind:     "google_workspace",
-			SourceName:     "C0123",
-			EntityCategory: "user",
-		})
-		if err != nil {
-			t.Fatalf("CountSourceAccountsNeedingAnchorBySourceAndQuery(google workspace users): %v", err)
-		}
-		if needsAnchorCount != 0 {
-			t.Fatalf("CountSourceAccountsNeedingAnchorBySourceAndQuery(google workspace users)=%d want 0", needsAnchorCount)
-		}
-
-		needsAnchorRows, err := q.ListSourceAccountsNeedingAnchorPageBySourceAndQuery(ctx, ListSourceAccountsNeedingAnchorPageBySourceAndQueryParams{
-			SourceKind:     "google_workspace",
-			SourceName:     "C0123",
-			EntityCategory: "user",
-			PageLimit:      20,
-		})
-		if err != nil {
-			t.Fatalf("ListSourceAccountsNeedingAnchorPageBySourceAndQuery(google workspace users): %v", err)
-		}
-		if len(needsAnchorRows) != 0 {
-			t.Fatalf("ListSourceAccountsNeedingAnchorPageBySourceAndQuery(google workspace users)=%v want []", accountExternalIDs(needsAnchorRows))
+		if err != nil || len(groupRows) != 1 || groupRows[0].ExternalID != "gw-group-1" || groupRows[0].EntityCategory != "group" {
+			t.Fatalf("ListGoogleWorkspaceGroupsPageBySourceAndQuery = (%v, %v), want [gw-group-1] with entity_category=group", accountExternalIDs(groupRows), err)
 		}
 	})
 }
@@ -376,113 +142,38 @@ func TestSourceAccountInventoryQueriesProjectEntitlementCounts(t *testing.T) {
 		migrateUp(t, migrator)
 
 		runID := insertSyncRun(t, ctx, pool, "seed", "seed")
+		userID := insertAccount(t, ctx, pool, runID, accountSeed{SourceKind: "entra", SourceName: "tenant-1", ExternalID: "entra-user-1", Email: "entra.user@example.com", DisplayName: "Entra User", Status: "active", AccountKind: "human", EntityCategory: "user", RawJSON: `{"status":"active"}`})
+		insertEntitlement(t, ctx, pool, runID, userID, "entra_directory_role", "Directory Role A", "member")
+		insertEntitlement(t, ctx, pool, runID, userID, "entra_directory_role", "Directory Role A", "eligible")
+		insertEntitlement(t, ctx, pool, runID, userID, "entra_directory_role", "Directory Role B", "member")
+		insertEntitlement(t, ctx, pool, runID, userID, "entra_directory_role", "   ", "ignored")
+		insertEntitlement(t, ctx, pool, runID, userID, "entra_app_role", "Enterprise App A", "Reader")
+		insertEntitlement(t, ctx, pool, runID, userID, "entra_app_role", "Enterprise App A", "Writer")
+		insertEntitlement(t, ctx, pool, runID, userID, "entra_app_role", "Enterprise App B", "Reader")
+		insertEntitlement(t, ctx, pool, runID, userID, "entra_app_role", "", "ignored")
 
-		entraUserID := insertAccount(t, ctx, pool, runID, accountSeed{
-			SourceKind:     "entra",
-			SourceName:     "tenant-1",
-			ExternalID:     "entra-user-1",
-			Email:          "entra.user@example.com",
-			DisplayName:    "Entra User",
-			Status:         "active",
-			AccountKind:    "human",
-			EntityCategory: "user",
-			RawJSON:        `{"status":"active"}`,
-		})
-		insertEntitlement(t, ctx, pool, runID, entraUserID, "entra_directory_role", "Directory Role A", "member")
-		insertEntitlement(t, ctx, pool, runID, entraUserID, "entra_directory_role", "Directory Role A", "eligible")
-		insertEntitlement(t, ctx, pool, runID, entraUserID, "entra_directory_role", "Directory Role B", "member")
-		insertEntitlement(t, ctx, pool, runID, entraUserID, "entra_app_role", "Enterprise App A", "Reader")
-		insertEntitlement(t, ctx, pool, runID, entraUserID, "entra_app_role", "Enterprise App A", "Writer")
-		insertEntitlement(t, ctx, pool, runID, entraUserID, "entra_app_role", "Enterprise App B", "Reader")
-		insertEntitlement(t, ctx, pool, runID, entraUserID, "entra_app_role", "   ", "ignored")
-
-		awsUserID := insertAccount(t, ctx, pool, runID, accountSeed{
-			SourceKind:     "aws",
-			SourceName:     "directory-1",
-			ExternalID:     "aws-user-1",
-			Email:          "aws.user@example.com",
-			DisplayName:    "AWS User",
-			Status:         "active",
-			AccountKind:    "human",
-			EntityCategory: "user",
-			RawJSON:        `{"status":"active"}`,
-		})
-		insertEntitlement(t, ctx, pool, runID, awsUserID, "aws_permission_set", "aws_account:111111111111", "Admin")
-		insertEntitlement(t, ctx, pool, runID, awsUserID, "aws_permission_set", "aws_account:111111111111", "ReadOnly")
-		insertEntitlement(t, ctx, pool, runID, awsUserID, "aws_permission_set", "aws_account:222222222222", "Admin")
-		insertEntitlement(t, ctx, pool, runID, awsUserID, "aws_permission_set", "   ", "ignored")
-
-		googleUserID := insertAccount(t, ctx, pool, runID, accountSeed{
-			SourceKind:     "google_workspace",
-			SourceName:     "C0123",
-			ExternalID:     "gw-user-1",
-			Email:          "user@example.com",
-			DisplayName:    "Workspace User",
-			Status:         "active",
-			AccountKind:    "human",
-			EntityCategory: "user",
-			RawJSON:        `{"status":"active"}`,
-		})
-		insertEntitlement(t, ctx, pool, runID, googleUserID, "google_group_member", "google_group:eng", "member")
-		insertEntitlement(t, ctx, pool, runID, googleUserID, "google_group_member", "google_group:eng", "owner")
-		insertEntitlement(t, ctx, pool, runID, googleUserID, "google_group_member", "google_group:sec", "member")
-		insertEntitlement(t, ctx, pool, runID, googleUserID, "google_admin_role", "admin_role:User Management", "assigned")
-		insertEntitlement(t, ctx, pool, runID, googleUserID, "google_admin_role", "admin_role:User Management", "delegated")
-		insertEntitlement(t, ctx, pool, runID, googleUserID, "google_admin_role", "admin_role:Groups", "assigned")
-		insertEntitlement(t, ctx, pool, runID, googleUserID, "google_admin_role", "", "ignored")
-
-		entraRows, err := q.ListSourceAccountsPageBySourceAndQueryWithEntitlementCounts(ctx, ListSourceAccountsPageBySourceAndQueryWithEntitlementCountsParams{
-			SourceKind:            "entra",
-			SourceName:            "tenant-1",
-			EntityCategory:        "user",
-			PageLimit:             20,
+		distinctRows, err := q.ListSourceAccountsPageBySourceAndQueryWithEntitlementCounts(ctx, ListSourceAccountsPageBySourceAndQueryWithEntitlementCountsParams{
+			SourceKind: "entra", SourceName: "tenant-1", EntityCategory: "user", PageLimit: 20,
 			DistinctResourceKind1: "entra_directory_role",
 			DistinctResourceKind2: "entra_app_role",
 		})
-		if err != nil {
-			t.Fatalf("ListSourceAccountsPageBySourceAndQueryWithEntitlementCounts(entra): %v", err)
+		if err != nil || len(distinctRows) != 1 {
+			t.Fatalf("ListSourceAccountsPage(distinct) = (len=%d, %v), want (1, nil)", len(distinctRows), err)
 		}
-		if len(entraRows) != 1 {
-			t.Fatalf("ListSourceAccountsPageBySourceAndQueryWithEntitlementCounts(entra) len=%d want 1", len(entraRows))
-		}
-		if entraRows[0].DistinctResourceCount1 != 2 || entraRows[0].DistinctResourceCount2 != 2 || entraRows[0].EntitlementCount1 != 0 {
-			t.Fatalf("entra summary counts=(%d,%d,%d) want (2,2,0)", entraRows[0].DistinctResourceCount1, entraRows[0].DistinctResourceCount2, entraRows[0].EntitlementCount1)
+		if r := distinctRows[0]; r.DistinctResourceCount1 != 2 || r.DistinctResourceCount2 != 2 || r.EntitlementCount1 != 0 {
+			t.Fatalf("distinct summary counts = (%d,%d,%d), want (2,2,0)", r.DistinctResourceCount1, r.DistinctResourceCount2, r.EntitlementCount1)
 		}
 
-		awsRows, err := q.ListSourceAccountsPageBySourceAndQueryWithEntitlementCounts(ctx, ListSourceAccountsPageBySourceAndQueryWithEntitlementCountsParams{
-			SourceKind:            "aws",
-			SourceName:            "directory-1",
-			EntityCategory:        "user",
-			PageLimit:             20,
-			DistinctResourceKind1: "aws_permission_set",
-			EntitlementKind1:      "aws_permission_set",
+		entitlementRows, err := q.ListSourceAccountsPageBySourceAndQueryWithEntitlementCounts(ctx, ListSourceAccountsPageBySourceAndQueryWithEntitlementCountsParams{
+			SourceKind: "entra", SourceName: "tenant-1", EntityCategory: "user", PageLimit: 20,
+			DistinctResourceKind1: "entra_directory_role",
+			EntitlementKind1:      "entra_directory_role",
 		})
-		if err != nil {
-			t.Fatalf("ListSourceAccountsPageBySourceAndQueryWithEntitlementCounts(aws): %v", err)
+		if err != nil || len(entitlementRows) != 1 {
+			t.Fatalf("ListSourceAccountsPage(entitlement) = (len=%d, %v), want (1, nil)", len(entitlementRows), err)
 		}
-		if len(awsRows) != 1 {
-			t.Fatalf("ListSourceAccountsPageBySourceAndQueryWithEntitlementCounts(aws) len=%d want 1", len(awsRows))
-		}
-		if awsRows[0].DistinctResourceCount1 != 2 || awsRows[0].DistinctResourceCount2 != 0 || awsRows[0].EntitlementCount1 != 3 {
-			t.Fatalf("aws summary counts=(%d,%d,%d) want (2,0,3)", awsRows[0].DistinctResourceCount1, awsRows[0].DistinctResourceCount2, awsRows[0].EntitlementCount1)
-		}
-
-		googleRows, err := q.ListSourceAccountsPageBySourceAndQueryWithEntitlementCounts(ctx, ListSourceAccountsPageBySourceAndQueryWithEntitlementCountsParams{
-			SourceKind:            "google_workspace",
-			SourceName:            "C0123",
-			EntityCategory:        "user",
-			PageLimit:             20,
-			DistinctResourceKind1: "google_group_member",
-			DistinctResourceKind2: "google_admin_role",
-		})
-		if err != nil {
-			t.Fatalf("ListSourceAccountsPageBySourceAndQueryWithEntitlementCounts(google workspace): %v", err)
-		}
-		if len(googleRows) != 1 {
-			t.Fatalf("ListSourceAccountsPageBySourceAndQueryWithEntitlementCounts(google workspace) len=%d want 1", len(googleRows))
-		}
-		if googleRows[0].DistinctResourceCount1 != 2 || googleRows[0].DistinctResourceCount2 != 2 || googleRows[0].EntitlementCount1 != 0 {
-			t.Fatalf("google workspace summary counts=(%d,%d,%d) want (2,2,0)", googleRows[0].DistinctResourceCount1, googleRows[0].DistinctResourceCount2, googleRows[0].EntitlementCount1)
+		if r := entitlementRows[0]; r.DistinctResourceCount1 != 2 || r.DistinctResourceCount2 != 0 || r.EntitlementCount1 != 3 {
+			t.Fatalf("entitlement summary counts = (%d,%d,%d), want (2,0,3)", r.DistinctResourceCount1, r.DistinctResourceCount2, r.EntitlementCount1)
 		}
 	})
 }

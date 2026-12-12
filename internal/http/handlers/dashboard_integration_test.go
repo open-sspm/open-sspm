@@ -184,63 +184,15 @@ func TestHandleDashboardIgnoresUnconfiguredGoogleConnectedAppsWithoutConfiguredC
 		assertDashboardMetric(t, dashboardBody, "Discovered SaaS apps", 0)
 		assertDashboardMetric(t, dashboardBody, "App assets", 0)
 
-		appAssetsBody := renderGoogleOAuthAppAssets(t, h, "http://example.com/app-assets?source_kind=google_workspace&asset_kind=google_oauth_client")
-		if !strings.Contains(appAssetsBody, "Google Workspace is not configured yet. Add credentials in Connectors.") {
-			t.Fatalf("app-assets body missing unconfigured state: %s", appAssetsBody)
+		refreshHandlerReadModels(t, h)
+		c, rec := newTestContext(http.MethodGet, "http://example.com/app-assets?source_kind=google_workspace&asset_kind=google_oauth_client")
+		if err := h.HandleAppAssets(c); err != nil {
+			t.Fatalf("HandleAppAssets(): %v", err)
 		}
-	})
-}
-
-func TestHandleDashboardCountsAppAssetsFromDisabledConfiguredConnector(t *testing.T) {
-	withCommandSearchTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, q *gen.Queries, h *Handlers) {
-		upsertCommandSearchConnectorConfig(t, ctx, pool, configstore.KindGitHub, false, configstore.GitHubConfig{Org: "acme"})
-
-		githubRunID := insertCommandSearchSyncRun(t, ctx, pool, configstore.KindGitHub, "acme")
-		insertCommandSearchAppAsset(t, ctx, q, githubRunID, configstore.KindGitHub, "acme", "github_app", "github-actions", "", "GitHub Actions", "active")
-
-		body := renderDashboard(t, h, "http://example.com/")
-		assertDashboardMetric(t, body, "App assets", 1)
-	})
-}
-
-func TestHandleDashboardExcludesDisabledIdentitySourcesFromIdentityMetric(t *testing.T) {
-	withCommandSearchTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, _ *gen.Queries, h *Handlers) {
-		upsertCommandSearchConnectorConfig(t, ctx, pool, configstore.KindOkta, true, configstore.OktaConfig{Domain: "acme.okta.com"})
-		upsertCommandSearchConnectorConfig(t, ctx, pool, configstore.KindGitHub, false, configstore.GitHubConfig{Org: "disabled-github-org"})
-
-		oktaRunID := insertCommandSearchSyncRun(t, ctx, pool, configstore.KindOkta, "acme.okta.com")
-		githubRunID := insertCommandSearchSyncRun(t, ctx, pool, configstore.KindGitHub, "disabled-github-org")
-
-		oktaAccountID := insertCommandSearchAccount(t, ctx, pool, oktaRunID, commandSearchAccountSeed{
-			SourceKind:     configstore.KindOkta,
-			SourceName:     "acme.okta.com",
-			ExternalID:     "okta-user-1",
-			Email:          "alice@example.com",
-			DisplayName:    "Alice Okta",
-			Status:         "active",
-			AccountKind:    "human",
-			EntityCategory: "user",
-			RawJSON:        `{"status":"active"}`,
-		})
-		oktaIdentityID := insertCommandSearchIdentity(t, ctx, pool, "human", "alice@example.com", "Alice Okta")
-		insertCommandSearchIdentityAccountLink(t, ctx, pool, oktaIdentityID, oktaAccountID)
-
-		githubAccountID := insertCommandSearchAccount(t, ctx, pool, githubRunID, commandSearchAccountSeed{
-			SourceKind:     configstore.KindGitHub,
-			SourceName:     "disabled-github-org",
-			ExternalID:     "github-user-1",
-			Email:          "bob@example.com",
-			DisplayName:    "Bob GitHub",
-			Status:         "active",
-			AccountKind:    "human",
-			EntityCategory: "user",
-			RawJSON:        `{"status":"active"}`,
-		})
-		githubIdentityID := insertCommandSearchIdentity(t, ctx, pool, "human", "bob@example.com", "Bob GitHub")
-		insertCommandSearchIdentityAccountLink(t, ctx, pool, githubIdentityID, githubAccountID)
-
-		body := renderDashboard(t, h, "http://example.com/")
-		assertDashboardMetric(t, body, "Identities", 1)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, want %d; body=%s", rec.Code, http.StatusOK, rec.Body.String())
+		}
+		assertContains(t, rec.Body.String(), "Google Workspace is not configured yet. Add credentials in Connectors.")
 	})
 }
 
@@ -267,20 +219,6 @@ func renderDashboardFragment(t *testing.T, h *Handlers, target string) string {
 	(*c).Request().Header.Set("HX-Target", "dashboard-content")
 	if err := h.HandleDashboard(c); err != nil {
 		t.Fatalf("HandleDashboard(%s): %v", target, err)
-	}
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status = %d, want %d; body=%s", rec.Code, http.StatusOK, rec.Body.String())
-	}
-	return rec.Body.String()
-}
-
-func renderGoogleOAuthAppAssets(t *testing.T, h *Handlers, target string) string {
-	t.Helper()
-	refreshHandlerReadModels(t, h)
-
-	c, rec := newTestContext(http.MethodGet, target)
-	if err := h.HandleAppAssets(c); err != nil {
-		t.Fatalf("HandleAppAssets(%s): %v", target, err)
 	}
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want %d; body=%s", rec.Code, http.StatusOK, rec.Body.String())

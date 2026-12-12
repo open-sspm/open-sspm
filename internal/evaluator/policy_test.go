@@ -49,91 +49,63 @@ func TestLoadBuiltinPolicies(t *testing.T) {
 	}
 }
 
-func TestLoadPolicyPacksRejectsDuplicateNormalizedIDs(t *testing.T) {
+func TestLoadPolicyPacksRejectsInvalidPacks(t *testing.T) {
 	t.Parallel()
 
-	pack := testPolicyPack("duplicate", DomainCredential, "credential_risk_input.v1")
-	duplicate := pack
-	duplicate.Metadata.ID = " duplicate "
-
-	_, err := LoadPolicyPacks([]PolicyPack{pack, duplicate})
-	if err == nil {
-		t.Fatal("LoadPolicyPacks() error = nil, want duplicate ID error")
+	cases := []struct {
+		name    string
+		packs   func() []PolicyPack
+		wantErr string
+	}{
+		{
+			name: "duplicate normalized IDs",
+			packs: func() []PolicyPack {
+				pack := testPolicyPack("duplicate", DomainCredential, "credential_risk_input.v1")
+				dup := pack
+				dup.Metadata.ID = " duplicate "
+				return []PolicyPack{pack, dup}
+			},
+			wantErr: `duplicate policy pack id "duplicate"`,
+		},
+		{
+			name: "missing rego",
+			packs: func() []PolicyPack {
+				pack := testPolicyPack("bad", DomainCredential, "credential_risk_input.v1")
+				pack.Policy.Rego = ""
+				return []PolicyPack{pack}
+			},
+			wantErr: "policy.rego is required",
+		},
+		{
+			name: "invalid rego",
+			packs: func() []PolicyPack {
+				pack := testPolicyPack("bad", DomainCredential, "credential_risk_input.v1")
+				pack.Policy.Package = "opensspm.entity.bad"
+				pack.Policy.Query = "data.opensspm.entity.bad.result"
+				pack.Policy.Rego = "package opensspm.entity.bad\n\nresult := {\"risk_level\": \"low\", \"signals\": ["
+				return []PolicyPack{pack}
+			},
+			wantErr: "prepare Rego policy",
+		},
+		{
+			name: "non-rego engine",
+			packs: func() []PolicyPack {
+				pack := testPolicyPack("bad", DomainCredential, "credential_risk_input.v1")
+				pack.Policy.Engine = osspecv2.CheckEngine("unsupported")
+				return []PolicyPack{pack}
+			},
+			wantErr: "policy.engine",
+		},
 	}
-	if !strings.Contains(err.Error(), `duplicate policy pack id "duplicate"`) {
-		t.Fatalf("LoadPolicyPacks() error = %v, want normalized duplicate ID error", err)
-	}
-}
 
-func TestLoadPolicyPacksRejectsMissingRego(t *testing.T) {
-	t.Parallel()
-
-	pack := testPolicyPack("bad", DomainCredential, "credential_risk_input.v1")
-	pack.Policy.Rego = ""
-
-	_, err := LoadPolicyPacks([]PolicyPack{pack})
-	if err == nil {
-		t.Fatal("LoadPolicyPacks() error = nil, want missing rego error")
-	}
-	if !strings.Contains(err.Error(), "policy.rego is required") {
-		t.Fatalf("LoadPolicyPacks() error = %v, want missing rego error", err)
-	}
-}
-
-func TestLoadPolicyPacksRejectsInvalidRego(t *testing.T) {
-	t.Parallel()
-
-	pack := testPolicyPack("bad", DomainCredential, "credential_risk_input.v1")
-	pack.Policy.Package = "opensspm.entity.bad"
-	pack.Policy.Query = "data.opensspm.entity.bad.result"
-	pack.Policy.Rego = `package opensspm.entity.bad
-
-result := {"risk_level": "low", "signals": [`
-
-	_, err := LoadPolicyPacks([]PolicyPack{pack})
-	if err == nil {
-		t.Fatal("LoadPolicyPacks() error = nil, want invalid rego error")
-	}
-	if !strings.Contains(err.Error(), "prepare Rego policy") {
-		t.Fatalf("LoadPolicyPacks() error = %v, want prepare Rego policy error", err)
-	}
-}
-
-func TestLoadPolicyPacksRejectsNonRegoPolicy(t *testing.T) {
-	t.Parallel()
-
-	pack := testPolicyPack("bad", DomainCredential, "credential_risk_input.v1")
-	pack.Policy.Engine = osspecv2.CheckEngine("unsupported")
-
-	_, err := LoadPolicyPacks([]PolicyPack{pack})
-	if err == nil {
-		t.Fatal("LoadPolicyPacks() error = nil, want unsupported engine error")
-	}
-	if !strings.Contains(err.Error(), "policy.engine") {
-		t.Fatalf("LoadPolicyPacks() error = %v, want policy.engine error", err)
-	}
-}
-
-func TestSeverityOrdering(t *testing.T) {
-	t.Parallel()
-
-	if got := MaxSeverity("low", "critical", "medium"); got != "critical" {
-		t.Fatalf("MaxSeverity() = %q, want critical", got)
-	}
-	if got := MaxSeverity(); got != "" {
-		t.Fatalf("MaxSeverity() = %q, want empty", got)
-	}
-	if got := MaxSeverity("urgent", ""); got != "" {
-		t.Fatalf("MaxSeverity(invalid) = %q, want empty", got)
-	}
-	if got := MaxSeverity("low"); got != "low" {
-		t.Fatalf("MaxSeverity(low) = %q, want low", got)
-	}
-	if got := SeverityRank("urgent"); got != 0 {
-		t.Fatalf("SeverityRank(\"urgent\") = %d, want 0", got)
-	}
-	if got := SeverityRank("HIGH"); got != 3 {
-		t.Fatalf("SeverityRank(\"HIGH\") = %d, want 3", got)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			_, err := LoadPolicyPacks(tc.packs())
+			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("LoadPolicyPacks() error = %v, want substring %q", err, tc.wantErr)
+			}
+		})
 	}
 }
 

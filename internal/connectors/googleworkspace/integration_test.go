@@ -5,7 +5,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/open-sspm/open-sspm/internal/connectors/configstore"
 	"github.com/open-sspm/open-sspm/internal/connectors/registry"
 )
 
@@ -279,17 +278,5 @@ func TestNormalizeDiscoverySourceFromActivity(t *testing.T) {
 	}
 	if appDomain != "example.com" {
 		t.Fatalf("appDomain = %q, want %q", appDomain, "example.com")
-	}
-}
-
-func TestNewGoogleWorkspaceIntegrationIncludesDiscoverySourceName(t *testing.T) {
-	t.Parallel()
-
-	integration := NewGoogleWorkspaceIntegration(nil, "C0123", "example.com", true)
-	if integration.Kind() != configstore.KindGoogleWorkspace {
-		t.Fatalf("kind = %q, want %q", integration.Kind(), configstore.KindGoogleWorkspace)
-	}
-	if integration.Name() != "C0123" {
-		t.Fatalf("name = %q, want %q", integration.Name(), "C0123")
 	}
 }

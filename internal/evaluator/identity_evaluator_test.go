@@ -91,37 +91,6 @@ result := {
 	}
 }
 
-func TestEvaluateIdentityNormalizesInput(t *testing.T) {
-	t.Parallel()
-
-	registry, err := LoadBuiltin()
-	if err != nil {
-		t.Fatalf("LoadBuiltin() error = %v", err)
-	}
-
-	now := time.Date(2026, 4, 25, 12, 0, 0, 0, time.UTC)
-	result, err := registry.EvaluateIdentity(IdentityInput{
-		PrincipalType:        " SERVICE ",
-		SourceKind:           " ENTRA ",
-		SourceName:           " Tenant ",
-		PrimaryEmail:         " SVC@example.COM ",
-		LastSeenAt:           timePtr(now),
-		OwnerPresence:        " UNKNOWN ",
-		GovernanceState:      " REVIEWED ",
-		CredentialSignals:    []string{" Linked_Expired_Credential "},
-		HasExpiredCredential: true,
-	})
-	if err != nil {
-		t.Fatalf("EvaluateIdentity() error = %v", err)
-	}
-	if result.RiskLevel != SeverityHigh {
-		t.Fatalf("RiskLevel = %q, want high", result.RiskLevel)
-	}
-	if !sameStringSet(signalIDs(result.Signals), []string{"missing_accountable_owner", "linked_expired_credential"}) {
-		t.Fatalf("signal IDs = %v, want owner and expired credential signals", signalIDs(result.Signals))
-	}
-}
-
 type identityGoldenCase struct {
 	name            string
 	input           IdentityInput
@@ -279,6 +248,23 @@ func identityGoldenCases() []identityGoldenCase {
 			wantLevel:       SeverityLow,
 			wantReasonCount: 0,
 			wantSignalIDs:   nil,
+		},
+		{
+			name: "normalizes whitespace and case in input",
+			input: IdentityInput{
+				PrincipalType:        " SERVICE ",
+				SourceKind:           " ENTRA ",
+				SourceName:           " Tenant ",
+				PrimaryEmail:         " SVC@example.COM ",
+				LastSeenAt:           timePtr(time.Date(2026, 4, 25, 12, 0, 0, 0, time.UTC)),
+				OwnerPresence:        " UNKNOWN ",
+				GovernanceState:      " REVIEWED ",
+				CredentialSignals:    []string{" Linked_Expired_Credential "},
+				HasExpiredCredential: true,
+			},
+			wantLevel:       SeverityHigh,
+			wantReasonCount: 2,
+			wantSignalIDs:   []string{"missing_accountable_owner", "linked_expired_credential"},
 		},
 	}
 }

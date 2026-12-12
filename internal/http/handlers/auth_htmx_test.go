@@ -28,79 +28,77 @@ func newAuthHandlerWithSessionContext(t *testing.T, c *echo.Context) *Handlers {
 	return &Handlers{Sessions: sessions}
 }
 
-func TestHandleLogoutPostRedirectsNormallyForNonHTMX(t *testing.T) {
-	c, rec := newTestContext(http.MethodPost, "http://example.com/logout")
-	h := newAuthHandlerWithSessionContext(t, c)
-
-	if err := h.HandleLogoutPost(c); err != nil {
-		t.Fatalf("HandleLogoutPost() error = %v", err)
+func TestHandleLogoutPostRedirectsByRequestKind(t *testing.T) {
+	cases := []struct {
+		name           string
+		headers        map[string]string
+		wantStatus     int
+		wantLocation   string
+		wantHXRedirect string
+		wantHXLocation string
+		wantFlash      bool
+		wantVaryHX     bool
+	}{
+		{
+			name:         "non-htmx",
+			wantStatus:   http.StatusSeeOther,
+			wantLocation: "/login",
+			wantVaryHX:   true,
+		},
+		{
+			name:           "htmx",
+			headers:        map[string]string{"HX-Request": "true"},
+			wantStatus:     http.StatusOK,
+			wantHXRedirect: "/login",
+			wantFlash:      true,
+			wantVaryHX:     true,
+		},
+		{
+			name:           "boosted htmx",
+			headers:        map[string]string{"HX-Request": "true", "HX-Boosted": "true"},
+			wantStatus:     http.StatusOK,
+			wantHXLocation: "/login",
+			wantFlash:      true,
+		},
 	}
 
-	if rec.Code != http.StatusSeeOther {
-		t.Fatalf("status = %d, want %d", rec.Code, http.StatusSeeOther)
-	}
-	if got := rec.Header().Get("Location"); got != "/login" {
-		t.Fatalf("Location = %q, want %q", got, "/login")
-	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			c, rec := newTestContext(http.MethodPost, "http://example.com/logout")
+			for k, v := range tc.headers {
+				c.Request().Header.Set(k, v)
+			}
+			h := newAuthHandlerWithSessionContext(t, c)
 
-	vary := parseVaryHeader(rec.Header().Get("Vary"))
-	if vary["hx-request"] != 1 {
-		t.Fatalf("Vary header missing hx-request: %v", vary)
-	}
-}
-
-func TestHandleLogoutPostUsesHXRedirectForHTMX(t *testing.T) {
-	c, rec := newTestContext(http.MethodPost, "http://example.com/logout")
-	c.Request().Header.Set("HX-Request", "true")
-	h := newAuthHandlerWithSessionContext(t, c)
-
-	if err := h.HandleLogoutPost(c); err != nil {
-		t.Fatalf("HandleLogoutPost() error = %v", err)
-	}
-
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status = %d, want %d", rec.Code, http.StatusOK)
-	}
-	if got := rec.Header().Get("HX-Redirect"); got != "/login" {
-		t.Fatalf("HX-Redirect = %q, want %q", got, "/login")
-	}
-	if got := rec.Header().Get("HX-Trigger"); got != "" {
-		t.Fatalf("HX-Trigger = %q, want empty so flash survives redirect", got)
-	}
-	if !hasSetCookie(rec, flashToastCookieName) {
-		t.Fatalf("Set-Cookie missing %s: %v", flashToastCookieName, rec.Header().Values(echo.HeaderSetCookie))
-	}
-
-	vary := parseVaryHeader(rec.Header().Get("Vary"))
-	if vary["hx-request"] != 1 {
-		t.Fatalf("Vary header missing hx-request: %v", vary)
-	}
-}
-
-func TestHandleLogoutPostUsesHXLocationForBoostedHTMX(t *testing.T) {
-	c, rec := newTestContext(http.MethodPost, "http://example.com/logout")
-	c.Request().Header.Set("HX-Request", "true")
-	c.Request().Header.Set("HX-Boosted", "true")
-	h := newAuthHandlerWithSessionContext(t, c)
-
-	if err := h.HandleLogoutPost(c); err != nil {
-		t.Fatalf("HandleLogoutPost() error = %v", err)
-	}
-
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status = %d, want %d", rec.Code, http.StatusOK)
-	}
-	if got := rec.Header().Get("HX-Location"); got != "/login" {
-		t.Fatalf("HX-Location = %q, want %q", got, "/login")
-	}
-	if got := rec.Header().Get("HX-Redirect"); got != "" {
-		t.Fatalf("HX-Redirect = %q, want empty for boosted request", got)
-	}
-	if got := rec.Header().Get("HX-Trigger"); got != "" {
-		t.Fatalf("HX-Trigger = %q, want empty so flash survives navigation", got)
-	}
-	if !hasSetCookie(rec, flashToastCookieName) {
-		t.Fatalf("Set-Cookie missing %s: %v", flashToastCookieName, rec.Header().Values(echo.HeaderSetCookie))
+			if err := h.HandleLogoutPost(c); err != nil {
+				t.Fatalf("HandleLogoutPost() error = %v", err)
+			}
+			if rec.Code != tc.wantStatus {
+				t.Fatalf("status = %d, want %d", rec.Code, tc.wantStatus)
+			}
+			if got := rec.Header().Get("Location"); got != tc.wantLocation {
+				t.Fatalf("Location = %q, want %q", got, tc.wantLocation)
+			}
+			if got := rec.Header().Get("HX-Redirect"); got != tc.wantHXRedirect {
+				t.Fatalf("HX-Redirect = %q, want %q", got, tc.wantHXRedirect)
+			}
+			if got := rec.Header().Get("HX-Location"); got != tc.wantHXLocation {
+				t.Fatalf("HX-Location = %q, want %q", got, tc.wantHXLocation)
+			}
+			if tc.wantFlash {
+				if got := rec.Header().Get("HX-Trigger"); got != "" {
+					t.Fatalf("HX-Trigger = %q, want empty so flash survives redirect", got)
+				}
+				if !hasSetCookie(rec, flashToastCookieName) {
+					t.Fatalf("Set-Cookie missing %s: %v", flashToastCookieName, rec.Header().Values(echo.HeaderSetCookie))
+				}
+			}
+			if tc.wantVaryHX {
+				if vary := parseVaryHeader(rec.Header().Get("Vary")); vary["hx-request"] != 1 {
+					t.Fatalf("Vary header missing hx-request: %v", vary)
+				}
+			}
+		})
 	}
 }
 

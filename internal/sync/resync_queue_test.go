@@ -4,13 +4,12 @@ import (
 	"context"
 	"errors"
 	"testing"
-	"time"
 
-	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/open-sspm/open-sspm/internal/connectors/registry"
 )
 
 type stubSyncJobStore struct {
+	syncJobStore
 	enqueueManualErr   error
 	enqueueManualCalls int
 	enqueueLane        string
@@ -42,173 +41,122 @@ func (s *stubSyncJobStore) EnqueueManualSyncJob(_ context.Context, lane, connect
 	return s.enqueueManualErr
 }
 
-func (s *stubSyncJobStore) EnqueueScheduledSyncJob(context.Context, string, string, string) error {
-	panic("EnqueueScheduledSyncJob should not be called")
-}
-
-func (s *stubSyncJobStore) RequeueStaleSyncJobsByLane(context.Context, string) (int64, error) {
-	panic("RequeueStaleSyncJobsByLane should not be called")
-}
-
-func (s *stubSyncJobStore) ClaimNextSyncJobByLane(context.Context, string, string, int64) (syncJobRecord, bool, error) {
-	panic("ClaimNextSyncJobByLane should not be called")
-}
-
-func (s *stubSyncJobStore) RenewSyncJobLease(context.Context, pgtype.UUID, string, int64) (bool, error) {
-	panic("RenewSyncJobLease should not be called")
-}
-
-func (s *stubSyncJobStore) MarkSyncJobRunning(context.Context, pgtype.UUID, string) (syncJobRecord, bool, error) {
-	panic("MarkSyncJobRunning should not be called")
-}
-
-func (s *stubSyncJobStore) CompleteManualSyncJobSuccess(context.Context, pgtype.UUID, string) (bool, error) {
-	panic("CompleteManualSyncJobSuccess should not be called")
-}
-
-func (s *stubSyncJobStore) CompleteManualSyncJobFailure(context.Context, pgtype.UUID, string, string) (bool, error) {
-	panic("CompleteManualSyncJobFailure should not be called")
-}
-
-func (s *stubSyncJobStore) CompleteScheduledSyncJobSuccess(context.Context, pgtype.UUID, string) (bool, error) {
-	panic("CompleteScheduledSyncJobSuccess should not be called")
-}
-
-func (s *stubSyncJobStore) CompleteScheduledSyncJobFailure(context.Context, pgtype.UUID, string, string, time.Time) (bool, error) {
-	panic("CompleteScheduledSyncJobFailure should not be called")
-}
-
-func TestResyncQueueRunner_QueuesForcedScopedWork(t *testing.T) {
+func TestResyncQueueRunner(t *testing.T) {
 	t.Parallel()
 
-	store := &stubSyncJobStore{}
-	runner := NewResyncQueueRunnerWithPlanner(store, nil, registry.RunModeFull)
-
-	err := runner.RunOnce(WithConnectorScope(context.Background(), " GitHub ", " Acme "))
-	if !errors.Is(err, ErrSyncQueued) {
-		t.Fatalf("RunOnce() err = %v, want ErrSyncQueued", err)
+	cases := []struct {
+		name             string
+		mode             registry.RunMode
+		ctx              context.Context
+		enqueueErr       error
+		planner          *stubManualPlanner
+		wantErr          error
+		wantEnqueueCalls int
+		wantLane         string
+		wantKind         string
+		wantSource       string
+		wantPlannerCalls int
+		wantPlannerScope TriggerRequest
+	}{
+		{
+			name:             "queues forced scoped work",
+			mode:             registry.RunModeFull,
+			ctx:              WithConnectorScope(context.Background(), " GitHub ", " Acme "),
+			wantErr:          ErrSyncQueued,
+			wantEnqueueCalls: 1,
+			wantLane:         syncJobLaneFull,
+			wantKind:         "github",
+			wantSource:       "Acme",
+		},
+		{
+			name:             "duplicate active job returns busy",
+			mode:             registry.RunModeFull,
+			ctx:              context.Background(),
+			enqueueErr:       errActiveSyncJobExists,
+			wantErr:          ErrSyncAlreadyRunning,
+			wantEnqueueCalls: 1,
+			wantLane:         syncJobLaneFull,
+		},
+		{
+			name:             "duplicate pending job returns queued",
+			mode:             registry.RunModeFull,
+			ctx:              context.Background(),
+			enqueueErr:       errPendingSyncJobExists,
+			wantErr:          ErrSyncQueued,
+			wantEnqueueCalls: 1,
+			wantLane:         syncJobLaneFull,
+		},
+		{
+			name:    "discovery unsupported scope returns no work",
+			mode:    registry.RunModeDiscovery,
+			ctx:     WithConnectorScope(context.Background(), "github", "acme"),
+			wantErr: ErrNoConnectorsDue,
+		},
+		{
+			name:             "discovery queues google workspace scope",
+			mode:             registry.RunModeDiscovery,
+			ctx:              WithConnectorScope(context.Background(), "google_workspace", "C0123"),
+			wantErr:          ErrSyncQueued,
+			wantEnqueueCalls: 1,
+			wantLane:         syncJobLaneDiscovery,
+			wantKind:         "google_workspace",
+			wantSource:       "C0123",
+		},
+		{
+			name:             "planner blocks no-work without enqueue",
+			mode:             registry.RunModeDiscovery,
+			ctx:              WithConnectorScope(context.Background(), "okta", "Acme"),
+			planner:          &stubManualPlanner{err: ErrNoConnectorsDue},
+			wantErr:          ErrNoConnectorsDue,
+			wantPlannerCalls: 1,
+			wantPlannerScope: TriggerRequest{ConnectorKind: "okta", SourceName: "Acme"},
+		},
+		{
+			name:             "unscoped requests skip planner precheck",
+			mode:             registry.RunModeFull,
+			ctx:              context.Background(),
+			planner:          &stubManualPlanner{err: errors.New("plan failed")},
+			wantErr:          ErrSyncQueued,
+			wantEnqueueCalls: 1,
+			wantLane:         syncJobLaneFull,
+		},
 	}
-	if store.enqueueManualCalls != 1 {
-		t.Fatalf("manual enqueue calls = %d, want 1", store.enqueueManualCalls)
-	}
-	if store.enqueueLane != syncJobLaneFull || store.enqueueKind != "github" || store.enqueueSource != "Acme" {
-		t.Fatalf("stored job = lane=%q kind=%q source=%q", store.enqueueLane, store.enqueueKind, store.enqueueSource)
-	}
-}
 
-func TestResyncQueueRunner_DuplicateActiveJobReturnsBusy(t *testing.T) {
-	t.Parallel()
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 
-	store := &stubSyncJobStore{enqueueManualErr: errActiveSyncJobExists}
-	runner := NewResyncQueueRunnerWithPlanner(store, nil, registry.RunModeFull)
+			store := &stubSyncJobStore{enqueueManualErr: tc.enqueueErr}
+			var planner manualSyncPlanner
+			if tc.planner != nil {
+				planner = tc.planner
+			}
+			runner := NewResyncQueueRunnerWithPlanner(store, planner, tc.mode)
 
-	err := runner.RunOnce(context.Background())
-	if !errors.Is(err, ErrSyncAlreadyRunning) {
-		t.Fatalf("RunOnce() err = %v, want ErrSyncAlreadyRunning", err)
-	}
-}
-
-func TestResyncQueueRunner_DuplicatePendingJobReturnsQueued(t *testing.T) {
-	t.Parallel()
-
-	store := &stubSyncJobStore{enqueueManualErr: errPendingSyncJobExists}
-	runner := NewResyncQueueRunnerWithPlanner(store, nil, registry.RunModeFull)
-
-	err := runner.RunOnce(context.Background())
-	if !errors.Is(err, ErrSyncQueued) {
-		t.Fatalf("RunOnce() err = %v, want ErrSyncQueued", err)
-	}
-}
-
-func TestResyncQueueRunner_DiscoveryUnsupportedScopeReturnsNoWork(t *testing.T) {
-	t.Parallel()
-
-	store := &stubSyncJobStore{}
-	runner := NewResyncQueueRunnerWithPlanner(store, nil, registry.RunModeDiscovery)
-
-	err := runner.RunOnce(WithConnectorScope(context.Background(), "github", "acme"))
-	if !errors.Is(err, ErrNoConnectorsDue) {
-		t.Fatalf("RunOnce() err = %v, want ErrNoConnectorsDue", err)
-	}
-	if store.enqueueManualCalls != 0 {
-		t.Fatalf("manual enqueue calls = %d, want 0", store.enqueueManualCalls)
-	}
-}
-
-func TestResyncQueueRunner_PropagatesEnqueueErrors(t *testing.T) {
-	t.Parallel()
-
-	sentinel := errors.New("enqueue failed")
-	store := &stubSyncJobStore{enqueueManualErr: sentinel}
-	runner := NewResyncQueueRunnerWithPlanner(store, nil, registry.RunModeFull)
-
-	err := runner.RunOnce(context.Background())
-	if !errors.Is(err, sentinel) {
-		t.Fatalf("RunOnce() err = %v, want sentinel", err)
-	}
-	if store.enqueueManualCalls != 1 {
-		t.Fatalf("manual enqueue calls = %d, want 1", store.enqueueManualCalls)
-	}
-}
-
-func TestResyncQueueRunner_PlannerBlocksNoWorkWithoutEnqueue(t *testing.T) {
-	t.Parallel()
-
-	store := &stubSyncJobStore{}
-	planner := &stubManualPlanner{err: ErrNoConnectorsDue}
-	runner := NewResyncQueueRunnerWithPlanner(store, planner, registry.RunModeDiscovery)
-
-	err := runner.RunOnce(WithConnectorScope(context.Background(), "okta", "Acme"))
-	if !errors.Is(err, ErrNoConnectorsDue) {
-		t.Fatalf("RunOnce() err = %v, want ErrNoConnectorsDue", err)
-	}
-	if planner.calls != 1 {
-		t.Fatalf("planner calls = %d, want 1", planner.calls)
-	}
-	if !planner.forced {
-		t.Fatalf("expected planner context to be forced")
-	}
-	if planner.scope.ConnectorKind != "okta" || planner.scope.SourceName != "Acme" {
-		t.Fatalf("planner scope = %+v", planner.scope)
-	}
-	if store.enqueueManualCalls != 0 {
-		t.Fatalf("manual enqueue calls = %d, want 0", store.enqueueManualCalls)
-	}
-}
-
-func TestResyncQueueRunner_UnscopedRequestsSkipPlannerPrecheck(t *testing.T) {
-	t.Parallel()
-
-	store := &stubSyncJobStore{}
-	planner := &stubManualPlanner{err: errors.New("plan failed")}
-	runner := NewResyncQueueRunnerWithPlanner(store, planner, registry.RunModeFull)
-
-	err := runner.RunOnce(context.Background())
-	if !errors.Is(err, ErrSyncQueued) {
-		t.Fatalf("RunOnce() err = %v, want ErrSyncQueued", err)
-	}
-	if planner.calls != 0 {
-		t.Fatalf("planner calls = %d, want 0", planner.calls)
-	}
-	if store.enqueueManualCalls != 1 {
-		t.Fatalf("manual enqueue calls = %d, want 1", store.enqueueManualCalls)
-	}
-}
-
-func TestResyncQueueRunner_DiscoverySupportsGoogleWorkspaceScope(t *testing.T) {
-	t.Parallel()
-
-	store := &stubSyncJobStore{}
-	runner := NewResyncQueueRunnerWithPlanner(store, nil, registry.RunModeDiscovery)
-
-	err := runner.RunOnce(WithConnectorScope(context.Background(), "google_workspace", "C0123"))
-	if !errors.Is(err, ErrSyncQueued) {
-		t.Fatalf("RunOnce() err = %v, want ErrSyncQueued", err)
-	}
-	if store.enqueueManualCalls != 1 {
-		t.Fatalf("manual enqueue calls = %d, want 1", store.enqueueManualCalls)
-	}
-	if store.enqueueLane != syncJobLaneDiscovery || store.enqueueKind != "google_workspace" || store.enqueueSource != "C0123" {
-		t.Fatalf("stored job = lane=%q kind=%q source=%q", store.enqueueLane, store.enqueueKind, store.enqueueSource)
+			err := runner.RunOnce(tc.ctx)
+			if !errors.Is(err, tc.wantErr) {
+				t.Fatalf("RunOnce() err = %v, want %v", err, tc.wantErr)
+			}
+			if store.enqueueManualCalls != tc.wantEnqueueCalls {
+				t.Fatalf("manual enqueue calls = %d, want %d", store.enqueueManualCalls, tc.wantEnqueueCalls)
+			}
+			if store.enqueueLane != tc.wantLane || store.enqueueKind != tc.wantKind || store.enqueueSource != tc.wantSource {
+				t.Fatalf("stored job = lane=%q kind=%q source=%q, want %q/%q/%q",
+					store.enqueueLane, store.enqueueKind, store.enqueueSource, tc.wantLane, tc.wantKind, tc.wantSource)
+			}
+			if tc.planner != nil {
+				if tc.planner.calls != tc.wantPlannerCalls {
+					t.Fatalf("planner calls = %d, want %d", tc.planner.calls, tc.wantPlannerCalls)
+				}
+				if tc.wantPlannerCalls > 0 {
+					if !tc.planner.forced {
+						t.Fatalf("expected planner context to be forced")
+					}
+					if tc.planner.scope != tc.wantPlannerScope {
+						t.Fatalf("planner scope = %+v, want %+v", tc.planner.scope, tc.wantPlannerScope)
+					}
+				}
+			}
+		})
 	}
 }

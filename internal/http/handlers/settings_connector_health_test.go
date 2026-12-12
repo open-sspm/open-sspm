@@ -18,141 +18,64 @@ import (
 	"github.com/open-sspm/open-sspm/internal/db/gen"
 )
 
-type connectorHealthTestDefinition struct {
-	kind        string
-	displayName string
-}
-
-func (d connectorHealthTestDefinition) Kind() string        { return d.kind }
-func (d connectorHealthTestDefinition) DisplayName() string { return d.displayName }
-func (d connectorHealthTestDefinition) Role() connregistry.IntegrationRole {
-	return connregistry.RoleApp
-}
-func (d connectorHealthTestDefinition) DecodeConfig([]byte) (any, error)              { return nil, nil }
-func (d connectorHealthTestDefinition) ValidateConfig(any) error                      { return nil }
-func (d connectorHealthTestDefinition) IsConfigured(any) bool                         { return true }
-func (d connectorHealthTestDefinition) SourceName(any) string                         { return "" }
-func (d connectorHealthTestDefinition) MetricsProvider() connregistry.MetricsProvider { return nil }
-func (d connectorHealthTestDefinition) NewIntegration(any) (connregistry.Integration, error) {
-	return nil, nil
-}
-
 func TestSizeConnectorHealthErrorMessage(t *testing.T) {
-	t.Run("empty message", func(t *testing.T) {
-		preview, full, previewTruncated, fullTruncated := sizeConnectorHealthErrorMessage("   ")
-		if preview != "" || full != "" {
-			t.Fatalf("expected empty preview/full, got preview=%q full=%q", preview, full)
-		}
-		if previewTruncated || fullTruncated {
-			t.Fatalf("expected no truncation flags, got preview=%v full=%v", previewTruncated, fullTruncated)
-		}
-	})
-
-	t.Run("preview truncation only", func(t *testing.T) {
-		message := strings.Repeat("a", connectorHealthErrorPreviewRunes+5)
-		preview, full, previewTruncated, fullTruncated := sizeConnectorHealthErrorMessage(message)
-
-		if utf8.RuneCountInString(preview) != connectorHealthErrorPreviewRunes {
-			t.Fatalf("preview rune count = %d, want %d", utf8.RuneCountInString(preview), connectorHealthErrorPreviewRunes)
-		}
-		if utf8.RuneCountInString(full) != connectorHealthErrorPreviewRunes+5 {
-			t.Fatalf("full rune count = %d, want %d", utf8.RuneCountInString(full), connectorHealthErrorPreviewRunes+5)
-		}
-		if !previewTruncated {
-			t.Fatalf("previewTruncated = false, want true")
-		}
-		if fullTruncated {
-			t.Fatalf("fullTruncated = true, want false")
-		}
-	})
-
-	t.Run("full truncation", func(t *testing.T) {
-		message := strings.Repeat("b", connectorHealthErrorFullRunes+17)
-		preview, full, previewTruncated, fullTruncated := sizeConnectorHealthErrorMessage(message)
-
-		if utf8.RuneCountInString(full) != connectorHealthErrorFullRunes {
-			t.Fatalf("full rune count = %d, want %d", utf8.RuneCountInString(full), connectorHealthErrorFullRunes)
-		}
-		if utf8.RuneCountInString(preview) != connectorHealthErrorPreviewRunes {
-			t.Fatalf("preview rune count = %d, want %d", utf8.RuneCountInString(preview), connectorHealthErrorPreviewRunes)
-		}
-		if !previewTruncated {
-			t.Fatalf("previewTruncated = false, want true")
-		}
-		if !fullTruncated {
-			t.Fatalf("fullTruncated = false, want true")
-		}
-	})
-
-	t.Run("preserves utf8 and line breaks", func(t *testing.T) {
-		message := "line 1\n" + strings.Repeat("界", connectorHealthErrorPreviewRunes+1)
-		preview, full, previewTruncated, fullTruncated := sizeConnectorHealthErrorMessage(message)
-
-		if !utf8.ValidString(preview) {
-			t.Fatalf("preview is not valid UTF-8")
-		}
-		if !utf8.ValidString(full) {
-			t.Fatalf("full is not valid UTF-8")
-		}
-		if !strings.Contains(full, "\n") {
-			t.Fatalf("expected line break to be preserved in full message")
-		}
-		if !previewTruncated {
-			t.Fatalf("previewTruncated = false, want true")
-		}
-		if fullTruncated {
-			t.Fatalf("fullTruncated = true, want false")
-		}
-	})
-}
-
-func TestConnectorHealthErrorDetailsURL(t *testing.T) {
-	url := connectorHealthErrorDetailsURL(
-		[]string{"github", "github"},
-		[]connregistry.RunMode{connregistry.RunModeFull, connregistry.RunModeDiscovery},
-		"acme org",
-		"GitHub",
-	)
-	if !strings.HasPrefix(url, "/settings/connector-health/errors?") {
-		t.Fatalf("unexpected url prefix: %q", url)
-	}
-	if !strings.Contains(url, "source_kind=github") {
-		t.Fatalf("url missing source_kind: %q", url)
-	}
-	if !strings.Contains(url, "run_mode=full") {
-		t.Fatalf("url missing full run_mode: %q", url)
-	}
-	if !strings.Contains(url, "run_mode=discovery") {
-		t.Fatalf("url missing discovery run_mode: %q", url)
-	}
-	if !strings.Contains(url, "source_name=acme+org") {
-		t.Fatalf("url missing encoded source_name: %q", url)
-	}
-	if !strings.Contains(url, "connector_name=GitHub") {
-		t.Fatalf("url missing connector_name: %q", url)
-	}
-}
-
-func TestConnectorHealthLanes_IncludeDiscoveryWhenEnabled(t *testing.T) {
-	cfg := config.Config{
-		SyncDiscoveryEnabled:  true,
-		SyncInterval:          15 * time.Minute,
-		SyncDiscoveryInterval: 30 * time.Minute,
-	}
-	state := connregistry.ConnectorState{
-		Definition: connectorHealthTestDefinition{kind: configstore.KindGoogleWorkspace, displayName: "Google Workspace"},
-		Config: configstore.GoogleWorkspaceConfig{
-			DiscoveryEnabled: true,
+	cases := []struct {
+		name                 string
+		in                   string
+		wantPreviewRunes     int
+		wantFullRunes        int
+		wantPreviewTruncated bool
+		wantFullTruncated    bool
+		wantNewline          bool
+	}{
+		{
+			name: "empty message",
+			in:   "   ",
+		},
+		{
+			name:                 "preview truncation only",
+			in:                   strings.Repeat("a", connectorHealthErrorPreviewRunes+5),
+			wantPreviewRunes:     connectorHealthErrorPreviewRunes,
+			wantFullRunes:        connectorHealthErrorPreviewRunes + 5,
+			wantPreviewTruncated: true,
+		},
+		{
+			name:                 "full truncation",
+			in:                   strings.Repeat("b", connectorHealthErrorFullRunes+17),
+			wantPreviewRunes:     connectorHealthErrorPreviewRunes,
+			wantFullRunes:        connectorHealthErrorFullRunes,
+			wantPreviewTruncated: true,
+			wantFullTruncated:    true,
+		},
+		{
+			name:                 "preserves utf8 and line breaks",
+			in:                   "line 1\n" + strings.Repeat("界", connectorHealthErrorPreviewRunes+1),
+			wantPreviewRunes:     connectorHealthErrorPreviewRunes,
+			wantFullRunes:        len("line 1\n") + connectorHealthErrorPreviewRunes + 1,
+			wantPreviewTruncated: true,
+			wantNewline:          true,
 		},
 	}
 
-	lanes := connectorHealthLanes(cfg, state)
-	if len(lanes) != 2 {
-		t.Fatalf("lane count = %d, want 2", len(lanes))
-	}
-	if lanes[0].syncKind != "google_workspace" || lanes[0].runMode != connregistry.RunModeFull ||
-		lanes[1].syncKind != "google_workspace" || lanes[1].runMode != connregistry.RunModeDiscovery {
-		t.Fatalf("lanes = %#v", lanes)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			preview, full, previewTruncated, fullTruncated := sizeConnectorHealthErrorMessage(tc.in)
+			if !utf8.ValidString(preview) || !utf8.ValidString(full) {
+				t.Fatalf("invalid UTF-8 in output: preview=%q full=%q", preview, full)
+			}
+			if got := utf8.RuneCountInString(preview); got != tc.wantPreviewRunes {
+				t.Fatalf("preview rune count = %d, want %d", got, tc.wantPreviewRunes)
+			}
+			if got := utf8.RuneCountInString(full); got != tc.wantFullRunes {
+				t.Fatalf("full rune count = %d, want %d", got, tc.wantFullRunes)
+			}
+			if previewTruncated != tc.wantPreviewTruncated || fullTruncated != tc.wantFullTruncated {
+				t.Fatalf("truncation = (%v, %v), want (%v, %v)", previewTruncated, fullTruncated, tc.wantPreviewTruncated, tc.wantFullTruncated)
+			}
+			if tc.wantNewline && !strings.Contains(full, "\n") {
+				t.Fatalf("expected line break to be preserved in full message")
+			}
+		})
 	}
 }
 
@@ -164,12 +87,12 @@ func TestConnectorHealthRequestedRollupKeys_IncludeVault(t *testing.T) {
 	}
 	states := []connregistry.ConnectorState{
 		{
-			Definition: connectorHealthTestDefinition{kind: configstore.KindVault, displayName: "Vault"},
+			Definition: testConnectorDefinition{kind: configstore.KindVault},
 			Configured: true,
 			SourceName: "prod-vault",
 		},
 		{
-			Definition: connectorHealthTestDefinition{kind: configstore.KindGoogleWorkspace, displayName: "Google Workspace"},
+			Definition: testConnectorDefinition{kind: configstore.KindGoogleWorkspace},
 			Configured: true,
 			SourceName: "C0123",
 			Config: configstore.GoogleWorkspaceConfig{

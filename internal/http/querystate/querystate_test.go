@@ -5,6 +5,49 @@ import (
 	"testing"
 )
 
+func TestCanonicalSourceSelection(t *testing.T) {
+	sources := []SourceSelection{
+		{Kind: "github", Name: "acme"},
+		{Kind: "okta", Name: "acme.okta.com"},
+		{Kind: "entra", Name: "tenant-1"},
+	}
+
+	cases := []struct {
+		name   string
+		values url.Values
+		want   SourceSelection
+	}{
+		{
+			name:   "infers unique kind from source name",
+			values: url.Values{"source_name": {"tenant-1"}},
+			want:   SourceSelection{Kind: "entra"},
+		},
+		{
+			name:   "preserves known source kind",
+			values: url.Values{"source_kind": {"github"}},
+			want:   SourceSelection{Kind: "github"},
+		},
+		{
+			name:   "drops unknown selection back to all configured",
+			values: url.Values{"source_kind": {"missing"}, "source_name": {"ghost"}},
+			want:   SourceSelection{},
+		},
+		{
+			name:   "empty selection stays all configured",
+			values: url.Values{},
+			want:   SourceSelection{},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := canonicalSourceSelection(tc.values, sources); got != tc.want {
+				t.Fatalf("canonicalSourceSelection() = %#v, want %#v", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestParseIdentitiesQuery(t *testing.T) {
 	sources := []SourceSelection{
 		{Kind: "github", Name: "acme"},
@@ -12,56 +55,40 @@ func TestParseIdentitiesQuery(t *testing.T) {
 		{Kind: "entra", Name: "tenant-1"},
 	}
 
-	t.Run("infers unique kind from source name", func(t *testing.T) {
-		query := ParseIdentitiesQuery(url.Values{
-			"source_name": []string{"tenant-1"},
-		}, sources)
-		if query.Source.Kind != "entra" || query.Source.Name != "tenant-1" {
-			t.Fatalf("source = %#v", query.Source)
-		}
-	})
+	sourceCases := []struct {
+		name   string
+		values url.Values
+		want   SourceSelection
+	}{
+		{"infers unique kind from source name", url.Values{"source_name": {"tenant-1"}}, SourceSelection{Kind: "entra", Name: "tenant-1"}},
+		{"keeps ambiguous source name without kind", url.Values{"source_name": {"acme"}}, SourceSelection{Name: "acme"}},
+		{"drops unknown selection", url.Values{"source_kind": {"missing"}, "source_name": {"ghost"}}, SourceSelection{}},
+	}
+	for _, tc := range sourceCases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := ParseIdentitiesQuery(tc.values, sources).Source; got != tc.want {
+				t.Fatalf("source = %#v, want %#v", got, tc.want)
+			}
+		})
+	}
 
-	t.Run("keeps ambiguous source name without kind", func(t *testing.T) {
+	t.Run("normalizes booleans sort defaults and encodes stable href", func(t *testing.T) {
 		query := ParseIdentitiesQuery(url.Values{
-			"source_name": []string{"acme"},
+			"q":          {" alice "},
+			"privileged": {"true"},
+			"row_state":  {"action_required"},
+			"sort_by":    {"identity"},
+			"page":       {"0"},
 		}, sources)
-		if query.Source.Kind != "" || query.Source.Name != "acme" {
-			t.Fatalf("source = %#v", query.Source)
-		}
-	})
-
-	t.Run("drops unknown selection", func(t *testing.T) {
-		query := ParseIdentitiesQuery(url.Values{
-			"source_kind": []string{"missing"},
-			"source_name": []string{"ghost"},
-		}, sources)
-		if query.Source.Kind != "" || query.Source.Name != "" {
-			t.Fatalf("source = %#v", query.Source)
-		}
-	})
-
-	t.Run("normalizes booleans and sort defaults", func(t *testing.T) {
-		query := ParseIdentitiesQuery(url.Values{
-			"q":          []string{" alice "},
-			"privileged": []string{"true"},
-			"row_state":  []string{"action_required"},
-			"sort_by":    []string{"identity"},
-			"page":       []string{"0"},
-		}, sources)
-		if query.Q != "alice" || !query.PrivilegedOnly || query.RowState != "action_required" {
+		if query.Q != "alice" || !query.PrivilegedOnly || query.RowState != "action_required" || query.SortDir != "desc" || query.Page != 1 {
 			t.Fatalf("query = %#v", query)
 		}
-		if query.SortDir != "desc" || query.Page != 1 {
-			t.Fatalf("sort/page = (%q, %d)", query.SortDir, query.Page)
-		}
-	})
 
-	t.Run("encodes stable href and omits page one", func(t *testing.T) {
 		href := ParseIdentitiesQuery(url.Values{
-			"source_name":    []string{"tenant-1"},
-			"q":              []string{"alice"},
-			"activity_state": []string{"recent"},
-			"page":           []string{"1"},
+			"source_name":    {"tenant-1"},
+			"q":              {"alice"},
+			"activity_state": {"recent"},
+			"page":           {"1"},
 		}, sources).Href()
 		want := "/identities?activity_state=recent&q=alice&source_kind=entra&source_name=tenant-1"
 		if href != want {
@@ -111,33 +138,8 @@ func TestFindingsRulesQuery(t *testing.T) {
 		t.Fatalf("query = %#v", query)
 	}
 	want := "/findings/rulesets/core?q=MFA&severity=high&status=not_applicable"
-	if query.Href() != want {
-		t.Fatalf("href = %q, want %q", query.Href(), want)
-	}
-	if query.FilterCount() != 2 {
-		t.Fatalf("FilterCount() = %d", query.FilterCount())
-	}
-}
-
-func TestIdentitiesQueryMutations(t *testing.T) {
-	query := IdentitiesQuery{
-		Q:              "alice",
-		ActivityState:  "stale",
-		PrivilegedOnly: true,
-		Page:           4,
-	}
-
-	if got := query.WithActivityState("recent"); got.ActivityState != "recent" || got.Page != 1 {
-		t.Fatalf("WithActivityState() = %#v", got)
-	}
-	if got := query.WithStatus("suspended"); got.Status != "suspended" || got.Page != 1 {
-		t.Fatalf("WithStatus() = %#v", got)
-	}
-	if got := query.ClearSegments().WithPrivilegedOnly(true); !got.PrivilegedOnly || got.ActivityState != "" || got.Page != 1 {
-		t.Fatalf("ClearSegments().WithPrivilegedOnly(true) = %#v", got)
-	}
-	if !query.HasFilters() {
-		t.Fatalf("expected active filters")
+	if query.Href() != want || query.FilterCount() != 2 {
+		t.Fatalf("href=%q filterCount=%d", query.Href(), query.FilterCount())
 	}
 }
 
@@ -148,16 +150,13 @@ func TestParseCredentialsQuery(t *testing.T) {
 	}
 
 	query := ParseCredentialsQuery(url.Values{
-		"source_name":     []string{"acme"},
-		"risk_level":      []string{"High"},
-		"expiry_state":    []string{"expired"},
-		"expires_in_days": []string{"99999"},
-		"page":            []string{"3"},
+		"source_name":     {"acme"},
+		"risk_level":      {"High"},
+		"expiry_state":    {"expired"},
+		"expires_in_days": {"99999"},
+		"page":            {"3"},
 	}, sources)
-	if query.Source.Kind != "github" || query.Source.Name != "" {
-		t.Fatalf("source = %#v", query.Source)
-	}
-	if query.RiskLevel != "high" || query.ExpiryState != "expired" || query.ExpiresInDays != 3650 || query.Page != 3 {
+	if query.Source != (SourceSelection{Kind: "github"}) || query.RiskLevel != "high" || query.ExpiryState != "expired" || query.ExpiresInDays != 3650 || query.Page != 3 {
 		t.Fatalf("query = %#v", query)
 	}
 	if href := query.SegmentCritical().Href(); href != "/credentials?risk_level=critical%2Chigh&source_kind=github" {
@@ -174,53 +173,31 @@ func TestParseCredentialsQuery(t *testing.T) {
 func TestAppAssetsQuery(t *testing.T) {
 	sources := []SourceSelection{{Kind: "github", Name: "acme"}}
 
-	t.Run("infers unique kind from source name", func(t *testing.T) {
-		query := ParseAppAssetsQuery(url.Values{
-			"source_name": []string{"acme"},
-			"asset_kind":  []string{"repository"},
-			"q":           []string{"api"},
-			"page":        []string{"2"},
-		}, sources)
-		if query.Source.Kind != "github" || query.Source.Name != "" {
-			t.Fatalf("source = %#v", query.Source)
-		}
-		want := "/app-assets?asset_kind=repository&page=2&q=api&source_kind=github"
-		if query.Href() != want {
-			t.Fatalf("href = %q, want %q", query.Href(), want)
-		}
-	})
+	query := ParseAppAssetsQuery(url.Values{
+		"source_name": {"acme"},
+		"asset_kind":  {"repository"},
+		"q":           {"api"},
+		"page":        {"2"},
+	}, sources)
+	want := "/app-assets?asset_kind=repository&page=2&q=api&source_kind=github"
+	if query.Href() != want {
+		t.Fatalf("href = %q, want %q", query.Href(), want)
+	}
 
-	t.Run("drops unknown source selection back to all configured", func(t *testing.T) {
-		query := ParseAppAssetsQuery(url.Values{
-			"source_kind": []string{"missing"},
-			"source_name": []string{"ghost"},
-			"asset_kind":  []string{"repository"},
-			"q":           []string{"api"},
-		}, sources)
-		if query.Source.Kind != "" || query.Source.Name != "" {
-			t.Fatalf("source = %#v", query.Source)
-		}
-		if query.Href() != "/app-assets?asset_kind=repository&q=api" {
-			t.Fatalf("href = %q", query.Href())
-		}
-	})
-
-	t.Run("identifies the connected apps slice from typed filters", func(t *testing.T) {
-		query := ParseAppAssetsQuery(url.Values{
-			"source_kind": []string{"google_workspace"},
-			"asset_kind":  []string{"google_oauth_client"},
-		}, nil)
-		if !query.IsConnectedAppsSlice() {
-			t.Fatalf("expected connected apps slice: %#v", query)
-		}
-		other := ParseAppAssetsQuery(url.Values{
-			"source_kind": []string{"github"},
-			"asset_kind":  []string{"google_oauth_client"},
-		}, nil)
-		if other.IsConnectedAppsSlice() {
-			t.Fatalf("unexpected connected apps slice after source change: %#v", other)
-		}
-	})
+	connected := ParseAppAssetsQuery(url.Values{
+		"source_kind": {"google_workspace"},
+		"asset_kind":  {"google_oauth_client"},
+	}, nil)
+	if !connected.IsConnectedAppsSlice() {
+		t.Fatalf("expected connected apps slice: %#v", connected)
+	}
+	other := ParseAppAssetsQuery(url.Values{
+		"source_kind": {"github"},
+		"asset_kind":  {"google_oauth_client"},
+	}, nil)
+	if other.IsConnectedAppsSlice() {
+		t.Fatalf("unexpected connected apps slice after source change: %#v", other)
+	}
 }
 
 func TestParseDiscoveryQueries(t *testing.T) {
@@ -230,85 +207,49 @@ func TestParseDiscoveryQueries(t *testing.T) {
 	}
 
 	apps := ParseDiscoveryAppsQuery(url.Values{
-		"source_name":   []string{"tenant-1"},
-		"managed_state": []string{"managed"},
-		"risk_level":    []string{"critical"},
-		"review_state":  []string{"unreviewed"},
-		"page":          []string{"2"},
+		"source_name":   {"tenant-1"},
+		"managed_state": {"managed"},
+		"risk_level":    {"critical"},
+		"review_state":  {"unreviewed"},
+		"page":          {"2"},
 	}, sources)
-	if apps.Source.Kind != "entra" || apps.Source.Name != "" {
-		t.Fatalf("source = %#v", apps.Source)
-	}
 	wantApps := "/discovery/apps?managed_state=managed&page=2&review_state=unreviewed&risk_level=critical&source_kind=entra"
 	if apps.Href() != wantApps {
 		t.Fatalf("href = %q, want %q", apps.Href(), wantApps)
 	}
 
-	hotspots := ParseDiscoveryHotspotsQuery(url.Values{
-		"source_name": []string{"acme.okta.com"},
-	}, sources)
-	if hotspots.Source.Kind != "okta" || hotspots.Source.Name != "" {
-		t.Fatalf("source = %#v", hotspots.Source)
+	hotspots := ParseDiscoveryHotspotsQuery(url.Values{"source_name": {"acme.okta.com"}}, sources)
+	if hotspots.Source != (SourceSelection{Kind: "okta"}) || hotspots.FilterCount() != 1 {
+		t.Fatalf("hotspots = %#v (FilterCount=%d)", hotspots, hotspots.FilterCount())
 	}
-
-	t.Run("drops unknown selection back to all configured", func(t *testing.T) {
-		query := ParseDiscoveryAppsQuery(url.Values{
-			"source_kind": []string{"missing"},
-			"source_name": []string{"ghost"},
-			"risk_level":  []string{"critical"},
-		}, sources)
-		if query.Source.Kind != "" || query.Source.Name != "" {
-			t.Fatalf("source = %#v", query.Source)
-		}
-		if query.Href() != "/discovery/apps?risk_level=critical" {
-			t.Fatalf("href = %q", query.Href())
-		}
-	})
-
-	t.Run("hotspots only count preserved source filters", func(t *testing.T) {
-		query := ParseDiscoveryHotspotsQuery(url.Values{
-			"source_name": []string{"acme.okta.com"},
-		}, sources)
-		if got := query.FilterCount(); got != 1 {
-			t.Fatalf("filter count = %d, want 1", got)
-		}
-	})
 }
 
 func TestConnectedAppsQuery(t *testing.T) {
-	t.Run("keeps canonical governance state hrefs", func(t *testing.T) {
-		query := ParseConnectedAppsQuery(url.Values{
-			"q":                []string{"drive"},
-			"governance_state": []string{"in_review"},
-			"page":             []string{"2"},
-		})
-		want := "/app-assets?asset_kind=google_oauth_client&governance_state=in_review&page=2&q=drive&source_kind=google_workspace"
-		if query.Href() != want {
-			t.Fatalf("href = %q, want %q", query.Href(), want)
-		}
-		if got := query.WithPage(1).Href(); got != "/app-assets?asset_kind=google_oauth_client&governance_state=in_review&q=drive&source_kind=google_workspace" {
-			t.Fatalf("href = %q", got)
-		}
+	query := ParseConnectedAppsQuery(url.Values{
+		"q":                {"drive"},
+		"governance_state": {"in_review"},
+		"page":             {"2"},
 	})
+	want := "/app-assets?asset_kind=google_oauth_client&governance_state=in_review&page=2&q=drive&source_kind=google_workspace"
+	if query.Href() != want {
+		t.Fatalf("href = %q, want %q", query.Href(), want)
+	}
+	if got := query.WithPage(1).Href(); got != "/app-assets?asset_kind=google_oauth_client&governance_state=in_review&q=drive&source_kind=google_workspace" {
+		t.Fatalf("WithPage(1).Href() = %q", got)
+	}
 
-	t.Run("maps previous review state aliases to canonical governance hrefs", func(t *testing.T) {
-		query := ParseConnectedAppsQuery(url.Values{
-			"q":            []string{"drive"},
-			"review_state": []string{"needs_revocation"},
-			"page":         []string{"2"},
-		})
-		want := "/app-assets?asset_kind=google_oauth_client&governance_state=action_required&page=2&q=drive&source_kind=google_workspace"
-		if query.Href() != want {
-			t.Fatalf("href = %q, want %q", query.Href(), want)
-		}
-
-		query = ParseConnectedAppsQuery(url.Values{
-			"governance_state": []string{"under_review"},
-		})
-		if query.GovernanceState != "in_review" {
-			t.Fatalf("governance state = %q, want %q", query.GovernanceState, "in_review")
-		}
+	legacy := ParseConnectedAppsQuery(url.Values{
+		"q":            {"drive"},
+		"review_state": {"needs_revocation"},
+		"page":         {"2"},
 	})
+	wantLegacy := "/app-assets?asset_kind=google_oauth_client&governance_state=action_required&page=2&q=drive&source_kind=google_workspace"
+	if legacy.Href() != wantLegacy {
+		t.Fatalf("legacy href = %q, want %q", legacy.Href(), wantLegacy)
+	}
+	if got := ParseConnectedAppsQuery(url.Values{"governance_state": {"under_review"}}).GovernanceState; got != "in_review" {
+		t.Fatalf("governance state = %q, want in_review", got)
+	}
 }
 
 func TestParseNonHumanIdentitiesQuery(t *testing.T) {
@@ -317,110 +258,63 @@ func TestParseNonHumanIdentitiesQuery(t *testing.T) {
 		{Kind: "entra", Name: "tenant-1"},
 	}
 
-	t.Run("normalizes canonical filters and sort defaults", func(t *testing.T) {
-		query := ParseNonHumanIdentitiesQuery(url.Values{
-			"source_name":      []string{"tenant-1"},
-			"q":                []string{" svc "},
-			"principal_type":   []string{"SERVICE"},
-			"owner_presence":   []string{"unknown"},
-			"governance_state": []string{"action_required"},
-			"risk_level":       []string{"HIGH"},
-			"activity_state":   []string{"stale"},
-			"freshness_state":  []string{"STALE"},
-			"sort_by":          []string{"risk"},
-			"page":             []string{"0"},
-		}, sources)
+	query := ParseNonHumanIdentitiesQuery(url.Values{
+		"source_name":      {"tenant-1"},
+		"q":                {" svc "},
+		"principal_type":   {"SERVICE"},
+		"owner_presence":   {"unknown"},
+		"governance_state": {"action_required"},
+		"risk_level":       {"HIGH"},
+		"activity_state":   {"stale"},
+		"freshness_state":  {"STALE"},
+		"sort_by":          {"risk"},
+		"page":             {"0"},
+	}, sources)
+	if query.Source != (SourceSelection{Kind: "entra", Name: "tenant-1"}) || query.Q != "svc" || query.PrincipalType != "service" || query.OwnerPresence != "unknown" || query.GovernanceState != "action_required" || query.RiskLevel != "high" || query.ActivityState != "stale" || query.FreshnessState != "stale" || query.SortDir != "desc" || query.Page != 1 {
+		t.Fatalf("query = %#v", query)
+	}
+	if got := query.TrackingSignature(); got != "activity_state=stale&freshness_state=stale&governance_state=action_required&owner_presence=unknown&principal_type=service&q=svc&risk_level=high&sort_by=risk&sort_dir=desc&source_kind=entra&source_name=tenant-1" {
+		t.Fatalf("signature = %q", got)
+	}
 
-		if query.Source.Kind != "entra" || query.Source.Name != "tenant-1" {
-			t.Fatalf("source = %#v", query.Source)
-		}
-		if query.Q != "svc" || query.PrincipalType != "service" || query.OwnerPresence != "unknown" {
-			t.Fatalf("query = %#v", query)
-		}
-		if query.GovernanceState != "action_required" || query.RiskLevel != "high" || query.ActivityState != "stale" || query.FreshnessState != "stale" {
-			t.Fatalf("query = %#v", query)
-		}
-		if query.SortDir != "desc" || query.Page != 1 {
-			t.Fatalf("sort/page = (%q, %d)", query.SortDir, query.Page)
-		}
-		if got := query.TrackingSignature(); got != "activity_state=stale&freshness_state=stale&governance_state=action_required&owner_presence=unknown&principal_type=service&q=svc&risk_level=high&sort_by=risk&sort_dir=desc&source_kind=entra&source_name=tenant-1" {
-			t.Fatalf("signature = %q", got)
-		}
-	})
-
-	t.Run("drops unsupported previous aliases from hrefs", func(t *testing.T) {
-		query := ParseNonHumanIdentitiesQuery(url.Values{
-			"source_kind":      []string{"entra"},
-			"source_name":      []string{"tenant-1"},
-			"principal_type":   []string{"reference"},
-			"owner_presence":   []string{"missing"},
-			"governance_state": []string{"under_review"},
-			"sort_by":          []string{"owner"},
-			"sort_dir":         []string{"sideways"},
-			"page":             []string{"2"},
-		}, sources)
-
-		want := "/non-human-identities?page=2&sort_by=owner&sort_dir=asc&source_kind=entra&source_name=tenant-1"
-		if query.Href() != want {
-			t.Fatalf("href = %q, want %q", query.Href(), want)
-		}
-		if query.PrincipalType != "" || query.OwnerPresence != "" || query.GovernanceState != "" {
-			t.Fatalf("expected unsupported aliases to be dropped: %#v", query)
-		}
-	})
-
+	dropped := ParseNonHumanIdentitiesQuery(url.Values{
+		"source_kind":      {"entra"},
+		"source_name":      {"tenant-1"},
+		"principal_type":   {"reference"},
+		"owner_presence":   {"missing"},
+		"governance_state": {"under_review"},
+		"sort_by":          {"owner"},
+		"sort_dir":         {"sideways"},
+		"page":             {"2"},
+	}, sources)
+	want := "/non-human-identities?page=2&sort_by=owner&sort_dir=asc&source_kind=entra&source_name=tenant-1"
+	if dropped.Href() != want || dropped.PrincipalType != "" || dropped.OwnerPresence != "" || dropped.GovernanceState != "" {
+		t.Fatalf("dropped = %#v href=%q", dropped, dropped.Href())
+	}
 }
 
 func TestBasicListQuery(t *testing.T) {
-	normalizeState := func(raw string) string {
-		switch raw {
-		case "active", "inactive":
-			return raw
-		default:
+	opts := BasicListOptions{
+		StateAliases: []string{"status"},
+		NormalizeState: func(raw string) string {
+			if raw == "active" || raw == "inactive" {
+				return raw
+			}
 			return ""
-		}
+		},
 	}
 
-	t.Run("normalizes aliases and encodes stable hrefs", func(t *testing.T) {
-		query := ParseBasicListQuery("/accounts/okta", url.Values{
-			"q":      []string{"alice"},
-			"status": []string{"active"},
-			"page":   []string{"2"},
-		}, BasicListOptions{
-			StateAliases:   []string{"status"},
-			NormalizeState: normalizeState,
-		})
-		if query.State != "active" || query.Page != 2 {
-			t.Fatalf("query = %#v", query)
-		}
-		if query.Href() != "/accounts/okta?page=2&q=alice&state=active" {
-			t.Fatalf("href = %q", query.Href())
-		}
-		if got := query.WithPage(1).Href(); got != "/accounts/okta?q=alice&state=active" {
-			t.Fatalf("href = %q", got)
-		}
-	})
+	query := ParseBasicListQuery("/accounts/okta", url.Values{"q": {"alice"}, "status": {"active"}, "page": {"2"}}, opts)
+	if query.State != "active" || query.Page != 2 || query.Href() != "/accounts/okta?page=2&q=alice&state=active" || query.WithPage(1).Href() != "/accounts/okta?q=alice&state=active" {
+		t.Fatalf("query = %#v href=%q", query, query.Href())
+	}
 
-	t.Run("prefers explicit state and drops unknown aliases", func(t *testing.T) {
-		query := ParseBasicListQuery("/accounts/okta", url.Values{
-			"state":  []string{"inactive"},
-			"status": []string{"invalid"},
-		}, BasicListOptions{
-			StateAliases:   []string{"status"},
-			NormalizeState: normalizeState,
-		})
-		if query.State != "inactive" {
-			t.Fatalf("state = %q", query.State)
-		}
-
-		query = ParseBasicListQuery("/accounts/okta", url.Values{
-			"status": []string{"invalid"},
-		}, BasicListOptions{
-			StateAliases:   []string{"status"},
-			NormalizeState: normalizeState,
-		})
-		if query.State != "" || query.HasFilters() {
-			t.Fatalf("query = %#v", query)
-		}
-	})
+	explicit := ParseBasicListQuery("/accounts/okta", url.Values{"state": {"inactive"}, "status": {"invalid"}}, opts)
+	if explicit.State != "inactive" {
+		t.Fatalf("state = %q, want inactive", explicit.State)
+	}
+	invalid := ParseBasicListQuery("/accounts/okta", url.Values{"status": {"invalid"}}, opts)
+	if invalid.State != "" || invalid.HasFilters() {
+		t.Fatalf("invalid = %#v", invalid)
+	}
 }

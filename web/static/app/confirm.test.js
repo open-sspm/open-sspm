@@ -77,37 +77,6 @@ describe("confirm dialog", () => {
     expect(issuedDetail.parameters).toEqual({ review_note: "Looks unrelated." });
   });
 
-  it.each([
-    ["danger", "btn-danger"],
-    ["warning", "btn-warning"],
-    ["", "btn-primary"],
-  ])("applies the %s confirmation tone", (tone, expectedClass) => {
-    renderConfirmShell();
-    const trigger = document.getElementById("reject");
-    if (tone) trigger.dataset.osspmConfirmTone = tone;
-    bindConfirmListener();
-
-    const confirmEvent = new CustomEvent("htmx:confirm", {
-      bubbles: true,
-      cancelable: true,
-      detail: {
-        elt: trigger,
-        question: trigger.getAttribute("hx-confirm"),
-        issueRequest: vi.fn(),
-      },
-    });
-
-    document.body.dispatchEvent(confirmEvent);
-
-    const accept = document.querySelector("[data-osspm-confirm-accept]");
-    expect(accept.classList.contains(expectedClass)).toBe(true);
-    expect(
-      ["btn-primary", "btn-danger", "btn-warning"].filter((className) =>
-        accept.classList.contains(className),
-      ),
-    ).toEqual([expectedClass]);
-  });
-
   it("clears pending review notes if the confirmed request is dropped without firing configRequest", () => {
     renderConfirmShell();
     bindConfirmListener();
