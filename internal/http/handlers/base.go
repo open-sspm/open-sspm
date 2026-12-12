@@ -219,22 +219,37 @@ func shouldRenderPageError(c *echo.Context) bool {
 	return strings.Contains(c.Request().Header.Get(echo.HeaderAccept), echo.MIMETextHTML)
 }
 
+func sanitizeLogString(s string) string {
+	s = strings.ReplaceAll(s, "\r", "")
+	s = strings.ReplaceAll(s, "\n", "")
+	return strings.Map(func(r rune) rune {
+		if r < 0x20 || r == 0x7f {
+			return -1
+		}
+		return r
+	}, s)
+}
+
 func (h *Handlers) logHTTPError(c *echo.Context, err error) string {
 	requestID, _ := c.Get(ContextKeyRequestID).(string)
 	path := ""
 	if req := c.Request(); req != nil && req.URL != nil {
-		path = req.URL.Path
+		path = sanitizeLogString(req.URL.Path)
 	}
 	method := ""
 	if req := c.Request(); req != nil {
-		method = req.Method
+		method = sanitizeLogString(req.Method)
+	}
+	var errAttr any
+	if err != nil {
+		errAttr = sanitizeLogString(err.Error())
 	}
 	c.Logger().Error("http error",
-		"request_id", requestID,
+		"request_id", sanitizeLogString(requestID),
 		"method", method,
 		"path", path,
-		"ip", c.RealIP(),
-		"error", err,
+		"ip", sanitizeLogString(c.RealIP()),
+		"error", errAttr,
 	)
 	return requestID
 }

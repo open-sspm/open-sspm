@@ -1,6 +1,7 @@
 package querystate
 
 import (
+	"math"
 	"net/url"
 	"testing"
 )
@@ -167,6 +168,20 @@ func TestParseCredentialsQuery(t *testing.T) {
 	}
 	if href := query.SegmentExpiringSoon().Href(); href != "/credentials?expires_in_days=30&expiry_state=active&source_kind=github" {
 		t.Fatalf("SegmentExpiringSoon().Href() = %q", href)
+	}
+
+	overflow := ParseCredentialsQuery(url.Values{
+		"expires_in_days": {"99999999999999999999"},
+		"newer_days":      {"-42d"},
+	}, sources)
+	if overflow.ExpiresInDays != 3650 || overflow.NewerThanDays != 0 {
+		t.Fatalf("overflow query = %#v, want ExpiresInDays=3650 NewerThanDays=0", overflow)
+	}
+	if got := parseNonNegativeInt("2147483648", 0); got != math.MaxInt32 {
+		t.Fatalf("parseNonNegativeInt(MaxInt32+1, 0) = %d, want %d", got, math.MaxInt32)
+	}
+	if got := parseNonNegativeInt("-99999999999999999999", 3650); got != 0 {
+		t.Fatalf("parseNonNegativeInt(-overflow, 3650) = %d, want 0", got)
 	}
 }
 

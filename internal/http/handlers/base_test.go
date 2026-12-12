@@ -1,7 +1,9 @@
 package handlers
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
@@ -218,5 +220,33 @@ func TestRenderComponentIgnoresClientCanceledRender(t *testing.T) {
 	}
 	if got := rec.Body.String(); got != "" {
 		t.Fatalf("body=%q want empty", got)
+	}
+}
+
+func TestLogHTTPErrorSanitizesControlCharacters(t *testing.T) {
+	var buf bytes.Buffer
+	e := echo.New()
+	e.Logger = slog.New(slog.NewJSONHandler(&buf, nil))
+
+	req := httptest.NewRequest(http.MethodGet, "http://example.com/safe%0aforged%0d%1b%5b31m", nil)
+	rec := httptest.NewRecorder()
+	c := e.NewContext(req, rec)
+	c.Set(ContextKeyRequestID, "req-1\nfake")
+
+	h := &Handlers{}
+	h.logHTTPError(c, errors.New("boom\nsecond-line\x1b[0m"))
+
+	var entry map[string]any
+	if err := json.Unmarshal(buf.Bytes(), &entry); err != nil {
+		t.Fatalf("unmarshal log json: %v (raw=%q)", err, buf.String())
+	}
+	if got := entry["path"]; got != "/safeforged[31m" {
+		t.Fatalf("path=%q want %q", got, "/safeforged[31m")
+	}
+	if got := entry["request_id"]; got != "req-1fake" {
+		t.Fatalf("request_id=%q want %q", got, "req-1fake")
+	}
+	if got := entry["error"]; got != "boomsecond-line[0m" {
+		t.Fatalf("error=%q want %q", got, "boomsecond-line[0m")
 	}
 }

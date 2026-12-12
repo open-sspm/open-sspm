@@ -1,6 +1,8 @@
 package querystate
 
 import (
+	"errors"
+	"math"
 	"net/url"
 	"slices"
 	"strconv"
@@ -99,11 +101,21 @@ func parseNonNegativeInt(raw string, maxValue int) int {
 	if raw == "" {
 		return 0
 	}
-	value, err := strconv.Atoi(raw)
-	if err != nil || value < 0 {
+	if maxValue <= 0 || maxValue > math.MaxInt32 {
+		maxValue = math.MaxInt32
+	}
+	parsed, err := strconv.ParseInt(raw, 10, 32)
+	if err != nil {
+		if errors.Is(err, strconv.ErrRange) && parsed > 0 {
+			return maxValue
+		}
 		return 0
 	}
-	if maxValue > 0 && value > maxValue {
+	if parsed < 0 {
+		return 0
+	}
+	value := int(parsed)
+	if value > maxValue {
 		return maxValue
 	}
 	return value

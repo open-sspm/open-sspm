@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"context"
+	"errors"
 	"net/url"
 	"testing"
 
@@ -69,5 +70,18 @@ func TestResourceAccessSuggestionsAcceptUnlistedPermissions(t *testing.T) {
 	data := buildAskBarSuggestions(cfg, "permission:maintain", true)
 	if len(data.Items) != 1 || data.Items[0].Field != "permission" || data.Items[0].Value != "maintain" {
 		t.Fatalf("items = %+v, want permission=maintain", data.Items)
+	}
+}
+
+func TestAskBarConfigForSuggestionScopeRejectsUnknownScope(t *testing.T) {
+	t.Parallel()
+
+	h := &Handlers{}
+	_, err := h.askBarConfigForSuggestionScope(context.Background(), "unknown\ninjected")
+	if !errors.Is(err, errUnknownAskBarSuggestionScope) {
+		t.Fatalf("err = %v, want %v", err, errUnknownAskBarSuggestionScope)
+	}
+	if err.Error() != errUnknownAskBarSuggestionScope.Error() {
+		t.Fatalf("err.Error() = %q, want %q without raw scope interpolation", err.Error(), errUnknownAskBarSuggestionScope.Error())
 	}
 }
