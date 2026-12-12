@@ -258,7 +258,8 @@ jobs:
           done
 
           for flag in "config.syncFullEnabled=false" "worker.lanes.full.enabled=false"; do
-            if render_chart --set "$flag" | grep -Fq "name: open-sspm-worker-lane-full"; then
+            full_off="$(render_chart --set "$flag")"
+            if grep -Fq "name: open-sspm-worker-lane-full" <<< "$full_off"; then
               echo "::error::full worker Deployment rendered when ${flag}"
               exit 1
             fi
@@ -272,7 +273,8 @@ jobs:
             fi
           done
 
-          metrics_block="$(render_chart --set metrics.service.enabled=true --set metrics.service.workerLane=tail | awk '/^---/{in_m=0} /^  name: open-sspm-metrics$/{in_m=1} in_m{print}')"
+          metrics_render="$(render_chart --set metrics.service.enabled=true --set metrics.service.workerLane=tail)"
+          metrics_block="$(awk '/^---/{in_m=0} /^  name: open-sspm-metrics$/{in_m=1} in_m{print}' <<< "$metrics_render")"
           grep -Fq "open-sspm.io/worker-lane: tail" <<< "$metrics_block"
 
           disc_off="$(render_chart --set worker.lanes.discovery.enabled=false)"
