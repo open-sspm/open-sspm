@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"sort"
 	"strings"
+	"unicode"
 
 	"github.com/a-h/templ"
 	"github.com/alexedwards/scs/v2"
@@ -219,22 +220,40 @@ func shouldRenderPageError(c *echo.Context) bool {
 	return strings.Contains(c.Request().Header.Get(echo.HeaderAccept), echo.MIMETextHTML)
 }
 
+func sanitizeLogString(s string) string {
+	// Keep explicit \r/\n ReplaceAll calls so CodeQL recognizes this helper as a
+	// go/log-injection sanitizer even though the control-character map below also
+	// removes them.
+	s = strings.ReplaceAll(s, "\r", "")
+	s = strings.ReplaceAll(s, "\n", "")
+	return strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) || r == '\u2028' || r == '\u2029' {
+			return -1
+		}
+		return r
+	}, s)
+}
+
 func (h *Handlers) logHTTPError(c *echo.Context, err error) string {
 	requestID, _ := c.Get(ContextKeyRequestID).(string)
 	path := ""
 	if req := c.Request(); req != nil && req.URL != nil {
-		path = req.URL.Path
+		path = sanitizeLogString(req.URL.Path)
 	}
 	method := ""
 	if req := c.Request(); req != nil {
-		method = req.Method
+		method = sanitizeLogString(req.Method)
+	}
+	var errAttr any
+	if err != nil {
+		errAttr = sanitizeLogString(err.Error())
 	}
 	c.Logger().Error("http error",
-		"request_id", requestID,
+		"request_id", sanitizeLogString(requestID),
 		"method", method,
 		"path", path,
-		"ip", c.RealIP(),
-		"error", err,
+		"ip", sanitizeLogString(c.RealIP()),
+		"error", errAttr,
 	)
 	return requestID
 }

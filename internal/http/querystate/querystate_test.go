@@ -1,6 +1,7 @@
 package querystate
 
 import (
+	"math"
 	"net/url"
 	"testing"
 )
@@ -167,6 +168,32 @@ func TestParseCredentialsQuery(t *testing.T) {
 	}
 	if href := query.SegmentExpiringSoon().Href(); href != "/credentials?expires_in_days=30&expiry_state=active&source_kind=github" {
 		t.Fatalf("SegmentExpiringSoon().Href() = %q", href)
+	}
+}
+
+func TestParseNonNegativeInt(t *testing.T) {
+	cases := []struct {
+		name     string
+		raw      string
+		maxValue int
+		want     int
+	}{
+		{name: "empty returns zero", raw: " ", maxValue: 3650, want: 0},
+		{name: "invalid syntax returns zero", raw: "abc", maxValue: 3650, want: 0},
+		{name: "negative returns zero", raw: "-42", maxValue: 3650, want: 0},
+		{name: "negative overflow returns zero", raw: "-99999999999999999999", maxValue: 3650, want: 0},
+		{name: "in-range value preserved", raw: "30", maxValue: 3650, want: 30},
+		{name: "above max clamped", raw: "99999", maxValue: 3650, want: 3650},
+		{name: "above int64 clamped to max", raw: "99999999999999999999", maxValue: 3650, want: 3650},
+		{name: "unbounded max capped at MaxInt32", raw: "2147483648", maxValue: 0, want: math.MaxInt32},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := parseNonNegativeInt(tc.raw, tc.maxValue); got != tc.want {
+				t.Fatalf("parseNonNegativeInt(%q, %d) = %d, want %d", tc.raw, tc.maxValue, got, tc.want)
+			}
+		})
 	}
 }
 

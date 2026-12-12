@@ -77,7 +77,7 @@ func (h *Handlers) askBarConfigForSuggestionScope(ctx context.Context, scope str
 		}
 		return views.NonHumanIdentitiesAskBar(viewmodels.NonHumanIdentitiesViewData{Sources: availableIdentitySourcePairs(stateView)}), nil
 	default:
-		return views.AskBarConfig{}, fmt.Errorf("%w: %s", errUnknownAskBarSuggestionScope, scope)
+		return views.AskBarConfig{}, errUnknownAskBarSuggestionScope
 	}
 }
 

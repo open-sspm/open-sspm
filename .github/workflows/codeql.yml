@@ -155,3 +155,51 @@ jobs:
         uses: github/codeql-action/analyze@v4
         with:
           category: "/language:${{ matrix.language }}"
+          output: ${{ runner.temp }}/codeql-results
+          upload: ${{ matrix.language == 'go' && 'failure-only' || 'always' }}
+
+      - name: Filter generated Go files from SARIF
+        if: ${{ matrix.language == 'go' }}
+        shell: bash
+        env:
+          SARIF_DIR: ${{ runner.temp }}/codeql-results
+        run: |
+          set -euo pipefail
+          tmp=""
+          trap 'rm -f "${tmp}"' EXIT
+          mapfile -d '' -t sarif_files < <(find "$SARIF_DIR" -type f -name '*.sarif' -print0)
+          if [[ "${#sarif_files[@]}" -eq 0 ]]; then
+            echo "No SARIF files found in $SARIF_DIR" >&2
+            exit 1
+          fi
+          for sarif in "${sarif_files[@]}"; do
+            before="$(jq '[.runs[]?.results[]?] | length' "$sarif")"
+            tmp="$(mktemp "$SARIF_DIR/.filtered.XXXXXX")"
+            jq '
+              def is_generated_go:
+                (.physicalLocation.artifactLocation.uri // "")
+                | (endswith("_templ.go") or test("(^|/)internal/db/gen/.*\\.go$"));
+              .runs |= map(
+                if has("results") and (.results | type == "array") then
+                  .results |= map(
+                    select(
+                      ((.locations // []) | length == 0) or
+                      ((.locations // []) | any(is_generated_go | not))
+                    )
+                  )
+                else .
+                end
+              )
+            ' "$sarif" > "$tmp"
+            mv "$tmp" "$sarif"
+            tmp=""
+            after="$(jq '[.runs[]?.results[]?] | length' "$sarif")"
+            echo "Filtered $(basename "$sarif"): ${before} -> ${after} results"
+          done
+
+      - name: Upload filtered Go SARIF
+        if: ${{ matrix.language == 'go' }}
+        uses: github/codeql-action/upload-sarif@v4
+        with:
+          sarif_file: ${{ runner.temp }}/codeql-results
+          category: "/language:${{ matrix.language }}"

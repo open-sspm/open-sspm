@@ -1,4 +1,6 @@
 name: "Open-SSPM CodeQL config"
+# CodeQL ignores paths-ignore for compiled languages such as Go; these patterns
+# are also enforced via SARIF post-filtering in .github/workflows/codeql.yml.
 paths-ignore:
   - "**/*_templ.go"
   - "internal/db/gen/**/*.go"
