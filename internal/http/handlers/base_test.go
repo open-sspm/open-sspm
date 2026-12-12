@@ -224,6 +224,8 @@ func TestRenderComponentIgnoresClientCanceledRender(t *testing.T) {
 }
 
 func TestLogHTTPErrorSanitizesControlCharacters(t *testing.T) {
+	t.Parallel()
+
 	var buf bytes.Buffer
 	e := echo.New()
 	e.Logger = slog.New(slog.NewJSONHandler(&buf, nil))
@@ -234,7 +236,7 @@ func TestLogHTTPErrorSanitizesControlCharacters(t *testing.T) {
 	c.Set(ContextKeyRequestID, "req-1\nfake")
 
 	h := &Handlers{}
-	h.logHTTPError(c, errors.New("boom\nsecond-line\x1b[0m"))
+	h.logHTTPError(c, errors.New("boom\nsecond-line\u0085\u2028\x1b[0m"))
 
 	var entry map[string]any
 	if err := json.Unmarshal(buf.Bytes(), &entry); err != nil {

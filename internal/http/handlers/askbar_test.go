@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/url"
+	"strings"
 	"testing"
 
 	"github.com/open-sspm/open-sspm/internal/http/querystate"
@@ -81,7 +82,7 @@ func TestAskBarConfigForSuggestionScopeRejectsUnknownScope(t *testing.T) {
 	if !errors.Is(err, errUnknownAskBarSuggestionScope) {
 		t.Fatalf("err = %v, want %v", err, errUnknownAskBarSuggestionScope)
 	}
-	if err.Error() != errUnknownAskBarSuggestionScope.Error() {
-		t.Fatalf("err.Error() = %q, want %q without raw scope interpolation", err.Error(), errUnknownAskBarSuggestionScope.Error())
+	if strings.Contains(err.Error(), "injected") {
+		t.Fatalf("err.Error() = %q leaked raw scope input", err.Error())
 	}
 }

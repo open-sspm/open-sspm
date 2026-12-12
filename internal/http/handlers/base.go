@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"sort"
 	"strings"
+	"unicode"
 
 	"github.com/a-h/templ"
 	"github.com/alexedwards/scs/v2"
@@ -220,10 +221,13 @@ func shouldRenderPageError(c *echo.Context) bool {
 }
 
 func sanitizeLogString(s string) string {
+	// Keep explicit \r/\n ReplaceAll calls so CodeQL recognizes this helper as a
+	// go/log-injection sanitizer even though the control-character map below also
+	// removes them.
 	s = strings.ReplaceAll(s, "\r", "")
 	s = strings.ReplaceAll(s, "\n", "")
 	return strings.Map(func(r rune) rune {
-		if r < 0x20 || r == 0x7f {
+		if unicode.IsControl(r) || r == '\u2028' || r == '\u2029' {
 			return -1
 		}
 		return r
