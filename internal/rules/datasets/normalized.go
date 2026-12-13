@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"sync"
 
 	runtimev2 "github.com/open-sspm/open-sspm-spec/gen/go/opensspm/runtime/v2"
 	"github.com/open-sspm/open-sspm/internal/db/gen"
@@ -14,6 +15,14 @@ import (
 
 type NormalizedProvider struct {
 	Q normalizedQueryRunner
+
+	identitiesMu     sync.Mutex
+	identitiesLoaded bool
+	identitiesRes    runtimev2.DatasetResult
+
+	entitlementsMu     sync.Mutex
+	entitlementsLoaded bool
+	entitlementsRes    runtimev2.DatasetResult
 }
 
 const normalizedDatasetVersion = 1
@@ -24,31 +33,49 @@ type normalizedQueryRunner interface {
 }
 
 func (p *NormalizedProvider) GetDataset(ctx context.Context, ref runtimev2.DatasetRef) runtimev2.DatasetResult {
-	rows, err := p.getDatasetRows(ctx, strings.TrimSpace(ref.Dataset), ref.Version)
-	return runtimeResultFromRowsOrError(rows, err)
-}
-
-func (p *NormalizedProvider) getDatasetRows(ctx context.Context, datasetKey string, version int) ([]any, error) {
 	if p == nil {
-		return nil, engine.DatasetError{Kind: engine.DatasetErrorMissingDataset, Err: errors.New("normalized dataset provider is nil")}
+		return runtimeResultFromRowsOrError(nil, engine.DatasetError{Kind: engine.DatasetErrorMissingDataset, Err: errors.New("normalized dataset provider is nil")})
 	}
+	datasetKey := strings.TrimSpace(ref.Dataset)
 	if datasetKey == "" {
-		return nil, engine.DatasetError{Kind: engine.DatasetErrorMissingDataset, Err: errors.New("dataset ref is missing dataset key")}
+		return runtimeResultFromRowsOrError(nil, engine.DatasetError{Kind: engine.DatasetErrorMissingDataset, Err: errors.New("dataset ref is missing dataset key")})
 	}
-	if err := requireNormalizedDatasetVersion(datasetKey, version); err != nil {
-		return nil, err
+	if err := requireNormalizedDatasetVersion(datasetKey, ref.Version); err != nil {
+		return runtimeResultFromRowsOrError(nil, err)
 	}
 	if p.Q == nil {
-		return nil, engine.DatasetError{Kind: engine.DatasetErrorSyncFailed, Err: errors.New("db queries is nil")}
+		return runtimeResultFromRowsOrError(nil, engine.DatasetError{Kind: engine.DatasetErrorSyncFailed, Err: errors.New("db queries is nil")})
 	}
 
 	switch datasetKey {
 	case "normalized:identities":
-		return p.loadIdentities(ctx)
+		p.identitiesMu.Lock()
+		defer p.identitiesMu.Unlock()
+		if !p.identitiesLoaded {
+			rows, err := p.loadIdentities(ctx)
+			res := runtimeResultFromRowsOrError(rows, err)
+			if err == nil {
+				p.identitiesRes = res
+				p.identitiesLoaded = true
+			}
+			return res
+		}
+		return p.identitiesRes
 	case "normalized:entitlement_assignments":
-		return p.loadEntitlementAssignments(ctx)
+		p.entitlementsMu.Lock()
+		defer p.entitlementsMu.Unlock()
+		if !p.entitlementsLoaded {
+			rows, err := p.loadEntitlementAssignments(ctx)
+			res := runtimeResultFromRowsOrError(rows, err)
+			if err == nil {
+				p.entitlementsRes = res
+				p.entitlementsLoaded = true
+			}
+			return res
+		}
+		return p.entitlementsRes
 	default:
-		return nil, engine.DatasetError{Kind: engine.DatasetErrorMissingDataset, Err: fmt.Errorf("unsupported dataset key %q", datasetKey)}
+		return runtimeResultFromRowsOrError(nil, engine.DatasetError{Kind: engine.DatasetErrorMissingDataset, Err: fmt.Errorf("unsupported dataset key %q", datasetKey)})
 	}
 }
 

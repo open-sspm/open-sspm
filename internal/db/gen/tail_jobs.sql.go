@@ -140,3 +140,12 @@ func (q *Queries) GetActiveTailSyncJobByScope(ctx context.Context, arg GetActive
 	)
 	return i, err
 }
+
+const notifyTailSyncJobs = `-- name: NotifyTailSyncJobs :exec
+SELECT pg_notify('open_sspm_sync_jobs_tail', '')
+`
+
+func (q *Queries) NotifyTailSyncJobs(ctx context.Context) error {
+	_, err := q.db.Exec(ctx, notifyTailSyncJobs)
+	return err
+}

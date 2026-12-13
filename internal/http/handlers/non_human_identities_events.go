@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"net/url"
 	"strconv"
 	"strings"
@@ -75,7 +76,7 @@ func (h *Handlers) insertNonHumanIdentitiesEvent(c *echo.Context, eventKind, pri
 		return
 	}
 
-	_ = h.Q.InsertNonHumanAccessEvent(c.Request().Context(), gen.InsertNonHumanAccessEventParams{
+	params := gen.InsertNonHumanAccessEventParams{
 		AuthUserID:      principal.UserID,
 		AuthUserRole:    principal.Role,
 		EventKind:       eventKind,
@@ -84,7 +85,39 @@ func (h *Handlers) insertNonHumanIdentitiesEvent(c *echo.Context, eventKind, pri
 		TargetRef:       targetRef,
 		FilterSignature: filterSignature,
 		OccurredAt:      pgtype.Timestamptz{Time: time.Now().UTC(), Valid: true},
-	})
+	}
+	if !h.AsyncAnalytics {
+		_ = h.Q.InsertNonHumanAccessEvent(c.Request().Context(), params)
+		return
+	}
+	h.nhiAnalyticsMu.Lock()
+	if h.nhiAnalyticsClosed {
+		h.nhiAnalyticsMu.Unlock()
+		return
+	}
+	if h.nhiAnalyticsCh == nil {
+		ch := make(chan gen.InsertNonHumanAccessEventParams, 256)
+		workerCtx, cancel := context.WithCancel(context.Background())
+		h.nhiAnalyticsCh = ch
+		h.nhiAnalyticsCancel = cancel
+		h.nhiAnalyticsWG.Add(1)
+		go func(q *gen.Queries, events <-chan gen.InsertNonHumanAccessEventParams, baseCtx context.Context) {
+			defer h.nhiAnalyticsWG.Done()
+			for ev := range events {
+				if baseCtx.Err() != nil {
+					return
+				}
+				evCtx, evCancel := context.WithTimeout(baseCtx, 2*time.Second)
+				_ = q.InsertNonHumanAccessEvent(evCtx, ev)
+				evCancel()
+			}
+		}(h.Q, ch, workerCtx)
+	}
+	select {
+	case h.nhiAnalyticsCh <- params:
+	default:
+	}
+	h.nhiAnalyticsMu.Unlock()
 }
 
 type nonHumanIdentitiesReferer struct {

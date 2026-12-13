@@ -13,6 +13,18 @@ type Handler interface {
 	ProcessInboxDelivery(context.Context, Delivery) (ProcessResult, error)
 }
 
+// BatchDeliveryOutcome holds the per-delivery result from BatchHandler.
+type BatchDeliveryOutcome struct {
+	Result ProcessResult
+	Err    error
+}
+
+// BatchHandler is optionally implemented by handlers that can process a batch
+// of claimed deliveries more efficiently than one at a time.
+type BatchHandler interface {
+	ProcessInboxBatch(context.Context, []Delivery) []BatchDeliveryOutcome
+}
+
 type ProcessStatus string
 
 const (
@@ -64,6 +76,9 @@ func (p *Processor) RunOnce(ctx context.Context) (RunOnceResult, error) {
 		return RunOnceResult{}, err
 	}
 	out := RunOnceResult{Claimed: len(deliveries)}
+	if len(deliveries) == 0 {
+		return out, nil
+	}
 	claim := newProcessingClaim(p.store, deliveries, p.cfg.LeaseOwner, p.cfg.LeaseTTL)
 	processCtx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
@@ -73,6 +88,78 @@ func (p *Processor) RunOnce(ctx context.Context) (RunOnceResult, error) {
 	defer stopHeartbeat()
 
 	var errs []error
+	if batchHandler, ok := p.handler.(BatchHandler); ok && len(deliveries) > 1 {
+		if err := processingContextError(processCtx); err != nil {
+			return out, err
+		}
+		outcomes := batchHandler.ProcessInboxBatch(processCtx, deliveries)
+		if lost := processingContextError(processCtx); lost != nil {
+			return out, lost
+		}
+		processedIDs := make([]int64, 0, len(deliveries))
+		processedSummaries := make([]map[string]any, 0, len(deliveries))
+		for idx, delivery := range deliveries {
+			var outcome BatchDeliveryOutcome
+			if idx < len(outcomes) {
+				outcome = outcomes[idx]
+			}
+			if outcome.Err != nil {
+				deadLettered, markErr := p.retryOrDead(processCtx, claim, delivery, outcome.Err)
+				if markErr != nil {
+					errs = append(errs, errors.Join(outcome.Err, markErr))
+					if errors.Is(markErr, ErrLeaseLost) {
+						cancel(markErr)
+						return out, errors.Join(errs...)
+					}
+				} else if deadLettered {
+					out.Dead++
+				} else {
+					out.Retried++
+				}
+				continue
+			}
+			switch outcome.Result.normalizedStatus() {
+			case ProcessStatusIgnored:
+				if err := claim.MarkIgnored(processCtx, delivery.ID, outcome.Result.IgnoreReason, outcome.Result.DecodedSummary); err != nil {
+					errs = append(errs, err)
+					if errors.Is(err, ErrLeaseLost) {
+						cancel(err)
+						return out, errors.Join(errs...)
+					}
+					continue
+				}
+				out.Ignored++
+			case ProcessStatusDead:
+				msg := strings.TrimSpace(outcome.Result.LastError)
+				if msg == "" {
+					msg = "delivery rejected by processor"
+				}
+				if err := claim.MarkDead(processCtx, delivery.ID, msg); err != nil {
+					errs = append(errs, err)
+					if errors.Is(err, ErrLeaseLost) {
+						cancel(err)
+						return out, errors.Join(errs...)
+					}
+					continue
+				}
+				out.Dead++
+			default:
+				processedIDs = append(processedIDs, delivery.ID)
+				processedSummaries = append(processedSummaries, outcome.Result.DecodedSummary)
+			}
+		}
+		if len(processedIDs) > 0 {
+			if err := claim.MarkProcessedBulk(processCtx, processedIDs, processedSummaries); err != nil {
+				errs = append(errs, err)
+				if errors.Is(err, ErrLeaseLost) {
+					cancel(err)
+				}
+			} else {
+				out.Processed += len(processedIDs)
+			}
+		}
+		return out, errors.Join(errs...)
+	}
 processLoop:
 	for _, delivery := range deliveries {
 		if err := processingContextError(processCtx); err != nil {
@@ -250,6 +337,16 @@ func (c *processingClaim) MarkProcessed(ctx context.Context, id int64, summary m
 	defer c.mu.Unlock()
 	err := c.store.MarkProcessed(ctx, c.leaseOwner, []int64{id}, summary)
 	c.releaseLocked(id)
+	return err
+}
+
+func (c *processingClaim) MarkProcessedBulk(ctx context.Context, ids []int64, summaries []map[string]any) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	err := c.store.MarkProcessedBulk(ctx, c.leaseOwner, ids, summaries)
+	for _, id := range ids {
+		c.releaseLocked(id)
+	}
 	return err
 }
 

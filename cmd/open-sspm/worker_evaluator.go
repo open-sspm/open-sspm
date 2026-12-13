@@ -67,12 +67,16 @@ func runEventEvaluatorLoop(ctx context.Context, host *workerHostRun, processor *
 		if ctx.Err() != nil {
 			return nil
 		}
-		processEventEvaluatorBatch(ctx, host, processor, batchSize)
+		claimed := processEventEvaluatorBatch(ctx, host, processor, batchSize)
 
 		now := time.Now()
 		if !now.Before(nextStaleRecovery) {
 			requeueStaleEventEvaluations(ctx, deps)
 			nextStaleRecovery = now.Add(eventEvaluatorStaleRecoveryInterval)
+		}
+
+		if claimed >= int(batchSize) {
+			continue
 		}
 
 		if !timing.SleepContext(ctx, pollInterval) {
@@ -81,7 +85,7 @@ func runEventEvaluatorLoop(ctx context.Context, host *workerHostRun, processor *
 	}
 }
 
-func processEventEvaluatorBatch(ctx context.Context, host *workerHostRun, processor *evaluator.EventQueueProcessor, batchSize int32) {
+func processEventEvaluatorBatch(ctx context.Context, host *workerHostRun, processor *evaluator.EventQueueProcessor, batchSize int32) int {
 	if host != nil {
 		host.ObserveClaimAttempt()
 	}
@@ -89,12 +93,13 @@ func processEventEvaluatorBatch(ctx context.Context, host *workerHostRun, proces
 	observeEvaluatorBatchResult(host, result, err)
 	if err != nil {
 		slog.Warn("event evaluator queue processing failed", "err", err)
-		return
+		return 0
 	}
 	if result.Claimed == 0 {
-		return
+		return 0
 	}
 	slog.Info("event evaluator queue processed", "claimed", result.Claimed, "processed", result.Processed, "signals", result.Signals, "findings", result.Findings, "retried", result.Retried, "dead", result.Dead, "lease_lost", result.LeaseLost)
+	return result.Claimed
 }
 
 func observeEvaluatorBatchResult(host *workerHostRun, result evaluator.EventQueueProcessResult, err error) {

@@ -40,3 +40,6 @@ INSERT INTO sync_jobs (
 )
 RETURNING *;
 
+-- name: NotifyTailSyncJobs :exec
+SELECT pg_notify('open_sspm_sync_jobs_tail', '');
+

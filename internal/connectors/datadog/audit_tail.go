@@ -94,65 +94,87 @@ func (i *DatadogIntegration) runAuditTail(ctx context.Context, q *gen.Queries, p
 }
 
 func (i *DatadogIntegration) tailAuditEventsWithCursor(ctx context.Context, pool *pgxpool.Pool, runID int64, resource string) (datadogAuditTailStats, error) {
-	var (
-		stats   datadogAuditTailStats
-		tailErr error
-	)
-	store := tail.NewCursorStore(pool)
-	err := store.WithLockedCursor(ctx, tail.CursorKey{
+	var stats datadogAuditTailStats
+	cursorKey := tail.CursorKey{
 		SourceKind: configstore.KindDatadog,
 		SourceName: i.site,
 		Resource:   resource,
 		CursorKind: datadogAuditTailCursorKind,
-	}, func(lockCtx context.Context, qtx *gen.Queries, state gen.ConnectorCursorState) error {
-		attemptedAt := time.Now().UTC()
-		since := datadogAuditTailSince(state, attemptedAt)
-		stats.Since = since
+	}
+	store := tail.NewCursorStore(pool)
+	state, err := store.GetOrInitCursor(ctx, cursorKey)
+	if err != nil {
+		return stats, err
+	}
 
-		events, err := i.adapter.ListAuditEvents(lockCtx, since)
-		if err != nil {
-			tailErr = fmt.Errorf("datadog list audit events since %s: %w", since.Format(time.RFC3339), err)
-			return updateDatadogAuditTailCursorError(lockCtx, qtx, state, runID, attemptedAt, tailErr)
+	attemptedAt := time.Now().UTC()
+	since := datadogAuditTailSince(state, attemptedAt)
+	stats.Since = since
+
+	commitError := func(cause error) (datadogAuditTailStats, error) {
+		if lockErr := store.WithLockedCursor(ctx, cursorKey, func(lockCtx context.Context, qtx *gen.Queries, latest gen.ConnectorCursorState) error {
+			return updateDatadogAuditTailCursorError(lockCtx, qtx, latest, runID, attemptedAt, cause)
+		}); lockErr != nil {
+			return stats, lockErr
 		}
+		return stats, cause
+	}
 
+	events, err := i.adapter.ListAuditEvents(ctx, since)
+	if err != nil {
+		return commitError(fmt.Errorf("datadog list audit events since %s: %w", since.Format(time.RFC3339), err))
+	}
+
+	flushBatch := func(batch []records.EventRecord) error {
+		if len(batch) == 0 {
+			return nil
+		}
 		writer := canonevents.NewWriter(pool)
-		stats.Fetched = len(events)
-		var watermark time.Time
-		for _, event := range events {
-			if event.Timestamp.IsZero() {
-				tailErr = fmt.Errorf("datadog audit event %q is missing timestamp", event.ID)
-				return updateDatadogAuditTailCursorError(lockCtx, qtx, state, runID, attemptedAt, tailErr)
-			}
-			occurredAt := event.Timestamp.UTC()
-			if occurredAt.After(watermark) {
-				watermark = occurredAt
-			}
-			record, err := datadogCanonicalAuditEventRecord(i.site, datadogAuditTailChannel, event)
-			if err != nil {
-				tailErr = err
-				return updateDatadogAuditTailCursorError(lockCtx, qtx, state, runID, attemptedAt, tailErr)
-			}
-			result, err := writer.WriteEvent(lockCtx, record, canonevents.WriteOptions{})
-			if err != nil {
-				tailErr = fmt.Errorf("write canonical Datadog audit event %s: %w", event.ID, err)
-				return updateDatadogAuditTailCursorError(lockCtx, qtx, state, runID, attemptedAt, tailErr)
-			}
-			if result.Inserted {
+		results, err := writer.WriteEvents(ctx, batch, canonevents.WriteOptions{})
+		if err != nil {
+			return fmt.Errorf("write canonical Datadog audit events: %w", err)
+		}
+		for _, res := range results {
+			if res.Inserted {
 				stats.Written++
 			} else {
 				stats.Duplicates++
 			}
 		}
-		watermark = tail.NextWatermark(state.Watermark, watermark, attemptedAt)
-		stats.Watermark = watermark
-
-		return updateDatadogAuditTailCursorSuccess(lockCtx, qtx, state, runID, attemptedAt, watermark, lastDatadogAuditEventID(events), stats)
-	})
-	if err != nil {
-		return stats, err
+		return nil
 	}
-	if tailErr != nil {
-		return stats, tailErr
+
+	stats.Fetched = len(events)
+	var batchMax time.Time
+	recordsBatch := make([]records.EventRecord, 0, len(events))
+	for _, event := range events {
+		if event.Timestamp.IsZero() {
+			_ = flushBatch(recordsBatch)
+			return commitError(fmt.Errorf("datadog audit event %q is missing timestamp", event.ID))
+		}
+		occurredAt := event.Timestamp.UTC()
+		if occurredAt.After(batchMax) {
+			batchMax = occurredAt
+		}
+		record, err := datadogCanonicalAuditEventRecord(i.site, datadogAuditTailChannel, event)
+		if err != nil {
+			_ = flushBatch(recordsBatch)
+			return commitError(err)
+		}
+		recordsBatch = append(recordsBatch, record)
+	}
+
+	if err := flushBatch(recordsBatch); err != nil {
+		return commitError(err)
+	}
+
+	lastID := lastDatadogAuditEventID(events)
+	if err := store.WithLockedCursor(ctx, cursorKey, func(lockCtx context.Context, qtx *gen.Queries, latest gen.ConnectorCursorState) error {
+		watermark := tail.NextWatermark(latest.Watermark, batchMax, attemptedAt)
+		stats.Watermark = watermark
+		return updateDatadogAuditTailCursorSuccess(lockCtx, qtx, latest, runID, attemptedAt, watermark, lastID, stats)
+	}); err != nil {
+		return stats, err
 	}
 	return stats, nil
 }

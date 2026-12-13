@@ -132,7 +132,15 @@ ON CONFLICT (source_kind, source_name, credential_kind, external_id, asset_ref_k
 -- name: CountCredentialArtifactsBySourceAndQueryAndFilters :one
 WITH rated_credentials AS (
   SELECT
-    ca.*,
+    ca.id,
+    ca.lineage_key,
+    ca.expires_at_source,
+    ca.created_at_source,
+    ca.display_name,
+    ca.external_id,
+    ca.asset_ref_external_id,
+    ca.created_by_external_id,
+    ca.approved_by_external_id,
     COALESCE(risk.risk_level, 'low')::text AS risk_level,
     COALESCE(NULLIF(trim(aa.display_name), ''), '')::text AS asset_name
   FROM credential_artifacts ca
@@ -321,7 +329,8 @@ latest AS (
 )
 SELECT
   rc.*,
-  rc.lineage_version_count::bigint AS version_count
+  rc.lineage_version_count::bigint AS version_count,
+  COUNT(*) OVER()::bigint AS total_count
 FROM latest rc
 WHERE
   (
@@ -385,7 +394,15 @@ WITH configured_sources AS (
 ),
 rated_credentials AS (
   SELECT
-    ca.*,
+    ca.id,
+    ca.lineage_key,
+    ca.expires_at_source,
+    ca.created_at_source,
+    ca.display_name,
+    ca.external_id,
+    ca.asset_ref_external_id,
+    ca.created_by_external_id,
+    ca.approved_by_external_id,
     COALESCE(risk.risk_level, 'low')::text AS risk_level,
     COALESCE(NULLIF(trim(aa.display_name), ''), '')::text AS asset_name
   FROM credential_artifacts ca
@@ -583,7 +600,8 @@ latest AS (
 )
 SELECT
   rc.*,
-  rc.lineage_version_count::bigint AS version_count
+  rc.lineage_version_count::bigint AS version_count,
+  COUNT(*) OVER()::bigint AS total_count
 FROM latest rc
 WHERE
   (
@@ -779,7 +797,14 @@ LIMIT sqlc.arg(page_limit)::int;
 -- segment sizes while a segment is active.
 WITH rated_credentials AS (
   SELECT
-    ca.*,
+    ca.expires_at_source,
+    ca.status,
+    ca.asset_ref_kind,
+    ca.asset_ref_external_id,
+    ca.display_name,
+    ca.external_id,
+    ca.created_by_external_id,
+    ca.approved_by_external_id,
     COALESCE(risk.risk_level, 'low')::text AS risk_level,
     COALESCE(NULLIF(trim(aa.display_name), ''), '')::text AS asset_name
   FROM credential_artifacts ca
@@ -902,7 +927,14 @@ WITH configured_sources AS (
 ),
 rated_credentials AS (
   SELECT
-    ca.*,
+    ca.expires_at_source,
+    ca.status,
+    ca.asset_ref_kind,
+    ca.asset_ref_external_id,
+    ca.display_name,
+    ca.external_id,
+    ca.created_by_external_id,
+    ca.approved_by_external_id,
     COALESCE(risk.risk_level, 'low')::text AS risk_level,
     COALESCE(NULLIF(trim(aa.display_name), ''), '')::text AS asset_name
   FROM credential_artifacts ca

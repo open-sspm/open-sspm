@@ -226,3 +226,19 @@ WHERE oa.source_kind = 'okta'
   AND oa.external_id = sqlc.arg(external_id)::text
   AND oa.expired_at IS NULL
   AND oa.last_observed_run_id IS NOT NULL;
+
+-- name: GetOktaMetricsSummary :one
+SELECT
+  (
+    SELECT count(*)
+    FROM accounts
+    WHERE source_kind = 'okta'
+      AND expired_at IS NULL
+      AND last_observed_run_id IS NOT NULL
+  )::bigint AS account_count,
+  (
+    SELECT count(*)
+    FROM okta_apps
+    WHERE expired_at IS NULL
+      AND last_observed_run_id IS NOT NULL
+  )::bigint AS app_count;

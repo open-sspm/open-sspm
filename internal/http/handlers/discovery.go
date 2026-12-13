@@ -22,6 +22,7 @@ import (
 	"github.com/open-sspm/open-sspm/internal/http/viewmodels"
 	"github.com/open-sspm/open-sspm/internal/http/views"
 	"github.com/open-sspm/open-sspm/internal/readmodels"
+	"golang.org/x/sync/errgroup"
 )
 
 const (
@@ -61,40 +62,99 @@ func (h *Handlers) HandleDiscoveryApps(c *echo.Context) error {
 	addVary(c, "HX-Request", "HX-Target")
 
 	ctx := c.Request().Context()
-	layout, stateView, err := h.LayoutData(ctx, c, "Apps & Discovery")
-	if err != nil {
-		return h.RenderError(c, err)
+	isPartial := isHX(c) && isHXTarget(c, "discovery-apps-results")
+	var (
+		layout    viewmodels.LayoutData
+		stateView connectorStateView
+		err       error
+	)
+	if isPartial {
+		stateView, err = h.LoadConnectorStateView(ctx)
+		if err != nil {
+			return h.RenderError(c, err)
+		}
+		layout = h.PartialLayoutData(c, "Apps & Discovery")
+	} else {
+		layout, stateView, err = h.LayoutData(ctx, c, "Apps & Discovery")
+		if err != nil {
+			return h.RenderError(c, err)
+		}
 	}
 
 	sourceOptions := discoverySourceOptions(stateView)
 	queryState := querystate.ParseDiscoveryAppsQuery(c.Request().URL.Query(), discoveryQuerySources(sourceOptions))
 	page := queryState.Page
 
-	totalCount, err := h.Q.CountSaaSAppsByFilters(ctx, gen.CountSaaSAppsByFiltersParams{
-		ManagedState:      queryState.ManagedState,
-		RiskLevel:         queryState.RiskLevel,
-		ReviewDisposition: queryState.ReviewDisposition,
-		SourceKind:        queryState.Source.Kind,
-		SourceName:        queryState.Source.Name,
-		Query:             queryState.Q,
-	})
-	if err != nil {
-		return h.RenderError(c, err)
-	}
+	var (
+		totalCount int64
+		rows       []gen.ListSaaSAppsPageByFiltersRow
+		pagination paginatedListState
+	)
+	if page <= 1 {
+		g, gctx := errgroup.WithContext(ctx)
+		g.Go(func() error {
+			cnt, err := h.Q.CountSaaSAppsByFilters(gctx, gen.CountSaaSAppsByFiltersParams{
+				ManagedState:      queryState.ManagedState,
+				RiskLevel:         queryState.RiskLevel,
+				ReviewDisposition: queryState.ReviewDisposition,
+				SourceKind:        queryState.Source.Kind,
+				SourceName:        queryState.Source.Name,
+				Query:             queryState.Q,
+			})
+			if err != nil {
+				return err
+			}
+			totalCount = cnt
+			return nil
+		})
+		g.Go(func() error {
+			r, err := h.Q.ListSaaSAppsPageByFilters(gctx, gen.ListSaaSAppsPageByFiltersParams{
+				ManagedState:      queryState.ManagedState,
+				RiskLevel:         queryState.RiskLevel,
+				ReviewDisposition: queryState.ReviewDisposition,
+				PageOffset:        0,
+				PageLimit:         int32(discoveryAppsPerPage),
+				SourceKind:        queryState.Source.Kind,
+				SourceName:        queryState.Source.Name,
+				Query:             queryState.Q,
+			})
+			if err != nil {
+				return err
+			}
+			rows = r
+			return nil
+		})
+		if err := g.Wait(); err != nil {
+			return h.RenderError(c, err)
+		}
+		pagination = newPaginatedListState(totalCount, page, discoveryAppsPerPage)
+	} else {
+		totalCount, err = h.Q.CountSaaSAppsByFilters(ctx, gen.CountSaaSAppsByFiltersParams{
+			ManagedState:      queryState.ManagedState,
+			RiskLevel:         queryState.RiskLevel,
+			ReviewDisposition: queryState.ReviewDisposition,
+			SourceKind:        queryState.Source.Kind,
+			SourceName:        queryState.Source.Name,
+			Query:             queryState.Q,
+		})
+		if err != nil {
+			return h.RenderError(c, err)
+		}
 
-	pagination := newPaginatedListState(totalCount, page, discoveryAppsPerPage)
-	rows, err := h.Q.ListSaaSAppsPageByFilters(ctx, gen.ListSaaSAppsPageByFiltersParams{
-		ManagedState:      queryState.ManagedState,
-		RiskLevel:         queryState.RiskLevel,
-		ReviewDisposition: queryState.ReviewDisposition,
-		PageOffset:        int32(pagination.Offset()),
-		PageLimit:         int32(discoveryAppsPerPage),
-		SourceKind:        queryState.Source.Kind,
-		SourceName:        queryState.Source.Name,
-		Query:             queryState.Q,
-	})
-	if err != nil {
-		return h.RenderError(c, err)
+		pagination = newPaginatedListState(totalCount, page, discoveryAppsPerPage)
+		rows, err = h.Q.ListSaaSAppsPageByFilters(ctx, gen.ListSaaSAppsPageByFiltersParams{
+			ManagedState:      queryState.ManagedState,
+			RiskLevel:         queryState.RiskLevel,
+			ReviewDisposition: queryState.ReviewDisposition,
+			PageOffset:        int32(pagination.Offset()),
+			PageLimit:         int32(discoveryAppsPerPage),
+			SourceKind:        queryState.Source.Kind,
+			SourceName:        queryState.Source.Name,
+			Query:             queryState.Q,
+		})
+		if err != nil {
+			return h.RenderError(c, err)
+		}
 	}
 
 	items := make([]viewmodels.DiscoveryAppListItem, 0, len(rows))
@@ -487,9 +547,16 @@ func (h *Handlers) renderDiscoveryAppShow(c *echo.Context, appID int64, opts dis
 	addVary(c, "HX-Request", "HX-Target")
 
 	ctx := c.Request().Context()
-	layout, _, err := h.LayoutData(ctx, c, "Discovery App")
-	if err != nil {
-		return h.RenderError(c, err)
+	isPartial := isHX(c) && isHXTarget(c, "discovery-app-show-shell")
+	var layout viewmodels.LayoutData
+	if isPartial {
+		layout = h.PartialLayoutData(c, "Discovery App")
+	} else {
+		var err error
+		layout, _, err = h.LayoutData(ctx, c, "Discovery App")
+		if err != nil {
+			return h.RenderError(c, err)
+		}
 	}
 
 	data, err := h.buildDiscoveryAppShowViewData(ctx, layout, appID, opts)
@@ -500,7 +567,7 @@ func (h *Handlers) renderDiscoveryAppShow(c *echo.Context, appID int64, opts dis
 		return h.RenderError(c, err)
 	}
 
-	if isHX(c) && isHXTarget(c, "discovery-app-show-shell") {
+	if isPartial {
 		return h.RenderComponent(c, views.DiscoveryAppShowBody(data))
 	}
 	return h.RenderComponent(c, views.DiscoveryAppShowPage(data))
@@ -528,10 +595,58 @@ func (h *Handlers) buildDiscoveryAppShowViewData(ctx context.Context, layout vie
 		})
 	}
 
-	sources, err := h.Q.ListSaaSAppSourcesBySaaSAppID(ctx, appID)
-	if err != nil {
+	var (
+		sources     []gen.SaasAppSource
+		events      []gen.SaasAppEvent
+		actors      []gen.ListTopActorsForSaaSAppByIDRow
+		historyRows []gen.ListSaaSAppReviewDecisionsBySaaSAppIDRow
+	)
+	g, gctx := errgroup.WithContext(ctx)
+	g.Go(func() error {
+		rows, err := h.Q.ListSaaSAppSourcesBySaaSAppID(gctx, appID)
+		if err != nil {
+			return err
+		}
+		sources = rows
+		return nil
+	})
+	g.Go(func() error {
+		rows, err := h.Q.ListSaaSAppEventsBySaaSAppID(gctx, gen.ListSaaSAppEventsBySaaSAppIDParams{
+			SaasAppID: appID,
+			LimitRows: 100,
+		})
+		if err != nil {
+			return err
+		}
+		events = rows
+		return nil
+	})
+	g.Go(func() error {
+		rows, err := h.Q.ListTopActorsForSaaSAppByID(gctx, gen.ListTopActorsForSaaSAppByIDParams{
+			SaasAppID: appID,
+			LimitRows: 25,
+		})
+		if err != nil {
+			return err
+		}
+		actors = rows
+		return nil
+	})
+	g.Go(func() error {
+		rows, err := h.Q.ListSaaSAppReviewDecisionsBySaaSAppID(gctx, gen.ListSaaSAppReviewDecisionsBySaaSAppIDParams{
+			SaasAppID: appID,
+			LimitRows: 25,
+		})
+		if err != nil {
+			return err
+		}
+		historyRows = rows
+		return nil
+	})
+	if err := g.Wait(); err != nil {
 		return data, err
 	}
+
 	sourceItems := make([]viewmodels.DiscoverySourceEvidenceItem, 0, len(sources))
 	for _, source := range sources {
 		sourceItems = append(sourceItems, viewmodels.DiscoverySourceEvidenceItem{
@@ -544,13 +659,6 @@ func (h *Handlers) buildDiscoveryAppShowViewData(ctx context.Context, layout vie
 		})
 	}
 
-	events, err := h.Q.ListSaaSAppEventsBySaaSAppID(ctx, gen.ListSaaSAppEventsBySaaSAppIDParams{
-		SaasAppID: appID,
-		LimitRows: 100,
-	})
-	if err != nil {
-		return data, err
-	}
 	eventItems := make([]viewmodels.DiscoveryEventItem, 0, len(events))
 	for _, event := range events {
 		actor := strings.TrimSpace(event.ActorDisplayName)
@@ -576,13 +684,6 @@ func (h *Handlers) buildDiscoveryAppShowViewData(ctx context.Context, layout vie
 		})
 	}
 
-	actors, err := h.Q.ListTopActorsForSaaSAppByID(ctx, gen.ListTopActorsForSaaSAppByIDParams{
-		SaasAppID: appID,
-		LimitRows: 25,
-	})
-	if err != nil {
-		return data, err
-	}
 	actorItems := make([]viewmodels.DiscoveryActorItem, 0, len(actors))
 	for _, actor := range actors {
 		actorItems = append(actorItems, viewmodels.DiscoveryActorItem{
@@ -594,13 +695,6 @@ func (h *Handlers) buildDiscoveryAppShowViewData(ctx context.Context, layout vie
 		})
 	}
 
-	historyRows, err := h.Q.ListSaaSAppReviewDecisionsBySaaSAppID(ctx, gen.ListSaaSAppReviewDecisionsBySaaSAppIDParams{
-		SaasAppID: appID,
-		LimitRows: 25,
-	})
-	if err != nil {
-		return data, err
-	}
 	historyItems := make([]viewmodels.DiscoveryReviewDecisionItem, 0, len(historyRows))
 	for _, row := range historyRows {
 		historyItems = append(historyItems, viewmodels.DiscoveryReviewDecisionItem{

@@ -20,6 +20,7 @@ import (
 	"github.com/open-sspm/open-sspm/internal/http/querystate"
 	"github.com/open-sspm/open-sspm/internal/http/viewmodels"
 	"github.com/open-sspm/open-sspm/internal/http/views"
+	"golang.org/x/sync/errgroup"
 )
 
 const oktaAppStatusesCacheTTL = time.Minute
@@ -78,9 +79,16 @@ func (h *Handlers) HandleApps(c *echo.Context) error {
 	addVary(c, "HX-Request", "HX-Target")
 
 	ctx := c.Request().Context()
-	layout, _, err := h.LayoutData(ctx, c, "Okta Assigned Apps")
-	if err != nil {
-		return h.RenderError(c, err)
+	isPartial := isHX(c) && isHXTarget(c, "apps-results")
+	var layout viewmodels.LayoutData
+	if isPartial {
+		layout = h.PartialLayoutData(c, "Okta Assigned Apps")
+	} else {
+		var err error
+		layout, _, err = h.LayoutData(ctx, c, "Okta Assigned Apps")
+		if err != nil {
+			return h.RenderError(c, err)
+		}
 	}
 
 	const perPage = 20
@@ -93,32 +101,86 @@ func (h *Handlers) HandleApps(c *echo.Context) error {
 		IntegrationFilter: queryState.Integration,
 	}
 
-	totalCount, err := h.Q.CountOktaAppsFiltered(ctx, filterParams)
-	if err != nil {
-		return h.RenderError(c, err)
-	}
-
-	pagination := newPaginatedListState(totalCount, page, perPage)
-
-	apps, err := h.Q.ListOktaAppsPageFiltered(ctx, gen.ListOktaAppsPageFilteredParams{
-		Query:             queryState.Q,
-		StatusFilter:      queryState.Status,
-		IntegrationFilter: queryState.Integration,
-		PageLimit:         int32(perPage),
-		PageOffset:        int32(pagination.Offset()),
-	})
-	if err != nil {
-		return h.RenderError(c, err)
+	var (
+		totalCount    int64
+		apps          []gen.ListOktaAppsPageFilteredRow
+		statusOptions []string
+		pagination    paginatedListState
+		err           error
+	)
+	if page <= 1 {
+		g, gctx := errgroup.WithContext(ctx)
+		g.Go(func() error {
+			cnt, err := h.Q.CountOktaAppsFiltered(gctx, filterParams)
+			if err != nil {
+				return err
+			}
+			totalCount = cnt
+			return nil
+		})
+		g.Go(func() error {
+			rows, err := h.Q.ListOktaAppsPageFiltered(gctx, gen.ListOktaAppsPageFilteredParams{
+				Query:             queryState.Q,
+				StatusFilter:      queryState.Status,
+				IntegrationFilter: queryState.Integration,
+				PageLimit:         int32(perPage),
+				PageOffset:        0,
+			})
+			if err != nil {
+				return err
+			}
+			apps = rows
+			return nil
+		})
+		g.Go(func() error {
+			opts, err := h.listOktaAppStatuses(gctx)
+			if err != nil {
+				return err
+			}
+			statusOptions = opts
+			return nil
+		})
+		if err := g.Wait(); err != nil {
+			return h.RenderError(c, err)
+		}
+		pagination = newPaginatedListState(totalCount, page, perPage)
+	} else {
+		totalCount, err = h.Q.CountOktaAppsFiltered(ctx, filterParams)
+		if err != nil {
+			return h.RenderError(c, err)
+		}
+		pagination = newPaginatedListState(totalCount, page, perPage)
+		g, gctx := errgroup.WithContext(ctx)
+		g.Go(func() error {
+			rows, err := h.Q.ListOktaAppsPageFiltered(gctx, gen.ListOktaAppsPageFilteredParams{
+				Query:             queryState.Q,
+				StatusFilter:      queryState.Status,
+				IntegrationFilter: queryState.Integration,
+				PageLimit:         int32(perPage),
+				PageOffset:        int32(pagination.Offset()),
+			})
+			if err != nil {
+				return err
+			}
+			apps = rows
+			return nil
+		})
+		g.Go(func() error {
+			opts, err := h.listOktaAppStatuses(gctx)
+			if err != nil {
+				return err
+			}
+			statusOptions = opts
+			return nil
+		})
+		if err := g.Wait(); err != nil {
+			return h.RenderError(c, err)
+		}
 	}
 
 	items := make([]viewmodels.AppListItem, 0, len(apps))
 	for _, app := range apps {
 		items = append(items, oktaAppListItem(app.SourceName, app.ExternalID, app.Label, app.Name, app.Status, app.SignOnMode, app.IntegrationKind))
-	}
-
-	statusOptions, err := h.listOktaAppStatuses(ctx)
-	if err != nil {
-		return h.RenderError(c, err)
 	}
 
 	data := viewmodels.AppsViewData{

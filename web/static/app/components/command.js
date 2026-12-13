@@ -55,9 +55,7 @@ const init = (el) => {
     if (visible.length > 0) setActive(visible[0]);
   };
 
-  input.addEventListener("input", filterItems);
-
-  input.addEventListener("keydown", (e) => {
+  const handleKeydown = (e) => {
     const items = getItems();
     if (items.length === 0) return;
 
@@ -97,7 +95,16 @@ const init = (el) => {
         break;
       }
     }
-  });
+  };
+
+  input.addEventListener("input", filterItems);
+  input.addEventListener("keydown", handleKeydown);
+
+  return () => {
+    input.removeEventListener("input", filterItems);
+    input.removeEventListener("keydown", handleKeydown);
+    clearActive();
+  };
 };
 
 register("command", ".command", init);

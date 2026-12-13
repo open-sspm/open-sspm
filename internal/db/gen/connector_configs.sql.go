@@ -7,6 +7,8 @@ package gen
 
 import (
 	"context"
+
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 const getConnectorConfig = `-- name: GetConnectorConfig :one
@@ -82,6 +84,70 @@ func (q *Queries) ListConnectorConfigsForUpdate(ctx context.Context) ([]Connecto
 			&i.Config,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listConnectorConfigsWithSecrets = `-- name: ListConnectorConfigsWithSecrets :many
+SELECT
+  c.kind,
+  c.enabled,
+  c.config,
+  c.created_at,
+  c.updated_at,
+  COALESCE(s.secret_name, '')::text AS secret_name,
+  s.ciphertext,
+  s.nonce,
+  COALESCE(s.version, 0)::smallint AS secret_version,
+  s.created_at AS secret_created_at,
+  s.updated_at AS secret_updated_at
+FROM connector_configs c
+LEFT JOIN connector_secrets s ON lower(s.kind) = lower(c.kind)
+ORDER BY c.kind, s.secret_name
+`
+
+type ListConnectorConfigsWithSecretsRow struct {
+	Kind            string             `json:"kind"`
+	Enabled         bool               `json:"enabled"`
+	Config          []byte             `json:"config"`
+	CreatedAt       pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt       pgtype.Timestamptz `json:"updated_at"`
+	SecretName      string             `json:"secret_name"`
+	Ciphertext      []byte             `json:"ciphertext"`
+	Nonce           []byte             `json:"nonce"`
+	SecretVersion   int16              `json:"secret_version"`
+	SecretCreatedAt pgtype.Timestamptz `json:"secret_created_at"`
+	SecretUpdatedAt pgtype.Timestamptz `json:"secret_updated_at"`
+}
+
+func (q *Queries) ListConnectorConfigsWithSecrets(ctx context.Context) ([]ListConnectorConfigsWithSecretsRow, error) {
+	rows, err := q.db.Query(ctx, listConnectorConfigsWithSecrets)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListConnectorConfigsWithSecretsRow
+	for rows.Next() {
+		var i ListConnectorConfigsWithSecretsRow
+		if err := rows.Scan(
+			&i.Kind,
+			&i.Enabled,
+			&i.Config,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.SecretName,
+			&i.Ciphertext,
+			&i.Nonce,
+			&i.SecretVersion,
+			&i.SecretCreatedAt,
+			&i.SecretUpdatedAt,
 		); err != nil {
 			return nil, err
 		}

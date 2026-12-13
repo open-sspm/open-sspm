@@ -103,6 +103,28 @@ WHERE id = ANY(sqlc.arg(ids)::bigint[])
   AND lease_owner = sqlc.arg(lease_owner)::text
   AND lease_until > now();
 
+-- name: MarkEventInboxProcessedBulk :execrows
+WITH input AS (
+  SELECT
+    (sqlc.arg(ids)::bigint[])[i] AS id,
+    (sqlc.arg(decoded_summaries)::jsonb[])[i] AS decoded_summary
+  FROM generate_subscripts(sqlc.arg(ids)::bigint[], 1) AS s(i)
+)
+UPDATE event_inbox ei
+SET status = 'processed',
+    processed_at = now(),
+    updated_at = now(),
+    lease_owner = NULL,
+    lease_until = NULL,
+    last_error = '',
+    ignore_reason = '',
+    decoded_summary = input.decoded_summary
+FROM input
+WHERE ei.id = input.id
+  AND ei.status = 'processing'
+  AND ei.lease_owner = sqlc.arg(lease_owner)::text
+  AND ei.lease_until > now();
+
 -- name: MarkEventInboxIgnored :execrows
 UPDATE event_inbox
 SET status = 'ignored',

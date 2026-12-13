@@ -14,8 +14,14 @@ var (
 	builtinRegistryErr  error
 )
 
+type domainSchemaKey struct {
+	domain Domain
+	schema string
+}
+
 type Registry struct {
-	packs []CompiledPack
+	packs         []CompiledPack
+	packsByTarget map[domainSchemaKey][]CompiledPack
 }
 
 type CompiledPack struct {
@@ -36,7 +42,8 @@ func BuiltinRegistry() (*Registry, error) {
 
 func LoadPolicyPacks(packs []PolicyPack) (*Registry, error) {
 	registry := &Registry{
-		packs: make([]CompiledPack, 0, len(packs)),
+		packs:         make([]CompiledPack, 0, len(packs)),
+		packsByTarget: make(map[domainSchemaKey][]CompiledPack, len(packs)),
 	}
 	seenPackIDs := make(map[string]string, len(packs))
 	for i, pack := range packs {
@@ -52,6 +59,8 @@ func LoadPolicyPacks(packs []PolicyPack) (*Registry, error) {
 			return nil, err
 		}
 		registry.packs = append(registry.packs, compiled)
+		key := domainSchemaKey{domain: pack.Metadata.Domain, schema: pack.Inputs.Schema}
+		registry.packsByTarget[key] = append(registry.packsByTarget[key], compiled)
 	}
 	return registry, nil
 }
@@ -102,5 +111,8 @@ func compilePack(name string, pack PolicyPack) (CompiledPack, error) {
 	if err != nil {
 		return CompiledPack{}, err
 	}
-	return CompiledPack{Policy: pack, evaluator: evaluator}, nil
+	return CompiledPack{
+		Policy:    pack,
+		evaluator: evaluator,
+	}, nil
 }

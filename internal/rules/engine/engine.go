@@ -11,6 +11,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/open-policy-agent/opa/v1/ast"
 	runtimev2 "github.com/open-sspm/open-sspm-spec/gen/go/opensspm/runtime/v2"
 	osspecv2 "github.com/open-sspm/open-sspm-spec/gen/go/opensspm/spec/v2"
 	"github.com/open-sspm/open-sspm/internal/db/gen"
@@ -23,7 +24,16 @@ type Evaluation struct {
 	ErrorKind           string
 	EvidenceSummary     string
 	EvidenceJSON        []byte
+	evidenceMap         map[string]any
 	AffectedResourceIDs []string
+}
+
+type runCache struct {
+	datasets     map[string]*ast.Term
+	overrides    map[int64]*gen.RuleOverride
+	attestations map[int64]*gen.RuleAttestation
+	hasBulkMeta  bool
+	specRuleset  *osspecv2.Ruleset
 }
 
 func (e *Engine) Run(ctx context.Context, evalCtx Context) error {
@@ -44,6 +54,7 @@ func (e *Engine) Run(ctx context.Context, evalCtx Context) error {
 		return err
 	}
 
+	datasetCache := make(map[string]*ast.Term)
 	var errs []error
 	for _, rs := range rulesets {
 		if strings.TrimSpace(rs.Status) != "active" {
@@ -77,9 +88,57 @@ func (e *Engine) Run(ctx context.Context, evalCtx Context) error {
 			errs = append(errs, fmt.Errorf("%s: list rules: %w", strings.TrimSpace(rs.Key), err))
 			continue
 		}
+		if len(rules) == 0 {
+			continue
+		}
 
+		// Bulk-load rule overrides and attestations for this ruleset in 2 queries instead of 2*N.
+		rc := &runCache{
+			datasets:     datasetCache,
+			overrides:    make(map[int64]*gen.RuleOverride),
+			attestations: make(map[int64]*gen.RuleAttestation),
+			hasBulkMeta:  true,
+		}
+		if overrides, err := e.Q.ListRuleOverridesByRulesetAndScope(ctx, gen.ListRuleOverridesByRulesetAndScopeParams{
+			RulesetID:  rs.ID,
+			ScopeKind:  scopeKind,
+			SourceKind: sourceKind,
+			SourceName: sourceName,
+		}); err != nil {
+			errs = append(errs, fmt.Errorf("%s: list rule overrides: %w", strings.TrimSpace(rs.Key), err))
+			continue
+		} else {
+			for i := range overrides {
+				row := overrides[i]
+				rc.overrides[row.RuleID] = &row
+			}
+		}
+		if attestations, err := e.Q.ListRuleAttestationsByRulesetAndScope(ctx, gen.ListRuleAttestationsByRulesetAndScopeParams{
+			RulesetID:  rs.ID,
+			ScopeKind:  scopeKind,
+			SourceKind: sourceKind,
+			SourceName: sourceName,
+		}); err != nil {
+			errs = append(errs, fmt.Errorf("%s: list rule attestations: %w", strings.TrimSpace(rs.Key), err))
+			continue
+		} else {
+			for i := range attestations {
+				row := attestations[i]
+				rc.attestations[row.RuleID] = &row
+			}
+		}
+		specRS, err := globalRuleEvalCache.getRuleset(rs.DefinitionJson)
+		if err == nil {
+			rc.specRuleset = specRS
+		}
+
+		type pendingWrite struct {
+			rule gen.Rule
+			ev   Evaluation
+		}
+		pending := make([]pendingWrite, 0, len(rules))
 		for _, rule := range rules {
-			ev, err := e.EvaluateRule(ctx, rs, rule, evalCtx)
+			ev, err := e.evaluateRuleWithCache(ctx, rs, rule, evalCtx, rc)
 			if err != nil {
 				errs = append(errs, fmt.Errorf("%s/%s: %w", strings.TrimSpace(rs.Key), strings.TrimSpace(rule.Key), err))
 				continue
@@ -87,9 +146,59 @@ func (e *Engine) Run(ctx context.Context, evalCtx Context) error {
 			if ev == nil {
 				continue
 			}
-			if err := e.writeEvaluation(ctx, rs, rule, evalCtx, *ev); err != nil {
-				errs = append(errs, fmt.Errorf("%s/%s: write evaluation: %w", strings.TrimSpace(rs.Key), strings.TrimSpace(rule.Key), err))
-				continue
+			pending = append(pending, pendingWrite{rule: rule, ev: *ev})
+		}
+
+		if len(pending) == 0 {
+			continue
+		}
+
+		// Persist all rule evaluations for this ruleset in a single transaction.
+		writeCtx := evalCtx
+		if writeCtx.EvaluatedAt.IsZero() && e.Now != nil {
+			writeCtx.EvaluatedAt = e.Now()
+		}
+		if e.DB != nil {
+			if txErr := func() error {
+				tx, err := e.DB.Begin(ctx)
+				if err != nil {
+					return fmt.Errorf("%s: begin write tx: %w", strings.TrimSpace(rs.Key), err)
+				}
+				defer func() {
+					_ = tx.Rollback(ctx)
+				}()
+				qtx := e.Q.WithTx(tx)
+				writer := findings.NewWriter(qtx)
+				for _, pw := range pending {
+					if err := writeEvaluationWithWriter(ctx, writer, rs, pw.rule, writeCtx, pw.ev); err != nil {
+						return fmt.Errorf("%s/%s: write evaluation: %w", strings.TrimSpace(rs.Key), strings.TrimSpace(pw.rule.Key), err)
+					}
+				}
+				if err := tx.Commit(ctx); err != nil {
+					return fmt.Errorf("%s: commit write tx: %w", strings.TrimSpace(rs.Key), err)
+				}
+				return nil
+			}(); txErr != nil {
+				// Fall back to per-rule writes so a single failing rule does not discard valid findings.
+				writer := findings.NewWriter(e.Q)
+				var fallbackErrs []error
+				for _, pw := range pending {
+					if err := writeEvaluationWithWriter(ctx, writer, rs, pw.rule, writeCtx, pw.ev); err != nil {
+						fallbackErrs = append(fallbackErrs, fmt.Errorf("%s/%s: write evaluation: %w", strings.TrimSpace(rs.Key), strings.TrimSpace(pw.rule.Key), err))
+					}
+				}
+				if len(fallbackErrs) > 0 {
+					errs = append(errs, fallbackErrs...)
+				} else {
+					errs = append(errs, txErr)
+				}
+			}
+		} else {
+			writer := findings.NewWriter(e.Q)
+			for _, pw := range pending {
+				if err := writeEvaluationWithWriter(ctx, writer, rs, pw.rule, writeCtx, pw.ev); err != nil {
+					errs = append(errs, fmt.Errorf("%s/%s: write evaluation: %w", strings.TrimSpace(rs.Key), strings.TrimSpace(pw.rule.Key), err))
+				}
 			}
 		}
 	}
@@ -98,8 +207,12 @@ func (e *Engine) Run(ctx context.Context, evalCtx Context) error {
 }
 
 func (e *Engine) EvaluateRule(ctx context.Context, ruleset gen.Ruleset, rule gen.Rule, evalCtx Context) (*Evaluation, error) {
+	return e.evaluateRuleWithCache(ctx, ruleset, rule, evalCtx, nil)
+}
+
+func (e *Engine) evaluateRuleWithCache(ctx context.Context, ruleset gen.Ruleset, rule gen.Rule, evalCtx Context, rc *runCache) (*Evaluation, error) {
 	start := time.Now()
-	ev, err := e.evaluateRuleInternal(ctx, ruleset, rule, evalCtx)
+	ev, err := e.evaluateRuleInternal(ctx, ruleset, rule, evalCtx, rc)
 	metrics.PolicyCheckDuration.WithLabelValues(ruleset.Key).Observe(time.Since(start).Seconds())
 
 	status := "error"
@@ -113,25 +226,27 @@ func (e *Engine) EvaluateRule(ctx context.Context, ruleset gen.Ruleset, rule gen
 	return ev, err
 }
 
-func (e *Engine) evaluateRuleInternal(ctx context.Context, ruleset gen.Ruleset, rule gen.Rule, evalCtx Context) (*Evaluation, error) {
-	var def osspecv2.Rule
-	if err := json.Unmarshal(rule.DefinitionJson, &def); err != nil {
+func (e *Engine) evaluateRuleInternal(ctx context.Context, ruleset gen.Ruleset, rule gen.Rule, evalCtx Context, rc *runCache) (*Evaluation, error) {
+	def, err := globalRuleEvalCache.getRule(rule.DefinitionJson)
+	if err != nil {
+		evMap := map[string]any{
+			"schema_version": 1,
+			"rule": map[string]any{
+				"ruleset_key": strings.TrimSpace(ruleset.Key),
+				"rule_key":    strings.TrimSpace(rule.Key),
+			},
+			"result": map[string]any{
+				"status":     "error",
+				"error_kind": "engine_error",
+			},
+			"error": "invalid definition_json",
+		}
 		return &Evaluation{
-			Status:          "error",
-			ErrorKind:       "engine_error",
-			EvidenceSummary: "Invalid rule definition_json",
-			EvidenceJSON: mustJSON(map[string]any{
-				"schema_version": 1,
-				"rule": map[string]any{
-					"ruleset_key": strings.TrimSpace(ruleset.Key),
-					"rule_key":    strings.TrimSpace(rule.Key),
-				},
-				"result": map[string]any{
-					"status":     "error",
-					"error_kind": "engine_error",
-				},
-				"error": "invalid definition_json",
-			}),
+			Status:              "error",
+			ErrorKind:           "engine_error",
+			EvidenceSummary:     "Invalid rule definition_json",
+			EvidenceJSON:        mustJSON(evMap),
+			evidenceMap:         evMap,
 			AffectedResourceIDs: []string{},
 		}, nil
 	}
@@ -149,37 +264,53 @@ func (e *Engine) evaluateRuleInternal(ctx context.Context, ruleset gen.Ruleset, 
 	sourceKind := strings.TrimSpace(evalCtx.SourceKind)
 	sourceName := strings.TrimSpace(evalCtx.SourceName)
 
-	override, err := e.getRuleOverride(ctx, rule.ID, scopeKind, sourceKind, sourceName)
-	if err != nil {
-		return nil, err
+	var override *gen.RuleOverride
+	if rc != nil && rc.hasBulkMeta {
+		override = rc.overrides[rule.ID]
+	} else {
+		override, err = e.getRuleOverride(ctx, rule.ID, scopeKind, sourceKind, sourceName)
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	if override != nil && !override.Enabled {
+		evMap := map[string]any{
+			"schema_version": 1,
+			"rule": map[string]any{
+				"ruleset_key": strings.TrimSpace(ruleset.Key),
+				"rule_key":    strings.TrimSpace(rule.Key),
+			},
+			"check": checkSummary(def.Check),
+			"result": map[string]any{
+				"status": "not_applicable",
+			},
+			"override": map[string]any{
+				"enabled": false,
+			},
+		}
 		return &Evaluation{
-			Status:          "not_applicable",
-			ErrorKind:       "",
-			EvidenceSummary: "Not applicable (disabled by override)",
-			EvidenceJSON: mustJSON(map[string]any{
-				"schema_version": 1,
-				"rule": map[string]any{
-					"ruleset_key": strings.TrimSpace(ruleset.Key),
-					"rule_key":    strings.TrimSpace(rule.Key),
-				},
-				"check": checkSummary(def.Check),
-				"result": map[string]any{
-					"status": "not_applicable",
-				},
-				"override": map[string]any{
-					"enabled": false,
-				},
-			}),
+			Status:              "not_applicable",
+			ErrorKind:           "",
+			EvidenceSummary:     "Not applicable (disabled by override)",
+			EvidenceJSON:        mustJSON(evMap),
+			evidenceMap:         evMap,
 			AffectedResourceIDs: []string{},
 		}, nil
 	}
 
-	att, err := e.getActiveAttestation(ctx, rule.ID, scopeKind, sourceKind, sourceName, now)
-	if err != nil {
-		return nil, err
+	var att *gen.RuleAttestation
+	if rc != nil && rc.hasBulkMeta {
+		if candidate := rc.attestations[rule.ID]; candidate != nil {
+			if !candidate.ExpiresAt.Valid || !now.After(candidate.ExpiresAt.Time) {
+				att = candidate
+			}
+		}
+	} else {
+		att, err = e.getActiveAttestation(ctx, rule.ID, scopeKind, sourceKind, sourceName, now)
+		if err != nil {
+			return nil, err
+		}
 	}
 	if att != nil {
 		status := strings.TrimSpace(att.Status)
@@ -207,6 +338,7 @@ func (e *Engine) evaluateRuleInternal(ctx context.Context, ruleset gen.Ruleset, 
 			ErrorKind:           "",
 			EvidenceSummary:     fmt.Sprintf("Attested: %s", status),
 			EvidenceJSON:        mustJSON(ev),
+			evidenceMap:         ev,
 			AffectedResourceIDs: []string{},
 		}, nil
 	}
@@ -217,22 +349,24 @@ func (e *Engine) evaluateRuleInternal(ctx context.Context, ruleset gen.Ruleset, 
 	if override != nil && len(override.Params) > 0 {
 		overrideParams, err = parseJSONObject(override.Params)
 		if err != nil {
+			evMap := map[string]any{
+				"schema_version": 1,
+				"rule": map[string]any{
+					"ruleset_key": strings.TrimSpace(ruleset.Key),
+					"rule_key":    strings.TrimSpace(rule.Key),
+				},
+				"check": checkSummary(def.Check),
+				"result": map[string]any{
+					"status":     "error",
+					"error_kind": "invalid_params",
+				},
+			}
 			return &Evaluation{
-				Status:          "error",
-				ErrorKind:       "invalid_params",
-				EvidenceSummary: "Invalid override params",
-				EvidenceJSON: mustJSON(map[string]any{
-					"schema_version": 1,
-					"rule": map[string]any{
-						"ruleset_key": strings.TrimSpace(ruleset.Key),
-						"rule_key":    strings.TrimSpace(rule.Key),
-					},
-					"check": checkSummary(def.Check),
-					"result": map[string]any{
-						"status":     "error",
-						"error_kind": "invalid_params",
-					},
-				}),
+				Status:              "error",
+				ErrorKind:           "invalid_params",
+				EvidenceSummary:     "Invalid override params",
+				EvidenceJSON:        mustJSON(evMap),
+				evidenceMap:         evMap,
 				AffectedResourceIDs: []string{},
 			}, nil
 		}
@@ -240,48 +374,52 @@ func (e *Engine) evaluateRuleInternal(ctx context.Context, ruleset gen.Ruleset, 
 
 	effectiveParams := deepMerge(defaultParams, overrideParams)
 	if err := ValidateParamOverrides(defaultParams, overrideParams); err != nil {
+		evMap := map[string]any{
+			"schema_version": 1,
+			"rule": map[string]any{
+				"ruleset_key": strings.TrimSpace(ruleset.Key),
+				"rule_key":    strings.TrimSpace(rule.Key),
+			},
+			"check":  checkSummary(def.Check),
+			"params": effectiveParams,
+			"result": map[string]any{
+				"status":     "error",
+				"error_kind": "invalid_params",
+			},
+			"error": err.Error(),
+		}
 		return &Evaluation{
-			Status:          "error",
-			ErrorKind:       "invalid_params",
-			EvidenceSummary: "Invalid parameters",
-			EvidenceJSON: mustJSON(map[string]any{
-				"schema_version": 1,
-				"rule": map[string]any{
-					"ruleset_key": strings.TrimSpace(ruleset.Key),
-					"rule_key":    strings.TrimSpace(rule.Key),
-				},
-				"check":  checkSummary(def.Check),
-				"params": effectiveParams,
-				"result": map[string]any{
-					"status":     "error",
-					"error_kind": "invalid_params",
-				},
-				"error": err.Error(),
-			}),
+			Status:              "error",
+			ErrorKind:           "invalid_params",
+			EvidenceSummary:     "Invalid parameters",
+			EvidenceJSON:        mustJSON(evMap),
+			evidenceMap:         evMap,
 			AffectedResourceIDs: []string{},
 		}, nil
 	}
 
-	out, err := e.evalCheck(ctx, ruleset.DefinitionJson, strings.TrimSpace(ruleset.Key), strings.TrimSpace(rule.Key), def, effectiveParams)
+	out, err := e.evalCheckWithCache(ctx, ruleset.DefinitionJson, strings.TrimSpace(ruleset.Key), strings.TrimSpace(rule.Key), def, effectiveParams, rc)
 	if err != nil {
+		evMap := map[string]any{
+			"schema_version": 1,
+			"rule": map[string]any{
+				"ruleset_key": strings.TrimSpace(ruleset.Key),
+				"rule_key":    strings.TrimSpace(rule.Key),
+			},
+			"check":  checkSummary(def.Check),
+			"params": effectiveParams,
+			"result": map[string]any{
+				"status":     "error",
+				"error_kind": "engine_error",
+			},
+			"error": err.Error(),
+		}
 		return &Evaluation{
-			Status:          "error",
-			ErrorKind:       "engine_error",
-			EvidenceSummary: "Engine error",
-			EvidenceJSON: mustJSON(map[string]any{
-				"schema_version": 1,
-				"rule": map[string]any{
-					"ruleset_key": strings.TrimSpace(ruleset.Key),
-					"rule_key":    strings.TrimSpace(rule.Key),
-				},
-				"check":  checkSummary(def.Check),
-				"params": effectiveParams,
-				"result": map[string]any{
-					"status":     "error",
-					"error_kind": "engine_error",
-				},
-				"error": err.Error(),
-			}),
+			Status:              "error",
+			ErrorKind:           "engine_error",
+			EvidenceSummary:     "Engine error",
+			EvidenceJSON:        mustJSON(evMap),
+			evidenceMap:         evMap,
 			AffectedResourceIDs: []string{},
 		}, nil
 	}
@@ -309,6 +447,10 @@ func (e *Engine) writeEvaluation(ctx context.Context, ruleset gen.Ruleset, rule 
 }
 
 func writeEvaluation(ctx context.Context, q *gen.Queries, ruleset gen.Ruleset, rule gen.Rule, evalCtx Context, ev Evaluation) error {
+	return writeEvaluationWithWriter(ctx, findings.NewWriter(q), ruleset, rule, evalCtx, ev)
+}
+
+func writeEvaluationWithWriter(ctx context.Context, writer *findings.Writer, ruleset gen.Ruleset, rule gen.Rule, evalCtx Context, ev Evaluation) error {
 	now := evalCtx.EvaluatedAt
 	if now.IsZero() {
 		now = time.Now()
@@ -319,7 +461,7 @@ func writeEvaluation(ctx context.Context, q *gen.Queries, ruleset gen.Ruleset, r
 		affected = []string{}
 	}
 
-	return findings.NewWriter(q).Write(ctx, ruleFindingResult(ruleset, rule, evalCtx, ev, affected, now))
+	return writer.Write(ctx, ruleFindingResult(ruleset, rule, evalCtx, ev, affected, now))
 }
 
 func (e *Engine) isRulesetDisabled(ctx context.Context, rulesetID int64, scopeKind, sourceKind, sourceName string) (bool, error) {
@@ -381,7 +523,9 @@ func ruleFindingResult(ruleset gen.Ruleset, rule gen.Rule, evalCtx Context, ev E
 			"sync_run_id":           syncRunValue,
 		},
 	}
-	if evidence := findings.JSONObject(ev.EvidenceJSON); len(evidence) > 0 {
+	if len(ev.evidenceMap) > 0 {
+		output["evidence"] = ev.evidenceMap
+	} else if evidence := findings.JSONObject(ev.EvidenceJSON); len(evidence) > 0 {
 		output["evidence"] = evidence
 	}
 
@@ -451,24 +595,26 @@ type selectionCounts struct {
 }
 
 func (e *Engine) evalCheck(ctx context.Context, rulesetDefinition []byte, rulesetKey, ruleKey string, rule osspecv2.Rule, params map[string]any) (*Evaluation, error) {
-	datasets, err := e.buildEvaluateDatasets(ctx, rule)
+	return e.evalCheckWithCache(ctx, rulesetDefinition, rulesetKey, ruleKey, rule, params, nil)
+}
+
+func (e *Engine) evalCheckWithCache(ctx context.Context, rulesetDefinition []byte, rulesetKey, ruleKey string, rule osspecv2.Rule, params map[string]any, rc *runCache) (*Evaluation, error) {
+	datasetTerms, err := e.buildEvaluateDatasetTerms(ctx, rule, rc)
 	if err != nil {
 		return nil, err
 	}
 
 	var specRuleset *osspecv2.Ruleset
-	if len(rulesetDefinition) > 0 {
-		var doc osspecv2.RulesetDoc
-		if err := json.Unmarshal(rulesetDefinition, &doc); err != nil {
-			return nil, fmt.Errorf("decode ruleset definition_json: %w", err)
+	if rc != nil && rc.specRuleset != nil {
+		specRuleset = rc.specRuleset
+	} else if len(rulesetDefinition) > 0 {
+		specRuleset, err = globalRuleEvalCache.getRuleset(rulesetDefinition)
+		if err != nil {
+			return nil, err
 		}
-		specRuleset = &doc.Ruleset
 	}
 
-	result, evalErr := osspecv2.EvaluateRule(specRuleset, &rule, osspecv2.EvaluateInput{
-		Datasets: datasets,
-		Params:   params,
-	})
+	result, evalErr := evaluateRuleCached(ctx, specRuleset, &rule, datasetTerms, params)
 
 	status, errorKind := normalizeEvaluateOutcome(result, evalErr)
 	summary := buildEvaluationSummary(strings.TrimSpace(rule.Title), status, result)
@@ -504,49 +650,53 @@ func (e *Engine) evalCheck(ctx context.Context, rulesetDefinition []byte, rulese
 		envelope["error"] = evalErr.Error()
 	}
 
+	var evidenceJSON []byte
+	if rc == nil {
+		evidenceJSON = mustJSON(envelope)
+	}
+
 	return &Evaluation{
 		Status:              status,
 		ErrorKind:           errorKind,
 		EvidenceSummary:     summary,
-		EvidenceJSON:        mustJSON(envelope),
+		EvidenceJSON:        evidenceJSON,
+		evidenceMap:         envelope,
 		AffectedResourceIDs: []string{},
 	}, nil
 }
 
-func (e *Engine) buildEvaluateDatasets(ctx context.Context, rule osspecv2.Rule) (map[string]osspecv2.DatasetInput, error) {
+func (e *Engine) buildEvaluateDatasetTerms(ctx context.Context, rule osspecv2.Rule, rc *runCache) (map[string]*ast.Term, error) {
 	keys := requiredDatasetsForRule(rule)
 	if len(keys) == 0 {
-		return map[string]osspecv2.DatasetInput{}, nil
+		return nil, nil
 	}
 	if e.Datasets == nil {
 		return nil, errors.New("engine: missing dataset provider")
 	}
 
-	out := make(map[string]osspecv2.DatasetInput, len(keys))
+	out := make(map[string]*ast.Term, len(keys))
 	for _, key := range keys {
-		res := e.Datasets.GetDataset(ctx, runtimev2.DatasetRef{Dataset: key, Version: 1})
-		if res.Error != nil {
-			out[key] = osspecv2.DatasetInput{
-				Error: &osspecv2.DatasetInputError{
-					Kind:    osspecv2.DatasetErrorKind(res.Error.Kind),
-					Message: strings.TrimSpace(res.Error.Message),
-				},
-			}
-			continue
-		}
-
-		rows := make([]any, 0, len(res.Rows))
-		for i, raw := range res.Rows {
-			if len(raw) == 0 {
+		if rc != nil && rc.datasets != nil {
+			if cached, ok := rc.datasets[key]; ok {
+				out[key] = cached
 				continue
 			}
-			var v any
-			if err := json.Unmarshal(raw, &v); err != nil {
-				return nil, fmt.Errorf("decode dataset %s row %d: %w", key, i, err)
-			}
-			rows = append(rows, v)
 		}
-		out[key] = osspecv2.DatasetInput{Rows: rows}
+		res := e.Datasets.GetDataset(ctx, runtimev2.DatasetRef{Dataset: key, Version: 1})
+		var term *ast.Term
+		if res.Error != nil {
+			term = datasetErrorToASTTerm(string(res.Error.Kind), strings.TrimSpace(res.Error.Message))
+		} else {
+			var err error
+			term, err = datasetRowsToASTTerm(res.Rows)
+			if err != nil {
+				return nil, fmt.Errorf("decode dataset %s %w", key, err)
+			}
+		}
+		if rc != nil && rc.datasets != nil {
+			rc.datasets[key] = term
+		}
+		out[key] = term
 	}
 
 	return out, nil

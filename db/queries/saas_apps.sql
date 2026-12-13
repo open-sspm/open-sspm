@@ -313,3 +313,21 @@ WHERE EXISTS (
   )
 GROUP BY 1
 ORDER BY 1;
+
+-- name: SummarizeDiscoveryAppsForDashboard :one
+SELECT
+  count(*)::bigint AS total_count,
+  count(*) FILTER (WHERE pr.review_disposition = 'unreviewed')::bigint AS unreviewed_count
+FROM discovery_app_read_models_v pr
+WHERE EXISTS (
+    SELECT 1
+    FROM saas_app_sources sas
+    JOIN connector_source_state css
+      ON lower(trim(css.source_kind)) = lower(trim(sas.source_kind))
+     AND lower(trim(css.source_name)) = lower(trim(sas.source_name))
+    WHERE sas.saas_app_id = pr.id
+      AND sas.expired_at IS NULL
+      AND sas.last_observed_run_id IS NOT NULL
+      AND css.configured
+      AND css.discovery_enabled
+  );

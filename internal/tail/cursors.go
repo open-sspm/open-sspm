@@ -30,6 +30,45 @@ func NewCursorStore(pool *pgxpool.Pool) *CursorStore {
 	return &CursorStore{pool: pool}
 }
 
+// GetOrInitCursor ensures a cursor row exists and returns its current state
+// without holding an open transaction or row lock. Tailers should call this
+// before external HTTP requests and then commit the updated cursor via
+// WithLockedCursor so database connections and locks are never held across
+// network I/O.
+func (s *CursorStore) GetOrInitCursor(ctx context.Context, key CursorKey) (gen.ConnectorCursorState, error) {
+	if s == nil || s.pool == nil {
+		return gen.ConnectorCursorState{}, errors.New("cursor store is not configured")
+	}
+	key = normalizeCursorKey(key)
+	if err := validateCursorKey(key); err != nil {
+		return gen.ConnectorCursorState{}, err
+	}
+	baseQ := gen.New(s.pool)
+	state, err := baseQ.GetConnectorCursorState(ctx, gen.GetConnectorCursorStateParams{
+		SourceKind: key.SourceKind,
+		SourceName: key.SourceName,
+		Resource:   key.Resource,
+	})
+	if err == nil {
+		return state, nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return gen.ConnectorCursorState{}, fmt.Errorf("get cursor state: %w", err)
+	}
+	if err := ensureCursorState(ctx, baseQ, key); err != nil {
+		return gen.ConnectorCursorState{}, err
+	}
+	state, err = baseQ.GetConnectorCursorState(ctx, gen.GetConnectorCursorStateParams{
+		SourceKind: key.SourceKind,
+		SourceName: key.SourceName,
+		Resource:   key.Resource,
+	})
+	if err != nil {
+		return gen.ConnectorCursorState{}, fmt.Errorf("reload cursor state: %w", err)
+	}
+	return state, nil
+}
+
 func (s *CursorStore) WithLockedCursor(ctx context.Context, key CursorKey, fn LockedCursorFunc) error {
 	if s == nil || s.pool == nil {
 		return errors.New("cursor store is not configured")

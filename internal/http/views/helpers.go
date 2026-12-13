@@ -142,9 +142,10 @@ func riskTone(risk string) string {
 	}
 }
 
+var toneSeverityRank = map[string]int{"rose": 4, "amber": 3, "sky": 2, "slate": 1, "neutral": 0}
+
 func worstTone(a, b string) string {
-	rank := map[string]int{"rose": 4, "amber": 3, "sky": 2, "slate": 1, "neutral": 0}
-	if rank[a] >= rank[b] {
+	if toneSeverityRank[a] >= toneSeverityRank[b] {
 		return a
 	}
 	return b
@@ -332,6 +333,17 @@ func AppInitial(label string) string {
 	return "?"
 }
 
+var appAvatarPalette = [...]string{
+	"bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300",
+	"bg-violet-100 text-violet-700 dark:bg-violet-900/40 dark:text-violet-300",
+	"bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300",
+	"bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300",
+	"bg-rose-100 text-rose-700 dark:bg-rose-900/40 dark:text-rose-300",
+	"bg-cyan-100 text-cyan-700 dark:bg-cyan-900/40 dark:text-cyan-300",
+	"bg-orange-100 text-orange-700 dark:bg-orange-900/40 dark:text-orange-300",
+	"bg-indigo-100 text-indigo-700 dark:bg-indigo-900/40 dark:text-indigo-300",
+}
+
 func AppAvatarClass(label string) string {
 	h := 0
 	for _, c := range label {
@@ -340,17 +352,7 @@ func AppAvatarClass(label string) string {
 	if h < 0 {
 		h = -h
 	}
-	palette := []string{
-		"bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300",
-		"bg-violet-100 text-violet-700 dark:bg-violet-900/40 dark:text-violet-300",
-		"bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300",
-		"bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300",
-		"bg-rose-100 text-rose-700 dark:bg-rose-900/40 dark:text-rose-300",
-		"bg-cyan-100 text-cyan-700 dark:bg-cyan-900/40 dark:text-cyan-300",
-		"bg-orange-100 text-orange-700 dark:bg-orange-900/40 dark:text-orange-300",
-		"bg-indigo-100 text-indigo-700 dark:bg-indigo-900/40 dark:text-indigo-300",
-	}
-	return palette[h%len(palette)]
+	return appAvatarPalette[h%len(appAvatarPalette)]
 }
 
 func AppStatusDotClass(status string) string {

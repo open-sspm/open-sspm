@@ -147,6 +147,9 @@ func (a *sdkAdapter) ListRoles(ctx context.Context) ([]Role, error) {
 			}
 			out = append(out, role)
 		}
+		if int64(len(resp.Data)) < datadogPageSize {
+			break
+		}
 	}
 
 	return out, nil
@@ -180,6 +183,9 @@ func (a *sdkAdapter) ListRoleMembers(ctx context.Context, roleID string) ([]stri
 				continue
 			}
 			out = append(out, externalID)
+		}
+		if int64(len(resp.Data)) < datadogPageSize {
+			break
 		}
 	}
 

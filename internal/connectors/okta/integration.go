@@ -257,64 +257,88 @@ func (i *OktaIntegration) runSystemLogTail(ctx context.Context, q *gen.Queries, 
 }
 
 func (i *OktaIntegration) tailSystemLogWithCursor(ctx context.Context, pool *pgxpool.Pool, runID int64, resource string) (oktaSystemLogTailStats, error) {
-	var (
-		stats   oktaSystemLogTailStats
-		tailErr error
-	)
-	store := tail.NewCursorStore(pool)
-	err := store.WithLockedCursor(ctx, tail.CursorKey{
+	var stats oktaSystemLogTailStats
+	cursorKey := tail.CursorKey{
 		SourceKind: "okta",
 		SourceName: i.sourceName,
 		Resource:   resource,
 		CursorKind: oktaSystemLogTailCursorKind,
-	}, func(lockCtx context.Context, qtx *gen.Queries, state gen.ConnectorCursorState) error {
-		attemptedAt := time.Now().UTC()
-		since := oktaSystemLogTailSince(state, attemptedAt)
-		stats.Since = since
+	}
+	store := tail.NewCursorStore(pool)
+	state, err := store.GetOrInitCursor(ctx, cursorKey)
+	if err != nil {
+		return stats, err
+	}
 
-		events, err := i.listSystemLogEventsSince(lockCtx, since)
-		if err != nil {
-			tailErr = fmt.Errorf("okta list system log events since %s: %w", since.Format(time.RFC3339), err)
-			return updateOktaTailCursorError(lockCtx, qtx, state, runID, attemptedAt, tailErr)
+	attemptedAt := time.Now().UTC()
+	since := oktaSystemLogTailSince(state, attemptedAt)
+	stats.Since = since
+
+	commitError := func(cause error) (oktaSystemLogTailStats, error) {
+		if lockErr := store.WithLockedCursor(ctx, cursorKey, func(lockCtx context.Context, qtx *gen.Queries, latest gen.ConnectorCursorState) error {
+			return updateOktaTailCursorError(lockCtx, qtx, latest, runID, attemptedAt, cause)
+		}); lockErr != nil {
+			return stats, lockErr
 		}
+		return stats, cause
+	}
 
+	events, err := i.listSystemLogEventsSince(ctx, since)
+	if err != nil {
+		return commitError(fmt.Errorf("okta list system log events since %s: %w", since.Format(time.RFC3339), err))
+	}
+
+	stats.Fetched = len(events)
+	watermark := maxOktaSystemLogWatermark(events)
+	if watermark.IsZero() {
+		watermark = attemptedAt
+	}
+	stats.Watermark = watermark
+
+	flushBatch := func(batch []records.EventRecord) error {
+		if len(batch) == 0 {
+			return nil
+		}
 		dispatcher := recorddispatch.NewEventDispatcher(pool)
-		stats.Fetched = len(events)
-		watermark := maxOktaSystemLogWatermark(events)
-		if watermark.IsZero() {
-			watermark = attemptedAt
+		results, err := dispatcher.DispatchEvents(ctx, batch)
+		if err != nil {
+			return fmt.Errorf("write canonical Okta tail events: %w", err)
 		}
-		stats.Watermark = watermark
-		for _, event := range events {
-			if !oktaTailShouldWriteEvent(event) {
-				stats.Ignored++
-				continue
-			}
-			record, err := CanonicalEventRecord(i.sourceName, SystemLogTailChannel, event)
-			if err != nil {
-				tailErr = err
-				return updateOktaTailCursorError(lockCtx, qtx, state, runID, attemptedAt, tailErr)
-			}
-			result, err := dispatcher.DispatchEvent(lockCtx, record)
-			if err != nil {
-				tailErr = fmt.Errorf("write canonical Okta tail event %s: %w", event.ID, err)
-				return updateOktaTailCursorError(lockCtx, qtx, state, runID, attemptedAt, tailErr)
-			}
-			if result.Inserted {
+		for _, res := range results {
+			if res.Inserted {
 				stats.Written++
 			} else {
 				stats.Duplicates++
 			}
 		}
-
-		lastProviderEventID := lastOktaSystemLogEventID(events)
-		return updateOktaTailCursorSuccess(lockCtx, qtx, state, runID, attemptedAt, watermark, lastProviderEventID, stats)
-	})
-	if err != nil {
-		return stats, err
+		return nil
 	}
-	if tailErr != nil {
-		return stats, tailErr
+
+	recordsBatch := make([]records.EventRecord, 0, len(events))
+	for _, event := range events {
+		if !oktaTailShouldWriteEvent(event) {
+			stats.Ignored++
+			continue
+		}
+		record, err := CanonicalEventRecord(i.sourceName, SystemLogTailChannel, event)
+		if err != nil {
+			_ = flushBatch(recordsBatch)
+			return commitError(err)
+		}
+		recordsBatch = append(recordsBatch, record)
+	}
+
+	if err := flushBatch(recordsBatch); err != nil {
+		return commitError(err)
+	}
+
+	lastProviderEventID := lastOktaSystemLogEventID(events)
+	if err := store.WithLockedCursor(ctx, cursorKey, func(lockCtx context.Context, qtx *gen.Queries, latest gen.ConnectorCursorState) error {
+		finalWatermark := tail.NextWatermark(latest.Watermark, maxOktaSystemLogWatermark(events), attemptedAt)
+		stats.Watermark = finalWatermark
+		return updateOktaTailCursorSuccess(lockCtx, qtx, latest, runID, attemptedAt, finalWatermark, lastProviderEventID, stats)
+	}); err != nil {
+		return stats, err
 	}
 	return stats, nil
 }
@@ -499,6 +523,12 @@ func (i *OktaIntegration) EvaluateCompliance(ctx context.Context, q *gen.Queries
 func NormalizeDiscoveryEvents(events []SystemLogEvent, sourceName string, now time.Time) ([]discovery.SourceRow, []discovery.EventRow) {
 	sourceByID := make(map[string]discovery.SourceRow, len(events))
 	normalizedEvents := make([]discovery.EventRow, 0, len(events))
+	type metaCacheKey struct {
+		appID     string
+		appName   string
+		appDomain string
+	}
+	metaCache := make(map[metaCacheKey]discovery.AppMetadata, min(len(events), 64))
 
 	for _, event := range events {
 		sourceAppID := strings.TrimSpace(event.AppID)
@@ -524,22 +554,27 @@ func NormalizeDiscoveryEvents(events []SystemLogEvent, sourceName string, now ti
 			observedAt = now
 		}
 
-		metadata := discovery.BuildMetadata(discovery.CanonicalInput{
-			SourceKind:    "okta",
-			SourceName:    sourceName,
-			SourceAppID:   sourceAppID,
-			SourceAppName: sourceAppName,
-			SourceDomain:  sourceAppDomain,
-		})
-		if metadata.VendorName == "" {
+		mk := metaCacheKey{appID: sourceAppID, appName: sourceAppName, appDomain: sourceAppDomain}
+		metadata, ok := metaCache[mk]
+		if !ok {
 			metadata = discovery.BuildMetadata(discovery.CanonicalInput{
-				SourceKind:       "okta",
-				SourceName:       sourceName,
-				SourceAppID:      sourceAppID,
-				SourceAppName:    sourceAppName,
-				SourceDomain:     sourceAppDomain,
-				SourceVendorName: sourceAppName,
+				SourceKind:    "okta",
+				SourceName:    sourceName,
+				SourceAppID:   sourceAppID,
+				SourceAppName: sourceAppName,
+				SourceDomain:  sourceAppDomain,
 			})
+			if metadata.VendorName == "" {
+				metadata = discovery.BuildMetadata(discovery.CanonicalInput{
+					SourceKind:       "okta",
+					SourceName:       sourceName,
+					SourceAppID:      sourceAppID,
+					SourceAppName:    sourceAppName,
+					SourceDomain:     sourceAppDomain,
+					SourceVendorName: sourceAppName,
+				})
+			}
+			metaCache[mk] = metadata
 		}
 
 		current := sourceByID[sourceAppID]

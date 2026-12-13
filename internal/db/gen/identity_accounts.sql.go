@@ -40,6 +40,72 @@ func (q *Queries) CountAccountsMissingIdentityLinkByConfiguredSources(ctx contex
 	return count, err
 }
 
+const findIdentitiesBySourceAndExternalIDs = `-- name: FindIdentitiesBySourceAndExternalIDs :many
+WITH requested AS (
+  SELECT DISTINCT
+    lower(trim(($1::text[])[i])) AS source_kind,
+    lower(trim(($2::text[])[i])) AS source_name,
+    lower(trim(($3::text[])[i])) AS external_id
+  FROM generate_subscripts($3::text[], 1) AS s(i)
+  WHERE trim(($1::text[])[i]) <> ''
+    AND trim(($2::text[])[i]) <> ''
+    AND trim(($3::text[])[i]) <> ''
+)
+SELECT DISTINCT ON (r.source_kind, r.source_name, r.external_id)
+  r.source_kind::text AS source_kind,
+  r.source_name::text AS source_name,
+  r.external_id::text AS external_id,
+  i.id::bigint AS identity_id
+FROM requested r
+JOIN accounts a
+  ON lower(trim(a.source_kind)) = r.source_kind
+ AND lower(trim(a.source_name)) = r.source_name
+ AND lower(trim(a.external_id)) = r.external_id
+ AND a.expired_at IS NULL
+ AND a.last_observed_run_id IS NOT NULL
+JOIN identity_accounts ia ON ia.account_id = a.id
+JOIN identities i ON i.id = ia.identity_id
+ORDER BY r.source_kind, r.source_name, r.external_id, i.id ASC
+`
+
+type FindIdentitiesBySourceAndExternalIDsParams struct {
+	SourceKinds []string `json:"source_kinds"`
+	SourceNames []string `json:"source_names"`
+	ExternalIds []string `json:"external_ids"`
+}
+
+type FindIdentitiesBySourceAndExternalIDsRow struct {
+	SourceKind string `json:"source_kind"`
+	SourceName string `json:"source_name"`
+	ExternalID string `json:"external_id"`
+	IdentityID int64  `json:"identity_id"`
+}
+
+func (q *Queries) FindIdentitiesBySourceAndExternalIDs(ctx context.Context, arg FindIdentitiesBySourceAndExternalIDsParams) ([]FindIdentitiesBySourceAndExternalIDsRow, error) {
+	rows, err := q.db.Query(ctx, findIdentitiesBySourceAndExternalIDs, arg.SourceKinds, arg.SourceNames, arg.ExternalIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []FindIdentitiesBySourceAndExternalIDsRow
+	for rows.Next() {
+		var i FindIdentitiesBySourceAndExternalIDsRow
+		if err := rows.Scan(
+			&i.SourceKind,
+			&i.SourceName,
+			&i.ExternalID,
+			&i.IdentityID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const getIdentityAccountLinkByAccountID = `-- name: GetIdentityAccountLinkByAccountID :one
 SELECT id, identity_id, account_id, link_reason, confidence, created_at, updated_at, link_state, resolver_version, linked_at, reviewed_by, reviewed_at
 FROM identity_accounts
@@ -286,6 +352,97 @@ func (q *Queries) ListIdentityAccountAttributesByConfiguredSources(ctx context.C
 			&i.Email,
 			&i.DisplayName,
 			&i.RawJson,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listIdentityAccountAttributesLightByConfiguredSources = `-- name: ListIdentityAccountAttributesLightByConfiguredSources :many
+WITH configured_sources AS (
+  SELECT
+    k.kind AS source_kind,
+    n.name AS source_name
+  FROM unnest($1::text[]) WITH ORDINALITY AS k(kind, ord)
+  JOIN unnest($2::text[]) WITH ORDINALITY AS n(name, ord) USING (ord)
+)
+SELECT
+  ia.identity_id,
+  ia.link_state,
+  ia.link_reason,
+  i.kind AS identity_kind,
+  i.display_name AS current_identity_display_name,
+  i.primary_email AS current_identity_primary_email,
+  a.id AS account_id,
+  a.source_kind,
+  a.source_name,
+  a.external_id,
+  a.account_kind,
+  a.entity_category,
+  a.email,
+  a.display_name
+FROM identity_accounts ia
+JOIN identities i ON i.id = ia.identity_id
+JOIN accounts a ON a.id = ia.account_id
+JOIN configured_sources cs
+  ON cs.source_kind = a.source_kind
+ AND cs.source_name = a.source_name
+WHERE a.expired_at IS NULL
+  AND a.last_observed_run_id IS NOT NULL
+ORDER BY ia.identity_id, a.id
+`
+
+type ListIdentityAccountAttributesLightByConfiguredSourcesParams struct {
+	ConfiguredSourceKinds []string `json:"configured_source_kinds"`
+	ConfiguredSourceNames []string `json:"configured_source_names"`
+}
+
+type ListIdentityAccountAttributesLightByConfiguredSourcesRow struct {
+	IdentityID                  int64  `json:"identity_id"`
+	LinkState                   string `json:"link_state"`
+	LinkReason                  string `json:"link_reason"`
+	IdentityKind                string `json:"identity_kind"`
+	CurrentIdentityDisplayName  string `json:"current_identity_display_name"`
+	CurrentIdentityPrimaryEmail string `json:"current_identity_primary_email"`
+	AccountID                   int64  `json:"account_id"`
+	SourceKind                  string `json:"source_kind"`
+	SourceName                  string `json:"source_name"`
+	ExternalID                  string `json:"external_id"`
+	AccountKind                 string `json:"account_kind"`
+	EntityCategory              string `json:"entity_category"`
+	Email                       string `json:"email"`
+	DisplayName                 string `json:"display_name"`
+}
+
+func (q *Queries) ListIdentityAccountAttributesLightByConfiguredSources(ctx context.Context, arg ListIdentityAccountAttributesLightByConfiguredSourcesParams) ([]ListIdentityAccountAttributesLightByConfiguredSourcesRow, error) {
+	rows, err := q.db.Query(ctx, listIdentityAccountAttributesLightByConfiguredSources, arg.ConfiguredSourceKinds, arg.ConfiguredSourceNames)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListIdentityAccountAttributesLightByConfiguredSourcesRow
+	for rows.Next() {
+		var i ListIdentityAccountAttributesLightByConfiguredSourcesRow
+		if err := rows.Scan(
+			&i.IdentityID,
+			&i.LinkState,
+			&i.LinkReason,
+			&i.IdentityKind,
+			&i.CurrentIdentityDisplayName,
+			&i.CurrentIdentityPrimaryEmail,
+			&i.AccountID,
+			&i.SourceKind,
+			&i.SourceName,
+			&i.ExternalID,
+			&i.AccountKind,
+			&i.EntityCategory,
+			&i.Email,
+			&i.DisplayName,
 		); err != nil {
 			return nil, err
 		}

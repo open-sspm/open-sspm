@@ -310,6 +310,55 @@ func (q *Queries) CountSourceAccountsNeedingAnchorBySourceAndQuery(ctx context.C
 	return count, err
 }
 
+const getSourceAccountMetricsBySource = `-- name: GetSourceAccountMetricsBySource :one
+WITH authoritative_identities AS (
+  SELECT DISTINCT ia.identity_id
+  FROM identity_accounts ia
+  JOIN accounts anchor ON anchor.id = ia.account_id
+  JOIN identity_source_settings iss
+    ON iss.source_kind = anchor.source_kind
+   AND iss.source_name = anchor.source_name
+   AND iss.is_authoritative
+  WHERE anchor.expired_at IS NULL
+    AND anchor.last_observed_run_id IS NOT NULL
+)
+SELECT
+  count(*)::bigint AS total,
+  count(*) FILTER (WHERE ai.identity_id IS NOT NULL)::bigint AS anchored,
+  count(*) FILTER (WHERE ia.identity_id IS NULL OR ai.identity_id IS NULL)::bigint AS needs_anchor
+FROM accounts au
+LEFT JOIN identity_accounts ia ON ia.account_id = au.id
+LEFT JOIN authoritative_identities ai ON ai.identity_id = ia.identity_id
+WHERE au.source_kind = $1
+  AND au.source_name = $2
+  AND au.expired_at IS NULL
+  AND au.last_observed_run_id IS NOT NULL
+  AND (
+    $3::text = ''
+    OR au.entity_category = $3::text
+    OR ($3::text = 'user' AND au.entity_category = 'unknown')
+  )
+`
+
+type GetSourceAccountMetricsBySourceParams struct {
+	SourceKind     string `json:"source_kind"`
+	SourceName     string `json:"source_name"`
+	EntityCategory string `json:"entity_category"`
+}
+
+type GetSourceAccountMetricsBySourceRow struct {
+	Total       int64 `json:"total"`
+	Anchored    int64 `json:"anchored"`
+	NeedsAnchor int64 `json:"needs_anchor"`
+}
+
+func (q *Queries) GetSourceAccountMetricsBySource(ctx context.Context, arg GetSourceAccountMetricsBySourceParams) (GetSourceAccountMetricsBySourceRow, error) {
+	row := q.db.QueryRow(ctx, getSourceAccountMetricsBySource, arg.SourceKind, arg.SourceName, arg.EntityCategory)
+	var i GetSourceAccountMetricsBySourceRow
+	err := row.Scan(&i.Total, &i.Anchored, &i.NeedsAnchor)
+	return i, err
+}
+
 const listGitHubUsersPageBySourceAndQuery = `-- name: ListGitHubUsersPageBySourceAndQuery :many
 SELECT
   au.id, au.source_kind, au.source_name, au.external_id, au.email, au.display_name, au.raw_json, au.created_at, au.updated_at, au.last_login_at, au.last_login_ip, au.last_login_region, au.seen_in_run_id, au.seen_at, au.last_observed_run_id, au.last_observed_at, au.expired_at, au.expired_run_id, au.status, au.account_kind, au.entity_category,
@@ -410,6 +459,92 @@ func (q *Queries) ListGitHubUsersPageBySourceAndQuery(ctx context.Context, arg L
 			&i.AccountKind,
 			&i.EntityCategory,
 			&i.IdentityID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSourceAccountMetricsBySources = `-- name: ListSourceAccountMetricsBySources :many
+WITH requested_sources AS (
+  SELECT
+    k.kind AS source_kind,
+    n.name AS source_name,
+    c.cat AS entity_category
+  FROM unnest($1::text[]) WITH ORDINALITY AS k(kind, ord)
+  JOIN unnest($2::text[]) WITH ORDINALITY AS n(name, ord) USING (ord)
+  JOIN unnest($3::text[]) WITH ORDINALITY AS c(cat, ord) USING (ord)
+),
+authoritative_identities AS (
+  SELECT DISTINCT ia.identity_id
+  FROM identity_accounts ia
+  JOIN accounts anchor ON anchor.id = ia.account_id
+  JOIN identity_source_settings iss
+    ON iss.source_kind = anchor.source_kind
+   AND iss.source_name = anchor.source_name
+   AND iss.is_authoritative
+  WHERE anchor.expired_at IS NULL
+    AND anchor.last_observed_run_id IS NOT NULL
+)
+SELECT
+  rs.source_kind::text AS source_kind,
+  rs.source_name::text AS source_name,
+  rs.entity_category::text AS entity_category,
+  count(au.id)::bigint AS total,
+  count(au.id) FILTER (WHERE ai.identity_id IS NOT NULL)::bigint AS anchored,
+  count(au.id) FILTER (WHERE ia.identity_id IS NULL OR ai.identity_id IS NULL)::bigint AS needs_anchor
+FROM requested_sources rs
+LEFT JOIN accounts au
+  ON au.source_kind = rs.source_kind
+ AND au.source_name = rs.source_name
+ AND au.expired_at IS NULL
+ AND au.last_observed_run_id IS NOT NULL
+ AND (
+   rs.entity_category = ''
+   OR au.entity_category = rs.entity_category
+   OR (rs.entity_category = 'user' AND au.entity_category = 'unknown')
+ )
+LEFT JOIN identity_accounts ia ON ia.account_id = au.id
+LEFT JOIN authoritative_identities ai ON ai.identity_id = ia.identity_id
+GROUP BY rs.source_kind, rs.source_name, rs.entity_category
+`
+
+type ListSourceAccountMetricsBySourcesParams struct {
+	SourceKinds      []string `json:"source_kinds"`
+	SourceNames      []string `json:"source_names"`
+	EntityCategories []string `json:"entity_categories"`
+}
+
+type ListSourceAccountMetricsBySourcesRow struct {
+	SourceKind     string `json:"source_kind"`
+	SourceName     string `json:"source_name"`
+	EntityCategory string `json:"entity_category"`
+	Total          int64  `json:"total"`
+	Anchored       int64  `json:"anchored"`
+	NeedsAnchor    int64  `json:"needs_anchor"`
+}
+
+func (q *Queries) ListSourceAccountMetricsBySources(ctx context.Context, arg ListSourceAccountMetricsBySourcesParams) ([]ListSourceAccountMetricsBySourcesRow, error) {
+	rows, err := q.db.Query(ctx, listSourceAccountMetricsBySources, arg.SourceKinds, arg.SourceNames, arg.EntityCategories)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListSourceAccountMetricsBySourcesRow
+	for rows.Next() {
+		var i ListSourceAccountMetricsBySourcesRow
+		if err := rows.Scan(
+			&i.SourceKind,
+			&i.SourceName,
+			&i.EntityCategory,
+			&i.Total,
+			&i.Anchored,
+			&i.NeedsAnchor,
 		); err != nil {
 			return nil, err
 		}

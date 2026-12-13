@@ -5,8 +5,10 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/labstack/echo/v5"
+	"github.com/open-sspm/open-sspm/internal/auth"
 )
 
 func TestSanitizeNext(t *testing.T) {
@@ -63,5 +65,32 @@ func TestHandleUnauthUsesHXRedirectForHTMXRequests(t *testing.T) {
 	}
 	if !strings.Contains(strings.ToLower(rec.Header().Get(echo.HeaderVary)), "hx-request") {
 		t.Fatalf("Vary missing HX-Request: %q", rec.Header().Get(echo.HeaderVary))
+	}
+}
+
+func TestAuthUserCacheInvalidationGenerationPreventsStaleWriteBack(t *testing.T) {
+	cache := &authUserCache{
+		entries: make(map[int64]cachedAuthUser),
+		ttl:     5 * time.Second,
+	}
+
+	startGen := cache.currentGen()
+
+	// Simulate an invalidation occurring while a DB read is in flight.
+	cache.mu.Lock()
+	cache.gen++
+	delete(cache.entries, 42)
+	cache.mu.Unlock()
+
+	cache.set(42, auth.Principal{UserID: 42, Email: "stale@example.com", Role: "admin"}, startGen)
+	if _, ok := cache.get(42); ok {
+		t.Fatal("stale in-flight principal repopulated cache after invalidation")
+	}
+
+	freshGen := cache.currentGen()
+	cache.set(42, auth.Principal{UserID: 42, Email: "fresh@example.com", Role: "viewer"}, freshGen)
+	got, ok := cache.get(42)
+	if !ok || got.Role != "viewer" {
+		t.Fatalf("cache.get(42) = (%+v, %v), want role viewer", got, ok)
 	}
 }

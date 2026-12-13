@@ -38,6 +38,33 @@ func (q *Queries) DeleteConnectorSourceStateAll(ctx context.Context) error {
 	return err
 }
 
+const deleteConnectorSourceStateNotIn = `-- name: DeleteConnectorSourceStateNotIn :exec
+WITH keep_sources AS (
+  SELECT
+    k.kind AS source_kind,
+    n.name AS source_name
+  FROM unnest($1::text[]) WITH ORDINALITY AS k(kind, ord)
+  JOIN unnest($2::text[]) WITH ORDINALITY AS n(name, ord) USING (ord)
+)
+DELETE FROM connector_source_state css
+WHERE NOT EXISTS (
+  SELECT 1
+  FROM keep_sources ks
+  WHERE ks.source_kind = css.source_kind
+    AND ks.source_name = css.source_name
+)
+`
+
+type DeleteConnectorSourceStateNotInParams struct {
+	SourceKinds []string `json:"source_kinds"`
+	SourceNames []string `json:"source_names"`
+}
+
+func (q *Queries) DeleteConnectorSourceStateNotIn(ctx context.Context, arg DeleteConnectorSourceStateNotInParams) error {
+	_, err := q.db.Exec(ctx, deleteConnectorSourceStateNotIn, arg.SourceKinds, arg.SourceNames)
+	return err
+}
+
 const deleteCredentialArtifactRiskReadModelsBySource = `-- name: DeleteCredentialArtifactRiskReadModelsBySource :exec
 DELETE FROM credential_artifact_risk_read_models risk
 USING credential_artifacts ca
@@ -120,6 +147,16 @@ type DeleteNonHumanPrincipalPolicyReadModelsBySourceParams struct {
 
 func (q *Queries) DeleteNonHumanPrincipalPolicyReadModelsBySource(ctx context.Context, arg DeleteNonHumanPrincipalPolicyReadModelsBySourceParams) error {
 	_, err := q.db.Exec(ctx, deleteNonHumanPrincipalPolicyReadModelsBySource, arg.SourceKind, arg.SourceName)
+	return err
+}
+
+const deleteNonHumanPrincipalsByRefs = `-- name: DeleteNonHumanPrincipalsByRefs :exec
+DELETE FROM non_human_principals
+WHERE principal_ref = ANY($1::text[])
+`
+
+func (q *Queries) DeleteNonHumanPrincipalsByRefs(ctx context.Context, principalRefs []string) error {
+	_, err := q.db.Exec(ctx, deleteNonHumanPrincipalsByRefs, principalRefs)
 	return err
 }
 
@@ -212,6 +249,83 @@ func (q *Queries) GetSaaSAppRiskInputByID(ctx context.Context, saasAppID int64) 
 		&i.ConnectorBindingHealthy,
 	)
 	return i, err
+}
+
+const listAffectedNonHumanPrincipalRefsBySource = `-- name: ListAffectedNonHumanPrincipalRefsBySource :many
+WITH requested_source AS (
+  SELECT
+    lower(trim($1::text)) AS source_kind,
+    lower(trim($2::text)) AS source_name
+),
+affected_identity_ids AS (
+  SELECT DISTINCT i.id AS identity_id
+  FROM identities i
+  JOIN identity_accounts ia ON ia.identity_id = i.id
+  JOIN accounts a ON a.id = ia.account_id
+  JOIN requested_source rs
+    ON rs.source_kind <> ''
+   AND rs.source_name <> ''
+   AND lower(trim(a.source_kind)) = rs.source_kind
+   AND lower(trim(a.source_name)) = rs.source_name
+  WHERE i.kind IN ('service', 'bot')
+  UNION
+  SELECT DISTINCT nhp.identity_id
+  FROM non_human_principals nhp
+  JOIN requested_source rs
+    ON rs.source_kind <> ''
+   AND rs.source_name <> ''
+   AND lower(trim(nhp.source_kind)) = rs.source_kind
+   AND lower(trim(nhp.source_name)) = rs.source_name
+  WHERE nhp.identity_id > 0
+),
+affected_asset_ids AS (
+  SELECT DISTINCT aa.id AS app_asset_id
+  FROM app_assets aa
+  JOIN requested_source rs
+    ON rs.source_kind <> ''
+   AND rs.source_name <> ''
+   AND lower(trim(aa.source_kind)) = rs.source_kind
+   AND lower(trim(aa.source_name)) = rs.source_name
+  UNION
+  SELECT DISTINCT nhp.app_asset_id
+  FROM non_human_principals nhp
+  JOIN requested_source rs
+    ON rs.source_kind <> ''
+   AND rs.source_name <> ''
+   AND lower(trim(nhp.source_kind)) = rs.source_kind
+   AND lower(trim(nhp.source_name)) = rs.source_name
+  WHERE nhp.app_asset_id > 0
+)
+SELECT ('identity-' || ai.identity_id::text)::text AS principal_ref
+FROM affected_identity_ids ai
+UNION
+SELECT ('app-asset-' || aa.app_asset_id::text)::text AS principal_ref
+FROM affected_asset_ids aa
+`
+
+type ListAffectedNonHumanPrincipalRefsBySourceParams struct {
+	SourceKind string `json:"source_kind"`
+	SourceName string `json:"source_name"`
+}
+
+func (q *Queries) ListAffectedNonHumanPrincipalRefsBySource(ctx context.Context, arg ListAffectedNonHumanPrincipalRefsBySourceParams) ([]string, error) {
+	rows, err := q.db.Query(ctx, listAffectedNonHumanPrincipalRefsBySource, arg.SourceKind, arg.SourceName)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var principal_ref string
+		if err := rows.Scan(&principal_ref); err != nil {
+			return nil, err
+		}
+		items = append(items, principal_ref)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listAllCredentialArtifactRiskInputs = `-- name: ListAllCredentialArtifactRiskInputs :many
@@ -637,6 +751,112 @@ func (q *Queries) ListLatestSuccessfulSyncRunsBySource(ctx context.Context) ([]L
 	return items, nil
 }
 
+const listNonHumanPrincipalRiskInputsByRefs = `-- name: ListNonHumanPrincipalRiskInputsByRefs :many
+SELECT
+  pr.principal_ref::text AS principal_ref,
+  pr.identity_id::bigint AS identity_id,
+  pr.app_asset_id::bigint AS app_asset_id,
+  pr.principal_type::text AS principal_type,
+  pr.source_kind::text AS source_kind,
+  pr.source_name::text AS source_name,
+  pr.display_name::text AS display_name,
+  pr.secondary_name::text AS secondary_name,
+  pr.secondary_name::text AS primary_email,
+  pr.linked_assets_count::bigint AS linked_assets_count,
+  pr.linked_credentials_count::bigint AS linked_credentials_count,
+  pr.last_seen_at::timestamptz AS last_seen_at,
+  pr.activity_state::text AS activity_state,
+  pr.freshness_state::text AS freshness_state,
+  pr.governance_state::text AS governance_state,
+  pr.accountable_owner_identity_id::bigint AS accountable_owner_identity_id,
+  pr.accountable_owner_display_name::text AS accountable_owner_display_name,
+  pr.accountable_owner_primary_email::text AS accountable_owner_primary_email,
+  pr.owner_presence::text AS owner_presence,
+  pr.has_critical_credential::boolean AS has_critical_credential,
+  pr.has_high_risk_credential::boolean AS has_high_risk_credential,
+  pr.has_expired_credential::boolean AS has_expired_credential,
+  pr.has_expiring_credential::boolean AS has_expiring_credential,
+  pr.has_unused_credential::boolean AS has_unused_credential,
+  pr.has_stale_evidence::boolean AS has_stale_evidence
+FROM non_human_principal_projection_v pr
+WHERE pr.principal_ref = ANY($1::text[])
+ORDER BY pr.principal_ref
+`
+
+type ListNonHumanPrincipalRiskInputsByRefsRow struct {
+	PrincipalRef                 string             `json:"principal_ref"`
+	IdentityID                   int64              `json:"identity_id"`
+	AppAssetID                   int64              `json:"app_asset_id"`
+	PrincipalType                string             `json:"principal_type"`
+	SourceKind                   string             `json:"source_kind"`
+	SourceName                   string             `json:"source_name"`
+	DisplayName                  string             `json:"display_name"`
+	SecondaryName                string             `json:"secondary_name"`
+	PrimaryEmail                 string             `json:"primary_email"`
+	LinkedAssetsCount            int64              `json:"linked_assets_count"`
+	LinkedCredentialsCount       int64              `json:"linked_credentials_count"`
+	LastSeenAt                   pgtype.Timestamptz `json:"last_seen_at"`
+	ActivityState                string             `json:"activity_state"`
+	FreshnessState               string             `json:"freshness_state"`
+	GovernanceState              string             `json:"governance_state"`
+	AccountableOwnerIdentityID   int64              `json:"accountable_owner_identity_id"`
+	AccountableOwnerDisplayName  string             `json:"accountable_owner_display_name"`
+	AccountableOwnerPrimaryEmail string             `json:"accountable_owner_primary_email"`
+	OwnerPresence                string             `json:"owner_presence"`
+	HasCriticalCredential        bool               `json:"has_critical_credential"`
+	HasHighRiskCredential        bool               `json:"has_high_risk_credential"`
+	HasExpiredCredential         bool               `json:"has_expired_credential"`
+	HasExpiringCredential        bool               `json:"has_expiring_credential"`
+	HasUnusedCredential          bool               `json:"has_unused_credential"`
+	HasStaleEvidence             bool               `json:"has_stale_evidence"`
+}
+
+func (q *Queries) ListNonHumanPrincipalRiskInputsByRefs(ctx context.Context, principalRefs []string) ([]ListNonHumanPrincipalRiskInputsByRefsRow, error) {
+	rows, err := q.db.Query(ctx, listNonHumanPrincipalRiskInputsByRefs, principalRefs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListNonHumanPrincipalRiskInputsByRefsRow
+	for rows.Next() {
+		var i ListNonHumanPrincipalRiskInputsByRefsRow
+		if err := rows.Scan(
+			&i.PrincipalRef,
+			&i.IdentityID,
+			&i.AppAssetID,
+			&i.PrincipalType,
+			&i.SourceKind,
+			&i.SourceName,
+			&i.DisplayName,
+			&i.SecondaryName,
+			&i.PrimaryEmail,
+			&i.LinkedAssetsCount,
+			&i.LinkedCredentialsCount,
+			&i.LastSeenAt,
+			&i.ActivityState,
+			&i.FreshnessState,
+			&i.GovernanceState,
+			&i.AccountableOwnerIdentityID,
+			&i.AccountableOwnerDisplayName,
+			&i.AccountableOwnerPrimaryEmail,
+			&i.OwnerPresence,
+			&i.HasCriticalCredential,
+			&i.HasHighRiskCredential,
+			&i.HasExpiredCredential,
+			&i.HasExpiringCredential,
+			&i.HasUnusedCredential,
+			&i.HasStaleEvidence,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listNonHumanPrincipalRiskInputsBySource = `-- name: ListNonHumanPrincipalRiskInputsBySource :many
 WITH requested_source AS (
   SELECT
@@ -937,33 +1157,49 @@ owner_counts AS (
     AND aao.last_observed_run_id IS NOT NULL
   GROUP BY aao.app_asset_id
 ),
-grant_counts AS (
-  SELECT
-    aa.id,
-    count(ca.id)::bigint AS grant_count,
-    count(
-      DISTINCT COALESCE(
-        NULLIF(trim(ca.created_by_external_id), ''),
-        NULLIF(lower(trim(ca.created_by_display_name)), '')
-      )
-    )::bigint AS actor_count
+asset_cred_matches AS (
+  SELECT aa.id AS asset_id, ca.id AS cred_id, ca.created_by_external_id, ca.created_by_display_name
   FROM assets aa
-  LEFT JOIN credential_artifacts ca
+  JOIN credential_artifacts ca
     ON ca.source_kind = aa.source_kind
    AND ca.source_name = aa.source_name
-   AND (
-        (
-          ca.asset_ref_kind = 'app_asset'
-          AND ca.asset_ref_external_id = (aa.asset_kind || ':' || aa.external_id)
-        )
-        OR (
-          ca.asset_ref_kind = aa.asset_kind
-          AND ca.asset_ref_external_id IN ((aa.asset_kind || ':' || aa.external_id), aa.external_id)
-        )
-   )
+   AND ca.asset_ref_kind = 'app_asset'
+   AND ca.asset_ref_external_id = (aa.asset_kind || ':' || aa.external_id)
    AND ca.expired_at IS NULL
    AND ca.last_observed_run_id IS NOT NULL
-  GROUP BY aa.id
+  UNION
+  SELECT aa.id AS asset_id, ca.id AS cred_id, ca.created_by_external_id, ca.created_by_display_name
+  FROM assets aa
+  JOIN credential_artifacts ca
+    ON ca.source_kind = aa.source_kind
+   AND ca.source_name = aa.source_name
+   AND ca.asset_ref_kind = aa.asset_kind
+   AND ca.asset_ref_external_id = aa.external_id
+   AND ca.expired_at IS NULL
+   AND ca.last_observed_run_id IS NOT NULL
+  UNION
+  SELECT aa.id AS asset_id, ca.id AS cred_id, ca.created_by_external_id, ca.created_by_display_name
+  FROM assets aa
+  JOIN credential_artifacts ca
+    ON ca.source_kind = aa.source_kind
+   AND ca.source_name = aa.source_name
+   AND ca.asset_ref_kind = aa.asset_kind
+   AND ca.asset_ref_external_id = (aa.asset_kind || ':' || aa.external_id)
+   AND ca.expired_at IS NULL
+   AND ca.last_observed_run_id IS NOT NULL
+),
+grant_counts AS (
+  SELECT
+    m.asset_id AS id,
+    count(m.cred_id)::bigint AS grant_count,
+    count(
+      DISTINCT COALESCE(
+        NULLIF(trim(m.created_by_external_id), ''),
+        NULLIF(lower(trim(m.created_by_display_name)), '')
+      )
+    )::bigint AS actor_count
+  FROM asset_cred_matches m
+  GROUP BY m.asset_id
 ),
 discovery_source_stats AS (
   SELECT
@@ -1051,7 +1287,7 @@ func (q *Queries) RefreshAllAppAssetReadModels(ctx context.Context) (int64, erro
 }
 
 const refreshAllSaaSAppReadModels = `-- name: RefreshAllSaaSAppReadModels :execrows
-WITH actor_stats AS (
+WITH event_stats AS (
   SELECT
     e.saas_app_id AS saas_app_id,
     count(
@@ -1059,17 +1295,10 @@ WITH actor_stats AS (
         NULLIF(trim(e.actor_external_id), ''),
         NULLIF(lower(trim(e.actor_email)), '')
       )
-    )::bigint AS actors_30d
-  FROM saas_app_events e
-  WHERE e.expired_at IS NULL
-    AND e.last_observed_run_id IS NOT NULL
-    AND e.observed_at >= now() - interval '30 days'
-    AND e.signal_kind <> 'app_assignment'
-  GROUP BY e.saas_app_id
-),
-scope_flags AS (
-  SELECT
-    e.saas_app_id AS saas_app_id,
+    ) FILTER (
+      WHERE e.observed_at >= now() - interval '30 days'
+        AND e.signal_kind <> 'app_assignment'
+    )::bigint AS actors_30d,
     bool_or(e.has_privileged_scope) FILTER (WHERE e.signal_kind = 'oauth_grant') AS has_privileged_scope,
     bool_or(e.has_confidential_scope) FILTER (WHERE e.signal_kind = 'oauth_grant') AS has_confidential_scope
   FROM saas_app_events e
@@ -1080,14 +1309,12 @@ scope_flags AS (
 merged AS (
   SELECT
     sa.id,
-    COALESCE(ast.actors_30d, 0)::bigint AS actors_30d,
-    COALESCE(sf.has_privileged_scope, false)::boolean AS has_privileged_scope,
-    COALESCE(sf.has_confidential_scope, false)::boolean AS has_confidential_scope
+    COALESCE(es.actors_30d, 0)::bigint AS actors_30d,
+    COALESCE(es.has_privileged_scope, false)::boolean AS has_privileged_scope,
+    COALESCE(es.has_confidential_scope, false)::boolean AS has_confidential_scope
   FROM saas_apps sa
-  LEFT JOIN actor_stats ast
-    ON ast.saas_app_id = sa.id
-  LEFT JOIN scope_flags sf
-    ON sf.saas_app_id = sa.id
+  LEFT JOIN event_stats es
+    ON es.saas_app_id = sa.id
 )
 UPDATE saas_apps sa
 SET
@@ -1131,33 +1358,49 @@ owner_counts AS (
     AND aao.last_observed_run_id IS NOT NULL
   GROUP BY aao.app_asset_id
 ),
-grant_counts AS (
-  SELECT
-    aa.id,
-    count(ca.id)::bigint AS grant_count,
-    count(
-      DISTINCT COALESCE(
-        NULLIF(trim(ca.created_by_external_id), ''),
-        NULLIF(lower(trim(ca.created_by_display_name)), '')
-      )
-    )::bigint AS actor_count
+asset_cred_matches AS (
+  SELECT aa.id AS asset_id, ca.id AS cred_id, ca.created_by_external_id, ca.created_by_display_name
   FROM assets aa
-  LEFT JOIN credential_artifacts ca
+  JOIN credential_artifacts ca
     ON ca.source_kind = aa.source_kind
    AND ca.source_name = aa.source_name
-   AND (
-        (
-          ca.asset_ref_kind = 'app_asset'
-          AND ca.asset_ref_external_id = (aa.asset_kind || ':' || aa.external_id)
-        )
-        OR (
-          ca.asset_ref_kind = aa.asset_kind
-          AND ca.asset_ref_external_id IN ((aa.asset_kind || ':' || aa.external_id), aa.external_id)
-        )
-   )
+   AND ca.asset_ref_kind = 'app_asset'
+   AND ca.asset_ref_external_id = (aa.asset_kind || ':' || aa.external_id)
    AND ca.expired_at IS NULL
    AND ca.last_observed_run_id IS NOT NULL
-  GROUP BY aa.id
+  UNION
+  SELECT aa.id AS asset_id, ca.id AS cred_id, ca.created_by_external_id, ca.created_by_display_name
+  FROM assets aa
+  JOIN credential_artifacts ca
+    ON ca.source_kind = aa.source_kind
+   AND ca.source_name = aa.source_name
+   AND ca.asset_ref_kind = aa.asset_kind
+   AND ca.asset_ref_external_id = aa.external_id
+   AND ca.expired_at IS NULL
+   AND ca.last_observed_run_id IS NOT NULL
+  UNION
+  SELECT aa.id AS asset_id, ca.id AS cred_id, ca.created_by_external_id, ca.created_by_display_name
+  FROM assets aa
+  JOIN credential_artifacts ca
+    ON ca.source_kind = aa.source_kind
+   AND ca.source_name = aa.source_name
+   AND ca.asset_ref_kind = aa.asset_kind
+   AND ca.asset_ref_external_id = (aa.asset_kind || ':' || aa.external_id)
+   AND ca.expired_at IS NULL
+   AND ca.last_observed_run_id IS NOT NULL
+),
+grant_counts AS (
+  SELECT
+    m.asset_id AS id,
+    count(m.cred_id)::bigint AS grant_count,
+    count(
+      DISTINCT COALESCE(
+        NULLIF(trim(m.created_by_external_id), ''),
+        NULLIF(lower(trim(m.created_by_display_name)), '')
+      )
+    )::bigint AS actor_count
+  FROM asset_cred_matches m
+  GROUP BY m.asset_id
 ),
 discovery_source_stats AS (
   SELECT
@@ -1256,47 +1499,29 @@ WITH affected_apps AS (
   WHERE lower(trim(sas.source_kind)) = lower(trim($1::text))
     AND lower(trim(sas.source_name)) = lower(trim($2::text))
 ),
-actor_stats AS (
-  SELECT
-    e.saas_app_id AS saas_app_id,
-    count(
-      DISTINCT COALESCE(
-        NULLIF(trim(e.actor_external_id), ''),
-        NULLIF(lower(trim(e.actor_email)), '')
-      )
-    )::bigint AS actors_30d
-  FROM saas_app_events e
-  JOIN affected_apps aa
-    ON aa.id = e.saas_app_id
-  WHERE e.expired_at IS NULL
-    AND e.last_observed_run_id IS NOT NULL
-    AND e.observed_at >= now() - interval '30 days'
-    AND e.signal_kind <> 'app_assignment'
-  GROUP BY e.saas_app_id
-),
-scope_flags AS (
-  SELECT
-    e.saas_app_id AS saas_app_id,
-    bool_or(e.has_privileged_scope) FILTER (WHERE e.signal_kind = 'oauth_grant') AS has_privileged_scope,
-    bool_or(e.has_confidential_scope) FILTER (WHERE e.signal_kind = 'oauth_grant') AS has_confidential_scope
-  FROM saas_app_events e
-  JOIN affected_apps aa
-    ON aa.id = e.saas_app_id
-  WHERE e.expired_at IS NULL
-    AND e.last_observed_run_id IS NOT NULL
-  GROUP BY e.saas_app_id
-),
 merged AS (
   SELECT
     aa.id,
-    COALESCE(ast.actors_30d, 0)::bigint AS actors_30d,
-    COALESCE(sf.has_privileged_scope, false)::boolean AS has_privileged_scope,
-    COALESCE(sf.has_confidential_scope, false)::boolean AS has_confidential_scope
+    COALESCE(
+      count(
+        DISTINCT COALESCE(
+          NULLIF(trim(e.actor_external_id), ''),
+          NULLIF(lower(trim(e.actor_email)), '')
+        )
+      ) FILTER (
+        WHERE e.observed_at >= now() - interval '30 days'
+          AND e.signal_kind <> 'app_assignment'
+      ),
+      0
+    )::bigint AS actors_30d,
+    COALESCE(bool_or(e.has_privileged_scope) FILTER (WHERE e.signal_kind = 'oauth_grant'), false)::boolean AS has_privileged_scope,
+    COALESCE(bool_or(e.has_confidential_scope) FILTER (WHERE e.signal_kind = 'oauth_grant'), false)::boolean AS has_confidential_scope
   FROM affected_apps aa
-  LEFT JOIN actor_stats ast
-    ON ast.saas_app_id = aa.id
-  LEFT JOIN scope_flags sf
-    ON sf.saas_app_id = aa.id
+  LEFT JOIN saas_app_events e
+    ON e.saas_app_id = aa.id
+   AND e.expired_at IS NULL
+   AND e.last_observed_run_id IS NOT NULL
+  GROUP BY aa.id
 )
 UPDATE saas_apps sa
 SET
@@ -1415,6 +1640,11 @@ ON CONFLICT (source_kind, source_name) DO UPDATE SET
   last_success_at = EXCLUDED.last_success_at,
   fresh_until_at = EXCLUDED.fresh_until_at,
   updated_at = now()
+WHERE connector_source_state.enabled IS DISTINCT FROM EXCLUDED.enabled
+   OR connector_source_state.configured IS DISTINCT FROM EXCLUDED.configured
+   OR connector_source_state.discovery_enabled IS DISTINCT FROM EXCLUDED.discovery_enabled
+   OR connector_source_state.last_success_at IS DISTINCT FROM EXCLUDED.last_success_at
+   OR connector_source_state.fresh_until_at IS DISTINCT FROM EXCLUDED.fresh_until_at
 `
 
 type UpsertConnectorSourceStateParams struct {

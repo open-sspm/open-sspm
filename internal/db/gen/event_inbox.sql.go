@@ -378,6 +378,43 @@ func (q *Queries) MarkEventInboxProcessed(ctx context.Context, arg MarkEventInbo
 	return result.RowsAffected(), nil
 }
 
+const markEventInboxProcessedBulk = `-- name: MarkEventInboxProcessedBulk :execrows
+WITH input AS (
+  SELECT
+    ($2::bigint[])[i] AS id,
+    ($3::jsonb[])[i] AS decoded_summary
+  FROM generate_subscripts($2::bigint[], 1) AS s(i)
+)
+UPDATE event_inbox ei
+SET status = 'processed',
+    processed_at = now(),
+    updated_at = now(),
+    lease_owner = NULL,
+    lease_until = NULL,
+    last_error = '',
+    ignore_reason = '',
+    decoded_summary = input.decoded_summary
+FROM input
+WHERE ei.id = input.id
+  AND ei.status = 'processing'
+  AND ei.lease_owner = $1::text
+  AND ei.lease_until > now()
+`
+
+type MarkEventInboxProcessedBulkParams struct {
+	LeaseOwner       string   `json:"lease_owner"`
+	Ids              []int64  `json:"ids"`
+	DecodedSummaries [][]byte `json:"decoded_summaries"`
+}
+
+func (q *Queries) MarkEventInboxProcessedBulk(ctx context.Context, arg MarkEventInboxProcessedBulkParams) (int64, error) {
+	result, err := q.db.Exec(ctx, markEventInboxProcessedBulk, arg.LeaseOwner, arg.Ids, arg.DecodedSummaries)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const markEventInboxRetry = `-- name: MarkEventInboxRetry :execrows
 UPDATE event_inbox
 SET status = 'queued',

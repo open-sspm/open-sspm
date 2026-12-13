@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/alexedwards/scs/v2"
 	"github.com/jackc/pgx/v5"
@@ -12,6 +14,81 @@ import (
 	"github.com/open-sspm/open-sspm/internal/auth"
 	"github.com/open-sspm/open-sspm/internal/db/gen"
 )
+
+type cachedAuthUser struct {
+	principal auth.Principal
+	expiresAt time.Time
+}
+
+type authUserCache struct {
+	mu      sync.RWMutex
+	entries map[int64]cachedAuthUser
+	gen     uint64
+	ttl     time.Duration
+}
+
+// defaultAuthUserCache caches active auth_user rows for a short window in-process.
+// Local mutations invalidate immediately via InvalidateUser; multi-replica
+// deployments have a bounded <=5s staleness window for role/deletion changes.
+var defaultAuthUserCache = &authUserCache{
+	entries: make(map[int64]cachedAuthUser, 32),
+	ttl:     5 * time.Second,
+}
+
+// InvalidateUser removes a user from the in-process auth lookup cache and
+// advances the invalidation generation so in-flight reads started before the
+// mutation cannot repopulate stale user data.
+func InvalidateUser(userID int64) {
+	if userID <= 0 {
+		return
+	}
+	defaultAuthUserCache.mu.Lock()
+	defaultAuthUserCache.gen++
+	delete(defaultAuthUserCache.entries, userID)
+	defaultAuthUserCache.mu.Unlock()
+}
+
+func (c *authUserCache) currentGen() uint64 {
+	c.mu.RLock()
+	g := c.gen
+	c.mu.RUnlock()
+	return g
+}
+
+func (c *authUserCache) get(userID int64) (auth.Principal, bool) {
+	now := time.Now()
+	c.mu.RLock()
+	entry, ok := c.entries[userID]
+	c.mu.RUnlock()
+	if !ok || now.After(entry.expiresAt) {
+		return auth.Principal{}, false
+	}
+	return entry.principal, true
+}
+
+func (c *authUserCache) set(userID int64, p auth.Principal, expectedGen uint64) {
+	c.mu.Lock()
+	if c.gen != expectedGen {
+		c.mu.Unlock()
+		return
+	}
+	if len(c.entries) >= 2048 {
+		now := time.Now()
+		for k, v := range c.entries {
+			if now.After(v.expiresAt) {
+				delete(c.entries, k)
+			}
+		}
+		if len(c.entries) >= 2048 {
+			clear(c.entries)
+		}
+	}
+	c.entries[userID] = cachedAuthUser{
+		principal: p,
+		expiresAt: time.Now().Add(c.ttl),
+	}
+	c.mu.Unlock()
+}
 
 const (
 	ContextKeyPrincipal = "auth_principal"
@@ -51,14 +128,39 @@ func LoadPrincipal(ctx *echo.Context, sessions *scs.SessionManager, q *gen.Queri
 }
 
 func RequireAuth(sessions *scs.SessionManager, q *gen.Queries) echo.MiddlewareFunc {
+	return requireAuthInternal(sessions, q, false)
+}
+
+// RequireAuthCached behaves like RequireAuth but caches active auth_user
+// lookups briefly in-process. Call InvalidateUser on user mutations.
+func RequireAuthCached(sessions *scs.SessionManager, q *gen.Queries) echo.MiddlewareFunc {
+	return requireAuthInternal(sessions, q, true)
+}
+
+func requireAuthInternal(sessions *scs.SessionManager, q *gen.Queries, useCache bool) echo.MiddlewareFunc {
 	return func(next echo.HandlerFunc) echo.HandlerFunc {
 		return func(c *echo.Context) error {
+			var startGen uint64
+			if useCache {
+				userID := sessions.GetInt64(c.Request().Context(), SessionKeyUserID)
+				if userID <= 0 {
+					return handleUnauth(c)
+				}
+				if principal, ok := defaultAuthUserCache.get(userID); ok {
+					c.Set(ContextKeyPrincipal, principal)
+					return next(c)
+				}
+				startGen = defaultAuthUserCache.currentGen()
+			}
 			principal, ok, err := LoadPrincipal(c, sessions, q)
 			if err != nil {
 				return err
 			}
 			if !ok {
 				return handleUnauth(c)
+			}
+			if useCache {
+				defaultAuthUserCache.set(principal.UserID, principal, startGen)
 			}
 			c.Set(ContextKeyPrincipal, principal)
 			return next(c)

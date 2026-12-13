@@ -5,11 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/open-sspm/open-sspm/internal/db/gen"
 )
@@ -56,11 +58,18 @@ type EventSignal struct {
 	EntityName      string
 	Signal          RiskSignal
 	Output          []byte
+	OutputMap       map[string]any
 	EvaluatedAt     time.Time
 }
 
 type EventSignalSink interface {
 	WriteEventSignal(context.Context, EventSignal) (bool, error)
+}
+
+// BatchEventSignalSink is an optional interface an EventSignalSink can
+// implement to persist a batch of signals in bulk instead of per-signal writes.
+type BatchEventSignalSink interface {
+	WriteEventSignals(context.Context, []EventSignal) (int, error)
 }
 
 func NewEventQueueProcessor(q *gen.Queries, cfg EventQueueProcessorConfig) (*EventQueueProcessor, error) {
@@ -113,6 +122,9 @@ func (p *EventQueueProcessor) ProcessQueued(ctx context.Context, limit int32) (E
 		return EventQueueProcessResult{}, fmt.Errorf("claim event evaluations: %w", err)
 	}
 	result := EventQueueProcessResult{Claimed: len(rows)}
+	if len(rows) == 0 {
+		return result, nil
+	}
 	claim := newEventEvaluationClaim(p.q, rows, p.claimedBy, p.lease)
 	processCtx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
@@ -121,41 +133,210 @@ func (p *EventQueueProcessor) ProcessQueued(ctx context.Context, limit int32) (E
 	})
 	defer stopHeartbeat()
 
-	for _, row := range rows {
-		if err := eventQueueContextError(processCtx); err != nil {
-			return finishEventQueueLeaseStop(result, claim, err)
+	// Batch-fetch all claimed events in a single query (without raw/envelope JSONB).
+	receivedAts := make([]pgtype.Timestamptz, len(rows))
+	eventIDs := make([]pgtype.UUID, len(rows))
+	for i, row := range rows {
+		receivedAts[i] = row.EventReceivedAt
+		eventIDs[i] = row.EventID
+	}
+	loadedEvents, err := p.q.ListEventsForEvaluationByKeys(processCtx, gen.ListEventsForEvaluationByKeysParams{
+		ReceivedAts: receivedAts,
+		Ids:         eventIDs,
+	})
+	if err != nil {
+		if ctxErr := eventQueueContextError(processCtx); ctxErr != nil {
+			return finishEventQueueLeaseStop(result, claim, ctxErr)
 		}
-		rowResult, err := p.processRow(processCtx, row)
-		if err := eventQueueContextError(processCtx); err != nil {
-			return finishEventQueueLeaseStop(result, claim, err)
+		return result, fmt.Errorf("batch load events for evaluation: %w", err)
+	}
+	eventsByKey := make(map[eventEvalKey]gen.ListEventsForEvaluationByKeysRow, len(loadedEvents))
+	for _, ev := range loadedEvents {
+		eventsByKey[makeEventEvalKey(ev.ReceivedAt, ev.ID)] = ev
+	}
+
+	processedIDs := make([]int64, 0, len(rows))
+	var pendingSignals, pendingFindings int
+	flushPartialProcessed := func(stopErr error) {
+		if len(processedIDs) == 0 || errors.Is(stopErr, errEventEvaluationLeaseLost) || ctx.Err() != nil {
+			return
 		}
-		if err != nil {
-			dead, marked, markErr := p.markFailedRowWithClaim(processCtx, claim, row, err)
-			if markErr != nil {
-				return result, errors.Join(err, markErr)
+		if updated, markErr := claim.MarkProcessedBulk(ctx, processedIDs); markErr == nil {
+			result.Processed += int(updated)
+			if updated > 0 {
+				result.Signals += pendingSignals
+				result.Findings += pendingFindings
 			}
-			if !marked {
-				result.LeaseLost++
+		}
+		processedIDs = processedIDs[:0]
+		pendingSignals = 0
+		pendingFindings = 0
+	}
+
+	if batchSink, ok := p.signalSink.(BatchEventSignalSink); ok {
+		type evaluatedRow struct {
+			row     gen.EventEvaluationQueue
+			signals []EventSignal
+		}
+		evaluated := make([]evaluatedRow, 0, len(rows))
+		allSignals := make([]EventSignal, 0, len(rows))
+		for _, row := range rows {
+			if err := eventQueueContextError(processCtx); err != nil {
+				return finishEventQueueLeaseStop(result, claim, err)
+			}
+			ev, found := eventsByKey[makeEventEvalKey(row.EventReceivedAt, row.EventID)]
+			var (
+				sigs    []EventSignal
+				evalErr error
+			)
+			if !found {
+				evalErr = fmt.Errorf("load event for evaluation: %w", pgx.ErrNoRows)
+			} else {
+				sigs, evalErr = p.evaluateRowWithEvent(row, ev)
+			}
+			if evalErr != nil {
+				dead, marked, markErr := p.markFailedRowWithClaim(processCtx, claim, row, evalErr)
+				if markErr != nil {
+					return result, errors.Join(evalErr, markErr)
+				}
+				if !marked {
+					result.LeaseLost++
+					continue
+				}
+				if dead {
+					result.Dead++
+				} else {
+					result.Retried++
+				}
 				continue
 			}
-			if dead {
-				result.Dead++
+			evaluated = append(evaluated, evaluatedRow{row: row, signals: sigs})
+			allSignals = append(allSignals, sigs...)
+		}
+
+		batchOK := true
+		if len(allSignals) > 0 {
+			written, writeErr := batchSink.WriteEventSignals(processCtx, allSignals)
+			if writeErr != nil {
+				if ctxErr := eventQueueContextError(processCtx); ctxErr != nil {
+					return finishEventQueueLeaseStop(result, claim, ctxErr)
+				}
+				slog.Warn("bulk event signal write failed, falling back to per-row writes", "signals", len(allSignals), "err", writeErr)
+				batchOK = false
 			} else {
-				result.Retried++
+				pendingFindings += written
 			}
-			continue
 		}
-		updated, err := claim.MarkProcessed(processCtx, row.ID)
+		if batchOK {
+			for _, item := range evaluated {
+				processedIDs = append(processedIDs, item.row.ID)
+				pendingSignals += len(item.signals)
+			}
+		} else {
+			// Fall back to per-row writes to isolate any failing signal.
+			for _, item := range evaluated {
+				if err := eventQueueContextError(processCtx); err != nil {
+					flushPartialProcessed(err)
+					return finishEventQueueLeaseStop(result, claim, err)
+				}
+				var (
+					rowFindings int
+					procErr     error
+				)
+				for _, sig := range item.signals {
+					written, err := p.signalSink.WriteEventSignal(processCtx, sig)
+					if err != nil {
+						procErr = fmt.Errorf("write event finding %s: %w", sig.Signal.ID, err)
+						break
+					}
+					if written {
+						rowFindings++
+					}
+				}
+				if err := eventQueueContextError(processCtx); err != nil {
+					flushPartialProcessed(err)
+					return finishEventQueueLeaseStop(result, claim, err)
+				}
+				if procErr != nil {
+					dead, marked, markErr := p.markFailedRowWithClaim(processCtx, claim, item.row, procErr)
+					if markErr != nil {
+						flushPartialProcessed(nil)
+						return result, errors.Join(procErr, markErr)
+					}
+					if !marked {
+						result.LeaseLost++
+						continue
+					}
+					if dead {
+						result.Dead++
+					} else {
+						result.Retried++
+					}
+					continue
+				}
+				processedIDs = append(processedIDs, item.row.ID)
+				pendingSignals += len(item.signals)
+				pendingFindings += rowFindings
+			}
+		}
+	} else {
+		for _, row := range rows {
+			if err := eventQueueContextError(processCtx); err != nil {
+				flushPartialProcessed(err)
+				return finishEventQueueLeaseStop(result, claim, err)
+			}
+			ev, found := eventsByKey[makeEventEvalKey(row.EventReceivedAt, row.EventID)]
+			var (
+				rowResult eventQueueRowResult
+				procErr   error
+			)
+			if !found {
+				procErr = fmt.Errorf("load event for evaluation: %w", pgx.ErrNoRows)
+			} else {
+				rowResult, procErr = p.processRowWithEvent(processCtx, row, ev)
+			}
+			if err := eventQueueContextError(processCtx); err != nil {
+				flushPartialProcessed(err)
+				return finishEventQueueLeaseStop(result, claim, err)
+			}
+			if procErr != nil {
+				dead, marked, markErr := p.markFailedRowWithClaim(processCtx, claim, row, procErr)
+				if markErr != nil {
+					flushPartialProcessed(nil)
+					return result, errors.Join(procErr, markErr)
+				}
+				if !marked {
+					result.LeaseLost++
+					continue
+				}
+				if dead {
+					result.Dead++
+				} else {
+					result.Retried++
+				}
+				continue
+			}
+			processedIDs = append(processedIDs, row.ID)
+			pendingSignals += rowResult.Signals
+			pendingFindings += rowResult.Findings
+		}
+	}
+	if len(processedIDs) > 0 {
+		updated, err := claim.MarkProcessedBulk(processCtx, processedIDs)
 		if err != nil {
-			return result, fmt.Errorf("mark event evaluation processed: %w", err)
+			if ctxErr := eventQueueContextError(processCtx); ctxErr != nil {
+				return finishEventQueueLeaseStop(result, claim, ctxErr)
+			}
+			return result, fmt.Errorf("mark event evaluations processed: %w", err)
 		}
-		if updated == 0 {
-			result.LeaseLost++
-			continue
+		result.Processed += int(updated)
+		if lost := len(processedIDs) - int(updated); lost > 0 {
+			result.LeaseLost += lost
 		}
-		result.Processed++
-		result.Signals += rowResult.Signals
-		result.Findings += rowResult.Findings
+		if updated > 0 {
+			result.Signals += pendingSignals
+			result.Findings += pendingFindings
+		}
 	}
 	return result, nil
 }
@@ -221,6 +402,22 @@ func (c *eventEvaluationClaim) RenewActive(ctx context.Context) error {
 		return errEventEvaluationLeaseLost
 	}
 	return nil
+}
+
+func (c *eventEvaluationClaim) MarkProcessedBulk(ctx context.Context, ids []int64) (int64, error) {
+	if len(ids) == 0 {
+		return 0, nil
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	updated, err := c.q.MarkEventEvaluationsProcessedBulk(ctx, gen.MarkEventEvaluationsProcessedBulkParams{
+		Ids:       ids,
+		ClaimedBy: c.claimedBy,
+	})
+	for _, id := range ids {
+		c.releaseLocked(id)
+	}
+	return updated, err
 }
 
 func (c *eventEvaluationClaim) MarkProcessed(ctx context.Context, id int64) (int64, error) {
@@ -357,41 +554,68 @@ type eventQueueRowResult struct {
 	Findings int
 }
 
-func (p *EventQueueProcessor) processRow(ctx context.Context, row gen.EventEvaluationQueue) (eventQueueRowResult, error) {
-	event, err := p.q.GetEventForEvaluation(ctx, gen.GetEventForEvaluationParams{
-		ReceivedAt: row.EventReceivedAt,
-		ID:         row.EventID,
-	})
-	if err != nil {
-		return eventQueueRowResult{}, fmt.Errorf("load event for evaluation: %w", err)
+type eventEvalKey struct {
+	receivedAtUnixNano int64
+	id                 [16]byte
+}
+
+func makeEventEvalKey(receivedAt pgtype.Timestamptz, id pgtype.UUID) eventEvalKey {
+	var nanos int64
+	if receivedAt.Valid {
+		nanos = receivedAt.Time.UTC().UnixNano()
 	}
-	result, err := p.evaluator.Evaluate(eventInputFromDB(event))
-	if err != nil {
-		return eventQueueRowResult{}, err
+	return eventEvalKey{
+		receivedAtUnixNano: nanos,
+		id:                 id.Bytes,
 	}
-	rowResult := eventQueueRowResult{Signals: len(result.Signals)}
+}
+
+func (p *EventQueueProcessor) evaluateRowWithEvent(row gen.EventEvaluationQueue, event gen.ListEventsForEvaluationByKeysRow) ([]EventSignal, error) {
+	now := time.Now().UTC()
+	result, err := p.evaluator.Evaluate(eventInputFromEvalRow(event, now))
+	if err != nil {
+		return nil, err
+	}
+	if len(result.Signals) == 0 {
+		return nil, nil
+	}
+	entityKind := eventEvalEntityKind(event)
+	entityID := eventEvalEntityID(event)
+	entityName := eventEvalEntityName(event)
+	signals := make([]EventSignal, 0, len(result.Signals))
 	for _, signal := range result.Signals {
-		output := mustEvaluationOutputJSON(map[string]any{
-			"pipeline": "canonical_event",
-			"signal":   signal,
-		})
-		if p.signalSink == nil {
-			continue
-		}
-		written, err := p.signalSink.WriteEventSignal(ctx, EventSignal{
+		signals = append(signals, EventSignal{
 			EventReceivedAt: row.EventReceivedAt,
 			EventID:         row.EventID,
 			SourceKind:      event.SourceKind,
 			SourceName:      event.SourceName,
-			EntityKind:      eventEntityKind(event),
-			EntityID:        eventEntityID(event),
-			EntityName:      eventEntityName(event),
+			EntityKind:      entityKind,
+			EntityID:        entityID,
+			EntityName:      entityName,
 			Signal:          signal,
-			Output:          output,
-			EvaluatedAt:     time.Now().UTC(),
+			OutputMap: map[string]any{
+				"pipeline": "canonical_event",
+				"signal":   signal,
+			},
+			EvaluatedAt: now,
 		})
+	}
+	return signals, nil
+}
+
+func (p *EventQueueProcessor) processRowWithEvent(ctx context.Context, row gen.EventEvaluationQueue, event gen.ListEventsForEvaluationByKeysRow) (eventQueueRowResult, error) {
+	signals, err := p.evaluateRowWithEvent(row, event)
+	if err != nil {
+		return eventQueueRowResult{}, err
+	}
+	rowResult := eventQueueRowResult{Signals: len(signals)}
+	if len(signals) == 0 || p.signalSink == nil {
+		return rowResult, nil
+	}
+	for _, sig := range signals {
+		written, err := p.signalSink.WriteEventSignal(ctx, sig)
 		if err != nil {
-			return rowResult, fmt.Errorf("write event finding %s: %w", signal.ID, err)
+			return rowResult, fmt.Errorf("write event finding %s: %w", sig.Signal.ID, err)
 		}
 		if written {
 			rowResult.Findings++
@@ -400,7 +624,7 @@ func (p *EventQueueProcessor) processRow(ctx context.Context, row gen.EventEvalu
 	return rowResult, nil
 }
 
-func eventInputFromDB(event gen.Event) EventInput {
+func eventInputFromEvalRow(event gen.ListEventsForEvaluationByKeysRow, evaluatedAt time.Time) EventInput {
 	return EventInput{
 		SourceKind:       event.SourceKind,
 		SourceName:       event.SourceName,
@@ -419,8 +643,29 @@ func eventInputFromDB(event gen.Event) EventInput {
 		TargetID:         event.TargetID,
 		TargetName:       event.TargetName,
 		OccurredAt:       timestamptzTime(event.OccurredAt),
-		EvaluatedAt:      time.Now().UTC(),
+		EvaluatedAt:      evaluatedAt,
 	}
+}
+
+func eventEvalEntityKind(event gen.ListEventsForEvaluationByKeysRow) string {
+	if value := strings.TrimSpace(event.TargetKind); value != "" {
+		return value
+	}
+	return "event"
+}
+
+func eventEvalEntityID(event gen.ListEventsForEvaluationByKeysRow) string {
+	if value := strings.TrimSpace(event.TargetID); value != "" {
+		return value
+	}
+	return strings.TrimSpace(event.ProviderEventID)
+}
+
+func eventEvalEntityName(event gen.ListEventsForEvaluationByKeysRow) string {
+	if value := strings.TrimSpace(event.TargetName); value != "" {
+		return value
+	}
+	return strings.TrimSpace(event.EventType)
 }
 
 func timestamptzTime(value pgtype.Timestamptz) time.Time {

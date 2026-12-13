@@ -93,65 +93,87 @@ func (i *AWSIntegration) runCloudTrailTail(ctx context.Context, q *gen.Queries, 
 }
 
 func (i *AWSIntegration) tailCloudTrailWithCursor(ctx context.Context, pool *pgxpool.Pool, runID int64, resource string) (awsCloudTrailTailStats, error) {
-	var (
-		stats   awsCloudTrailTailStats
-		tailErr error
-	)
-	store := tail.NewCursorStore(pool)
-	err := store.WithLockedCursor(ctx, tail.CursorKey{
+	var stats awsCloudTrailTailStats
+	cursorKey := tail.CursorKey{
 		SourceKind: "aws",
 		SourceName: i.sourceName,
 		Resource:   resource,
 		CursorKind: awsCloudTrailTailCursorKind,
-	}, func(lockCtx context.Context, qtx *gen.Queries, state gen.ConnectorCursorState) error {
-		attemptedAt := time.Now().UTC()
-		since := awsCloudTrailTailSince(state, attemptedAt)
-		stats.Since = since
+	}
+	store := tail.NewCursorStore(pool)
+	state, err := store.GetOrInitCursor(ctx, cursorKey)
+	if err != nil {
+		return stats, err
+	}
 
-		events, err := i.client.ListCloudTrailEvents(lockCtx, since)
-		if err != nil {
-			tailErr = fmt.Errorf("aws list CloudTrail events since %s: %w", since.Format(time.RFC3339), err)
-			return updateAWSCloudTrailTailCursorError(lockCtx, qtx, state, runID, attemptedAt, tailErr)
+	attemptedAt := time.Now().UTC()
+	since := awsCloudTrailTailSince(state, attemptedAt)
+	stats.Since = since
+
+	commitError := func(cause error) (awsCloudTrailTailStats, error) {
+		if lockErr := store.WithLockedCursor(ctx, cursorKey, func(lockCtx context.Context, qtx *gen.Queries, latest gen.ConnectorCursorState) error {
+			return updateAWSCloudTrailTailCursorError(lockCtx, qtx, latest, runID, attemptedAt, cause)
+		}); lockErr != nil {
+			return stats, lockErr
 		}
+		return stats, cause
+	}
 
+	events, err := i.client.ListCloudTrailEvents(ctx, since)
+	if err != nil {
+		return commitError(fmt.Errorf("aws list CloudTrail events since %s: %w", since.Format(time.RFC3339), err))
+	}
+
+	flushBatch := func(batch []records.EventRecord) error {
+		if len(batch) == 0 {
+			return nil
+		}
 		writer := canonevents.NewWriter(pool)
-		stats.Fetched = len(events)
-		var watermark time.Time
-		for _, event := range events {
-			if event.Timestamp.IsZero() {
-				tailErr = fmt.Errorf("aws CloudTrail event %q is missing timestamp", event.ID)
-				return updateAWSCloudTrailTailCursorError(lockCtx, qtx, state, runID, attemptedAt, tailErr)
-			}
-			occurredAt := event.Timestamp.UTC()
-			if occurredAt.After(watermark) {
-				watermark = occurredAt
-			}
-			record, err := awsCanonicalCloudTrailEventRecord(i.sourceName, awsCloudTrailTailChannel, event)
-			if err != nil {
-				tailErr = err
-				return updateAWSCloudTrailTailCursorError(lockCtx, qtx, state, runID, attemptedAt, tailErr)
-			}
-			result, err := writer.WriteEvent(lockCtx, record, canonevents.WriteOptions{})
-			if err != nil {
-				tailErr = fmt.Errorf("write canonical AWS CloudTrail event %s: %w", event.ID, err)
-				return updateAWSCloudTrailTailCursorError(lockCtx, qtx, state, runID, attemptedAt, tailErr)
-			}
-			if result.Inserted {
+		results, err := writer.WriteEvents(ctx, batch, canonevents.WriteOptions{})
+		if err != nil {
+			return fmt.Errorf("write canonical AWS CloudTrail events: %w", err)
+		}
+		for _, res := range results {
+			if res.Inserted {
 				stats.Written++
 			} else {
 				stats.Duplicates++
 			}
 		}
-		watermark = tail.NextWatermark(state.Watermark, watermark, attemptedAt)
-		stats.Watermark = watermark
-
-		return updateAWSCloudTrailTailCursorSuccess(lockCtx, qtx, state, runID, attemptedAt, watermark, lastAWSCloudTrailEventID(events), stats)
-	})
-	if err != nil {
-		return stats, err
+		return nil
 	}
-	if tailErr != nil {
-		return stats, tailErr
+
+	stats.Fetched = len(events)
+	var batchMax time.Time
+	recordsBatch := make([]records.EventRecord, 0, len(events))
+	for _, event := range events {
+		if event.Timestamp.IsZero() {
+			_ = flushBatch(recordsBatch)
+			return commitError(fmt.Errorf("aws CloudTrail event %q is missing timestamp", event.ID))
+		}
+		occurredAt := event.Timestamp.UTC()
+		if occurredAt.After(batchMax) {
+			batchMax = occurredAt
+		}
+		record, err := awsCanonicalCloudTrailEventRecord(i.sourceName, awsCloudTrailTailChannel, event)
+		if err != nil {
+			_ = flushBatch(recordsBatch)
+			return commitError(err)
+		}
+		recordsBatch = append(recordsBatch, record)
+	}
+
+	if err := flushBatch(recordsBatch); err != nil {
+		return commitError(err)
+	}
+
+	lastID := lastAWSCloudTrailEventID(events)
+	if err := store.WithLockedCursor(ctx, cursorKey, func(lockCtx context.Context, qtx *gen.Queries, latest gen.ConnectorCursorState) error {
+		watermark := tail.NextWatermark(latest.Watermark, batchMax, attemptedAt)
+		stats.Watermark = watermark
+		return updateAWSCloudTrailTailCursorSuccess(lockCtx, qtx, latest, runID, attemptedAt, watermark, lastID, stats)
+	}); err != nil {
+		return stats, err
 	}
 	return stats, nil
 }

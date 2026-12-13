@@ -64,10 +64,9 @@ func oktaStateRefreshRunCounts(refreshCounts map[string]int64) map[string]int64 
 
 func dispatchOktaDiscoveryEvidenceRecords(ctx context.Context, q *gen.Queries, sourceName string, runID int64, sources []discovery.SourceRow, events []discovery.EventRow) error {
 	dispatcher := recorddispatch.NewDispatcher(nil, recorddispatch.NewOktaStateProjector(q, runID))
-	for _, record := range oktaconnector.DiscoveryEvidenceRecordsFromRows(sourceName, sources, events) {
-		if err := dispatcher.UpsertState(ctx, record); err != nil {
-			return fmt.Errorf("dispatch okta discovery evidence %s: %w", record.Key, err)
-		}
+	recordsBatch := oktaconnector.DiscoveryEvidenceRecordsFromRows(sourceName, sources, events)
+	if err := dispatcher.UpsertStates(ctx, recordsBatch); err != nil {
+		return fmt.Errorf("dispatch okta discovery evidence: %w", err)
 	}
 	return nil
 }

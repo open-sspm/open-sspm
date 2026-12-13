@@ -7,7 +7,17 @@
 
 const components = new Map();
 const componentState = new WeakMap();
+const initializedElements = new Set();
+let combinedSelector = "";
 let observer = null;
+
+const rebuildCombinedSelector = () => {
+  const selectors = [];
+  for (const { selector } of components.values()) {
+    if (selector) selectors.push(selector);
+  }
+  combinedSelector = selectors.join(", ");
+};
 
 const initializedAttr = (name) => `data-${name}-initialized`;
 
@@ -26,6 +36,7 @@ const getComponentState = (el) => {
 
 const markInitialized = (el, name) => {
   getComponentState(el).initialized.add(name);
+  initializedElements.add(el);
   el.setAttribute(initializedAttr(name), "true");
 };
 
@@ -57,18 +68,28 @@ const runCleanup = (el) => {
     el.removeAttribute(initializedAttr(name));
   });
   state.initialized.clear();
+  initializedElements.delete(el);
 };
 
 const cleanupTree = (root, { force = false } = {}) => {
   if (!isElementNode(root)) return;
   if (!force && root.isConnected) return;
 
-  runCleanup(root);
-  root.querySelectorAll("*").forEach((el) => {
-    if (force || !el.isConnected) {
+  if (force) {
+    for (const el of Array.from(initializedElements)) {
+      if (el === root || root.contains(el)) {
+        runCleanup(el);
+      }
+    }
+    return;
+  }
+
+  if (initializedElements.size === 0) return;
+  for (const el of Array.from(initializedElements)) {
+    if (!el.isConnected && (el === root || root.contains(el))) {
       runCleanup(el);
     }
-  });
+  }
 };
 
 const initializeElement = (name, { init }, el) => {
@@ -85,35 +106,53 @@ const initializeElement = (name, { init }, el) => {
   }
 };
 
-const initComponent = (name, { selector, init }, root) => {
-  root.querySelectorAll(selector).forEach((el) => {
-    initializeElement(name, { init }, el);
-  });
+const initMatchingElement = (el) => {
+  for (const [name, def] of components) {
+    if (el.matches(def.selector)) {
+      initializeElement(name, def, el);
+    }
+  }
 };
 
 const initAll = (root = document.body) => {
-  for (const [name, def] of components) {
-    initComponent(name, def, root);
+  if (!combinedSelector || !root) return;
+  try {
+    root.querySelectorAll(combinedSelector).forEach(initMatchingElement);
+  } catch {
+    for (const [name, def] of components) {
+      try {
+        root.querySelectorAll(def.selector).forEach((el) => initializeElement(name, def, el));
+      } catch (err) {
+        console.error(`[osspm] Invalid selector for "${name}":`, err);
+      }
+    }
   }
 };
 
 const startObserver = () => {
   if (observer) return;
   observer = new MutationObserver((mutations) => {
+    let sawRemovedElement = false;
     for (const mutation of mutations) {
       for (const node of mutation.removedNodes) {
-        cleanupTree(node);
+        if (isElementNode(node)) {
+          sawRemovedElement = true;
+          break;
+        }
       }
 
       for (const node of mutation.addedNodes) {
         if (node instanceof HTMLElement) {
+          initMatchingElement(node);
           initAll(node);
-          // Also check the node itself
-          for (const [name, def] of components) {
-            if (node.matches(def.selector)) {
-              initializeElement(name, def, node);
-            }
-          }
+        }
+      }
+    }
+
+    if (sawRemovedElement && initializedElements.size > 0) {
+      for (const el of Array.from(initializedElements)) {
+        if (!el.isConnected) {
+          runCleanup(el);
         }
       }
     }
@@ -123,6 +162,7 @@ const startObserver = () => {
 
 export const register = (name, selector, init) => {
   components.set(name, { selector, init });
+  rebuildCombinedSelector();
 };
 
 export const start = () => {

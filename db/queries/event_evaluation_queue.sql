@@ -111,3 +111,72 @@ WHERE received_at = sqlc.arg(received_at)::timestamptz
 DELETE FROM event_evaluation_queue
 WHERE status IN ('processed', 'dead')
   AND updated_at < sqlc.arg(cutoff)::timestamptz;
+
+-- name: EnqueueEventEvaluationsBulk :exec
+INSERT INTO event_evaluation_queue (
+  event_received_at,
+  event_id,
+  status,
+  available_at,
+  updated_at
+)
+SELECT
+  (sqlc.arg(event_received_ats)::timestamptz[])[i],
+  (sqlc.arg(event_ids)::uuid[])[i],
+  'queued',
+  now(),
+  now()
+FROM generate_subscripts(sqlc.arg(event_ids)::uuid[], 1) AS s(i)
+ON CONFLICT (event_received_at, event_id) DO NOTHING;
+
+-- name: MarkEventEvaluationsProcessedBulk :execrows
+UPDATE event_evaluation_queue
+SET
+  status = 'processed',
+  claimed_by = NULL,
+  claimed_at = NULL,
+  lease_until = NULL,
+  last_error = '',
+  updated_at = clock_timestamp()
+WHERE id = ANY(sqlc.arg(ids)::bigint[])
+  AND claimed_by = sqlc.arg(claimed_by)::text
+  AND status = 'processing'
+  AND lease_until > clock_timestamp();
+
+-- name: ListEventsForEvaluationByKeys :many
+WITH keys AS (
+  SELECT
+    (sqlc.arg(received_ats)::timestamptz[])[i] AS received_at,
+    (sqlc.arg(ids)::uuid[])[i] AS id
+  FROM generate_subscripts(sqlc.arg(ids)::uuid[], 1) AS s(i)
+)
+SELECT
+  e.id,
+  e.received_at,
+  e.occurred_at,
+  e.observed_at,
+  e.source_kind,
+  e.source_name,
+  e.channel,
+  e.provider_event_id,
+  e.event_type,
+  e.category,
+  e.action,
+  e.severity,
+  e.actor_kind,
+  e.actor_id,
+  e.actor_email,
+  e.actor_display_name,
+  e.target_kind,
+  e.target_id,
+  e.target_name,
+  e.outcome,
+  e.ip,
+  e.user_agent,
+  e.identity_id,
+  e.saas_app_id,
+  e.trace_id
+FROM events e
+JOIN keys k
+  ON e.received_at = k.received_at
+ AND e.id = k.id;

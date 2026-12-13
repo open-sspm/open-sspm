@@ -40,23 +40,7 @@ type sourceMetricsProvider struct {
 }
 
 func (m sourceMetricsProvider) FetchMetrics(ctx context.Context, q *gen.Queries, sourceName string) (ConnectorMetrics, error) {
-	total, err := q.CountSourceAccountsBySource(ctx, gen.CountSourceAccountsBySourceParams{
-		SourceKind:     m.sourceKind,
-		SourceName:     sourceName,
-		EntityCategory: m.entityCategory,
-	})
-	if err != nil {
-		return ConnectorMetrics{}, err
-	}
-	anchored, err := q.CountAnchoredSourceAccountsBySource(ctx, gen.CountAnchoredSourceAccountsBySourceParams{
-		SourceKind:     m.sourceKind,
-		SourceName:     sourceName,
-		EntityCategory: m.entityCategory,
-	})
-	if err != nil {
-		return ConnectorMetrics{}, err
-	}
-	needsAnchor, err := q.CountSourceAccountsNeedingAnchorBySource(ctx, gen.CountSourceAccountsNeedingAnchorBySourceParams{
+	row, err := q.GetSourceAccountMetricsBySource(ctx, gen.GetSourceAccountMetricsBySourceParams{
 		SourceKind:     m.sourceKind,
 		SourceName:     sourceName,
 		EntityCategory: m.entityCategory,
@@ -65,8 +49,8 @@ func (m sourceMetricsProvider) FetchMetrics(ctx context.Context, q *gen.Queries,
 		return ConnectorMetrics{}, err
 	}
 	return ConnectorMetrics{
-		Total:       total,
-		Anchored:    anchored,
-		NeedsAnchor: needsAnchor,
+		Total:       row.Total,
+		Anchored:    row.Anchored,
+		NeedsAnchor: row.NeedsAnchor,
 	}, nil
 }

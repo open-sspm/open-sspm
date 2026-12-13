@@ -135,8 +135,10 @@ func (l syncWorkerLane) Start(ctx context.Context, host *workerHostRun, deps *ru
 	if err != nil {
 		return err
 	}
-	if err := rebuildStoredReadModels(ctx, deps.pool, deps.queries, cfg); err != nil {
-		return err
+	if l.mode != registry.RunModeTail {
+		if err := rebuildStoredReadModels(ctx, deps.pool, deps.queries, cfg); err != nil {
+			return err
+		}
 	}
 
 	locks, err := sync.NewLockManager(deps.pool, sync.LockManagerConfig{

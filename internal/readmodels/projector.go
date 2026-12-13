@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"runtime"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -14,6 +16,86 @@ import (
 	"github.com/open-sspm/open-sspm/internal/db/gen"
 	"github.com/open-sspm/open-sspm/internal/evaluator"
 )
+
+const readModelUpsertBatchSize = 1000
+
+var emptyJSONArray = []byte("[]")
+
+func parallelFor(n int, fn func(idx int) error) error {
+	if n == 0 {
+		return nil
+	}
+	workers := runtime.GOMAXPROCS(0)
+	if workers > 8 {
+		workers = 8
+	}
+	if workers < 2 || n < 16 {
+		for i := 0; i < n; i++ {
+			if err := fn(i); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	if workers > n {
+		workers = n
+	}
+
+	var (
+		wg       sync.WaitGroup
+		errMu    sync.Mutex
+		firstErr error
+	)
+	chunk := (n + workers - 1) / workers
+	for w := 0; w < workers; w++ {
+		start := w * chunk
+		if start >= n {
+			break
+		}
+		end := min(start+chunk, n)
+		wg.Add(1)
+		go func(start, end int) {
+			defer wg.Done()
+			for i := start; i < end; i++ {
+				errMu.Lock()
+				failed := firstErr != nil
+				errMu.Unlock()
+				if failed {
+					return
+				}
+				if err := fn(i); err != nil {
+					errMu.Lock()
+					if firstErr == nil {
+						firstErr = err
+					}
+					errMu.Unlock()
+					return
+				}
+			}
+		}(start, end)
+	}
+	wg.Wait()
+	return firstErr
+}
+
+func marshalRiskSignals(signals []evaluator.RiskSignal) ([]byte, error) {
+	if len(signals) == 0 {
+		return emptyJSONArray, nil
+	}
+	return json.Marshal(signals)
+}
+
+func samePolicyPacks(a, b []evaluator.PolicyPackRef) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
 
 type Projector struct {
 	pool *pgxpool.Pool
@@ -194,11 +276,9 @@ func refreshConnectorSourceState(ctx context.Context, q *gen.Queries, cfg Refres
 		lastSuccessBySource[key] = row.LastSuccessAt
 	}
 
-	if err := q.DeleteConnectorSourceStateAll(ctx); err != nil {
-		return err
-	}
-
 	secretPresence := configstore.SecretPresenceByKind(secretRows)
+	keepKinds := make([]string, 0, len(configRows))
+	keepNames := make([]string, 0, len(configRows))
 	for _, row := range configRows {
 		state, ok, err := buildSourceState(row, secretPresence[normalizeConfigKind(row.Kind)])
 		if err != nil {
@@ -207,6 +287,9 @@ func refreshConnectorSourceState(ctx context.Context, q *gen.Queries, cfg Refres
 		if !ok {
 			continue
 		}
+
+		keepKinds = append(keepKinds, state.sourceKind)
+		keepNames = append(keepNames, state.sourceName)
 
 		lastSuccess := lastSuccessBySource[sourceKey(state.sourceKind, state.sourceName)]
 		freshUntil := pgtype.Timestamptz{}
@@ -230,7 +313,13 @@ func refreshConnectorSourceState(ctx context.Context, q *gen.Queries, cfg Refres
 		}
 	}
 
-	return nil
+	if len(keepKinds) == 0 {
+		return q.DeleteConnectorSourceStateAll(ctx)
+	}
+	return q.DeleteConnectorSourceStateNotIn(ctx, gen.DeleteConnectorSourceStateNotInParams{
+		SourceKinds: keepKinds,
+		SourceNames: keepNames,
+	})
 }
 
 func refreshDiscoverySource(ctx context.Context, q *gen.Queries, sourceKind, sourceName string) error {
@@ -445,46 +534,72 @@ func refreshSaaSAppRiskReadModels(ctx context.Context, q *gen.Queries, rows []sa
 		return err
 	}
 
-	params := gen.UpsertSaaSAppRiskReadModelsBulkParams{
-		SaasAppIds:                     make([]int64, 0, len(rows)),
-		RiskScores:                     make([]int32, 0, len(rows)),
-		RiskLevels:                     make([]string, 0, len(rows)),
-		RiskRanks:                      make([]int32, 0, len(rows)),
-		SuggestedBusinessCriticalities: make([]string, 0, len(rows)),
-		SuggestedDataClassifications:   make([]string, 0, len(rows)),
-		EffectiveBusinessCriticalities: make([]string, 0, len(rows)),
-		EffectiveDataClassifications:   make([]string, 0, len(rows)),
-		RiskSignalsJsons:               make([][]byte, 0, len(rows)),
-		PolicyPacksJsons:               make([][]byte, 0, len(rows)),
-	}
-	for _, row := range rows {
-		result, err := registry.EvaluateSaaS(saasPolicyInput(row))
+	n := len(rows)
+	results := make([]evaluator.SaaSResult, n)
+	signalsJSONs := make([][]byte, n)
+	if err := parallelFor(n, func(i int) error {
+		result, err := registry.EvaluateSaaS(saasPolicyInput(rows[i]))
 		if err != nil {
 			return err
 		}
-		riskSignalsJSON, err := json.Marshal(result.Signals)
+		sigJSON, err := marshalRiskSignals(result.Signals)
 		if err != nil {
 			return err
 		}
-		policyPacksJSON, err := json.Marshal(result.PolicyPacks)
-		if err != nil {
-			return err
-		}
-
-		params.SaasAppIds = append(params.SaasAppIds, row.saasAppID)
-		params.RiskScores = append(params.RiskScores, int32(result.RiskScore))
-		params.RiskLevels = append(params.RiskLevels, result.RiskLevel)
-		params.RiskRanks = append(params.RiskRanks, int32(result.RiskRank))
-		params.SuggestedBusinessCriticalities = append(params.SuggestedBusinessCriticalities, result.SuggestedBusinessCriticality)
-		params.SuggestedDataClassifications = append(params.SuggestedDataClassifications, result.SuggestedDataClassification)
-		params.EffectiveBusinessCriticalities = append(params.EffectiveBusinessCriticalities, result.EffectiveBusinessCriticality)
-		params.EffectiveDataClassifications = append(params.EffectiveDataClassifications, result.EffectiveDataClassification)
-		params.RiskSignalsJsons = append(params.RiskSignalsJsons, riskSignalsJSON)
-		params.PolicyPacksJsons = append(params.PolicyPacksJsons, policyPacksJSON)
+		results[i] = result
+		signalsJSONs[i] = sigJSON
+		return nil
+	}); err != nil {
+		return err
 	}
 
-	_, err = q.UpsertSaaSAppRiskReadModelsBulk(ctx, params)
-	return err
+	firstPacks := results[0].PolicyPacks
+	firstPacksJSON, err := json.Marshal(firstPacks)
+	if err != nil {
+		return err
+	}
+
+	for start := 0; start < n; start += readModelUpsertBatchSize {
+		end := min(start+readModelUpsertBatchSize, n)
+		batchLen := end - start
+		params := gen.UpsertSaaSAppRiskReadModelsBulkParams{
+			SaasAppIds:                     make([]int64, batchLen),
+			RiskScores:                     make([]int32, batchLen),
+			RiskLevels:                     make([]string, batchLen),
+			RiskRanks:                      make([]int32, batchLen),
+			SuggestedBusinessCriticalities: make([]string, batchLen),
+			SuggestedDataClassifications:   make([]string, batchLen),
+			EffectiveBusinessCriticalities: make([]string, batchLen),
+			EffectiveDataClassifications:   make([]string, batchLen),
+			RiskSignalsJsons:               make([][]byte, batchLen),
+			PolicyPacksJsons:               make([][]byte, batchLen),
+		}
+		for i := start; i < end; i++ {
+			j := i - start
+			res := results[i]
+			packsJSON := firstPacksJSON
+			if !samePolicyPacks(res.PolicyPacks, firstPacks) {
+				packsJSON, err = json.Marshal(res.PolicyPacks)
+				if err != nil {
+					return err
+				}
+			}
+			params.SaasAppIds[j] = rows[i].saasAppID
+			params.RiskScores[j] = int32(res.RiskScore)
+			params.RiskLevels[j] = res.RiskLevel
+			params.RiskRanks[j] = int32(res.RiskRank)
+			params.SuggestedBusinessCriticalities[j] = res.SuggestedBusinessCriticality
+			params.SuggestedDataClassifications[j] = res.SuggestedDataClassification
+			params.EffectiveBusinessCriticalities[j] = res.EffectiveBusinessCriticality
+			params.EffectiveDataClassifications[j] = res.EffectiveDataClassification
+			params.RiskSignalsJsons[j] = signalsJSONs[i]
+			params.PolicyPacksJsons[j] = packsJSON
+		}
+		if _, err := q.UpsertSaaSAppRiskReadModelsBulk(ctx, params); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func saasPolicyInput(row saasAppRiskInputRow) evaluator.SaaSInput {
@@ -523,10 +638,14 @@ func refreshAllCredentialArtifactRiskReadModels(ctx context.Context, q *gen.Quer
 	for _, row := range rows {
 		inputs = append(inputs, credentialArtifactRiskInputRowFromAllRow(row))
 	}
+	evaluated, err := evaluateCredentialArtifactRiskReadModels(inputs)
+	if err != nil {
+		return err
+	}
 	if err := q.DeleteAllCredentialArtifactRiskReadModels(ctx); err != nil {
 		return err
 	}
-	return refreshCredentialArtifactRiskReadModels(ctx, q, inputs)
+	return upsertCredentialArtifactRiskReadModels(ctx, q, evaluated)
 }
 
 func refreshCredentialArtifactRiskReadModelsBySource(ctx context.Context, q *gen.Queries, sourceKind, sourceName string) error {
@@ -547,52 +666,104 @@ func refreshCredentialArtifactRiskReadModelsBySource(ctx context.Context, q *gen
 	for _, row := range rows {
 		inputs = append(inputs, credentialArtifactRiskInputRowFromSourceRow(row))
 	}
-	if err := q.DeleteCredentialArtifactRiskReadModelsBySource(ctx, gen.DeleteCredentialArtifactRiskReadModelsBySourceParams(arg)); err != nil {
-		return err
-	}
-	return refreshCredentialArtifactRiskReadModels(ctx, q, inputs)
-}
-
-func refreshCredentialArtifactRiskReadModels(ctx context.Context, q *gen.Queries, rows []credentialArtifactRiskInputRow) error {
-	if len(rows) == 0 {
-		return nil
-	}
-	registry, err := evaluator.BuiltinRegistry()
+	evaluated, err := evaluateCredentialArtifactRiskReadModels(inputs)
 	if err != nil {
 		return err
 	}
+	if err := q.DeleteCredentialArtifactRiskReadModelsBySource(ctx, gen.DeleteCredentialArtifactRiskReadModelsBySourceParams(arg)); err != nil {
+		return err
+	}
+	return upsertCredentialArtifactRiskReadModels(ctx, q, evaluated)
+}
+
+type evaluatedCredentialArtifactRisk struct {
+	rows           []credentialArtifactRiskInputRow
+	results        []evaluator.CredentialResult
+	signalsJSONs   [][]byte
+	firstPacks     []evaluator.PolicyPackRef
+	firstPacksJSON []byte
+}
+
+func evaluateCredentialArtifactRiskReadModels(rows []credentialArtifactRiskInputRow) (evaluatedCredentialArtifactRisk, error) {
+	if len(rows) == 0 {
+		return evaluatedCredentialArtifactRisk{}, nil
+	}
+	registry, err := evaluator.BuiltinRegistry()
+	if err != nil {
+		return evaluatedCredentialArtifactRisk{}, err
+	}
 
 	evaluatedAt := time.Now().UTC()
-	params := gen.UpsertCredentialArtifactRiskReadModelsBulkParams{
-		CredentialArtifactIds: make([]int64, 0, len(rows)),
-		RiskLevels:            make([]string, 0, len(rows)),
-		RiskRanks:             make([]int32, 0, len(rows)),
-		RiskSignalsJsons:      make([][]byte, 0, len(rows)),
-		PolicyPacksJsons:      make([][]byte, 0, len(rows)),
-	}
-	for _, row := range rows {
-		result, err := registry.EvaluateCredential(credentialArtifactPolicyInput(row, evaluatedAt))
+	n := len(rows)
+	results := make([]evaluator.CredentialResult, n)
+	signalsJSONs := make([][]byte, n)
+	if err := parallelFor(n, func(i int) error {
+		result, err := registry.EvaluateCredential(credentialArtifactPolicyInput(rows[i], evaluatedAt))
 		if err != nil {
 			return err
 		}
-		riskSignalsJSON, err := json.Marshal(result.Signals)
+		sigJSON, err := marshalRiskSignals(result.Signals)
 		if err != nil {
 			return err
 		}
-		policyPacksJSON, err := json.Marshal(result.PolicyPacks)
-		if err != nil {
-			return err
-		}
-
-		params.CredentialArtifactIds = append(params.CredentialArtifactIds, row.credentialArtifactID)
-		params.RiskLevels = append(params.RiskLevels, result.RiskLevel)
-		params.RiskRanks = append(params.RiskRanks, int32(result.RiskRank))
-		params.RiskSignalsJsons = append(params.RiskSignalsJsons, riskSignalsJSON)
-		params.PolicyPacksJsons = append(params.PolicyPacksJsons, policyPacksJSON)
+		results[i] = result
+		signalsJSONs[i] = sigJSON
+		return nil
+	}); err != nil {
+		return evaluatedCredentialArtifactRisk{}, err
 	}
 
-	_, err = q.UpsertCredentialArtifactRiskReadModelsBulk(ctx, params)
-	return err
+	firstPacks := results[0].PolicyPacks
+	firstPacksJSON, err := json.Marshal(firstPacks)
+	if err != nil {
+		return evaluatedCredentialArtifactRisk{}, err
+	}
+	return evaluatedCredentialArtifactRisk{
+		rows:           rows,
+		results:        results,
+		signalsJSONs:   signalsJSONs,
+		firstPacks:     firstPacks,
+		firstPacksJSON: firstPacksJSON,
+	}, nil
+}
+
+func upsertCredentialArtifactRiskReadModels(ctx context.Context, q *gen.Queries, ev evaluatedCredentialArtifactRisk) error {
+	n := len(ev.rows)
+	if n == 0 {
+		return nil
+	}
+	for start := 0; start < n; start += readModelUpsertBatchSize {
+		end := min(start+readModelUpsertBatchSize, n)
+		batchLen := end - start
+		params := gen.UpsertCredentialArtifactRiskReadModelsBulkParams{
+			CredentialArtifactIds: make([]int64, batchLen),
+			RiskLevels:            make([]string, batchLen),
+			RiskRanks:             make([]int32, batchLen),
+			RiskSignalsJsons:      make([][]byte, batchLen),
+			PolicyPacksJsons:      make([][]byte, batchLen),
+		}
+		for i := start; i < end; i++ {
+			j := i - start
+			res := ev.results[i]
+			packsJSON := ev.firstPacksJSON
+			if !samePolicyPacks(res.PolicyPacks, ev.firstPacks) {
+				var err error
+				packsJSON, err = json.Marshal(res.PolicyPacks)
+				if err != nil {
+					return err
+				}
+			}
+			params.CredentialArtifactIds[j] = ev.rows[i].credentialArtifactID
+			params.RiskLevels[j] = res.RiskLevel
+			params.RiskRanks[j] = int32(res.RiskRank)
+			params.RiskSignalsJsons[j] = ev.signalsJSONs[i]
+			params.PolicyPacksJsons[j] = packsJSON
+		}
+		if _, err := q.UpsertCredentialArtifactRiskReadModelsBulk(ctx, params); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func credentialArtifactPolicyInput(row credentialArtifactRiskInputRow, evaluatedAt time.Time) evaluator.CredentialInput {
@@ -690,22 +861,32 @@ func refreshNonHumanPrincipalSource(ctx context.Context, q *gen.Queries, sourceK
 	if sourceKind == "" || sourceName == "" {
 		return nil
 	}
-	arg := gen.ListNonHumanPrincipalRiskInputsBySourceParams{
+	refs, err := q.ListAffectedNonHumanPrincipalRefsBySource(ctx, gen.ListAffectedNonHumanPrincipalRefsBySourceParams{
 		SourceKind: sourceKind,
 		SourceName: sourceName,
+	})
+	if err != nil {
+		return err
 	}
-	rows, err := q.ListNonHumanPrincipalRiskInputsBySource(ctx, arg)
+	if len(refs) == 0 {
+		return nil
+	}
+	rows, err := q.ListNonHumanPrincipalRiskInputsByRefs(ctx, refs)
 	if err != nil {
 		return err
 	}
 	inputs := make([]nonHumanPrincipalRiskInputRow, 0, len(rows))
 	for _, row := range rows {
-		inputs = append(inputs, nonHumanPrincipalRiskInputRowFromSourceRow(row))
+		inputs = append(inputs, nonHumanPrincipalRiskInputRowFromRefsRow(row))
 	}
-	if err := q.DeleteNonHumanPrincipalPolicyReadModelsBySource(ctx, gen.DeleteNonHumanPrincipalPolicyReadModelsBySourceParams(arg)); err != nil {
+	evaluated, err := evaluateNonHumanPrincipalReadModels(inputs)
+	if err != nil {
 		return err
 	}
-	return refreshNonHumanPrincipalReadModels(ctx, q, inputs)
+	if err := q.DeleteNonHumanPrincipalsByRefs(ctx, refs); err != nil {
+		return err
+	}
+	return upsertNonHumanPrincipalReadModels(ctx, q, evaluated)
 }
 
 func refreshAllNonHumanPrincipalReadModels(ctx context.Context, q *gen.Queries) error {
@@ -717,97 +898,150 @@ func refreshAllNonHumanPrincipalReadModels(ctx context.Context, q *gen.Queries) 
 	for _, row := range rows {
 		inputs = append(inputs, nonHumanPrincipalRiskInputRowFromAllRow(row))
 	}
-	if err := q.DeleteAllNonHumanPrincipalReadModels(ctx); err != nil {
-		return err
-	}
-	return refreshNonHumanPrincipalReadModels(ctx, q, inputs)
-}
-
-func refreshNonHumanPrincipalReadModels(ctx context.Context, q *gen.Queries, rows []nonHumanPrincipalRiskInputRow) error {
-	if len(rows) == 0 {
-		return nil
-	}
-	registry, err := evaluator.BuiltinRegistry()
+	evaluated, err := evaluateNonHumanPrincipalReadModels(inputs)
 	if err != nil {
 		return err
 	}
-
-	params := gen.UpsertNonHumanPrincipalReadModelsBulkParams{
-		PrincipalRefs:                 make([]string, 0, len(rows)),
-		IdentityIds:                   make([]int64, 0, len(rows)),
-		AppAssetIds:                   make([]int64, 0, len(rows)),
-		PrincipalTypes:                make([]string, 0, len(rows)),
-		SourceKinds:                   make([]string, 0, len(rows)),
-		SourceNames:                   make([]string, 0, len(rows)),
-		DisplayNames:                  make([]string, 0, len(rows)),
-		SecondaryNames:                make([]string, 0, len(rows)),
-		LinkedAssetsCounts:            make([]int64, 0, len(rows)),
-		LinkedCredentialsCounts:       make([]int64, 0, len(rows)),
-		LastSeenAts:                   make([]pgtype.Timestamptz, 0, len(rows)),
-		ActivityStates:                make([]string, 0, len(rows)),
-		FreshnessStates:               make([]string, 0, len(rows)),
-		GovernanceStates:              make([]string, 0, len(rows)),
-		AccountableOwnerIdentityIds:   make([]int64, 0, len(rows)),
-		AccountableOwnerDisplayNames:  make([]string, 0, len(rows)),
-		AccountableOwnerPrimaryEmails: make([]string, 0, len(rows)),
-		OwnerPresences:                make([]string, 0, len(rows)),
-		HasCriticalCredentials:        make([]bool, 0, len(rows)),
-		HasHighRiskCredentials:        make([]bool, 0, len(rows)),
-		HasExpiredCredentials:         make([]bool, 0, len(rows)),
-		HasExpiringCredentials:        make([]bool, 0, len(rows)),
-		HasUnusedCredentials:          make([]bool, 0, len(rows)),
-		HasStaleEvidences:             make([]bool, 0, len(rows)),
-		RiskReasonCounts:              make([]int32, 0, len(rows)),
-		RiskLevels:                    make([]string, 0, len(rows)),
-		RiskSignalsJsons:              make([][]byte, 0, len(rows)),
-		PolicyPacksJsons:              make([][]byte, 0, len(rows)),
+	if err := q.DeleteAllNonHumanPrincipalReadModels(ctx); err != nil {
+		return err
 	}
-	for _, row := range rows {
-		result, err := registry.EvaluateIdentity(nonHumanPrincipalPolicyInput(row))
-		if err != nil {
-			return err
-		}
-		riskSignalsJSON, err := json.Marshal(result.Signals)
-		if err != nil {
-			return err
-		}
-		policyPacksJSON, err := json.Marshal(result.PolicyPacks)
-		if err != nil {
-			return err
-		}
+	return upsertNonHumanPrincipalReadModels(ctx, q, evaluated)
+}
 
-		params.PrincipalRefs = append(params.PrincipalRefs, row.principalRef)
-		params.IdentityIds = append(params.IdentityIds, row.identityID)
-		params.AppAssetIds = append(params.AppAssetIds, row.appAssetID)
-		params.PrincipalTypes = append(params.PrincipalTypes, row.principalType)
-		params.SourceKinds = append(params.SourceKinds, row.sourceKind)
-		params.SourceNames = append(params.SourceNames, row.sourceName)
-		params.DisplayNames = append(params.DisplayNames, row.displayName)
-		params.SecondaryNames = append(params.SecondaryNames, row.secondaryName)
-		params.LinkedAssetsCounts = append(params.LinkedAssetsCounts, row.linkedAssetsCount)
-		params.LinkedCredentialsCounts = append(params.LinkedCredentialsCounts, row.linkedCredentialsCount)
-		params.LastSeenAts = append(params.LastSeenAts, row.lastSeenAt)
-		params.ActivityStates = append(params.ActivityStates, row.activityState)
-		params.FreshnessStates = append(params.FreshnessStates, row.freshnessState)
-		params.GovernanceStates = append(params.GovernanceStates, row.governanceState)
-		params.AccountableOwnerIdentityIds = append(params.AccountableOwnerIdentityIds, row.accountableOwnerIdentityID)
-		params.AccountableOwnerDisplayNames = append(params.AccountableOwnerDisplayNames, row.accountableOwnerDisplayName)
-		params.AccountableOwnerPrimaryEmails = append(params.AccountableOwnerPrimaryEmails, row.accountableOwnerPrimaryEmail)
-		params.OwnerPresences = append(params.OwnerPresences, row.ownerPresence)
-		params.HasCriticalCredentials = append(params.HasCriticalCredentials, row.hasCriticalCredential)
-		params.HasHighRiskCredentials = append(params.HasHighRiskCredentials, row.hasHighRiskCredential)
-		params.HasExpiredCredentials = append(params.HasExpiredCredentials, row.hasExpiredCredential)
-		params.HasExpiringCredentials = append(params.HasExpiringCredentials, row.hasExpiringCredential)
-		params.HasUnusedCredentials = append(params.HasUnusedCredentials, row.hasUnusedCredential)
-		params.HasStaleEvidences = append(params.HasStaleEvidences, row.hasStaleEvidence)
-		params.RiskReasonCounts = append(params.RiskReasonCounts, int32(result.RiskReasonCount))
-		params.RiskLevels = append(params.RiskLevels, result.RiskLevel)
-		params.RiskSignalsJsons = append(params.RiskSignalsJsons, riskSignalsJSON)
-		params.PolicyPacksJsons = append(params.PolicyPacksJsons, policyPacksJSON)
+type evaluatedNonHumanPrincipals struct {
+	rows           []nonHumanPrincipalRiskInputRow
+	results        []evaluator.IdentityResult
+	signalsJSONs   [][]byte
+	firstPacks     []evaluator.PolicyPackRef
+	firstPacksJSON []byte
+}
+
+func evaluateNonHumanPrincipalReadModels(rows []nonHumanPrincipalRiskInputRow) (evaluatedNonHumanPrincipals, error) {
+	if len(rows) == 0 {
+		return evaluatedNonHumanPrincipals{}, nil
+	}
+	registry, err := evaluator.BuiltinRegistry()
+	if err != nil {
+		return evaluatedNonHumanPrincipals{}, err
 	}
 
-	_, err = q.UpsertNonHumanPrincipalReadModelsBulk(ctx, params)
-	return err
+	n := len(rows)
+	results := make([]evaluator.IdentityResult, n)
+	signalsJSONs := make([][]byte, n)
+	if err := parallelFor(n, func(i int) error {
+		result, err := registry.EvaluateIdentity(nonHumanPrincipalPolicyInput(rows[i]))
+		if err != nil {
+			return err
+		}
+		sigJSON, err := marshalRiskSignals(result.Signals)
+		if err != nil {
+			return err
+		}
+		results[i] = result
+		signalsJSONs[i] = sigJSON
+		return nil
+	}); err != nil {
+		return evaluatedNonHumanPrincipals{}, err
+	}
+
+	firstPacks := results[0].PolicyPacks
+	firstPacksJSON, err := json.Marshal(firstPacks)
+	if err != nil {
+		return evaluatedNonHumanPrincipals{}, err
+	}
+	return evaluatedNonHumanPrincipals{
+		rows:           rows,
+		results:        results,
+		signalsJSONs:   signalsJSONs,
+		firstPacks:     firstPacks,
+		firstPacksJSON: firstPacksJSON,
+	}, nil
+}
+
+func upsertNonHumanPrincipalReadModels(ctx context.Context, q *gen.Queries, ev evaluatedNonHumanPrincipals) error {
+	n := len(ev.rows)
+	if n == 0 {
+		return nil
+	}
+	for start := 0; start < n; start += readModelUpsertBatchSize {
+		end := min(start+readModelUpsertBatchSize, n)
+		batchLen := end - start
+		params := gen.UpsertNonHumanPrincipalReadModelsBulkParams{
+			PrincipalRefs:                 make([]string, batchLen),
+			IdentityIds:                   make([]int64, batchLen),
+			AppAssetIds:                   make([]int64, batchLen),
+			PrincipalTypes:                make([]string, batchLen),
+			SourceKinds:                   make([]string, batchLen),
+			SourceNames:                   make([]string, batchLen),
+			DisplayNames:                  make([]string, batchLen),
+			SecondaryNames:                make([]string, batchLen),
+			LinkedAssetsCounts:            make([]int64, batchLen),
+			LinkedCredentialsCounts:       make([]int64, batchLen),
+			LastSeenAts:                   make([]pgtype.Timestamptz, batchLen),
+			ActivityStates:                make([]string, batchLen),
+			FreshnessStates:               make([]string, batchLen),
+			GovernanceStates:              make([]string, batchLen),
+			AccountableOwnerIdentityIds:   make([]int64, batchLen),
+			AccountableOwnerDisplayNames:  make([]string, batchLen),
+			AccountableOwnerPrimaryEmails: make([]string, batchLen),
+			OwnerPresences:                make([]string, batchLen),
+			HasCriticalCredentials:        make([]bool, batchLen),
+			HasHighRiskCredentials:        make([]bool, batchLen),
+			HasExpiredCredentials:         make([]bool, batchLen),
+			HasExpiringCredentials:        make([]bool, batchLen),
+			HasUnusedCredentials:          make([]bool, batchLen),
+			HasStaleEvidences:             make([]bool, batchLen),
+			RiskReasonCounts:              make([]int32, batchLen),
+			RiskLevels:                    make([]string, batchLen),
+			RiskSignalsJsons:              make([][]byte, batchLen),
+			PolicyPacksJsons:              make([][]byte, batchLen),
+		}
+		for i := start; i < end; i++ {
+			j := i - start
+			row := ev.rows[i]
+			res := ev.results[i]
+			packsJSON := ev.firstPacksJSON
+			if !samePolicyPacks(res.PolicyPacks, ev.firstPacks) {
+				var err error
+				packsJSON, err = json.Marshal(res.PolicyPacks)
+				if err != nil {
+					return err
+				}
+			}
+			params.PrincipalRefs[j] = row.principalRef
+			params.IdentityIds[j] = row.identityID
+			params.AppAssetIds[j] = row.appAssetID
+			params.PrincipalTypes[j] = row.principalType
+			params.SourceKinds[j] = row.sourceKind
+			params.SourceNames[j] = row.sourceName
+			params.DisplayNames[j] = row.displayName
+			params.SecondaryNames[j] = row.secondaryName
+			params.LinkedAssetsCounts[j] = row.linkedAssetsCount
+			params.LinkedCredentialsCounts[j] = row.linkedCredentialsCount
+			params.LastSeenAts[j] = row.lastSeenAt
+			params.ActivityStates[j] = row.activityState
+			params.FreshnessStates[j] = row.freshnessState
+			params.GovernanceStates[j] = row.governanceState
+			params.AccountableOwnerIdentityIds[j] = row.accountableOwnerIdentityID
+			params.AccountableOwnerDisplayNames[j] = row.accountableOwnerDisplayName
+			params.AccountableOwnerPrimaryEmails[j] = row.accountableOwnerPrimaryEmail
+			params.OwnerPresences[j] = row.ownerPresence
+			params.HasCriticalCredentials[j] = row.hasCriticalCredential
+			params.HasHighRiskCredentials[j] = row.hasHighRiskCredential
+			params.HasExpiredCredentials[j] = row.hasExpiredCredential
+			params.HasExpiringCredentials[j] = row.hasExpiringCredential
+			params.HasUnusedCredentials[j] = row.hasUnusedCredential
+			params.HasStaleEvidences[j] = row.hasStaleEvidence
+			params.RiskReasonCounts[j] = int32(res.RiskReasonCount)
+			params.RiskLevels[j] = res.RiskLevel
+			params.RiskSignalsJsons[j] = ev.signalsJSONs[i]
+			params.PolicyPacksJsons[j] = packsJSON
+		}
+		if _, err := q.UpsertNonHumanPrincipalReadModelsBulk(ctx, params); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func nonHumanPrincipalPolicyInput(row nonHumanPrincipalRiskInputRow) evaluator.IdentityInput {
@@ -834,6 +1068,36 @@ func nonHumanPrincipalPolicyInput(row nonHumanPrincipalRiskInputRow) evaluator.I
 }
 
 func nonHumanPrincipalRiskInputRowFromAllRow(row gen.ListAllNonHumanPrincipalRiskInputsRow) nonHumanPrincipalRiskInputRow {
+	return nonHumanPrincipalRiskInputRow{
+		principalRef:                 row.PrincipalRef,
+		identityID:                   row.IdentityID,
+		appAssetID:                   row.AppAssetID,
+		principalType:                row.PrincipalType,
+		sourceKind:                   row.SourceKind,
+		sourceName:                   row.SourceName,
+		displayName:                  row.DisplayName,
+		secondaryName:                row.SecondaryName,
+		primaryEmail:                 row.PrimaryEmail,
+		linkedAssetsCount:            row.LinkedAssetsCount,
+		linkedCredentialsCount:       row.LinkedCredentialsCount,
+		lastSeenAt:                   row.LastSeenAt,
+		activityState:                row.ActivityState,
+		freshnessState:               row.FreshnessState,
+		governanceState:              row.GovernanceState,
+		accountableOwnerIdentityID:   row.AccountableOwnerIdentityID,
+		accountableOwnerDisplayName:  row.AccountableOwnerDisplayName,
+		accountableOwnerPrimaryEmail: row.AccountableOwnerPrimaryEmail,
+		ownerPresence:                row.OwnerPresence,
+		hasCriticalCredential:        row.HasCriticalCredential,
+		hasHighRiskCredential:        row.HasHighRiskCredential,
+		hasExpiredCredential:         row.HasExpiredCredential,
+		hasExpiringCredential:        row.HasExpiringCredential,
+		hasUnusedCredential:          row.HasUnusedCredential,
+		hasStaleEvidence:             row.HasStaleEvidence,
+	}
+}
+
+func nonHumanPrincipalRiskInputRowFromRefsRow(row gen.ListNonHumanPrincipalRiskInputsByRefsRow) nonHumanPrincipalRiskInputRow {
 	return nonHumanPrincipalRiskInputRow{
 		principalRef:                 row.PrincipalRef,
 		identityID:                   row.IdentityID,

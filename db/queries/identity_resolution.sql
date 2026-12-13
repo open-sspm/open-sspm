@@ -225,6 +225,159 @@ FROM identity_anchors
 WHERE identity_id = $1
 ORDER BY lifecycle_state, trust_level, anchor_kind, issuer, normalized_anchor_value;
 
+-- name: UpsertAccountAnchorsBulk :execrows
+WITH input AS (
+  SELECT DISTINCT ON (
+    (sqlc.arg(account_ids)::bigint[])[i],
+    (sqlc.arg(anchor_kinds)::text[])[i],
+    (sqlc.arg(issuers)::text[])[i],
+    lower(trim((sqlc.arg(normalized_anchor_values)::text[])[i]))
+  )
+    (sqlc.arg(account_ids)::bigint[])[i] AS account_id,
+    (sqlc.arg(source_kinds)::text[])[i] AS source_kind,
+    (sqlc.arg(source_names)::text[])[i] AS source_name,
+    (sqlc.arg(anchor_kinds)::text[])[i] AS anchor_kind,
+    (sqlc.arg(issuers)::text[])[i] AS issuer,
+    (sqlc.arg(anchor_values)::text[])[i] AS anchor_value,
+    lower(trim((sqlc.arg(normalized_anchor_values)::text[])[i])) AS normalized_anchor_value,
+    COALESCE(NULLIF(trim((sqlc.arg(extraction_methods)::text[])[i]), ''), 'connector') AS extraction_method
+  FROM generate_subscripts(sqlc.arg(account_ids)::bigint[], 1) AS s(i)
+  ORDER BY
+    (sqlc.arg(account_ids)::bigint[])[i],
+    (sqlc.arg(anchor_kinds)::text[])[i],
+    (sqlc.arg(issuers)::text[])[i],
+    lower(trim((sqlc.arg(normalized_anchor_values)::text[])[i])),
+    i DESC
+)
+INSERT INTO account_anchors (
+  account_id,
+  source_kind,
+  source_name,
+  anchor_kind,
+  issuer,
+  anchor_value,
+  normalized_anchor_value,
+  extraction_method,
+  last_seen_at,
+  updated_at
+)
+SELECT
+  account_id,
+  source_kind,
+  source_name,
+  anchor_kind,
+  issuer,
+  anchor_value,
+  normalized_anchor_value,
+  extraction_method,
+  now(),
+  now()
+FROM input
+ON CONFLICT (account_id, anchor_kind, issuer, normalized_anchor_value)
+DO UPDATE SET
+  anchor_value = EXCLUDED.anchor_value,
+  extraction_method = EXCLUDED.extraction_method,
+  last_seen_at = EXCLUDED.last_seen_at,
+  updated_at = EXCLUDED.updated_at;
+
+-- name: UpsertIdentityAnchorsBulk :execrows
+WITH input AS (
+  SELECT DISTINCT ON (
+    (sqlc.arg(anchor_kinds)::text[])[i],
+    (sqlc.arg(issuers)::text[])[i],
+    lower(trim((sqlc.arg(normalized_anchor_values)::text[])[i]))
+  )
+    (sqlc.arg(identity_ids)::bigint[])[i] AS identity_id,
+    (sqlc.arg(anchor_kinds)::text[])[i] AS anchor_kind,
+    (sqlc.arg(issuers)::text[])[i] AS issuer,
+    (sqlc.arg(anchor_values)::text[])[i] AS anchor_value,
+    lower(trim((sqlc.arg(normalized_anchor_values)::text[])[i])) AS normalized_anchor_value,
+    NULLIF(trim((sqlc.arg(source_kinds)::text[])[i]), '') AS source_kind,
+    NULLIF(trim((sqlc.arg(source_names)::text[])[i]), '') AS source_name,
+    NULLIF((sqlc.arg(source_account_ids)::bigint[])[i], 0) AS source_account_id,
+    COALESCE(NULLIF(trim((sqlc.arg(trust_levels)::text[])[i]), ''), 'source_observed') AS trust_level,
+    COALESCE(NULLIF(trim((sqlc.arg(lifecycle_states)::text[])[i]), ''), 'active') AS lifecycle_state
+  FROM generate_subscripts(sqlc.arg(identity_ids)::bigint[], 1) AS s(i)
+  ORDER BY
+    (sqlc.arg(anchor_kinds)::text[])[i],
+    (sqlc.arg(issuers)::text[])[i],
+    lower(trim((sqlc.arg(normalized_anchor_values)::text[])[i])),
+    (sqlc.arg(identity_ids)::bigint[])[i] ASC,
+    (sqlc.arg(source_account_ids)::bigint[])[i] DESC,
+    i DESC
+)
+INSERT INTO identity_anchors (
+  identity_id,
+  anchor_kind,
+  issuer,
+  anchor_value,
+  normalized_anchor_value,
+  source_kind,
+  source_name,
+  source_account_id,
+  trust_level,
+  lifecycle_state,
+  last_seen_at,
+  updated_at
+)
+SELECT
+  identity_id,
+  anchor_kind,
+  issuer,
+  anchor_value,
+  normalized_anchor_value,
+  source_kind,
+  source_name,
+  source_account_id,
+  trust_level,
+  lifecycle_state,
+  now(),
+  now()
+FROM input
+ON CONFLICT (anchor_kind, issuer, normalized_anchor_value)
+WHERE lifecycle_state = 'active'
+DO UPDATE SET
+  anchor_value = CASE
+    WHEN identity_anchors.identity_id = EXCLUDED.identity_id THEN EXCLUDED.anchor_value
+    ELSE identity_anchors.anchor_value
+  END,
+  source_kind = CASE
+    WHEN identity_anchors.identity_id = EXCLUDED.identity_id THEN COALESCE(EXCLUDED.source_kind, identity_anchors.source_kind)
+    ELSE identity_anchors.source_kind
+  END,
+  source_name = CASE
+    WHEN identity_anchors.identity_id = EXCLUDED.identity_id THEN COALESCE(EXCLUDED.source_name, identity_anchors.source_name)
+    ELSE identity_anchors.source_name
+  END,
+  source_account_id = CASE
+    WHEN identity_anchors.identity_id = EXCLUDED.identity_id THEN COALESCE(EXCLUDED.source_account_id, identity_anchors.source_account_id)
+    ELSE identity_anchors.source_account_id
+  END,
+  trust_level = CASE
+    WHEN identity_anchors.identity_id <> EXCLUDED.identity_id THEN identity_anchors.trust_level
+    WHEN CASE identity_anchors.trust_level
+      WHEN 'authoritative' THEN 0
+      WHEN 'manual' THEN 1
+      WHEN 'source_observed' THEN 2
+      ELSE 3
+    END <= CASE EXCLUDED.trust_level
+      WHEN 'authoritative' THEN 0
+      WHEN 'manual' THEN 1
+      WHEN 'source_observed' THEN 2
+      ELSE 3
+    END THEN identity_anchors.trust_level
+    ELSE EXCLUDED.trust_level
+  END,
+  last_seen_at = CASE
+    WHEN identity_anchors.identity_id = EXCLUDED.identity_id THEN EXCLUDED.last_seen_at
+    ELSE identity_anchors.last_seen_at
+  END,
+  updated_at = CASE
+    WHEN identity_anchors.identity_id = EXCLUDED.identity_id THEN EXCLUDED.updated_at
+    ELSE identity_anchors.updated_at
+  END
+WHERE identity_anchors.identity_id = EXCLUDED.identity_id;
+
 -- name: ListIdentityAnchorMatchesForAccount :many
 SELECT
   aa.account_id,

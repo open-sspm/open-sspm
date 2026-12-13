@@ -5,7 +5,6 @@ import (
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/rand"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -47,6 +46,7 @@ type ResolvedConnectorConfig struct {
 
 type SecretCipher struct {
 	key []byte
+	gcm cipher.AEAD
 }
 
 type Store struct {
@@ -62,26 +62,29 @@ func NewSecretCipher(key []byte) (*SecretCipher, error) {
 	if len(key) != 32 {
 		return nil, fmt.Errorf("connector secret key must be 32 bytes, got %d", len(key))
 	}
-	return &SecretCipher{key: append([]byte(nil), key...)}, nil
+	block, err := aes.NewCipher(key)
+	if err != nil {
+		return nil, fmt.Errorf("create connector secret cipher: %w", err)
+	}
+	gcm, err := cipher.NewGCM(block)
+	if err != nil {
+		return nil, fmt.Errorf("create connector secret gcm: %w", err)
+	}
+	return &SecretCipher{
+		key: append([]byte(nil), key...),
+		gcm: gcm,
+	}, nil
 }
 
 func (c *SecretCipher) Encrypt(kind, secretName, plaintext string) ([]byte, []byte, int16, error) {
 	if c == nil {
 		return nil, nil, 0, connectorSecretKeyRequiredError()
 	}
-	block, err := aes.NewCipher(c.key)
-	if err != nil {
-		return nil, nil, 0, fmt.Errorf("create connector secret cipher: %w", err)
-	}
-	gcm, err := cipher.NewGCM(block)
-	if err != nil {
-		return nil, nil, 0, fmt.Errorf("create connector secret gcm: %w", err)
-	}
 	nonce := make([]byte, connectorSecretNonceSize)
 	if _, err := io.ReadFull(rand.Reader, nonce); err != nil {
 		return nil, nil, 0, fmt.Errorf("generate connector secret nonce: %w", err)
 	}
-	ciphertext := gcm.Seal(nil, nonce, []byte(plaintext), secretAAD(kind, secretName))
+	ciphertext := c.gcm.Seal(nil, nonce, []byte(plaintext), secretAAD(kind, secretName))
 	return ciphertext, nonce, ConnectorSecretVersionAES256GCM, nil
 }
 
@@ -92,15 +95,7 @@ func (c *SecretCipher) Decrypt(kind, secretName string, ciphertext, nonce []byte
 	if version != ConnectorSecretVersionAES256GCM {
 		return "", fmt.Errorf("unsupported connector secret version %d", version)
 	}
-	block, err := aes.NewCipher(c.key)
-	if err != nil {
-		return "", fmt.Errorf("create connector secret cipher: %w", err)
-	}
-	gcm, err := cipher.NewGCM(block)
-	if err != nil {
-		return "", fmt.Errorf("create connector secret gcm: %w", err)
-	}
-	plaintext, err := gcm.Open(nil, nonce, ciphertext, secretAAD(kind, secretName))
+	plaintext, err := c.gcm.Open(nil, nonce, ciphertext, secretAAD(kind, secretName))
 	if err != nil {
 		return "", fmt.Errorf("decrypt connector secret %s.%s: %w", strings.TrimSpace(kind), strings.TrimSpace(secretName), err)
 	}
@@ -108,11 +103,19 @@ func (c *SecretCipher) Decrypt(kind, secretName string, ciphertext, nonce []byte
 }
 
 func NewStore(pool *pgxpool.Pool, q *gen.Queries, key []byte) *Store {
-	cipher, _ := NewSecretCipher(key)
+	c, _ := NewSecretCipher(key)
 	return &Store{
 		pool:   pool,
 		q:      q,
-		cipher: cipher,
+		cipher: c,
+	}
+}
+
+func NewStoreWithCipher(pool *pgxpool.Pool, q *gen.Queries, c *SecretCipher) *Store {
+	return &Store{
+		pool:   pool,
+		q:      q,
+		cipher: c,
 	}
 }
 
@@ -200,15 +203,38 @@ func (s *Store) ListConnectorConfigsWithSecretRows(ctx context.Context) ([]gen.C
 	if s == nil || s.q == nil {
 		return nil, nil, errors.New("connector config store is not configured")
 	}
-	rows, err := s.q.ListConnectorConfigs(ctx)
+	joined, err := s.q.ListConnectorConfigsWithSecrets(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
-	secretRows, err := s.q.ListConnectorSecrets(ctx)
-	if err != nil {
-		return nil, nil, err
+	rows := make([]gen.ConnectorConfig, 0, len(joined))
+	secretsByKind := make(map[string][]gen.ConnectorSecret, len(joined))
+	seenKind := make(map[string]struct{}, len(joined))
+	for _, r := range joined {
+		kindKey := normalizeKind(r.Kind)
+		if _, ok := seenKind[kindKey]; !ok {
+			seenKind[kindKey] = struct{}{}
+			rows = append(rows, gen.ConnectorConfig{
+				Kind:      r.Kind,
+				Enabled:   r.Enabled,
+				Config:    r.Config,
+				CreatedAt: r.CreatedAt,
+				UpdatedAt: r.UpdatedAt,
+			})
+		}
+		if r.SecretName != "" {
+			secretsByKind[kindKey] = append(secretsByKind[kindKey], gen.ConnectorSecret{
+				Kind:       r.Kind,
+				SecretName: r.SecretName,
+				Ciphertext: r.Ciphertext,
+				Nonce:      r.Nonce,
+				Version:    r.SecretVersion,
+				CreatedAt:  r.SecretCreatedAt,
+				UpdatedAt:  r.SecretUpdatedAt,
+			})
+		}
 	}
-	return rows, groupConnectorSecretsByKind(secretRows), nil
+	return rows, secretsByKind, nil
 }
 
 func (s *Store) GetResolvedConnectorConfig(ctx context.Context, kind string) (ResolvedConnectorConfig, error) {
@@ -238,6 +264,96 @@ func (s *Store) ResolveConnectorConfigRowWithSecretRows(row gen.ConnectorConfig,
 		return ResolvedConnectorConfig{}, errors.New("connector config store is not configured")
 	}
 	return s.resolveRow(row, secretRows)
+}
+
+// ResolveTypedConfigRowWithSecretRows decodes a built-in connector config row
+// and overlays its decrypted secrets in a single JSON pass without intermediate
+// marshal/unmarshal round-trips. It returns handled=false for unknown kinds.
+func (s *Store) ResolveTypedConfigRowWithSecretRows(row gen.ConnectorConfig, secretRows []gen.ConnectorSecret) (any, bool, error) {
+	if s == nil {
+		return nil, false, errors.New("connector config store is not configured")
+	}
+	kind := normalizeKind(row.Kind)
+	if !IsKnownKind(kind) {
+		return nil, false, nil
+	}
+	cfg, err := decodeTypedConfig(kind, row.Config)
+	if err != nil {
+		return nil, true, err
+	}
+	publicCfg, inlineSecrets, err := SplitConfig(kind, cfg)
+	if err != nil {
+		return nil, true, err
+	}
+	storedSecrets, err := s.decryptConnectorSecretRows(row.Kind, secretRows)
+	if err != nil {
+		return nil, true, err
+	}
+	effectiveSecrets := mergeSecretValues(inlineSecrets, storedSecrets)
+	if !s.HasKey() && len(effectiveSecrets) > 0 {
+		return nil, true, connectorSecretKeyRequiredError()
+	}
+	resolved, err := applySecretsToTypedConfig(kind, publicCfg, effectiveSecrets)
+	return resolved, true, err
+}
+
+func IsKnownKind(kind string) bool {
+	switch normalizeKind(kind) {
+	case KindOkta, KindGitHub, KindDatadog, KindAWSIdentityCenter, KindEntra, KindGoogleWorkspace, KindVault:
+		return true
+	default:
+		return false
+	}
+}
+
+func applySecretsToTypedConfig(kind string, publicCfg any, secretValues SecretValues) (any, error) {
+	switch normalizeKind(kind) {
+	case KindOkta:
+		cfg := publicCfg.(OktaConfig)
+		cfg.Token = strings.TrimSpace(secretValues[secretNameToken])
+		cfg.EventHookSecret = strings.TrimSpace(secretValues[secretNameEventHookSecret])
+		cfg.EventBridgeSecret = strings.TrimSpace(secretValues[secretNameEventBridgeSecret])
+		return cfg.Normalized(), nil
+	case KindGitHub:
+		cfg := publicCfg.(GitHubConfig)
+		cfg.Token = strings.TrimSpace(secretValues[secretNameToken])
+		return cfg.Normalized(), nil
+	case KindDatadog:
+		cfg := publicCfg.(DatadogConfig)
+		cfg.APIKey = strings.TrimSpace(secretValues[secretNameAPIKey])
+		cfg.AppKey = strings.TrimSpace(secretValues[secretNameAppKey])
+		return cfg.Normalized(), nil
+	case KindAWSIdentityCenter:
+		cfg := publicCfg.(AWSIdentityCenterConfig).Normalized()
+		if cfg.AuthType == AWSIdentityCenterAuthTypeAccessKey {
+			cfg.SecretAccessKey = strings.TrimSpace(secretValues[secretNameSecretAccessKey])
+			cfg.SessionToken = strings.TrimSpace(secretValues[secretNameSessionToken])
+		}
+		return cfg.Normalized(), nil
+	case KindEntra:
+		cfg := publicCfg.(EntraConfig)
+		cfg.ClientSecret = strings.TrimSpace(secretValues[secretNameClientSecret])
+		return cfg.Normalized(), nil
+	case KindGoogleWorkspace:
+		cfg := publicCfg.(GoogleWorkspaceConfig).Normalized()
+		if cfg.AuthType == GoogleWorkspaceAuthTypeServiceAccountJSON {
+			cfg.ServiceAccountJSON = strings.TrimSpace(secretValues[secretNameServiceAccountJSON])
+		}
+		return cfg.Normalized(), nil
+	case KindVault:
+		cfg := publicCfg.(VaultConfig).Normalized()
+		switch cfg.AuthType {
+		case VaultAuthTypeToken:
+			cfg.Token = strings.TrimSpace(secretValues[secretNameToken])
+			cfg.AppRoleSecretID = ""
+		case VaultAuthTypeAppRole:
+			cfg.Token = ""
+			cfg.AppRoleSecretID = strings.TrimSpace(secretValues[secretNameAppRoleSecretID])
+		}
+		return cfg.Normalized(), nil
+	default:
+		return nil, fmt.Errorf("unknown connector kind %q", kind)
+	}
 }
 
 func (s *Store) SaveConnectorConfigTx(ctx context.Context, qtx *gen.Queries, kind string, cfg any) error {
@@ -605,16 +721,10 @@ func placeholderSecretValues(presence map[string]bool) SecretValues {
 	return out
 }
 
+const placeholderServiceAccountJSONLiteral = `{"client_email":"placeholder@example.iam.gserviceaccount.com","private_key":"-----BEGIN PRIVATE KEY-----\nplaceholder\n-----END PRIVATE KEY-----","project_id":"placeholder-project","token_uri":"https://oauth2.googleapis.com/token","type":"service_account"}`
+
 func placeholderServiceAccountJSON() string {
-	payload := map[string]string{
-		"type":         "service_account",
-		"project_id":   "placeholder-project",
-		"private_key":  "-----BEGIN PRIVATE KEY-----\nplaceholder\n-----END PRIVATE KEY-----",
-		"client_email": "placeholder@example.iam.gserviceaccount.com",
-		"token_uri":    "https://oauth2.googleapis.com/token",
-	}
-	raw, _ := json.Marshal(payload)
-	return string(raw)
+	return placeholderServiceAccountJSONLiteral
 }
 
 func groupConnectorSecretsByKind(rows []gen.ConnectorSecret) map[string][]gen.ConnectorSecret {

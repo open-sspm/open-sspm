@@ -537,6 +537,161 @@ func (q *Queries) ListFindingRulesetCurrentByRulesetKey(ctx context.Context, arg
 	return items, nil
 }
 
+const listFindingRulesetSummaries = `-- name: ListFindingRulesetSummaries :many
+WITH active_rulesets AS (
+  SELECT
+    rs.id,
+    rs.key,
+    rs.name,
+    trim(rs.scope_kind)::text AS scope_kind,
+    trim(COALESCE(rs.connector_kind, ''))::text AS connector_kind
+  FROM rulesets rs
+  WHERE trim(rs.status) = 'active'
+    AND (
+      trim(rs.scope_kind) = 'global'
+      OR (
+        trim(rs.scope_kind) = 'connector_instance'
+        AND trim(COALESCE(rs.connector_kind, '')) <> ''
+      )
+    )
+),
+connector_rule_agg AS (
+  SELECT
+    r.id AS rule_id,
+    r.ruleset_id,
+    lower(trim(r.severity)) AS severity,
+    count(css.source_name)::bigint AS source_count,
+    count(*) FILTER (WHERE COALESCE(NULLIF(f.output #>> '{rule_result,status}', ''), 'unknown') = 'fail')::bigint AS fail_count,
+    count(*) FILTER (WHERE COALESCE(NULLIF(f.output #>> '{rule_result,status}', ''), 'unknown') = 'error')::bigint AS error_count,
+    count(*) FILTER (WHERE COALESCE(NULLIF(f.output #>> '{rule_result,status}', ''), 'unknown') = 'unknown')::bigint AS unknown_count,
+    count(*) FILTER (WHERE COALESCE(NULLIF(f.output #>> '{rule_result,status}', ''), 'unknown') = 'not_applicable')::bigint AS not_applicable_count,
+    count(*) FILTER (WHERE COALESCE(NULLIF(f.output #>> '{rule_result,status}', ''), 'unknown') = 'pass')::bigint AS pass_count,
+    max(f.last_seen_at) AS current_evaluated_at
+  FROM active_rulesets rs
+  JOIN rules r ON r.ruleset_id = rs.id AND r.is_active = true
+  LEFT JOIN connector_source_state css
+    ON rs.scope_kind = 'connector_instance'
+   AND css.configured
+   AND css.source_kind = rs.connector_kind
+  LEFT JOIN findings f
+    ON f.ruleset_id = rs.key
+   AND f.rule_id = r.key
+   AND f.scope_kind = 'connector_instance'
+   AND f.scope_source_kind = css.source_kind
+   AND f.scope_source_name = css.source_name
+  WHERE rs.scope_kind = 'connector_instance'
+  GROUP BY r.id, r.ruleset_id, r.severity
+),
+rule_states AS (
+  SELECT
+    rs.key AS ruleset_key,
+    rs.name AS ruleset_name,
+    rs.scope_kind,
+    rs.connector_kind,
+    cra.severity,
+    (cra.current_evaluated_at IS NOT NULL) AS evaluated,
+    CASE
+      WHEN COALESCE(cra.source_count, 0) = 0 THEN 'unknown'
+      WHEN COALESCE(cra.fail_count, 0) > 0 THEN 'fail'
+      WHEN COALESCE(cra.error_count, 0) > 0 THEN 'error'
+      WHEN COALESCE(cra.unknown_count, 0) > 0 THEN 'unknown'
+      WHEN COALESCE(cra.not_applicable_count, 0) = cra.source_count THEN 'not_applicable'
+      WHEN COALESCE(cra.pass_count, 0) = cra.source_count THEN 'pass'
+      ELSE 'unknown'
+    END AS status
+  FROM active_rulesets rs
+  JOIN connector_rule_agg cra ON cra.ruleset_id = rs.id
+  UNION ALL
+  SELECT
+    rs.key AS ruleset_key,
+    rs.name AS ruleset_name,
+    rs.scope_kind,
+    rs.connector_kind,
+    lower(trim(r.severity)) AS severity,
+    (f.last_seen_at IS NOT NULL) AS evaluated,
+    COALESCE(NULLIF(f.output #>> '{rule_result,status}', ''), 'unknown') AS status
+  FROM active_rulesets rs
+  JOIN rules r ON r.ruleset_id = rs.id AND r.is_active = true
+  LEFT JOIN findings f
+    ON f.ruleset_id = rs.key
+   AND f.rule_id = r.key
+   AND f.scope_kind = rs.scope_kind
+   AND f.scope_source_kind = ''
+   AND f.scope_source_name = ''
+  WHERE rs.scope_kind <> 'connector_instance'
+)
+SELECT
+  rs.key::text AS ruleset_key,
+  rs.name::text AS ruleset_name,
+  rs.scope_kind::text AS scope_kind,
+  rs.connector_kind::text AS connector_kind,
+  count(st.status)::bigint AS total_rules,
+  count(st.status) FILTER (WHERE st.evaluated)::bigint AS evaluated_rules,
+  count(st.status) FILTER (WHERE st.evaluated AND st.status = 'pass')::bigint AS passed_rules,
+  count(st.status) FILTER (WHERE st.evaluated AND st.status = 'fail')::bigint AS open_fail,
+  count(st.status) FILTER (WHERE st.evaluated AND st.status = 'fail' AND st.severity IN ('critical', 'cat i', 'cat 1'))::bigint AS critical_fail,
+  count(st.status) FILTER (WHERE st.evaluated AND st.status = 'fail' AND st.severity IN ('high', 'cat ii', 'cat 2'))::bigint AS high_fail,
+  count(st.status) FILTER (WHERE st.evaluated AND st.status = 'fail' AND st.severity IN ('medium', 'cat iii', 'cat 3'))::bigint AS medium_fail,
+  count(st.status) FILTER (WHERE st.evaluated AND st.status = 'fail' AND st.severity = 'low')::bigint AS low_fail,
+  count(st.status) FILTER (WHERE st.evaluated AND st.status = 'fail' AND st.severity NOT IN ('critical', 'cat i', 'cat 1', 'high', 'cat ii', 'cat 2', 'medium', 'cat iii', 'cat 3', 'low'))::bigint AS info_fail
+FROM active_rulesets rs
+LEFT JOIN rule_states st ON st.ruleset_key = rs.key
+GROUP BY rs.key, rs.name, rs.scope_kind, rs.connector_kind
+ORDER BY rs.key
+`
+
+type ListFindingRulesetSummariesRow struct {
+	RulesetKey     string `json:"ruleset_key"`
+	RulesetName    string `json:"ruleset_name"`
+	ScopeKind      string `json:"scope_kind"`
+	ConnectorKind  string `json:"connector_kind"`
+	TotalRules     int64  `json:"total_rules"`
+	EvaluatedRules int64  `json:"evaluated_rules"`
+	PassedRules    int64  `json:"passed_rules"`
+	OpenFail       int64  `json:"open_fail"`
+	CriticalFail   int64  `json:"critical_fail"`
+	HighFail       int64  `json:"high_fail"`
+	MediumFail     int64  `json:"medium_fail"`
+	LowFail        int64  `json:"low_fail"`
+	InfoFail       int64  `json:"info_fail"`
+}
+
+// Single-query dashboard summary across all active rulesets, avoiding N+1
+// per-ruleset queries and avoiding transferring rules.definition_json blobs.
+func (q *Queries) ListFindingRulesetSummaries(ctx context.Context) ([]ListFindingRulesetSummariesRow, error) {
+	rows, err := q.db.Query(ctx, listFindingRulesetSummaries)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListFindingRulesetSummariesRow
+	for rows.Next() {
+		var i ListFindingRulesetSummariesRow
+		if err := rows.Scan(
+			&i.RulesetKey,
+			&i.RulesetName,
+			&i.ScopeKind,
+			&i.ConnectorKind,
+			&i.TotalRules,
+			&i.EvaluatedRules,
+			&i.PassedRules,
+			&i.OpenFail,
+			&i.CriticalFail,
+			&i.HighFail,
+			&i.MediumFail,
+			&i.LowFail,
+			&i.InfoFail,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const upsertFinding = `-- name: UpsertFinding :one
 WITH previous AS (
   SELECT
@@ -881,4 +1036,354 @@ func (q *Queries) UpsertFinding(ctx context.Context, arg UpsertFindingParams) (U
 		&i.PreviousEffectiveSeverity,
 	)
 	return i, err
+}
+
+const upsertFindingsWithEventsBulk = `-- name: UpsertFindingsWithEventsBulk :exec
+WITH input AS (
+  SELECT
+    i,
+    ($1::text[])[i] AS finding_key,
+    ($2::text[])[i] AS status,
+    ($3::text[])[i] AS base_severity,
+    ($4::text[])[i] AS effective_severity,
+    ($5::text[])[i] AS severity_source,
+    ($6::text[])[i] AS title,
+    ($7::text[])[i] AS summary,
+    ($8::text[])[i] AS evidence,
+    ($9::text[])[i] AS remediation,
+    ($10::text[])[i] AS source_kind,
+    ($11::text[])[i] AS source_name,
+    ($12::text[])[i] AS scope_kind,
+    ($13::text[])[i] AS scope_source_kind,
+    ($14::text[])[i] AS scope_source_name,
+    ($15::text[])[i] AS entity_kind,
+    ($16::text[])[i] AS entity_id,
+    ($17::text[])[i] AS entity_name,
+    ($18::text[])[i] AS resource_kind,
+    ($19::text[])[i] AS resource_id,
+    ($20::text[])[i] AS resource_name,
+    ($21::text[])[i] AS policy_bundle_id,
+    ($22::text[])[i] AS policy_bundle_version,
+    ($23::text[])[i] AS policy_id,
+    ($24::text[])[i] AS policy_title,
+    NULLIF(($25::text[])[i], '') AS rule_id,
+    NULLIF(($26::text[])[i], '') AS ruleset_id,
+    ($27::timestamptz[])[i] AS event_received_at,
+    ($28::uuid[])[i] AS event_id,
+    COALESCE(($29::timestamptz[])[i], now()) AS first_seen_at,
+    COALESCE(($30::timestamptz[])[i], now()) AS last_seen_at,
+    ($31::timestamptz[])[i] AS resolved_at,
+    ($32::text[])[i] AS evaluated_at_key,
+    NULLIF(($33::bigint[])[i], 0) AS sync_run_id,
+    ($34::jsonb[])[i] AS output
+  FROM generate_subscripts($1::text[], 1) AS s(i)
+),
+dedup AS (
+  SELECT DISTINCT ON (finding_key) i, finding_key, status, base_severity, effective_severity, severity_source, title, summary, evidence, remediation, source_kind, source_name, scope_kind, scope_source_kind, scope_source_name, entity_kind, entity_id, entity_name, resource_kind, resource_id, resource_name, policy_bundle_id, policy_bundle_version, policy_id, policy_title, rule_id, ruleset_id, event_received_at, event_id, first_seen_at, last_seen_at, resolved_at, evaluated_at_key, sync_run_id, output
+  FROM input
+  ORDER BY finding_key, i DESC
+),
+previous AS (
+  SELECT
+    f.finding_key,
+    f.status,
+    f.effective_severity
+  FROM findings f
+  JOIN dedup d ON d.finding_key = f.finding_key
+),
+upserted AS (
+  INSERT INTO findings (
+    finding_key,
+    status,
+    base_severity,
+    effective_severity,
+    severity_source,
+    title,
+    summary,
+    evidence,
+    remediation,
+    source_kind,
+    source_name,
+    scope_kind,
+    scope_source_kind,
+    scope_source_name,
+    entity_kind,
+    entity_id,
+    entity_name,
+    resource_kind,
+    resource_id,
+    resource_name,
+    policy_bundle_id,
+    policy_bundle_version,
+    policy_id,
+    policy_title,
+    rule_id,
+    ruleset_id,
+    event_received_at,
+    event_id,
+    first_seen_at,
+    last_seen_at,
+    resolved_at,
+    suppressed_until,
+    suppression_reason,
+    suppressed_by,
+    suppressed_at,
+    output
+  )
+  SELECT
+    d.finding_key,
+    d.status,
+    d.base_severity,
+    d.effective_severity,
+    d.severity_source,
+    d.title,
+    d.summary,
+    d.evidence,
+    d.remediation,
+    d.source_kind,
+    d.source_name,
+    d.scope_kind,
+    d.scope_source_kind,
+    d.scope_source_name,
+    d.entity_kind,
+    d.entity_id,
+    d.entity_name,
+    d.resource_kind,
+    d.resource_id,
+    d.resource_name,
+    d.policy_bundle_id,
+    d.policy_bundle_version,
+    d.policy_id,
+    d.policy_title,
+    d.rule_id,
+    d.ruleset_id,
+    d.event_received_at,
+    d.event_id,
+    d.first_seen_at,
+    d.last_seen_at,
+    d.resolved_at,
+    NULL::timestamptz,
+    '',
+    '',
+    NULL::timestamptz,
+    d.output
+  FROM dedup d
+  ON CONFLICT (finding_key) DO UPDATE SET
+    status = CASE
+      WHEN findings.status IN ('suppressed', 'accepted_risk')
+        AND (
+          findings.suppressed_until IS NULL
+          OR findings.suppressed_until > now()
+        )
+        THEN findings.status
+      ELSE EXCLUDED.status
+    END,
+    base_severity = EXCLUDED.base_severity,
+    effective_severity = EXCLUDED.effective_severity,
+    severity_source = EXCLUDED.severity_source,
+    title = EXCLUDED.title,
+    summary = EXCLUDED.summary,
+    evidence = EXCLUDED.evidence,
+    remediation = EXCLUDED.remediation,
+    source_kind = EXCLUDED.source_kind,
+    source_name = EXCLUDED.source_name,
+    scope_kind = EXCLUDED.scope_kind,
+    scope_source_kind = EXCLUDED.scope_source_kind,
+    scope_source_name = EXCLUDED.scope_source_name,
+    entity_kind = EXCLUDED.entity_kind,
+    entity_id = EXCLUDED.entity_id,
+    entity_name = EXCLUDED.entity_name,
+    resource_kind = EXCLUDED.resource_kind,
+    resource_id = EXCLUDED.resource_id,
+    resource_name = EXCLUDED.resource_name,
+    policy_bundle_id = EXCLUDED.policy_bundle_id,
+    policy_bundle_version = EXCLUDED.policy_bundle_version,
+    policy_id = EXCLUDED.policy_id,
+    policy_title = EXCLUDED.policy_title,
+    rule_id = EXCLUDED.rule_id,
+    ruleset_id = EXCLUDED.ruleset_id,
+    event_received_at = EXCLUDED.event_received_at,
+    event_id = EXCLUDED.event_id,
+    last_seen_at = EXCLUDED.last_seen_at,
+    resolved_at = CASE
+      WHEN findings.status IN ('suppressed', 'accepted_risk')
+        AND (
+          findings.suppressed_until IS NULL
+          OR findings.suppressed_until > now()
+        )
+        THEN findings.resolved_at
+      WHEN EXCLUDED.status = 'resolved' THEN COALESCE(findings.resolved_at, EXCLUDED.resolved_at, now())
+      ELSE NULL
+    END,
+    suppressed_until = CASE
+      WHEN findings.status IN ('suppressed', 'accepted_risk')
+        AND (
+          findings.suppressed_until IS NULL
+          OR findings.suppressed_until > now()
+        )
+        THEN findings.suppressed_until
+      ELSE EXCLUDED.suppressed_until
+    END,
+    suppression_reason = CASE
+      WHEN findings.status IN ('suppressed', 'accepted_risk')
+        AND (
+          findings.suppressed_until IS NULL
+          OR findings.suppressed_until > now()
+        )
+        THEN findings.suppression_reason
+      ELSE EXCLUDED.suppression_reason
+    END,
+    suppressed_by = CASE
+      WHEN findings.status IN ('suppressed', 'accepted_risk')
+        AND (
+          findings.suppressed_until IS NULL
+          OR findings.suppressed_until > now()
+        )
+        THEN findings.suppressed_by
+      ELSE EXCLUDED.suppressed_by
+    END,
+    suppressed_at = CASE
+      WHEN findings.status IN ('suppressed', 'accepted_risk')
+        AND (
+          findings.suppressed_until IS NULL
+          OR findings.suppressed_until > now()
+        )
+        THEN findings.suppressed_at
+      ELSE EXCLUDED.suppressed_at
+    END,
+    output = EXCLUDED.output,
+    updated_at = now()
+  RETURNING
+    finding_key,
+    status,
+    effective_severity
+)
+INSERT INTO finding_events (
+  finding_key,
+  event_key,
+  event_type,
+  occurred_at,
+  actor_kind,
+  actor_id,
+  message,
+  old_status,
+  new_status,
+  old_severity,
+  new_severity,
+  source_event_received_at,
+  source_event_id,
+  evaluation_run_id,
+  sync_run_id,
+  policy_control_id,
+  payload
+)
+SELECT
+  u.finding_key,
+  u.finding_key || ':' ||
+    CASE btrim(u.status)
+      WHEN 'resolved' THEN 'resolved'
+      WHEN 'suppressed' THEN 'suppressed'
+      ELSE 'opened'
+    END || ':' || d.evaluated_at_key,
+  CASE btrim(u.status)
+    WHEN 'resolved' THEN 'resolved'
+    WHEN 'suppressed' THEN 'suppressed'
+    ELSE 'opened'
+  END,
+  d.last_seen_at,
+  'evaluator',
+  d.policy_bundle_id,
+  d.summary,
+  COALESCE(btrim(p.status), ''),
+  u.status,
+  COALESCE(btrim(p.effective_severity), ''),
+  u.effective_severity,
+  d.event_received_at,
+  d.event_id,
+  d.sync_run_id,
+  d.sync_run_id,
+  NULL::bigint,
+  d.output
+FROM upserted u
+JOIN dedup d ON d.finding_key = u.finding_key
+LEFT JOIN previous p ON p.finding_key = u.finding_key
+WHERE COALESCE(btrim(p.status), '') <> btrim(u.status)
+ON CONFLICT (finding_key, event_key) DO NOTHING
+`
+
+type UpsertFindingsWithEventsBulkParams struct {
+	FindingKeys          []string             `json:"finding_keys"`
+	Statuses             []string             `json:"statuses"`
+	BaseSeverities       []string             `json:"base_severities"`
+	EffectiveSeverities  []string             `json:"effective_severities"`
+	SeveritySources      []string             `json:"severity_sources"`
+	Titles               []string             `json:"titles"`
+	Summaries            []string             `json:"summaries"`
+	Evidences            []string             `json:"evidences"`
+	Remediations         []string             `json:"remediations"`
+	SourceKinds          []string             `json:"source_kinds"`
+	SourceNames          []string             `json:"source_names"`
+	ScopeKinds           []string             `json:"scope_kinds"`
+	ScopeSourceKinds     []string             `json:"scope_source_kinds"`
+	ScopeSourceNames     []string             `json:"scope_source_names"`
+	EntityKinds          []string             `json:"entity_kinds"`
+	EntityIds            []string             `json:"entity_ids"`
+	EntityNames          []string             `json:"entity_names"`
+	ResourceKinds        []string             `json:"resource_kinds"`
+	ResourceIds          []string             `json:"resource_ids"`
+	ResourceNames        []string             `json:"resource_names"`
+	PolicyBundleIds      []string             `json:"policy_bundle_ids"`
+	PolicyBundleVersions []string             `json:"policy_bundle_versions"`
+	PolicyIds            []string             `json:"policy_ids"`
+	PolicyTitles         []string             `json:"policy_titles"`
+	RuleIds              []string             `json:"rule_ids"`
+	RulesetIds           []string             `json:"ruleset_ids"`
+	EventReceivedAts     []pgtype.Timestamptz `json:"event_received_ats"`
+	EventIds             []pgtype.UUID        `json:"event_ids"`
+	FirstSeenAts         []pgtype.Timestamptz `json:"first_seen_ats"`
+	LastSeenAts          []pgtype.Timestamptz `json:"last_seen_ats"`
+	ResolvedAts          []pgtype.Timestamptz `json:"resolved_ats"`
+	EvaluatedAtKeys      []string             `json:"evaluated_at_keys"`
+	SyncRunIds           []int64              `json:"sync_run_ids"`
+	Outputs              [][]byte             `json:"outputs"`
+}
+
+func (q *Queries) UpsertFindingsWithEventsBulk(ctx context.Context, arg UpsertFindingsWithEventsBulkParams) error {
+	_, err := q.db.Exec(ctx, upsertFindingsWithEventsBulk,
+		arg.FindingKeys,
+		arg.Statuses,
+		arg.BaseSeverities,
+		arg.EffectiveSeverities,
+		arg.SeveritySources,
+		arg.Titles,
+		arg.Summaries,
+		arg.Evidences,
+		arg.Remediations,
+		arg.SourceKinds,
+		arg.SourceNames,
+		arg.ScopeKinds,
+		arg.ScopeSourceKinds,
+		arg.ScopeSourceNames,
+		arg.EntityKinds,
+		arg.EntityIds,
+		arg.EntityNames,
+		arg.ResourceKinds,
+		arg.ResourceIds,
+		arg.ResourceNames,
+		arg.PolicyBundleIds,
+		arg.PolicyBundleVersions,
+		arg.PolicyIds,
+		arg.PolicyTitles,
+		arg.RuleIds,
+		arg.RulesetIds,
+		arg.EventReceivedAts,
+		arg.EventIds,
+		arg.FirstSeenAts,
+		arg.LastSeenAts,
+		arg.ResolvedAts,
+		arg.EvaluatedAtKeys,
+		arg.SyncRunIds,
+		arg.Outputs,
+	)
+	return err
 }

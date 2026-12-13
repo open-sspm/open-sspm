@@ -4,6 +4,31 @@ import (
 	"errors"
 	"strings"
 	"time"
+
+	"github.com/open-policy-agent/opa/v1/ast"
+)
+
+var (
+	astKeyCanonicalKey                  = ast.StringTerm("canonical_key")
+	astKeyDisplayName                   = ast.StringTerm("display_name")
+	astKeyPrimaryDomain                 = ast.StringTerm("primary_domain")
+	astKeyVendorName                    = ast.StringTerm("vendor_name")
+	astKeyCategory                      = ast.StringTerm("category")
+	astKeyActors30d                     = ast.StringTerm("actors_30d")
+	astKeyHasPrivilegedScope            = ast.StringTerm("has_privileged_scope")
+	astKeyHasConfidentialScope          = ast.StringTerm("has_confidential_scope")
+	astKeyManagedState                  = ast.StringTerm("managed_state")
+	astKeyManagedReason                 = ast.StringTerm("managed_reason")
+	astKeyOwnerIdentityID               = ast.StringTerm("owner_identity_id")
+	astKeyGovernanceState               = ast.StringTerm("governance_state")
+	astKeyReviewDisposition             = ast.StringTerm("review_disposition")
+	astKeyFollowUpDueDate               = ast.StringTerm("follow_up_due_date")
+	astKeyConfiguredBusinessCriticality = ast.StringTerm("configured_business_criticality")
+	astKeyConfiguredDataClassification  = ast.StringTerm("configured_data_classification")
+	astKeyConnectorBindingConfigured    = ast.StringTerm("connector_binding_configured")
+	astKeyConnectorBindingEnabled       = ast.StringTerm("connector_binding_enabled")
+	astKeyConnectorBindingStale         = ast.StringTerm("connector_binding_stale")
+	astKeyConnectorBindingHealthy       = ast.StringTerm("connector_binding_healthy")
 )
 
 type SaaSInput struct {
@@ -62,9 +87,9 @@ func (r *Registry) EvaluateSaaS(input SaaSInput) (SaaSResult, error) {
 	result.EffectiveBusinessCriticality = effectiveBusinessCriticality(input.ConfiguredBusinessCriticality, result.SuggestedBusinessCriticality)
 	result.EffectiveDataClassification = effectiveDataClassification(input.ConfiguredDataClassification, result.SuggestedDataClassification)
 
-	entity := saasEntityInput(input)
+	entityTerm := saasEntityAST(input)
 	for _, pack := range packs {
-		evaluated, err := evaluateEntityPolicyPack(pack, entity)
+		evaluated, err := evaluateEntityPolicyPackAST(pack, entityTerm)
 		if err != nil {
 			return SaaSResult{}, err
 		}
@@ -106,31 +131,31 @@ func normalizeSaaSSourceKind(kind string) string {
 	}
 }
 
-func saasEntityInput(input SaaSInput) map[string]any {
-	return map[string]any{
-		"canonical_key":                   input.CanonicalKey,
-		"display_name":                    input.DisplayName,
-		"primary_domain":                  input.PrimaryDomain,
-		"vendor_name":                     input.VendorName,
-		"source_kind":                     input.SourceKind,
-		"source_name":                     input.SourceName,
-		"category":                        input.Category,
-		"actors_30d":                      input.Actors30d,
-		"has_privileged_scope":            input.HasPrivilegedScope,
-		"has_confidential_scope":          input.HasConfidentialScope,
-		"managed_state":                   input.ManagedState,
-		"managed_reason":                  input.ManagedReason,
-		"owner_identity_id":               input.OwnerIdentityID,
-		"governance_state":                input.GovernanceState,
-		"review_disposition":              input.ReviewDisposition,
-		"follow_up_due_date":              nullableTimeString(input.FollowUpDueDate),
-		"configured_business_criticality": input.ConfiguredBusinessCriticality,
-		"configured_data_classification":  input.ConfiguredDataClassification,
-		"connector_binding_configured":    input.ConnectorBindingConfigured,
-		"connector_binding_enabled":       input.ConnectorBindingEnabled,
-		"connector_binding_stale":         input.ConnectorBindingStale,
-		"connector_binding_healthy":       input.ConnectorBindingHealthy,
-	}
+func saasEntityAST(input SaaSInput) *ast.Term {
+	return ast.NewTerm(ast.NewObject(
+		[2]*ast.Term{astKeyCanonicalKey, ast.StringTerm(input.CanonicalKey)},
+		[2]*ast.Term{astKeyDisplayName, ast.StringTerm(input.DisplayName)},
+		[2]*ast.Term{astKeyPrimaryDomain, ast.StringTerm(input.PrimaryDomain)},
+		[2]*ast.Term{astKeyVendorName, ast.StringTerm(input.VendorName)},
+		[2]*ast.Term{astKeySourceKind, ast.StringTerm(input.SourceKind)},
+		[2]*ast.Term{astKeySourceName, ast.StringTerm(input.SourceName)},
+		[2]*ast.Term{astKeyCategory, ast.StringTerm(input.Category)},
+		[2]*ast.Term{astKeyActors30d, astInt64Term(input.Actors30d)},
+		[2]*ast.Term{astKeyHasPrivilegedScope, astBoolTerm(input.HasPrivilegedScope)},
+		[2]*ast.Term{astKeyHasConfidentialScope, astBoolTerm(input.HasConfidentialScope)},
+		[2]*ast.Term{astKeyManagedState, ast.StringTerm(input.ManagedState)},
+		[2]*ast.Term{astKeyManagedReason, ast.StringTerm(input.ManagedReason)},
+		[2]*ast.Term{astKeyOwnerIdentityID, astInt64Term(input.OwnerIdentityID)},
+		[2]*ast.Term{astKeyGovernanceState, ast.StringTerm(input.GovernanceState)},
+		[2]*ast.Term{astKeyReviewDisposition, ast.StringTerm(input.ReviewDisposition)},
+		[2]*ast.Term{astKeyFollowUpDueDate, nullableTimeTerm(input.FollowUpDueDate)},
+		[2]*ast.Term{astKeyConfiguredBusinessCriticality, ast.StringTerm(input.ConfiguredBusinessCriticality)},
+		[2]*ast.Term{astKeyConfiguredDataClassification, ast.StringTerm(input.ConfiguredDataClassification)},
+		[2]*ast.Term{astKeyConnectorBindingConfigured, astBoolTerm(input.ConnectorBindingConfigured)},
+		[2]*ast.Term{astKeyConnectorBindingEnabled, astBoolTerm(input.ConnectorBindingEnabled)},
+		[2]*ast.Term{astKeyConnectorBindingStale, astBoolTerm(input.ConnectorBindingStale)},
+		[2]*ast.Term{astKeyConnectorBindingHealthy, astBoolTerm(input.ConnectorBindingHealthy)},
+	))
 }
 
 func suggestedBusinessCriticality(input SaaSInput) string {

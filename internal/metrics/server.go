@@ -6,13 +6,17 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 )
 
-const metricsReadHeaderTimeout = 5 * time.Second
-const metricsRefreshTimeout = 5 * time.Second
+const (
+	metricsReadHeaderTimeout = 5 * time.Second
+	metricsRefreshTimeout    = 5 * time.Second
+	metricsRefreshCacheTTL   = 30 * time.Second
+)
 
 type RefreshFunc func(context.Context) error
 
@@ -66,12 +70,57 @@ func metricsHandler(refresh RefreshFunc) http.Handler {
 		return handler
 	}
 
+	var (
+		mu          sync.Mutex
+		lastSuccess time.Time
+		inFlight    bool
+		waitCh      chan struct{}
+	)
+
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		refreshCtx, cancel := context.WithTimeout(r.Context(), metricsRefreshTimeout)
-		defer cancel()
-		if err := refresh(refreshCtx); err != nil {
-			slog.Warn("metrics refresh failed", "err", err)
+		mu.Lock()
+		now := time.Now()
+		if !lastSuccess.IsZero() && now.Sub(lastSuccess) < metricsRefreshCacheTTL {
+			mu.Unlock()
+			handler.ServeHTTP(w, r)
+			return
 		}
+		if inFlight {
+			ch := waitCh
+			mu.Unlock()
+			select {
+			case <-ch:
+			case <-r.Context().Done():
+			}
+			handler.ServeHTTP(w, r)
+			return
+		}
+		inFlight = true
+		waitCh = make(chan struct{})
+		ch := waitCh
+		mu.Unlock()
+
+		succeeded := false
+		func() {
+			defer func() {
+				mu.Lock()
+				if succeeded {
+					lastSuccess = time.Now()
+				}
+				inFlight = false
+				close(ch)
+				mu.Unlock()
+			}()
+
+			refreshCtx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), metricsRefreshTimeout)
+			defer cancel()
+			if err := refresh(refreshCtx); err != nil {
+				slog.Warn("metrics refresh failed", "err", err)
+			} else {
+				succeeded = true
+			}
+		}()
+
 		handler.ServeHTTP(w, r)
 	})
 }

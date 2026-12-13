@@ -3,16 +3,9 @@ package discovery
 import (
 	"net"
 	"net/url"
-	"regexp"
 	"strings"
 
 	"golang.org/x/net/publicsuffix"
-)
-
-var (
-	nonKeyNameChars                 = regexp.MustCompile(`[^a-z0-9]+`)
-	nonCategoryNameChars            = regexp.MustCompile(`[^a-z0-9_]+`)
-	repeatedCategoryUnderscoreChars = regexp.MustCompile(`_+`)
 )
 
 type appCategoryHint struct {
@@ -20,6 +13,16 @@ type appCategoryHint struct {
 	domains  []string
 	names    []string
 }
+
+type compiledCategoryNameHint struct {
+	category string
+	needle   string
+}
+
+var (
+	appCategoryByDomain  map[string]string
+	appCategoryNameHints []compiledCategoryNameHint
+)
 
 var appCategoryHints = []appCategoryHint{
 	{
@@ -64,10 +67,32 @@ var appCategoryHints = []appCategoryHint{
 	},
 }
 
+func init() {
+	appCategoryByDomain = make(map[string]string, 48)
+	appCategoryNameHints = make([]compiledCategoryNameHint, 0, 48)
+	for _, hint := range appCategoryHints {
+		for _, d := range hint.domains {
+			if norm := normalizeDomain(d); norm != "" {
+				if _, exists := appCategoryByDomain[norm]; !exists {
+					appCategoryByDomain[norm] = hint.category
+				}
+			}
+		}
+		for _, name := range hint.names {
+			if norm := categoryMatchText(name); norm != "" {
+				appCategoryNameHints = append(appCategoryNameHints, compiledCategoryNameHint{
+					category: hint.category,
+					needle:   " " + norm + " ",
+				})
+			}
+		}
+	}
+}
+
 // BuildMetadata returns canonical metadata for discovery rows.
 func BuildMetadata(input CanonicalInput) AppMetadata {
 	domain := normalizeDomain(input.SourceDomain)
-	canonical := CanonicalKey(input)
+	canonical := canonicalKeyWithDomain(input, domain)
 	display := strings.TrimSpace(input.SourceAppName)
 	if display == "" {
 		display = strings.TrimSpace(input.SourceAppID)
@@ -91,12 +116,16 @@ func BuildMetadata(input CanonicalInput) AppMetadata {
 
 // CanonicalKey returns a deterministic MVP key for SaaS app identity.
 func CanonicalKey(input CanonicalInput) string {
+	return canonicalKeyWithDomain(input, normalizeDomain(input.SourceDomain))
+}
+
+func canonicalKeyWithDomain(input CanonicalInput, domain string) string {
+	if domain != "" {
+		return "domain:" + domain
+	}
 	sourceKind := strings.ToLower(strings.TrimSpace(input.SourceKind))
 	sourceName := strings.ToLower(strings.TrimSpace(input.SourceName))
 	sourceAppID := strings.TrimSpace(input.SourceAppID)
-	if domain := normalizeDomain(input.SourceDomain); domain != "" {
-		return "domain:" + domain
-	}
 
 	if sourceKind == "entra" {
 		if entraAppID := normalizeGUIDLike(input.EntraAppID); entraAppID != "" {
@@ -134,18 +163,22 @@ func normalizeDomain(raw string) string {
 	}
 
 	candidate := raw
-	if !strings.Contains(candidate, "://") {
-		candidate = "https://" + candidate
+	if strings.ContainsAny(candidate, ":/?#@ \t\r\n") {
+		if !strings.Contains(candidate, "://") {
+			candidate = "https://" + candidate
+		}
+		if u, err := url.Parse(candidate); err == nil && u.Host != "" {
+			candidate = u.Host
+		}
+		candidate = strings.TrimSpace(candidate)
 	}
-	u, err := url.Parse(candidate)
-	if err == nil && u.Host != "" {
-		candidate = u.Host
-	}
-	candidate = strings.TrimSpace(candidate)
 	candidate = strings.TrimPrefix(candidate, "*.")
 	candidate = strings.Trim(candidate, ".")
 	candidate = strings.TrimSuffix(candidate, ":443")
 	candidate = strings.TrimSuffix(candidate, ":80")
+	if candidate == "" {
+		return ""
+	}
 	candidate = strings.ToLower(candidate)
 	if ip := net.ParseIP(candidate); ip != nil {
 		return ""
@@ -157,7 +190,7 @@ func normalizeDomain(raw string) string {
 	if err != nil {
 		return candidate
 	}
-	return strings.ToLower(strings.TrimSpace(eTLD))
+	return strings.TrimSpace(eTLD)
 }
 
 func normalizeGUIDLike(raw string) string {
@@ -184,19 +217,38 @@ func normalizeGUIDLike(raw string) string {
 }
 
 func normalizeKeyName(raw string) string {
-	raw = strings.ToLower(strings.TrimSpace(raw))
+	raw = strings.TrimSpace(raw)
 	if raw == "" {
 		return ""
 	}
-	raw = nonKeyNameChars.ReplaceAllString(raw, "-")
-	raw = strings.Trim(raw, "-")
-	if raw == "" {
-		return ""
+	for i := 0; i < len(raw); i++ {
+		if raw[i] >= 0x80 {
+			raw = strings.ToLower(raw)
+			break
+		}
 	}
-	if len(raw) > 64 {
-		return raw[:64]
+	var b strings.Builder
+	b.Grow(min(len(raw), 64))
+	needDash := false
+	for i := 0; i < len(raw) && b.Len() < 64; i++ {
+		c := raw[i]
+		if c >= 'A' && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') {
+			if needDash && b.Len() > 0 {
+				b.WriteByte('-')
+				if b.Len() >= 64 {
+					break
+				}
+			}
+			b.WriteByte(c)
+			needDash = false
+		} else if b.Len() > 0 {
+			needDash = true
+		}
 	}
-	return raw
+	return b.String()
 }
 
 func inferVendorName(sourceVendorName, domain string) string {
@@ -208,12 +260,9 @@ func inferVendorName(sourceVendorName, domain string) string {
 }
 
 func inferAppCategory(input CanonicalInput, domain, vendorName string) string {
-	for _, hint := range appCategoryHints {
-		for _, candidate := range hint.domains {
-			candidate = normalizeDomain(candidate)
-			if domain != "" && candidate != "" && domain == candidate {
-				return hint.category
-			}
+	if domain != "" {
+		if cat, ok := appCategoryByDomain[domain]; ok {
+			return cat
 		}
 	}
 
@@ -221,50 +270,81 @@ func inferAppCategory(input CanonicalInput, domain, vendorName string) string {
 	if text == "" {
 		return ""
 	}
-	for _, hint := range appCategoryHints {
-		for _, name := range hint.names {
-			if categoryTextContains(text, name) {
-				return hint.category
-			}
+	padded := " " + text + " "
+	for _, hint := range appCategoryNameHints {
+		if strings.Contains(padded, hint.needle) {
+			return hint.category
 		}
 	}
 	return ""
 }
 
 func normalizeAppCategory(raw string) string {
-	raw = strings.ToLower(strings.TrimSpace(raw))
+	raw = strings.TrimSpace(raw)
 	if raw == "" {
 		return ""
 	}
-	raw = strings.ReplaceAll(raw, "-", "_")
-	raw = nonCategoryNameChars.ReplaceAllString(raw, "_")
-	raw = strings.Trim(raw, "_")
-	return repeatedCategoryUnderscoreChars.ReplaceAllString(raw, "_")
+	for i := 0; i < len(raw); i++ {
+		if raw[i] >= 0x80 {
+			raw = strings.ToLower(raw)
+			break
+		}
+	}
+	var b strings.Builder
+	b.Grow(len(raw))
+	needUnderscore := false
+	for i := 0; i < len(raw); i++ {
+		c := raw[i]
+		if c >= 'A' && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') {
+			if needUnderscore && b.Len() > 0 {
+				b.WriteByte('_')
+			}
+			b.WriteByte(c)
+			needUnderscore = false
+		} else if b.Len() > 0 {
+			needUnderscore = true
+		}
+	}
+	return b.String()
 }
 
 func categoryMatchText(parts ...string) string {
-	normalized := make([]string, 0, len(parts))
+	var b strings.Builder
+	needSpace := false
 	for _, part := range parts {
-		part = strings.ToLower(strings.TrimSpace(part))
+		part = strings.TrimSpace(part)
 		if part == "" {
 			continue
 		}
-		part = strings.ReplaceAll(part, "_", " ")
-		part = nonKeyNameChars.ReplaceAllString(part, " ")
-		part = strings.TrimSpace(part)
-		if part != "" {
-			normalized = append(normalized, part)
+		for i := 0; i < len(part); i++ {
+			if part[i] >= 0x80 {
+				part = strings.ToLower(part)
+				break
+			}
+		}
+		for i := 0; i < len(part); i++ {
+			c := part[i]
+			if c >= 'A' && c <= 'Z' {
+				c += 'a' - 'A'
+			}
+			if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') {
+				if needSpace && b.Len() > 0 {
+					b.WriteByte(' ')
+				}
+				b.WriteByte(c)
+				needSpace = false
+			} else if b.Len() > 0 {
+				needSpace = true
+			}
+		}
+		if b.Len() > 0 {
+			needSpace = true
 		}
 	}
-	return strings.Join(normalized, " ")
-}
-
-func categoryTextContains(text, name string) bool {
-	name = categoryMatchText(name)
-	if name == "" {
-		return false
-	}
-	return strings.Contains(" "+text+" ", " "+name+" ")
+	return b.String()
 }
 
 // VendorLabelFromDomain derives a human-readable vendor label from a domain-like

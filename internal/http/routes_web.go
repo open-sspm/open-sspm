@@ -9,7 +9,7 @@ import (
 func (es *EchoServer) registerWebRoutes() {
 	authed := es.e.Group("")
 	authed.Use(es.browserMiddleware()...)
-	authed.Use(authn.RequireAuth(es.h.Sessions, es.h.Q))
+	authed.Use(authn.RequireAuthCached(es.h.Sessions, es.h.Q))
 
 	es.registerOverviewRoutes(authed)
 	es.registerAccessRoutes(authed)

@@ -145,6 +145,25 @@ func (s *Store) MarkProcessed(ctx context.Context, leaseOwner string, ids []int6
 	return expectMarkedRows("mark event inbox processed", rows, len(ids), err)
 }
 
+func (s *Store) MarkProcessedBulk(ctx context.Context, leaseOwner string, ids []int64, summaries []map[string]any) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	if len(ids) != len(summaries) {
+		return fmt.Errorf("mark event inbox processed bulk: ids (%d) and summaries (%d) length mismatch", len(ids), len(summaries))
+	}
+	encoded := make([][]byte, len(summaries))
+	for i, summary := range summaries {
+		encoded[i] = mustJSON(summary)
+	}
+	rows, err := s.q.MarkEventInboxProcessedBulk(ctx, gen.MarkEventInboxProcessedBulkParams{
+		Ids:              ids,
+		DecodedSummaries: encoded,
+		LeaseOwner:       strings.TrimSpace(leaseOwner),
+	})
+	return expectMarkedRows("mark event inbox processed bulk", rows, len(ids), err)
+}
+
 func (s *Store) MarkIgnored(ctx context.Context, leaseOwner string, ids []int64, reason string, summary map[string]any) error {
 	rows, err := s.q.MarkEventInboxIgnored(ctx, gen.MarkEventInboxIgnoredParams{
 		IgnoreReason:   strings.TrimSpace(reason),

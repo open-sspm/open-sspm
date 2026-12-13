@@ -160,3 +160,63 @@ JOIN configured_sources cs
 WHERE a.expired_at IS NULL
   AND a.last_observed_run_id IS NOT NULL
 ORDER BY ia.identity_id, a.id;
+
+-- name: ListIdentityAccountAttributesLightByConfiguredSources :many
+WITH configured_sources AS (
+  SELECT
+    k.kind AS source_kind,
+    n.name AS source_name
+  FROM unnest(sqlc.arg(configured_source_kinds)::text[]) WITH ORDINALITY AS k(kind, ord)
+  JOIN unnest(sqlc.arg(configured_source_names)::text[]) WITH ORDINALITY AS n(name, ord) USING (ord)
+)
+SELECT
+  ia.identity_id,
+  ia.link_state,
+  ia.link_reason,
+  i.kind AS identity_kind,
+  i.display_name AS current_identity_display_name,
+  i.primary_email AS current_identity_primary_email,
+  a.id AS account_id,
+  a.source_kind,
+  a.source_name,
+  a.external_id,
+  a.account_kind,
+  a.entity_category,
+  a.email,
+  a.display_name
+FROM identity_accounts ia
+JOIN identities i ON i.id = ia.identity_id
+JOIN accounts a ON a.id = ia.account_id
+JOIN configured_sources cs
+  ON cs.source_kind = a.source_kind
+ AND cs.source_name = a.source_name
+WHERE a.expired_at IS NULL
+  AND a.last_observed_run_id IS NOT NULL
+ORDER BY ia.identity_id, a.id;
+
+-- name: FindIdentitiesBySourceAndExternalIDs :many
+WITH requested AS (
+  SELECT DISTINCT
+    lower(trim((sqlc.arg(source_kinds)::text[])[i])) AS source_kind,
+    lower(trim((sqlc.arg(source_names)::text[])[i])) AS source_name,
+    lower(trim((sqlc.arg(external_ids)::text[])[i])) AS external_id
+  FROM generate_subscripts(sqlc.arg(external_ids)::text[], 1) AS s(i)
+  WHERE trim((sqlc.arg(source_kinds)::text[])[i]) <> ''
+    AND trim((sqlc.arg(source_names)::text[])[i]) <> ''
+    AND trim((sqlc.arg(external_ids)::text[])[i]) <> ''
+)
+SELECT DISTINCT ON (r.source_kind, r.source_name, r.external_id)
+  r.source_kind::text AS source_kind,
+  r.source_name::text AS source_name,
+  r.external_id::text AS external_id,
+  i.id::bigint AS identity_id
+FROM requested r
+JOIN accounts a
+  ON lower(trim(a.source_kind)) = r.source_kind
+ AND lower(trim(a.source_name)) = r.source_name
+ AND lower(trim(a.external_id)) = r.external_id
+ AND a.expired_at IS NULL
+ AND a.last_observed_run_id IS NOT NULL
+JOIN identity_accounts ia ON ia.account_id = a.id
+JOIN identities i ON i.id = ia.identity_id
+ORDER BY r.source_kind, r.source_name, r.external_id, i.id ASC;
