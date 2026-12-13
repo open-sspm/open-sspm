@@ -415,8 +415,7 @@ func groupAccountRow(payload records.GroupPayload, env records.ResourceEnvelope,
 	}
 	var groupRaw []byte
 	if len(env.Raw) > 0 {
-		m := make(map[string]any, len(env.Raw)+1)
-		maps.Copy(m, env.Raw)
+		m := maps.Clone(env.Raw)
 		m["entity_category"] = registry.EntityCategoryGroup
 		groupRaw = jsonBytes(m)
 	} else {

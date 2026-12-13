@@ -97,16 +97,21 @@ func (h *Handlers) insertNonHumanIdentitiesEvent(c *echo.Context, eventKind, pri
 	}
 	if h.nhiAnalyticsCh == nil {
 		ch := make(chan gen.InsertNonHumanAccessEventParams, 256)
+		workerCtx, cancel := context.WithCancel(context.Background())
 		h.nhiAnalyticsCh = ch
+		h.nhiAnalyticsCancel = cancel
 		h.nhiAnalyticsWG.Add(1)
-		go func(q *gen.Queries, events <-chan gen.InsertNonHumanAccessEventParams) {
+		go func(q *gen.Queries, events <-chan gen.InsertNonHumanAccessEventParams, baseCtx context.Context) {
 			defer h.nhiAnalyticsWG.Done()
 			for ev := range events {
-				evCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+				if baseCtx.Err() != nil {
+					return
+				}
+				evCtx, evCancel := context.WithTimeout(baseCtx, 2*time.Second)
 				_ = q.InsertNonHumanAccessEvent(evCtx, ev)
-				cancel()
+				evCancel()
 			}
-		}(h.Q, ch)
+		}(h.Q, ch, workerCtx)
 	}
 	select {
 	case h.nhiAnalyticsCh <- params:

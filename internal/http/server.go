@@ -373,7 +373,7 @@ func (es *EchoServer) Shutdown(ctx context.Context) error {
 		shutdownErr = server.Shutdown(ctx)
 	}
 	if es.h != nil {
-		es.h.Close()
+		es.h.Close(ctx)
 	}
 	if es.sessionStore != nil {
 		es.sessionStore.StopCleanup()

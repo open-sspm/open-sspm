@@ -99,18 +99,24 @@ type Handlers struct {
 	rulesetsCache        rulesetsNavCache
 	nhiAnalyticsMu       sync.Mutex
 	nhiAnalyticsCh       chan gen.InsertNonHumanAccessEventParams
+	nhiAnalyticsCancel   context.CancelFunc
 	nhiAnalyticsClosed   bool
 	nhiAnalyticsWG       sync.WaitGroup
 }
 
 // Close drains and stops any background handler goroutines (such as async
-// non-human identity analytics). Safe to call multiple times.
-func (h *Handlers) Close() {
+// non-human identity analytics) until queued work completes or ctx expires.
+// Safe to call multiple times.
+func (h *Handlers) Close(ctx context.Context) {
 	if h == nil {
 		return
 	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	h.nhiAnalyticsMu.Lock()
 	ch := h.nhiAnalyticsCh
+	cancel := h.nhiAnalyticsCancel
 	if !h.nhiAnalyticsClosed {
 		h.nhiAnalyticsClosed = true
 		if ch != nil {
@@ -118,7 +124,35 @@ func (h *Handlers) Close() {
 		}
 	}
 	h.nhiAnalyticsMu.Unlock()
-	h.nhiAnalyticsWG.Wait()
+
+	if ch == nil {
+		if cancel != nil {
+			cancel()
+		}
+		return
+	}
+
+	if ctx.Err() != nil && cancel != nil {
+		cancel()
+	}
+
+	done := make(chan struct{})
+	go func() {
+		h.nhiAnalyticsWG.Wait()
+		close(done)
+	}()
+
+	select {
+	case <-done:
+		if cancel != nil {
+			cancel()
+		}
+	case <-ctx.Done():
+		if cancel != nil {
+			cancel()
+		}
+		<-done
+	}
 }
 
 func (h *Handlers) connectorConfigStore() *configstore.Store {

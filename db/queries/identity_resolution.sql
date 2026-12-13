@@ -278,9 +278,7 @@ DO UPDATE SET
   anchor_value = EXCLUDED.anchor_value,
   extraction_method = EXCLUDED.extraction_method,
   last_seen_at = EXCLUDED.last_seen_at,
-  updated_at = EXCLUDED.updated_at
-WHERE account_anchors.anchor_value IS DISTINCT FROM EXCLUDED.anchor_value
-   OR account_anchors.extraction_method IS DISTINCT FROM EXCLUDED.extraction_method;
+  updated_at = EXCLUDED.updated_at;
 
 -- name: UpsertIdentityAnchorsBulk :execrows
 WITH input AS (
@@ -378,29 +376,7 @@ DO UPDATE SET
     WHEN identity_anchors.identity_id = EXCLUDED.identity_id THEN EXCLUDED.updated_at
     ELSE identity_anchors.updated_at
   END
-WHERE identity_anchors.identity_id = EXCLUDED.identity_id
-  AND (
-    identity_anchors.anchor_value IS DISTINCT FROM EXCLUDED.anchor_value
-    OR identity_anchors.source_kind IS DISTINCT FROM COALESCE(EXCLUDED.source_kind, identity_anchors.source_kind)
-    OR identity_anchors.source_name IS DISTINCT FROM COALESCE(EXCLUDED.source_name, identity_anchors.source_name)
-    OR identity_anchors.source_account_id IS DISTINCT FROM COALESCE(EXCLUDED.source_account_id, identity_anchors.source_account_id)
-    OR identity_anchors.trust_level IS DISTINCT FROM (
-      CASE
-        WHEN CASE identity_anchors.trust_level
-          WHEN 'authoritative' THEN 0
-          WHEN 'manual' THEN 1
-          WHEN 'source_observed' THEN 2
-          ELSE 3
-        END <= CASE EXCLUDED.trust_level
-          WHEN 'authoritative' THEN 0
-          WHEN 'manual' THEN 1
-          WHEN 'source_observed' THEN 2
-          ELSE 3
-        END THEN identity_anchors.trust_level
-        ELSE EXCLUDED.trust_level
-      END
-    )
-  );
+WHERE identity_anchors.identity_id = EXCLUDED.identity_id;
 
 -- name: ListIdentityAnchorMatchesForAccount :many
 SELECT
