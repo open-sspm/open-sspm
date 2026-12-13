@@ -14,7 +14,15 @@ import (
 const countCredentialArtifactsBySourceAndQueryAndFilters = `-- name: CountCredentialArtifactsBySourceAndQueryAndFilters :one
 WITH rated_credentials AS (
   SELECT
-    ca.id, ca.source_kind, ca.source_name, ca.asset_ref_kind, ca.asset_ref_external_id, ca.credential_kind, ca.external_id, ca.display_name, ca.fingerprint, ca.scope_json, ca.status, ca.created_at_source, ca.expires_at_source, ca.last_used_at_source, ca.created_by_kind, ca.created_by_external_id, ca.created_by_display_name, ca.approved_by_kind, ca.approved_by_external_id, ca.approved_by_display_name, ca.raw_json, ca.seen_in_run_id, ca.seen_at, ca.last_observed_run_id, ca.last_observed_at, ca.expired_at, ca.expired_run_id, ca.created_at, ca.updated_at, ca.lineage_key,
+    ca.id,
+    ca.lineage_key,
+    ca.expires_at_source,
+    ca.created_at_source,
+    ca.display_name,
+    ca.external_id,
+    ca.asset_ref_external_id,
+    ca.created_by_external_id,
+    ca.approved_by_external_id,
     COALESCE(risk.risk_level, 'low')::text AS risk_level,
     COALESCE(NULLIF(trim(aa.display_name), ''), '')::text AS asset_name
   FROM credential_artifacts ca
@@ -67,7 +75,7 @@ WITH rated_credentials AS (
     )
 ),
 ranked AS (
-  SELECT rc.id, rc.source_kind, rc.source_name, rc.asset_ref_kind, rc.asset_ref_external_id, rc.credential_kind, rc.external_id, rc.display_name, rc.fingerprint, rc.scope_json, rc.status, rc.created_at_source, rc.expires_at_source, rc.last_used_at_source, rc.created_by_kind, rc.created_by_external_id, rc.created_by_display_name, rc.approved_by_kind, rc.approved_by_external_id, rc.approved_by_display_name, rc.raw_json, rc.seen_in_run_id, rc.seen_at, rc.last_observed_run_id, rc.last_observed_at, rc.expired_at, rc.expired_run_id, rc.created_at, rc.updated_at, rc.lineage_key, rc.risk_level, rc.asset_name,
+  SELECT rc.id, rc.lineage_key, rc.expires_at_source, rc.created_at_source, rc.display_name, rc.external_id, rc.asset_ref_external_id, rc.created_by_external_id, rc.approved_by_external_id, rc.risk_level, rc.asset_name,
     ROW_NUMBER() OVER (
       PARTITION BY rc.lineage_key
       ORDER BY
@@ -85,7 +93,7 @@ ranked AS (
   FROM rated_credentials rc
 ),
 latest AS (
-  SELECT id, source_kind, source_name, asset_ref_kind, asset_ref_external_id, credential_kind, external_id, display_name, fingerprint, scope_json, status, created_at_source, expires_at_source, last_used_at_source, created_by_kind, created_by_external_id, created_by_display_name, approved_by_kind, approved_by_external_id, approved_by_display_name, raw_json, seen_in_run_id, seen_at, last_observed_run_id, last_observed_at, expired_at, expired_run_id, created_at, updated_at, lineage_key, risk_level, asset_name, lineage_rank FROM ranked WHERE lineage_rank = 1
+  SELECT id, lineage_key, expires_at_source, created_at_source, display_name, external_id, asset_ref_external_id, created_by_external_id, approved_by_external_id, risk_level, asset_name, lineage_rank FROM ranked WHERE lineage_rank = 1
 )
 SELECT count(*)::bigint
 FROM latest rc
@@ -170,7 +178,15 @@ WITH configured_sources AS (
 ),
 rated_credentials AS (
   SELECT
-    ca.id, ca.source_kind, ca.source_name, ca.asset_ref_kind, ca.asset_ref_external_id, ca.credential_kind, ca.external_id, ca.display_name, ca.fingerprint, ca.scope_json, ca.status, ca.created_at_source, ca.expires_at_source, ca.last_used_at_source, ca.created_by_kind, ca.created_by_external_id, ca.created_by_display_name, ca.approved_by_kind, ca.approved_by_external_id, ca.approved_by_display_name, ca.raw_json, ca.seen_in_run_id, ca.seen_at, ca.last_observed_run_id, ca.last_observed_at, ca.expired_at, ca.expired_run_id, ca.created_at, ca.updated_at, ca.lineage_key,
+    ca.id,
+    ca.lineage_key,
+    ca.expires_at_source,
+    ca.created_at_source,
+    ca.display_name,
+    ca.external_id,
+    ca.asset_ref_external_id,
+    ca.created_by_external_id,
+    ca.approved_by_external_id,
     COALESCE(risk.risk_level, 'low')::text AS risk_level,
     COALESCE(NULLIF(trim(aa.display_name), ''), '')::text AS asset_name
   FROM credential_artifacts ca
@@ -224,7 +240,7 @@ rated_credentials AS (
     )
 ),
 ranked AS (
-  SELECT rc.id, rc.source_kind, rc.source_name, rc.asset_ref_kind, rc.asset_ref_external_id, rc.credential_kind, rc.external_id, rc.display_name, rc.fingerprint, rc.scope_json, rc.status, rc.created_at_source, rc.expires_at_source, rc.last_used_at_source, rc.created_by_kind, rc.created_by_external_id, rc.created_by_display_name, rc.approved_by_kind, rc.approved_by_external_id, rc.approved_by_display_name, rc.raw_json, rc.seen_in_run_id, rc.seen_at, rc.last_observed_run_id, rc.last_observed_at, rc.expired_at, rc.expired_run_id, rc.created_at, rc.updated_at, rc.lineage_key, rc.risk_level, rc.asset_name,
+  SELECT rc.id, rc.lineage_key, rc.expires_at_source, rc.created_at_source, rc.display_name, rc.external_id, rc.asset_ref_external_id, rc.created_by_external_id, rc.approved_by_external_id, rc.risk_level, rc.asset_name,
     ROW_NUMBER() OVER (
       PARTITION BY rc.lineage_key
       ORDER BY
@@ -242,7 +258,7 @@ ranked AS (
   FROM rated_credentials rc
 ),
 latest AS (
-  SELECT id, source_kind, source_name, asset_ref_kind, asset_ref_external_id, credential_kind, external_id, display_name, fingerprint, scope_json, status, created_at_source, expires_at_source, last_used_at_source, created_by_kind, created_by_external_id, created_by_display_name, approved_by_kind, approved_by_external_id, approved_by_display_name, raw_json, seen_in_run_id, seen_at, last_observed_run_id, last_observed_at, expired_at, expired_run_id, created_at, updated_at, lineage_key, risk_level, asset_name, lineage_rank FROM ranked WHERE lineage_rank = 1
+  SELECT id, lineage_key, expires_at_source, created_at_source, display_name, external_id, asset_ref_external_id, created_by_external_id, approved_by_external_id, risk_level, asset_name, lineage_rank FROM ranked WHERE lineage_rank = 1
 )
 SELECT count(*)::bigint
 FROM latest rc
@@ -987,7 +1003,8 @@ latest AS (
 )
 SELECT
   rc.id, rc.source_kind, rc.source_name, rc.asset_ref_kind, rc.asset_ref_external_id, rc.credential_kind, rc.external_id, rc.display_name, rc.fingerprint, rc.scope_json, rc.status, rc.created_at_source, rc.expires_at_source, rc.last_used_at_source, rc.created_by_kind, rc.created_by_external_id, rc.created_by_display_name, rc.approved_by_kind, rc.approved_by_external_id, rc.approved_by_display_name, rc.raw_json, rc.seen_in_run_id, rc.seen_at, rc.last_observed_run_id, rc.last_observed_at, rc.expired_at, rc.expired_run_id, rc.created_at, rc.updated_at, rc.lineage_key, rc.risk_level, rc.asset_name, rc.lineage_rank, rc.lineage_version_count,
-  rc.lineage_version_count::bigint AS version_count
+  rc.lineage_version_count::bigint AS version_count,
+  COUNT(*) OVER()::bigint AS total_count
 FROM latest rc
 WHERE
   (
@@ -1096,6 +1113,7 @@ type ListCredentialArtifactsPageBySourceAndQueryAndFiltersRow struct {
 	LineageRank           int64              `json:"lineage_rank"`
 	LineageVersionCount   int64              `json:"lineage_version_count"`
 	VersionCount          int64              `json:"version_count"`
+	TotalCount            int64              `json:"total_count"`
 }
 
 func (q *Queries) ListCredentialArtifactsPageBySourceAndQueryAndFilters(ctx context.Context, arg ListCredentialArtifactsPageBySourceAndQueryAndFiltersParams) ([]ListCredentialArtifactsPageBySourceAndQueryAndFiltersRow, error) {
@@ -1159,6 +1177,7 @@ func (q *Queries) ListCredentialArtifactsPageBySourceAndQueryAndFilters(ctx cont
 			&i.LineageRank,
 			&i.LineageVersionCount,
 			&i.VersionCount,
+			&i.TotalCount,
 		); err != nil {
 			return nil, err
 		}
@@ -1257,7 +1276,8 @@ latest AS (
 )
 SELECT
   rc.id, rc.source_kind, rc.source_name, rc.asset_ref_kind, rc.asset_ref_external_id, rc.credential_kind, rc.external_id, rc.display_name, rc.fingerprint, rc.scope_json, rc.status, rc.created_at_source, rc.expires_at_source, rc.last_used_at_source, rc.created_by_kind, rc.created_by_external_id, rc.created_by_display_name, rc.approved_by_kind, rc.approved_by_external_id, rc.approved_by_display_name, rc.raw_json, rc.seen_in_run_id, rc.seen_at, rc.last_observed_run_id, rc.last_observed_at, rc.expired_at, rc.expired_run_id, rc.created_at, rc.updated_at, rc.lineage_key, rc.risk_level, rc.asset_name, rc.lineage_rank, rc.lineage_version_count,
-  rc.lineage_version_count::bigint AS version_count
+  rc.lineage_version_count::bigint AS version_count,
+  COUNT(*) OVER()::bigint AS total_count
 FROM latest rc
 WHERE
   (
@@ -1368,6 +1388,7 @@ type ListCredentialArtifactsPageBySourcesAndQueryAndFiltersRow struct {
 	LineageRank           int64              `json:"lineage_rank"`
 	LineageVersionCount   int64              `json:"lineage_version_count"`
 	VersionCount          int64              `json:"version_count"`
+	TotalCount            int64              `json:"total_count"`
 }
 
 func (q *Queries) ListCredentialArtifactsPageBySourcesAndQueryAndFilters(ctx context.Context, arg ListCredentialArtifactsPageBySourcesAndQueryAndFiltersParams) ([]ListCredentialArtifactsPageBySourcesAndQueryAndFiltersRow, error) {
@@ -1431,6 +1452,7 @@ func (q *Queries) ListCredentialArtifactsPageBySourcesAndQueryAndFilters(ctx con
 			&i.LineageRank,
 			&i.LineageVersionCount,
 			&i.VersionCount,
+			&i.TotalCount,
 		); err != nil {
 			return nil, err
 		}
@@ -1539,7 +1561,14 @@ func (q *Queries) SummarizeCredentialAttentionForEnabledSources(ctx context.Cont
 const summarizeCredentialsBySourceAndQuery = `-- name: SummarizeCredentialsBySourceAndQuery :one
 WITH rated_credentials AS (
   SELECT
-    ca.id, ca.source_kind, ca.source_name, ca.asset_ref_kind, ca.asset_ref_external_id, ca.credential_kind, ca.external_id, ca.display_name, ca.fingerprint, ca.scope_json, ca.status, ca.created_at_source, ca.expires_at_source, ca.last_used_at_source, ca.created_by_kind, ca.created_by_external_id, ca.created_by_display_name, ca.approved_by_kind, ca.approved_by_external_id, ca.approved_by_display_name, ca.raw_json, ca.seen_in_run_id, ca.seen_at, ca.last_observed_run_id, ca.last_observed_at, ca.expired_at, ca.expired_run_id, ca.created_at, ca.updated_at, ca.lineage_key,
+    ca.expires_at_source,
+    ca.status,
+    ca.asset_ref_kind,
+    ca.asset_ref_external_id,
+    ca.display_name,
+    ca.external_id,
+    ca.created_by_external_id,
+    ca.approved_by_external_id,
     COALESCE(risk.risk_level, 'low')::text AS risk_level,
     COALESCE(NULLIF(trim(aa.display_name), ''), '')::text AS asset_name
   FROM credential_artifacts ca
@@ -1588,7 +1617,7 @@ WITH rated_credentials AS (
     )
 ),
 matched AS (
-  SELECT id, source_kind, source_name, asset_ref_kind, asset_ref_external_id, credential_kind, external_id, display_name, fingerprint, scope_json, status, created_at_source, expires_at_source, last_used_at_source, created_by_kind, created_by_external_id, created_by_display_name, approved_by_kind, approved_by_external_id, approved_by_display_name, raw_json, seen_in_run_id, seen_at, last_observed_run_id, last_observed_at, expired_at, expired_run_id, created_at, updated_at, lineage_key, risk_level, asset_name
+  SELECT expires_at_source, status, asset_ref_kind, asset_ref_external_id, display_name, external_id, created_by_external_id, approved_by_external_id, risk_level, asset_name
   FROM rated_credentials rc
   WHERE
     $8::text = ''
@@ -1703,7 +1732,14 @@ WITH configured_sources AS (
 ),
 rated_credentials AS (
   SELECT
-    ca.id, ca.source_kind, ca.source_name, ca.asset_ref_kind, ca.asset_ref_external_id, ca.credential_kind, ca.external_id, ca.display_name, ca.fingerprint, ca.scope_json, ca.status, ca.created_at_source, ca.expires_at_source, ca.last_used_at_source, ca.created_by_kind, ca.created_by_external_id, ca.created_by_display_name, ca.approved_by_kind, ca.approved_by_external_id, ca.approved_by_display_name, ca.raw_json, ca.seen_in_run_id, ca.seen_at, ca.last_observed_run_id, ca.last_observed_at, ca.expired_at, ca.expired_run_id, ca.created_at, ca.updated_at, ca.lineage_key,
+    ca.expires_at_source,
+    ca.status,
+    ca.asset_ref_kind,
+    ca.asset_ref_external_id,
+    ca.display_name,
+    ca.external_id,
+    ca.created_by_external_id,
+    ca.approved_by_external_id,
     COALESCE(risk.risk_level, 'low')::text AS risk_level,
     COALESCE(NULLIF(trim(aa.display_name), ''), '')::text AS asset_name
   FROM credential_artifacts ca
@@ -1753,7 +1789,7 @@ rated_credentials AS (
     )
 ),
 matched AS (
-  SELECT id, source_kind, source_name, asset_ref_kind, asset_ref_external_id, credential_kind, external_id, display_name, fingerprint, scope_json, status, created_at_source, expires_at_source, last_used_at_source, created_by_kind, created_by_external_id, created_by_display_name, approved_by_kind, approved_by_external_id, approved_by_display_name, raw_json, seen_in_run_id, seen_at, last_observed_run_id, last_observed_at, expired_at, expired_run_id, created_at, updated_at, lineage_key, risk_level, asset_name
+  SELECT expires_at_source, status, asset_ref_kind, asset_ref_external_id, display_name, external_id, created_by_external_id, approved_by_external_id, risk_level, asset_name
   FROM rated_credentials rc
   WHERE
     $8::text = ''

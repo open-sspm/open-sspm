@@ -34,10 +34,28 @@ func (s *EventEvaluationFindingSink) WriteEventSignal(ctx context.Context, signa
 	return true, nil
 }
 
+func (s *EventEvaluationFindingSink) WriteEventSignals(ctx context.Context, signals []evaluator.EventSignal) (int, error) {
+	if s == nil || s.writer == nil {
+		return 0, errors.New("event evaluation finding sink is not configured")
+	}
+	if len(signals) == 0 {
+		return 0, nil
+	}
+	results := make([]FindingResult, len(signals))
+	for i, signal := range signals {
+		results[i] = eventEvaluationFindingResult(signal)
+	}
+	return s.writer.WriteBatch(ctx, results, true)
+}
+
 func eventEvaluationFindingResult(signal evaluator.EventSignal) FindingResult {
+	evalOut := signal.OutputMap
+	if evalOut == nil {
+		evalOut = JSONObject(signal.Output)
+	}
 	output := map[string]any{
 		"signal_id":         strings.TrimSpace(signal.Signal.ID),
-		"evaluation_output": JSONObject(signal.Output),
+		"evaluation_output": evalOut,
 	}
 	eventID := signal.EventID.Bytes
 	return FindingResult{

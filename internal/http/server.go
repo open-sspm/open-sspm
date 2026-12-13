@@ -1,6 +1,7 @@
 package httpapp
 
 import (
+	"compress/gzip"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -12,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/alexedwards/scs/pgxstore"
@@ -29,8 +31,9 @@ import (
 
 // EchoServer is the HTTP server wrapper.
 type EchoServer struct {
-	h *handlers.Handlers
-	e *echo.Echo
+	h            *handlers.Handlers
+	e            *echo.Echo
+	sessionStore *throttledSessionStore
 
 	mu     sync.Mutex
 	server *http.Server
@@ -44,8 +47,13 @@ func NewEchoServer(
 	syncer handlers.SyncRunner,
 	reg *registry.ConnectorRegistry,
 ) (*EchoServer, error) {
+	if reg != nil {
+		reg.EnableStateCache(5 * time.Second)
+	}
+	baseStore := pgxstore.New(pool)
+	sessionStore := newThrottledSessionStore(baseStore)
 	sessions := scs.New()
-	sessions.Store = pgxstore.New(pool)
+	sessions.Store = sessionStore
 	sessions.HashTokenInStore = true
 	sessions.IdleTimeout = 12 * time.Hour
 	sessions.Lifetime = 14 * 24 * time.Hour
@@ -57,20 +65,28 @@ func NewEchoServer(
 
 	policyRegistry, err := evaluator.BuiltinRegistry()
 	if err != nil {
+		sessionStore.StopCleanup()
 		return nil, err
 	}
 
 	h := &handlers.Handlers{
-		Cfg:            cfg,
-		Q:              q,
-		Pool:           pool,
-		Sessions:       sessions,
-		Syncer:         syncer,
-		Registry:       reg,
-		PolicyRegistry: policyRegistry,
+		Cfg:              cfg,
+		Q:                q,
+		Pool:             pool,
+		Sessions:         sessions,
+		Syncer:           syncer,
+		Registry:         reg,
+		PolicyRegistry:   policyRegistry,
+		AsyncAnalytics:   true,
+		RulesetsCacheTTL: 15 * time.Second,
 	}
-	es := &EchoServer{h: h, e: newEcho(cfg)}
+	es := &EchoServer{h: h, e: newEcho(cfg), sessionStore: sessionStore}
 	es.e.Use(securityHeadersMiddleware)
+	es.e.Use(middleware.GzipWithConfig(middleware.GzipConfig{
+		Level:     gzip.BestSpeed,
+		MinLength: 1024,
+		Skipper:   skipGzipRequest,
+	}))
 	es.e.Use(middleware.RequestIDWithConfig(middleware.RequestIDConfig{
 		RequestIDHandler: func(c *echo.Context, id string) {
 			id = normalizeRequestID(id)
@@ -86,7 +102,47 @@ func NewEchoServer(
 	return es, nil
 }
 
-var appImportMapCSPSource = views.AppImportMapCSPSource()
+func skipGzipRequest(c *echo.Context) bool {
+	if c == nil || c.Request() == nil || c.Request().URL == nil {
+		return false
+	}
+	p := c.Request().URL.Path
+	if p == "/settings/resync/stream" {
+		return true
+	}
+	if strings.HasPrefix(p, "/static/") {
+		switch strings.ToLower(filepath.Ext(p)) {
+		case ".woff2", ".woff", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico", ".gz", ".br", ".zip":
+			return true
+		}
+	}
+	return false
+}
+
+type cachedCSPHeader struct {
+	importMapSrc string
+	header       string
+}
+
+var currentCSPHeader atomic.Pointer[cachedCSPHeader]
+
+func defaultCSPHeaderValue() string {
+	src := views.AppImportMapCSPSource()
+	if cur := currentCSPHeader.Load(); cur != nil && cur.importMapSrc == src {
+		return cur.header
+	}
+	header := "default-src 'self'; " +
+		"script-src 'self' " + src + "; " +
+		"style-src 'self' 'unsafe-inline'; " +
+		"img-src 'self' data:; " +
+		"font-src 'self' data:; " +
+		"connect-src 'self'; " +
+		"frame-ancestors 'none'; " +
+		"base-uri 'self'; " +
+		"form-action 'self'"
+	currentCSPHeader.Store(&cachedCSPHeader{importMapSrc: src, header: header})
+	return header
+}
 
 // securityHeadersMiddleware emits the security-related response headers that
 // every page should carry. The CSP is tuned to match the htmx-config settings
@@ -96,16 +152,7 @@ func securityHeadersMiddleware(next echo.HandlerFunc) echo.HandlerFunc {
 	return func(c *echo.Context) error {
 		h := c.Response().Header()
 		if h.Get("Content-Security-Policy") == "" {
-			h.Set("Content-Security-Policy",
-				"default-src 'self'; "+
-					"script-src 'self' "+appImportMapCSPSource+"; "+
-					"style-src 'self' 'unsafe-inline'; "+
-					"img-src 'self' data:; "+
-					"font-src 'self' data:; "+
-					"connect-src 'self'; "+
-					"frame-ancestors 'none'; "+
-					"base-uri 'self'; "+
-					"form-action 'self'")
+			h.Set("Content-Security-Policy", defaultCSPHeaderValue())
 		}
 		if h.Get("Referrer-Policy") == "" {
 			h.Set("Referrer-Policy", "strict-origin-when-cross-origin")
@@ -315,14 +362,21 @@ func (es *EchoServer) StartServer(server *http.Server) error {
 	return server.ListenAndServe()
 }
 
-// Shutdown gracefully shuts down the HTTP server.
+// Shutdown gracefully shuts down the HTTP server and stops background helpers.
 func (es *EchoServer) Shutdown(ctx context.Context) error {
 	es.mu.Lock()
 	server := es.server
 	es.mu.Unlock()
 
-	if server == nil {
-		return nil
+	var shutdownErr error
+	if server != nil {
+		shutdownErr = server.Shutdown(ctx)
 	}
-	return server.Shutdown(ctx)
+	if es.h != nil {
+		es.h.Close()
+	}
+	if es.sessionStore != nil {
+		es.sessionStore.StopCleanup()
+	}
+	return shutdownErr
 }

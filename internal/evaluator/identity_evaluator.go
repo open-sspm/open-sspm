@@ -4,6 +4,27 @@ import (
 	"errors"
 	"strings"
 	"time"
+
+	"github.com/open-policy-agent/opa/v1/ast"
+)
+
+var (
+	astKeyIdentityID             = ast.StringTerm("identity_id")
+	astKeyPrincipalRef           = ast.StringTerm("principal_ref")
+	astKeyPrincipalType          = ast.StringTerm("principal_type")
+	astKeyPrimaryEmail           = ast.StringTerm("primary_email")
+	astKeyLastSeenAt             = ast.StringTerm("last_seen_at")
+	astKeyOwnerPresence          = ast.StringTerm("owner_presence")
+	astKeyLinkedAssetsCount      = ast.StringTerm("linked_assets_count")
+	astKeyLinkedCredentialsCount = ast.StringTerm("linked_credentials_count")
+	astKeyCredentialSignals      = ast.StringTerm("credential_signals")
+	astKeyHasCriticalCredential  = ast.StringTerm("has_critical_credential")
+	astKeyHasHighRiskCredential  = ast.StringTerm("has_high_risk_credential")
+	astKeyHasExpiredCredential   = ast.StringTerm("has_expired_credential")
+	astKeyHasExpiringCredential  = ast.StringTerm("has_expiring_credential")
+	astKeyHasUnusedCredential    = ast.StringTerm("has_unused_credential")
+	astKeyHasStaleEvidence       = ast.StringTerm("has_stale_evidence")
+	astTermEmptyArray            = ast.ArrayTerm()
 )
 
 type IdentityInput struct {
@@ -47,13 +68,13 @@ func (r *Registry) EvaluateIdentity(input IdentityInput) (IdentityResult, error)
 		return IdentityResult{}, errors.New("identity policy pack not found")
 	}
 
-	entity := identityEntityInput(input)
+	entityTerm := identityEntityAST(input)
 	result := IdentityResult{
 		RiskLevel: SeverityLow,
 		Signals:   make([]RiskSignal, 0, 6),
 	}
 	for _, pack := range packs {
-		evaluated, err := evaluateEntityPolicyPack(pack, entity)
+		evaluated, err := evaluateEntityPolicyPackAST(pack, entityTerm)
 		if err != nil {
 			return IdentityResult{}, err
 		}
@@ -93,26 +114,34 @@ func normalizeIdentityInput(input IdentityInput) IdentityInput {
 	return input
 }
 
-func identityEntityInput(input IdentityInput) map[string]any {
-	return map[string]any{
-		"identity_id":              input.IdentityID,
-		"principal_ref":            input.PrincipalRef,
-		"principal_type":           input.PrincipalType,
-		"source_kind":              input.SourceKind,
-		"source_name":              input.SourceName,
-		"display_name":             input.DisplayName,
-		"primary_email":            input.PrimaryEmail,
-		"last_seen_at":             nullableTimeString(input.LastSeenAt),
-		"owner_presence":           input.OwnerPresence,
-		"governance_state":         input.GovernanceState,
-		"linked_assets_count":      input.LinkedAssetsCount,
-		"linked_credentials_count": input.LinkedCredentialsCount,
-		"credential_signals":       append([]string(nil), input.CredentialSignals...),
-		"has_critical_credential":  input.HasCriticalCredential,
-		"has_high_risk_credential": input.HasHighRiskCredential,
-		"has_expired_credential":   input.HasExpiredCredential,
-		"has_expiring_credential":  input.HasExpiringCredential,
-		"has_unused_credential":    input.HasUnusedCredential,
-		"has_stale_evidence":       input.HasStaleEvidence,
+func identityEntityAST(input IdentityInput) *ast.Term {
+	signalsTerm := astTermEmptyArray
+	if len(input.CredentialSignals) > 0 {
+		elems := make([]*ast.Term, len(input.CredentialSignals))
+		for i, sig := range input.CredentialSignals {
+			elems[i] = ast.StringTerm(sig)
+		}
+		signalsTerm = ast.ArrayTerm(elems...)
 	}
+	return ast.NewTerm(ast.NewObject(
+		[2]*ast.Term{astKeyIdentityID, astInt64Term(input.IdentityID)},
+		[2]*ast.Term{astKeyPrincipalRef, ast.StringTerm(input.PrincipalRef)},
+		[2]*ast.Term{astKeyPrincipalType, ast.StringTerm(input.PrincipalType)},
+		[2]*ast.Term{astKeySourceKind, ast.StringTerm(input.SourceKind)},
+		[2]*ast.Term{astKeySourceName, ast.StringTerm(input.SourceName)},
+		[2]*ast.Term{astKeyDisplayName, ast.StringTerm(input.DisplayName)},
+		[2]*ast.Term{astKeyPrimaryEmail, ast.StringTerm(input.PrimaryEmail)},
+		[2]*ast.Term{astKeyLastSeenAt, nullableTimeTerm(input.LastSeenAt)},
+		[2]*ast.Term{astKeyOwnerPresence, ast.StringTerm(input.OwnerPresence)},
+		[2]*ast.Term{astKeyGovernanceState, ast.StringTerm(input.GovernanceState)},
+		[2]*ast.Term{astKeyLinkedAssetsCount, astInt64Term(input.LinkedAssetsCount)},
+		[2]*ast.Term{astKeyLinkedCredentialsCount, astInt64Term(input.LinkedCredentialsCount)},
+		[2]*ast.Term{astKeyCredentialSignals, signalsTerm},
+		[2]*ast.Term{astKeyHasCriticalCredential, astBoolTerm(input.HasCriticalCredential)},
+		[2]*ast.Term{astKeyHasHighRiskCredential, astBoolTerm(input.HasHighRiskCredential)},
+		[2]*ast.Term{astKeyHasExpiredCredential, astBoolTerm(input.HasExpiredCredential)},
+		[2]*ast.Term{astKeyHasExpiringCredential, astBoolTerm(input.HasExpiringCredential)},
+		[2]*ast.Term{astKeyHasUnusedCredential, astBoolTerm(input.HasUnusedCredential)},
+		[2]*ast.Term{astKeyHasStaleEvidence, astBoolTerm(input.HasStaleEvidence)},
+	))
 }

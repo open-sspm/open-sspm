@@ -9,12 +9,43 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/open-policy-agent/opa/v1/ast"
 	"github.com/open-policy-agent/opa/v1/rego"
 	osspecv2 "github.com/open-sspm/open-sspm-spec/gen/go/opensspm/spec/v2"
 )
 
+var (
+	astKeyEntity   = ast.StringTerm("entity")
+	astKeyPolicy   = ast.StringTerm("policy")
+	astKeyID       = ast.StringTerm("id")
+	astKeyDomain   = ast.StringTerm("domain")
+	astTermEmptyOb = ast.NewTerm(ast.NewObject())
+	astTermTrue    = ast.BooleanTerm(true)
+	astTermFalse   = ast.BooleanTerm(false)
+	astTermNull    = ast.NullTerm()
+)
+
+func astBoolTerm(b bool) *ast.Term {
+	if b {
+		return astTermTrue
+	}
+	return astTermFalse
+}
+
+func astInt64Term(v int64) *ast.Term {
+	return ast.NumberTerm(json.Number(strconv.FormatInt(v, 10)))
+}
+
+func astNullableStringTerm(value *string) *ast.Term {
+	if value == nil {
+		return astTermNull
+	}
+	return ast.StringTerm(*value)
+}
+
 type entityPolicyEvaluator struct {
-	query rego.PreparedEvalQuery
+	query      rego.PreparedEvalQuery
+	policyTerm *ast.Term
 }
 
 func prepareEntityPolicyEvaluator(name string, pack PolicyPack) (entityPolicyEvaluator, error) {
@@ -27,25 +58,35 @@ func prepareEntityPolicyEvaluator(name string, pack PolicyPack) (entityPolicyEva
 	if err != nil {
 		return entityPolicyEvaluator{}, fmt.Errorf("%s: prepare Rego policy: %w", name, err)
 	}
-	return entityPolicyEvaluator{query: query}, nil
+	policyTerm := ast.NewTerm(ast.NewObject(
+		[2]*ast.Term{astKeyID, ast.StringTerm(pack.Metadata.ID)},
+		[2]*ast.Term{astKeyDomain, ast.StringTerm(string(pack.Metadata.Domain))},
+	))
+	return entityPolicyEvaluator{query: query, policyTerm: policyTerm}, nil
 }
 
-func (e entityPolicyEvaluator) Evaluate(pack PolicyPack, entity map[string]any) (osspecv2.EntityPolicyEvaluateResult, error) {
-	result, err := e.evaluateRego(map[string]any{
-		"entity": entity,
-		"policy": map[string]any{
-			"id":     pack.Metadata.ID,
-			"domain": pack.Metadata.Domain,
-		},
-	})
+func (e entityPolicyEvaluator) EvaluateAST(entityTerm *ast.Term) (osspecv2.EntityPolicyEvaluateResult, error) {
+	input := ast.NewObject(
+		[2]*ast.Term{astKeyEntity, entityTerm},
+		[2]*ast.Term{astKeyPolicy, e.policyTerm},
+	)
+	result, err := e.evaluateRegoParsed(input)
 	if err != nil {
 		return osspecv2.EntityPolicyEvaluateResult{}, err
 	}
 	return entityPolicyEvaluateResultFromMap(result)
 }
 
-func (e entityPolicyEvaluator) evaluateRego(input any) (map[string]any, error) {
-	rs, err := e.query.Eval(context.Background(), rego.EvalInput(input))
+func (e entityPolicyEvaluator) Evaluate(pack PolicyPack, entity map[string]any) (osspecv2.EntityPolicyEvaluateResult, error) {
+	entityVal, err := ast.InterfaceToValue(entity)
+	if err != nil {
+		return osspecv2.EntityPolicyEvaluateResult{}, err
+	}
+	return e.EvaluateAST(ast.NewTerm(entityVal))
+}
+
+func (e entityPolicyEvaluator) evaluateRegoParsed(input ast.Value) (map[string]any, error) {
+	rs, err := e.query.Eval(context.Background(), rego.EvalParsedInput(input))
 	if err != nil {
 		return nil, err
 	}
@@ -88,6 +129,9 @@ func entityPolicyEvaluateResultFromMap(result map[string]any) (osspecv2.EntityPo
 func stringFromAny(value any) string {
 	if value == nil {
 		return ""
+	}
+	if s, ok := value.(string); ok {
+		return s
 	}
 	return fmt.Sprint(value)
 }

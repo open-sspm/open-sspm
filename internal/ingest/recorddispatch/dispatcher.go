@@ -14,11 +14,19 @@ type EventWriter interface {
 	WriteEvent(context.Context, records.EventRecord, canonevents.WriteOptions) (canonevents.WriteResult, error)
 }
 
+type BatchEventWriter interface {
+	WriteEvents(context.Context, []records.EventRecord, canonevents.WriteOptions) ([]canonevents.WriteResult, error)
+}
+
 type StateProjector interface {
 	UpsertState(context.Context, records.StateUpsert) error
 	DeleteState(context.Context, records.StateDelete) error
 	BeginSnapshot(context.Context, records.SnapshotBegin) error
 	CompleteSnapshot(context.Context, records.SnapshotComplete) error
+}
+
+type BatchStateProjector interface {
+	UpsertStates(context.Context, []records.StateUpsert) error
 }
 
 type Dispatcher struct {
@@ -56,6 +64,36 @@ func (d *Dispatcher) DispatchEvent(ctx context.Context, record records.EventReco
 	return result, nil
 }
 
+func (d *Dispatcher) DispatchEvents(ctx context.Context, batch []records.EventRecord) ([]canonevents.WriteResult, error) {
+	if d == nil || d.eventWriter == nil {
+		return nil, errors.New("record dispatcher event writer is not configured")
+	}
+	if len(batch) == 0 {
+		return nil, nil
+	}
+	for _, record := range batch {
+		if err := validateInbound(record); err != nil {
+			return nil, err
+		}
+	}
+	if bw, ok := d.eventWriter.(BatchEventWriter); ok {
+		results, err := bw.WriteEvents(ctx, batch, canonevents.WriteOptions{})
+		if err != nil {
+			return nil, fmt.Errorf("dispatch event records: %w", err)
+		}
+		return results, nil
+	}
+	results := make([]canonevents.WriteResult, 0, len(batch))
+	for _, record := range batch {
+		res, err := d.eventWriter.WriteEvent(ctx, record, canonevents.WriteOptions{})
+		if err != nil {
+			return nil, fmt.Errorf("dispatch event record: %w", err)
+		}
+		results = append(results, res)
+	}
+	return results, nil
+}
+
 func (d *Dispatcher) UpsertState(ctx context.Context, record records.StateUpsert) error {
 	if d == nil || d.projector == nil {
 		return errors.New("record dispatcher state projector is not configured")
@@ -67,6 +105,32 @@ func (d *Dispatcher) UpsertState(ctx context.Context, record records.StateUpsert
 		return err
 	}
 	return d.projector.UpsertState(ctx, record)
+}
+
+func (d *Dispatcher) UpsertStates(ctx context.Context, batch []records.StateUpsert) error {
+	if d == nil || d.projector == nil {
+		return errors.New("record dispatcher state projector is not configured")
+	}
+	if len(batch) == 0 {
+		return nil
+	}
+	for _, record := range batch {
+		if err := validateInbound(record); err != nil {
+			return err
+		}
+		if err := record.Validate(); err != nil {
+			return err
+		}
+	}
+	if bp, ok := d.projector.(BatchStateProjector); ok {
+		return bp.UpsertStates(ctx, batch)
+	}
+	for _, record := range batch {
+		if err := d.projector.UpsertState(ctx, record); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (d *Dispatcher) DeleteState(ctx context.Context, record records.StateDelete) error {

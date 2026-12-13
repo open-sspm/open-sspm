@@ -17,6 +17,8 @@ import (
 	"github.com/open-sspm/open-sspm/internal/records"
 )
 
+const oktaProjectorBulkChunkSize = 1000
+
 type OktaStateProjector struct {
 	q      *gen.Queries
 	runID  int64
@@ -68,6 +70,163 @@ func (p *OktaStateProjector) UpsertState(ctx context.Context, record records.Sta
 	default:
 		return fmt.Errorf("unsupported okta state payload %T", record.Payload)
 	}
+}
+
+func (p *OktaStateProjector) UpsertStates(ctx context.Context, batch []records.StateUpsert) error {
+	if p == nil || p.q == nil {
+		return errors.New("okta state projector is not configured")
+	}
+	if p.runID <= 0 {
+		return errors.New("okta state projector run id is required")
+	}
+	if len(batch) == 0 {
+		return nil
+	}
+
+	type sourceBatch struct {
+		accounts         []registry.SourceAccountRow
+		groupExternalIDs []string
+		groupNames       []string
+		groupTypes       []string
+		groupRawJSONs    [][]byte
+		appExternalIDs   []string
+		appLabels        []string
+		appNames         []string
+		appStatuses      []string
+		appSignOnModes   []string
+		appRawJSONs      [][]byte
+		entitlements     []registry.EntitlementRow
+		discoverySources []discovery.SourceRow
+		discoveryEvents  []discovery.EventRow
+	}
+
+	bySource := make(map[string]*sourceBatch, 2)
+	sourceOrder := make([]string, 0, 2)
+	getBatch := func(sourceName string) *sourceBatch {
+		if sb, ok := bySource[sourceName]; ok {
+			return sb
+		}
+		sb := &sourceBatch{}
+		bySource[sourceName] = sb
+		sourceOrder = append(sourceOrder, sourceName)
+		return sb
+	}
+
+	for _, record := range batch {
+		if strings.TrimSpace(record.SourceKind()) != "okta" {
+			return fmt.Errorf("okta state projector cannot project source kind %q", record.SourceKind())
+		}
+		sb := getBatch(record.SourceName())
+		switch payload := record.Payload.(type) {
+		case records.IdentityPayload:
+			sb.accounts = append(sb.accounts, identityAccountRow(payload))
+		case records.GroupPayload:
+			env := payload.ToEnvelope()
+			raw := payloadRaw(env)
+			sb.groupExternalIDs = append(sb.groupExternalIDs, strings.TrimSpace(payload.ExternalID))
+			sb.groupNames = append(sb.groupNames, strings.TrimSpace(payload.DisplayName))
+			sb.groupTypes = append(sb.groupTypes, strings.TrimSpace(payload.Type))
+			sb.groupRawJSONs = append(sb.groupRawJSONs, raw)
+			sb.accounts = append(sb.accounts, groupAccountRow(payload, env, raw))
+		case records.ApplicationPayload:
+			sb.appExternalIDs = append(sb.appExternalIDs, strings.TrimSpace(payload.ExternalID))
+			sb.appLabels = append(sb.appLabels, strings.TrimSpace(payload.DisplayName))
+			sb.appNames = append(sb.appNames, strings.TrimSpace(payload.Name))
+			sb.appStatuses = append(sb.appStatuses, strings.TrimSpace(payload.Status))
+			sb.appSignOnModes = append(sb.appSignOnModes, strings.TrimSpace(payload.SignOnMode))
+			sb.appRawJSONs = append(sb.appRawJSONs, payloadRaw(payload.ToEnvelope()))
+		case records.EntitlementPayload:
+			row, err := entitlementRowFromPayload(payload)
+			if err != nil {
+				return err
+			}
+			sb.entitlements = append(sb.entitlements, row)
+		case records.DiscoveryEvidencePayload:
+			switch strings.TrimSpace(payload.Kind) {
+			case records.DiscoveryEvidenceKindSource:
+				sb.discoverySources = append(sb.discoverySources, discoverySourceRow(record, payload))
+			case records.DiscoveryEvidenceKindEvent:
+				sb.discoveryEvents = append(sb.discoveryEvents, discoveryEventRow(record, payload))
+			default:
+				return fmt.Errorf("unsupported okta discovery evidence kind %q", payload.Kind)
+			}
+		default:
+			return fmt.Errorf("unsupported okta state payload %T", record.Payload)
+		}
+	}
+
+	for _, sourceName := range sourceOrder {
+		sb := bySource[sourceName]
+		// 1. Write accounts first (identities + group accounts) because entitlements reference accounts.
+		for start := 0; start < len(sb.accounts); start += oktaProjectorBulkChunkSize {
+			end := min(start+oktaProjectorBulkChunkSize, len(sb.accounts))
+			if _, err := registry.WriteSourceAccountRows(ctx, p.q, registry.WriteSourceAccountRowsParams{
+				SourceKind: "okta",
+				SourceName: sourceName,
+				RunID:      p.runID,
+				Rows:       sb.accounts[start:end],
+			}); err != nil {
+				return err
+			}
+		}
+		// 2. Write Okta groups.
+		for start := 0; start < len(sb.groupExternalIDs); start += oktaProjectorBulkChunkSize {
+			end := min(start+oktaProjectorBulkChunkSize, len(sb.groupExternalIDs))
+			if _, err := p.q.UpsertOktaGroupsBulk(ctx, gen.UpsertOktaGroupsBulkParams{
+				SeenInRunID: p.runID,
+				SourceKind:  "okta",
+				SourceName:  sourceName,
+				ExternalIds: sb.groupExternalIDs[start:end],
+				Names:       sb.groupNames[start:end],
+				Types:       sb.groupTypes[start:end],
+				RawJsons:    sb.groupRawJSONs[start:end],
+			}); err != nil {
+				return err
+			}
+		}
+		// 3. Write Okta apps.
+		for start := 0; start < len(sb.appExternalIDs); start += oktaProjectorBulkChunkSize {
+			end := min(start+oktaProjectorBulkChunkSize, len(sb.appExternalIDs))
+			if _, err := p.q.UpsertOktaAppsBulk(ctx, gen.UpsertOktaAppsBulkParams{
+				SeenInRunID: p.runID,
+				SourceKind:  "okta",
+				SourceName:  sourceName,
+				ExternalIds: sb.appExternalIDs[start:end],
+				Labels:      sb.appLabels[start:end],
+				Names:       sb.appNames[start:end],
+				Statuses:    sb.appStatuses[start:end],
+				SignOnModes: sb.appSignOnModes[start:end],
+				RawJsons:    sb.appRawJSONs[start:end],
+			}); err != nil {
+				return err
+			}
+		}
+		// 4. Write entitlements.
+		for start := 0; start < len(sb.entitlements); start += oktaProjectorBulkChunkSize {
+			end := min(start+oktaProjectorBulkChunkSize, len(sb.entitlements))
+			if _, err := registry.WriteEntitlementRows(ctx, p.q, registry.WriteEntitlementRowsParams{
+				SourceKind: "okta",
+				SourceName: sourceName,
+				RunID:      p.runID,
+				Rows:       sb.entitlements[start:end],
+			}); err != nil {
+				return err
+			}
+		}
+		// 5. Write discovery evidence.
+		if len(sb.discoverySources) > 0 || len(sb.discoveryEvents) > 0 {
+			if err := discovery.WriteRows(ctx, p.q, discovery.WriteRowsParams{
+				SourceKind: "okta",
+				SourceName: sourceName,
+				RunID:      p.runID,
+				Sources:    sb.discoverySources,
+				Events:     sb.discoveryEvents,
+			}); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 func (p *OktaStateProjector) DeleteState(ctx context.Context, record records.StateDelete) error {
@@ -235,22 +394,116 @@ func (p *OktaStateProjector) CompleteSnapshot(ctx context.Context, record record
 	return nil
 }
 
-func (p *OktaStateProjector) upsertIdentity(ctx context.Context, record records.StateUpsert, payload records.IdentityPayload) error {
-	raw := payloadRaw(payload.ToEnvelope())
-	return p.upsertAccount(ctx, record.SourceName(), registry.SourceAccountRow{
+func identityAccountRow(payload records.IdentityPayload) registry.SourceAccountRow {
+	return registry.SourceAccountRow{
 		ExternalID:      payload.ExternalID,
 		Email:           payload.Email,
 		DisplayName:     payload.DisplayName,
 		AccountKind:     stringAttr(payload.ProviderAttrs, "account_kind", registry.AccountKindHuman),
 		EntityCategory:  stringAttr(payload.ProviderAttrs, "entity_category", registry.EntityCategoryUser),
-		RawJSON:         raw,
+		RawJSON:         payloadRaw(payload.ToEnvelope()),
 		LastLoginAt:     timestamptzAttr(payload.ProviderAttrs, "last_login_at"),
 		LastLoginIP:     stringAttr(payload.ProviderAttrs, "last_login_ip", ""),
 		LastLoginRegion: stringAttr(payload.ProviderAttrs, "last_login_region", ""),
-	})
+	}
+}
+
+func groupAccountRow(payload records.GroupPayload, env records.ResourceEnvelope, raw []byte) registry.SourceAccountRow {
+	display := strings.TrimSpace(payload.DisplayName)
+	if display == "" {
+		display = strings.TrimSpace(payload.ExternalID)
+	}
+	var groupRaw []byte
+	if len(env.Raw) > 0 {
+		m := make(map[string]any, len(env.Raw)+1)
+		maps.Copy(m, env.Raw)
+		m["entity_category"] = registry.EntityCategoryGroup
+		groupRaw = jsonBytes(m)
+	} else {
+		groupRaw = registry.WithEntityCategory(raw, registry.EntityCategoryGroup)
+	}
+	return registry.SourceAccountRow{
+		ExternalID:     oktaGroupAccountExternalID(payload.ExternalID),
+		DisplayName:    display,
+		AccountKind:    registry.AccountKindService,
+		EntityCategory: registry.EntityCategoryGroup,
+		RawJSON:        groupRaw,
+	}
+}
+
+func entitlementRowFromPayload(payload records.EntitlementPayload) (registry.EntitlementRow, error) {
+	switch strings.TrimSpace(payload.Kind) {
+	case records.EntitlementKindOktaGroupMembership:
+		permission := strings.TrimSpace(payload.Permission)
+		if permission == "" {
+			permission = "member"
+		}
+		return registry.EntitlementRow{
+			AccountExternalID: strings.TrimSpace(payload.Subject.ExternalID),
+			Kind:              "group_membership",
+			Resource:          oktaGroupAccountExternalID(payload.Target.ExternalID),
+			Permission:        permission,
+			RawJSON:           jsonBytes(payload.ToEnvelope()),
+		}, nil
+	case records.EntitlementKindOktaAppUserAssignment:
+		return registry.EntitlementRow{
+			AccountExternalID: strings.TrimSpace(payload.Subject.ExternalID),
+			Kind:              "application_assignment",
+			Resource:          strings.TrimSpace(payload.Target.ExternalID),
+			Permission:        strings.TrimSpace(payload.Scope),
+			RawJSON:           jsonBytes(payload.ToEnvelope()),
+		}, nil
+	case records.EntitlementKindOktaAppGroupAssignment:
+		return registry.EntitlementRow{
+			AccountExternalID: oktaGroupAccountExternalID(payload.Subject.ExternalID),
+			Kind:              "application_assignment",
+			Resource:          strings.TrimSpace(payload.Target.ExternalID),
+			Permission:        strconv.Itoa(payload.Priority),
+			RawJSON:           jsonBytes(payload.ToEnvelope()),
+		}, nil
+	default:
+		return registry.EntitlementRow{}, fmt.Errorf("unsupported okta entitlement kind %q", payload.Kind)
+	}
+}
+
+func discoverySourceRow(record records.StateUpsert, payload records.DiscoveryEvidencePayload) discovery.SourceRow {
+	return discovery.SourceRow{
+		CanonicalKey:     strings.TrimSpace(payload.CanonicalKey),
+		SourceAppID:      strings.TrimSpace(payload.SourceAppID),
+		SourceAppName:    strings.TrimSpace(payload.SourceAppName),
+		SourceAppDomain:  strings.TrimSpace(payload.SourceAppDomain),
+		SourceVendorName: strings.TrimSpace(payload.SourceVendorName),
+		SourceCategory:   strings.TrimSpace(payload.SourceCategory),
+		SeenAt:           observedAt(record.ObservedAt, payload.ObservedAt),
+	}
+}
+
+func discoveryEventRow(record records.StateUpsert, payload records.DiscoveryEvidencePayload) discovery.EventRow {
+	return discovery.EventRow{
+		CanonicalKey:     strings.TrimSpace(payload.CanonicalKey),
+		SignalKind:       strings.TrimSpace(payload.SignalKind),
+		EventExternalID:  strings.TrimSpace(payload.EventExternalID),
+		SourceAppID:      strings.TrimSpace(payload.SourceAppID),
+		SourceAppName:    strings.TrimSpace(payload.SourceAppName),
+		SourceAppDomain:  strings.TrimSpace(payload.SourceAppDomain),
+		SourceVendorName: strings.TrimSpace(payload.SourceVendorName),
+		SourceCategory:   strings.TrimSpace(payload.SourceCategory),
+		ActorExternalID:  strings.TrimSpace(payload.ActorExternalID),
+		ActorEmail:       strings.TrimSpace(payload.ActorEmail),
+		ActorDisplayName: strings.TrimSpace(payload.ActorDisplayName),
+		ObservedAt:       observedAt(record.ObservedAt, payload.ObservedAt),
+		Scopes:           payload.Scopes,
+		RawJSON:          payloadRaw(payload.ToEnvelope()),
+	}
+}
+
+func (p *OktaStateProjector) upsertIdentity(ctx context.Context, record records.StateUpsert, payload records.IdentityPayload) error {
+	return p.upsertAccount(ctx, record.SourceName(), identityAccountRow(payload))
 }
 
 func (p *OktaStateProjector) upsertGroup(ctx context.Context, record records.StateUpsert, payload records.GroupPayload) error {
+	env := payload.ToEnvelope()
+	raw := payloadRaw(env)
 	if _, err := p.q.UpsertOktaGroupsBulk(ctx, gen.UpsertOktaGroupsBulkParams{
 		SeenInRunID: p.runID,
 		SourceKind:  "okta",
@@ -258,11 +511,11 @@ func (p *OktaStateProjector) upsertGroup(ctx context.Context, record records.Sta
 		ExternalIds: []string{strings.TrimSpace(payload.ExternalID)},
 		Names:       []string{strings.TrimSpace(payload.DisplayName)},
 		Types:       []string{strings.TrimSpace(payload.Type)},
-		RawJsons:    [][]byte{payloadRaw(payload.ToEnvelope())},
+		RawJsons:    [][]byte{raw},
 	}); err != nil {
 		return err
 	}
-	return p.upsertGroupAccount(ctx, record.SourceName(), payload)
+	return p.upsertAccount(ctx, record.SourceName(), groupAccountRow(payload, env, raw))
 }
 
 func (p *OktaStateProjector) upsertApplication(ctx context.Context, record records.StateUpsert, payload records.ApplicationPayload) error {

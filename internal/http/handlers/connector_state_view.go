@@ -9,7 +9,12 @@ import (
 )
 
 type connectorStateView struct {
+	states []registry.ConnectorState
 	byKind map[string]*registry.ConnectorState
+}
+
+func (v connectorStateView) States() []registry.ConnectorState {
+	return v.states
 }
 
 type typedConnectorState[T any] struct {
@@ -32,6 +37,7 @@ func (h *Handlers) LoadConnectorStateView(ctx context.Context) (connectorStateVi
 func newConnectorStateView(states []registry.ConnectorState) connectorStateView {
 	copied := append([]registry.ConnectorState(nil), states...)
 	view := connectorStateView{
+		states: copied,
 		byKind: make(map[string]*registry.ConnectorState, len(copied)),
 	}
 

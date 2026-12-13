@@ -45,6 +45,30 @@ func TestCanonicalKey(t *testing.T) {
 			},
 			want: "name:my-awesome-saas:entra",
 		},
+		{
+			name: "domain with space preserves legacy url-parse fallback",
+			input: CanonicalInput{
+				SourceKind:   "okta",
+				SourceDomain: "foo bar.com",
+			},
+			want: "domain:https://foo bar.com",
+		},
+		{
+			name: "domain with trailing dot and port preserves trailing dot",
+			input: CanonicalInput{
+				SourceKind:   "okta",
+				SourceDomain: "example.com.:443",
+			},
+			want: "domain:example.com.",
+		},
+		{
+			name: "long name cut at 64 chars preserves trailing hyphen from truncation",
+			input: CanonicalInput{
+				SourceKind:    "entra",
+				SourceAppName: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa beta",
+			},
+			want: "name:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-:entra",
+		},
 	}
 
 	for _, tc := range cases {

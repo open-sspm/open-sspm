@@ -430,3 +430,75 @@ WHERE au.source_kind = sqlc.arg(source_kind)
     ia.identity_id IS NULL
     OR ai.identity_id IS NULL
   );
+
+-- name: GetSourceAccountMetricsBySource :one
+WITH authoritative_identities AS (
+  SELECT DISTINCT ia.identity_id
+  FROM identity_accounts ia
+  JOIN accounts anchor ON anchor.id = ia.account_id
+  JOIN identity_source_settings iss
+    ON iss.source_kind = anchor.source_kind
+   AND iss.source_name = anchor.source_name
+   AND iss.is_authoritative
+  WHERE anchor.expired_at IS NULL
+    AND anchor.last_observed_run_id IS NOT NULL
+)
+SELECT
+  count(*)::bigint AS total,
+  count(*) FILTER (WHERE ai.identity_id IS NOT NULL)::bigint AS anchored,
+  count(*) FILTER (WHERE ia.identity_id IS NULL OR ai.identity_id IS NULL)::bigint AS needs_anchor
+FROM accounts au
+LEFT JOIN identity_accounts ia ON ia.account_id = au.id
+LEFT JOIN authoritative_identities ai ON ai.identity_id = ia.identity_id
+WHERE au.source_kind = sqlc.arg(source_kind)
+  AND au.source_name = sqlc.arg(source_name)
+  AND au.expired_at IS NULL
+  AND au.last_observed_run_id IS NOT NULL
+  AND (
+    sqlc.arg(entity_category)::text = ''
+    OR au.entity_category = sqlc.arg(entity_category)::text
+    OR (sqlc.arg(entity_category)::text = 'user' AND au.entity_category = 'unknown')
+  );
+
+-- name: ListSourceAccountMetricsBySources :many
+WITH requested_sources AS (
+  SELECT
+    k.kind AS source_kind,
+    n.name AS source_name,
+    c.cat AS entity_category
+  FROM unnest(sqlc.arg(source_kinds)::text[]) WITH ORDINALITY AS k(kind, ord)
+  JOIN unnest(sqlc.arg(source_names)::text[]) WITH ORDINALITY AS n(name, ord) USING (ord)
+  JOIN unnest(sqlc.arg(entity_categories)::text[]) WITH ORDINALITY AS c(cat, ord) USING (ord)
+),
+authoritative_identities AS (
+  SELECT DISTINCT ia.identity_id
+  FROM identity_accounts ia
+  JOIN accounts anchor ON anchor.id = ia.account_id
+  JOIN identity_source_settings iss
+    ON iss.source_kind = anchor.source_kind
+   AND iss.source_name = anchor.source_name
+   AND iss.is_authoritative
+  WHERE anchor.expired_at IS NULL
+    AND anchor.last_observed_run_id IS NOT NULL
+)
+SELECT
+  rs.source_kind::text AS source_kind,
+  rs.source_name::text AS source_name,
+  rs.entity_category::text AS entity_category,
+  count(au.id)::bigint AS total,
+  count(au.id) FILTER (WHERE ai.identity_id IS NOT NULL)::bigint AS anchored,
+  count(au.id) FILTER (WHERE ia.identity_id IS NULL OR ai.identity_id IS NULL)::bigint AS needs_anchor
+FROM requested_sources rs
+LEFT JOIN accounts au
+  ON au.source_kind = rs.source_kind
+ AND au.source_name = rs.source_name
+ AND au.expired_at IS NULL
+ AND au.last_observed_run_id IS NOT NULL
+ AND (
+   rs.entity_category = ''
+   OR au.entity_category = rs.entity_category
+   OR (rs.entity_category = 'user' AND au.entity_category = 'unknown')
+ )
+LEFT JOIN identity_accounts ia ON ia.account_id = au.id
+LEFT JOIN authoritative_identities ai ON ai.identity_id = ia.identity_id
+GROUP BY rs.source_kind, rs.source_name, rs.entity_category;

@@ -7,6 +7,7 @@ package gen
 
 import (
 	"context"
+	"net/netip"
 
 	"github.com/jackc/pgx/v5/pgtype"
 )
@@ -114,6 +115,34 @@ func (q *Queries) EnqueueEventEvaluation(ctx context.Context, arg EnqueueEventEv
 	return err
 }
 
+const enqueueEventEvaluationsBulk = `-- name: EnqueueEventEvaluationsBulk :exec
+INSERT INTO event_evaluation_queue (
+  event_received_at,
+  event_id,
+  status,
+  available_at,
+  updated_at
+)
+SELECT
+  ($1::timestamptz[])[i],
+  ($2::uuid[])[i],
+  'queued',
+  now(),
+  now()
+FROM generate_subscripts($2::uuid[], 1) AS s(i)
+ON CONFLICT (event_received_at, event_id) DO NOTHING
+`
+
+type EnqueueEventEvaluationsBulkParams struct {
+	EventReceivedAts []pgtype.Timestamptz `json:"event_received_ats"`
+	EventIds         []pgtype.UUID        `json:"event_ids"`
+}
+
+func (q *Queries) EnqueueEventEvaluationsBulk(ctx context.Context, arg EnqueueEventEvaluationsBulkParams) error {
+	_, err := q.db.Exec(ctx, enqueueEventEvaluationsBulk, arg.EventReceivedAts, arg.EventIds)
+	return err
+}
+
 const getEventForEvaluation = `-- name: GetEventForEvaluation :one
 SELECT id, received_at, occurred_at, observed_at, normalized_at, ingest_id, source_kind, source_id, source_name, channel, provider_event_id, dedupe_key, dedupe_hash, event_type, category, action, severity, actor_kind, actor_id, actor_email, actor_display_name, target_kind, target_id, target_name, target_ref, outcome, ip, user_agent, identity_id, saas_app_id, envelope, raw, trace_id
 FROM events
@@ -165,6 +194,124 @@ func (q *Queries) GetEventForEvaluation(ctx context.Context, arg GetEventForEval
 		&i.TraceID,
 	)
 	return i, err
+}
+
+const listEventsForEvaluationByKeys = `-- name: ListEventsForEvaluationByKeys :many
+WITH keys AS (
+  SELECT
+    ($1::timestamptz[])[i] AS received_at,
+    ($2::uuid[])[i] AS id
+  FROM generate_subscripts($2::uuid[], 1) AS s(i)
+)
+SELECT
+  e.id,
+  e.received_at,
+  e.occurred_at,
+  e.observed_at,
+  e.source_kind,
+  e.source_name,
+  e.channel,
+  e.provider_event_id,
+  e.event_type,
+  e.category,
+  e.action,
+  e.severity,
+  e.actor_kind,
+  e.actor_id,
+  e.actor_email,
+  e.actor_display_name,
+  e.target_kind,
+  e.target_id,
+  e.target_name,
+  e.outcome,
+  e.ip,
+  e.user_agent,
+  e.identity_id,
+  e.saas_app_id,
+  e.trace_id
+FROM events e
+JOIN keys k
+  ON e.received_at = k.received_at
+ AND e.id = k.id
+`
+
+type ListEventsForEvaluationByKeysParams struct {
+	ReceivedAts []pgtype.Timestamptz `json:"received_ats"`
+	Ids         []pgtype.UUID        `json:"ids"`
+}
+
+type ListEventsForEvaluationByKeysRow struct {
+	ID               pgtype.UUID        `json:"id"`
+	ReceivedAt       pgtype.Timestamptz `json:"received_at"`
+	OccurredAt       pgtype.Timestamptz `json:"occurred_at"`
+	ObservedAt       pgtype.Timestamptz `json:"observed_at"`
+	SourceKind       string             `json:"source_kind"`
+	SourceName       string             `json:"source_name"`
+	Channel          string             `json:"channel"`
+	ProviderEventID  string             `json:"provider_event_id"`
+	EventType        string             `json:"event_type"`
+	Category         string             `json:"category"`
+	Action           string             `json:"action"`
+	Severity         int16              `json:"severity"`
+	ActorKind        string             `json:"actor_kind"`
+	ActorID          string             `json:"actor_id"`
+	ActorEmail       string             `json:"actor_email"`
+	ActorDisplayName string             `json:"actor_display_name"`
+	TargetKind       string             `json:"target_kind"`
+	TargetID         string             `json:"target_id"`
+	TargetName       string             `json:"target_name"`
+	Outcome          string             `json:"outcome"`
+	Ip               *netip.Addr        `json:"ip"`
+	UserAgent        string             `json:"user_agent"`
+	IdentityID       pgtype.Int8        `json:"identity_id"`
+	SaasAppID        pgtype.Int8        `json:"saas_app_id"`
+	TraceID          string             `json:"trace_id"`
+}
+
+func (q *Queries) ListEventsForEvaluationByKeys(ctx context.Context, arg ListEventsForEvaluationByKeysParams) ([]ListEventsForEvaluationByKeysRow, error) {
+	rows, err := q.db.Query(ctx, listEventsForEvaluationByKeys, arg.ReceivedAts, arg.Ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListEventsForEvaluationByKeysRow
+	for rows.Next() {
+		var i ListEventsForEvaluationByKeysRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.ReceivedAt,
+			&i.OccurredAt,
+			&i.ObservedAt,
+			&i.SourceKind,
+			&i.SourceName,
+			&i.Channel,
+			&i.ProviderEventID,
+			&i.EventType,
+			&i.Category,
+			&i.Action,
+			&i.Severity,
+			&i.ActorKind,
+			&i.ActorID,
+			&i.ActorEmail,
+			&i.ActorDisplayName,
+			&i.TargetKind,
+			&i.TargetID,
+			&i.TargetName,
+			&i.Outcome,
+			&i.Ip,
+			&i.UserAgent,
+			&i.IdentityID,
+			&i.SaasAppID,
+			&i.TraceID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const markEventEvaluationDead = `-- name: MarkEventEvaluationDead :execrows
@@ -254,6 +401,34 @@ func (q *Queries) MarkEventEvaluationRetry(ctx context.Context, arg MarkEventEva
 		arg.ID,
 		arg.ClaimedBy,
 	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const markEventEvaluationsProcessedBulk = `-- name: MarkEventEvaluationsProcessedBulk :execrows
+UPDATE event_evaluation_queue
+SET
+  status = 'processed',
+  claimed_by = NULL,
+  claimed_at = NULL,
+  lease_until = NULL,
+  last_error = '',
+  updated_at = clock_timestamp()
+WHERE id = ANY($1::bigint[])
+  AND claimed_by = $2::text
+  AND status = 'processing'
+  AND lease_until > clock_timestamp()
+`
+
+type MarkEventEvaluationsProcessedBulkParams struct {
+	Ids       []int64 `json:"ids"`
+	ClaimedBy string  `json:"claimed_by"`
+}
+
+func (q *Queries) MarkEventEvaluationsProcessedBulk(ctx context.Context, arg MarkEventEvaluationsProcessedBulkParams) (int64, error) {
+	result, err := q.db.Exec(ctx, markEventEvaluationsProcessedBulk, arg.Ids, arg.ClaimedBy)
 	if err != nil {
 		return 0, err
 	}

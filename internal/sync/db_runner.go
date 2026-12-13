@@ -219,6 +219,10 @@ func (r *DBRunner) prepareRun(ctx context.Context) (*preparedDBRun, error) {
 			continue
 		}
 
+		if hasRequestedScope && !matchesRequestedConnectorScope(kind, strings.TrimSpace(def.SourceName(cfg)), requestedConnectorKind, requestedSourceName) {
+			continue
+		}
+
 		integration, err := def.NewIntegration(cfg)
 		if err != nil {
 			errList = append(errList, fmt.Errorf("%s integration: %w", kind, err))

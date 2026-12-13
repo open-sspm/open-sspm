@@ -601,6 +601,37 @@ func (q *Queries) ListSaaSAppsPageByFilters(ctx context.Context, arg ListSaaSApp
 	return items, nil
 }
 
+const summarizeDiscoveryAppsForDashboard = `-- name: SummarizeDiscoveryAppsForDashboard :one
+SELECT
+  count(*)::bigint AS total_count,
+  count(*) FILTER (WHERE pr.review_disposition = 'unreviewed')::bigint AS unreviewed_count
+FROM discovery_app_read_models_v pr
+WHERE EXISTS (
+    SELECT 1
+    FROM saas_app_sources sas
+    JOIN connector_source_state css
+      ON lower(trim(css.source_kind)) = lower(trim(sas.source_kind))
+     AND lower(trim(css.source_name)) = lower(trim(sas.source_name))
+    WHERE sas.saas_app_id = pr.id
+      AND sas.expired_at IS NULL
+      AND sas.last_observed_run_id IS NOT NULL
+      AND css.configured
+      AND css.discovery_enabled
+  )
+`
+
+type SummarizeDiscoveryAppsForDashboardRow struct {
+	TotalCount      int64 `json:"total_count"`
+	UnreviewedCount int64 `json:"unreviewed_count"`
+}
+
+func (q *Queries) SummarizeDiscoveryAppsForDashboard(ctx context.Context) (SummarizeDiscoveryAppsForDashboardRow, error) {
+	row := q.db.QueryRow(ctx, summarizeDiscoveryAppsForDashboard)
+	var i SummarizeDiscoveryAppsForDashboardRow
+	err := row.Scan(&i.TotalCount, &i.UnreviewedCount)
+	return i, err
+}
+
 const upsertSaaSAppsBulk = `-- name: UpsertSaaSAppsBulk :execrows
 WITH input AS (
   SELECT

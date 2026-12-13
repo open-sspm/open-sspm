@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/alexedwards/scs/v2"
 	"github.com/labstack/echo/v5"
@@ -33,6 +34,130 @@ func TestRevalidateStaticAssetsDisablesFreshCacheReuse(t *testing.T) {
 	}
 	if got := rec.Header().Get("Cache-Control"); got != "no-cache" {
 		t.Fatalf("Cache-Control = %q, want no-cache", got)
+	}
+}
+
+func TestRevalidateStaticAssetsForVersionMatchesContentFingerprintOnly(t *testing.T) {
+	e := echo.New()
+	mw := revalidateStaticAssetsForVersion("abc123def4567890")
+
+	cases := []struct {
+		name string
+		url  string
+		want string
+	}{
+		{
+			name: "matching version gets immutable cache",
+			url:  "http://example.com/static/app.entry.js?v=abc123def4567890",
+			want: "public, max-age=31536000, immutable",
+		},
+		{
+			name: "mismatched rolling deploy version gets no-cache",
+			url:  "http://example.com/static/app.entry.js?v=newerversion",
+			want: "no-cache",
+		},
+		{
+			name: "unversioned vendor asset gets no-cache",
+			url:  "http://example.com/static/vendor/htmx.min.js",
+			want: "no-cache",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, tc.url, nil)
+			rec := httptest.NewRecorder()
+			c := e.NewContext(req, rec)
+			if err := mw(func(c *echo.Context) error {
+				return c.NoContent(http.StatusOK)
+			})(c); err != nil {
+				t.Fatalf("middleware error = %v", err)
+			}
+			if got := rec.Header().Get("Cache-Control"); got != tc.want {
+				t.Fatalf("Cache-Control = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+type stubSessionBackingStore struct {
+	commits int
+	deletes int
+	stops   int
+}
+
+func (s *stubSessionBackingStore) FindCtx(context.Context, string) ([]byte, bool, error) {
+	return []byte("session-v1"), true, nil
+}
+
+func (s *stubSessionBackingStore) CommitCtx(context.Context, string, []byte, time.Time) error {
+	s.commits++
+	return nil
+}
+
+func (s *stubSessionBackingStore) DeleteCtx(context.Context, string) error {
+	s.deletes++
+	return nil
+}
+
+func (s *stubSessionBackingStore) StopCleanup() {
+	s.stops++
+}
+
+func TestThrottledSessionStoreWritesFirstCommitAndStopCleanupOnce(t *testing.T) {
+	base := &stubSessionBackingStore{}
+	store := newThrottledSessionStoreWithBase(base, 10*time.Minute)
+	ctx := context.Background()
+	now := time.Now()
+
+	// FindCtx must not suppress the first commit in a fresh process.
+	if _, ok, err := store.FindCtx(ctx, "tok-1"); err != nil || !ok {
+		t.Fatalf("FindCtx() = (%v, %v), want (true, nil)", ok, err)
+	}
+	if err := store.CommitCtx(ctx, "tok-1", []byte("session-v1"), now.Add(12*time.Hour)); err != nil {
+		t.Fatalf("first CommitCtx() error = %v", err)
+	}
+	if base.commits != 1 {
+		t.Fatalf("first commit count = %d, want 1", base.commits)
+	}
+
+	// Unchanged payload within touch interval skips redundant UPSERT.
+	if err := store.CommitCtx(ctx, "tok-1", []byte("session-v1"), now.Add(12*time.Hour+time.Minute)); err != nil {
+		t.Fatalf("second CommitCtx() error = %v", err)
+	}
+	if base.commits != 1 {
+		t.Fatalf("throttled commit count = %d, want 1", base.commits)
+	}
+
+	// Payload mutation writes through immediately.
+	if err := store.CommitCtx(ctx, "tok-1", []byte("session-v2"), now.Add(12*time.Hour+2*time.Minute)); err != nil {
+		t.Fatalf("mutated CommitCtx() error = %v", err)
+	}
+	if base.commits != 2 {
+		t.Fatalf("mutated commit count = %d, want 2", base.commits)
+	}
+
+	// Advancing expiry past touchInterval writes through even if payload unchanged.
+	if err := store.CommitCtx(ctx, "tok-1", []byte("session-v2"), now.Add(12*time.Hour+15*time.Minute)); err != nil {
+		t.Fatalf("expiry-extended CommitCtx() error = %v", err)
+	}
+	if base.commits != 3 {
+		t.Fatalf("expiry-extended commit count = %d, want 3", base.commits)
+	}
+
+	// DeleteCtx clears cache so a subsequent commit writes through.
+	if err := store.DeleteCtx(ctx, "tok-1"); err != nil {
+		t.Fatalf("DeleteCtx() error = %v", err)
+	}
+	if base.deletes != 1 {
+		t.Fatalf("deletes = %d, want 1", base.deletes)
+	}
+
+	// StopCleanup is idempotent and never calls underlying StopCleanup twice.
+	store.StopCleanup()
+	store.StopCleanup()
+	if base.stops != 1 {
+		t.Fatalf("StopCleanup calls = %d, want 1", base.stops)
 	}
 }
 

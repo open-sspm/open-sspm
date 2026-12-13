@@ -60,6 +60,21 @@ type queryRunner interface {
 	UpdateIdentityAttributes(context.Context, gen.UpdateIdentityAttributesParams) error
 }
 
+// bulkQueryRunner is an optional interface automatically satisfied by *gen.Queries
+// that provides batched SQL operations for anchors and identity attribute updates.
+type bulkQueryRunner interface {
+	UpsertAccountAnchorsBulk(context.Context, gen.UpsertAccountAnchorsBulkParams) (int64, error)
+	UpsertIdentityAnchorsBulk(context.Context, gen.UpsertIdentityAnchorsBulkParams) (int64, error)
+	ListIdentityAccountAttributesLightByConfiguredSources(context.Context, gen.ListIdentityAccountAttributesLightByConfiguredSourcesParams) ([]gen.ListIdentityAccountAttributesLightByConfiguredSourcesRow, error)
+	UpdateIdentityAttributesBulk(context.Context, gen.UpdateIdentityAttributesBulkParams) (int64, error)
+}
+
+const (
+	resolverAnchorBulkBatchSize    = 1000
+	resolverAttributeBulkBatchSize = 1000
+	resolverAccountTxBatchSize     = 50
+)
+
 type Resolver struct {
 	Q                     queryRunner
 	Pool                  *pgxpool.Pool
@@ -137,7 +152,7 @@ func (r Resolver) Resolve(ctx context.Context) (Stats, error) {
 	if err != nil {
 		return out, err
 	}
-	updatedAnchors, err := r.refreshIdentityAnchors(ctx, authoritativeSources)
+	loadedRows, hasProvisional, updatedAnchors, err := r.refreshIdentityAnchors(ctx, authoritativeSources)
 	if err != nil {
 		return out, err
 	}
@@ -153,45 +168,82 @@ func (r Resolver) Resolve(ctx context.Context) (Stats, error) {
 	}
 	out.MissingIdentityLinksBefore = count
 
-	cursor := int64(0)
-	for {
-		accounts, err := r.Q.ListAccountsMissingIdentityLinkPageByConfiguredSources(ctx, gen.ListAccountsMissingIdentityLinkPageByConfiguredSourcesParams{
-			PageLimit:             500,
-			CursorAccountID:       cursor,
-			ConfiguredSourceKinds: r.ConfiguredSourceKinds,
-			ConfiguredSourceNames: r.ConfiguredSourceNames,
-		})
-		if err != nil {
-			return out, err
-		}
-		if len(accounts) == 0 {
-			break
-		}
-
-		for _, account := range accounts {
-			if account.ID > cursor {
-				cursor = account.ID
-			}
-			var accountStats Stats
-			err := r.withShortTransaction(ctx, func(txResolver Resolver) error {
-				var err error
-				accountStats, err = txResolver.resolveMissingIdentityLinkForAccount(ctx, account, authoritativeSources)
-				return err
+	linksChanged := false
+	if count > 0 {
+		cursor := int64(0)
+		for {
+			accounts, err := r.Q.ListAccountsMissingIdentityLinkPageByConfiguredSources(ctx, gen.ListAccountsMissingIdentityLinkPageByConfiguredSourcesParams{
+				PageLimit:             500,
+				CursorAccountID:       cursor,
+				ConfiguredSourceKinds: r.ConfiguredSourceKinds,
+				ConfiguredSourceNames: r.ConfiguredSourceNames,
 			})
 			if err != nil {
 				return out, err
 			}
-			out.add(accountStats)
+			if len(accounts) == 0 {
+				break
+			}
+
+			// Pre-extract and bulk-upsert account anchors for the whole page in 1 query.
+			anchorsByAccount := make(map[int64][]accountAnchor, len(accounts))
+			for _, account := range accounts {
+				if account.ID > cursor {
+					cursor = account.ID
+				}
+				anchors := extractAccountAnchors(account.ID, account.SourceKind, account.SourceName, account.ExternalID, account.AccountKind, account.EntityCategory, account.RawJson)
+				if len(anchors) > 0 {
+					anchorsByAccount[account.ID] = anchors
+				}
+			}
+			bulkPersisted := false
+			if _, ok := r.Q.(bulkQueryRunner); ok && len(anchorsByAccount) > 0 {
+				if err := r.persistAccountAnchorsBatch(ctx, accounts, anchorsByAccount); err != nil {
+					return out, err
+				}
+				bulkPersisted = true
+			}
+
+			for start := 0; start < len(accounts); start += resolverAccountTxBatchSize {
+				end := min(start+resolverAccountTxBatchSize, len(accounts))
+				batch := accounts[start:end]
+				var batchStats Stats
+				err := r.withShortTransaction(ctx, func(txResolver Resolver) error {
+					for _, account := range batch {
+						accountStats, err := txResolver.resolveMissingIdentityLinkForAccount(ctx, account, authoritativeSources, anchorsByAccount[account.ID], bulkPersisted)
+						if err != nil {
+							return err
+						}
+						batchStats.add(accountStats)
+					}
+					return nil
+				})
+				if err != nil {
+					return out, err
+				}
+				out.add(batchStats)
+				linksChanged = true
+			}
 		}
 	}
 
-	upgradeStats, err := r.upgradeProvisionalLinksByAnchors(ctx, authoritativeSources)
-	if err != nil {
-		return out, err
+	if hasProvisional || linksChanged {
+		upgradeStats, err := r.upgradeProvisionalLinksByAnchors(ctx, authoritativeSources, !linksChanged)
+		if err != nil {
+			return out, err
+		}
+		out.add(upgradeStats)
+		if upgradeStats.UpgradedProvisionalLinks > 0 {
+			linksChanged = true
+		}
 	}
-	out.add(upgradeStats)
 
-	updated, err := r.refreshIdentityAttributes(ctx)
+	var updated int64
+	if !linksChanged && loadedRows != nil {
+		updated, err = r.refreshIdentityAttributesFromRows(ctx, loadedRows, authoritativeSources)
+	} else {
+		updated, err = r.refreshIdentityAttributes(ctx, authoritativeSources)
+	}
 	if err != nil {
 		return out, err
 	}
@@ -200,9 +252,9 @@ func (r Resolver) Resolve(ctx context.Context) (Stats, error) {
 	return out, nil
 }
 
-func (r Resolver) resolveMissingIdentityLinkForAccount(ctx context.Context, account gen.Account, authoritativeSources map[string]struct{}) (Stats, error) {
+func (r Resolver) resolveMissingIdentityLinkForAccount(ctx context.Context, account gen.Account, authoritativeSources map[string]struct{}, preExtractedAnchors []accountAnchor, anchorsPersisted bool) (Stats, error) {
 	var out Stats
-	identityID, reason, createdIdentity, err := r.resolveIdentityIDForAccount(ctx, account)
+	identityID, reason, createdIdentity, anchors, err := r.resolveIdentityIDForAccountWithAnchors(ctx, account, preExtractedAnchors, anchorsPersisted)
 	if err != nil {
 		return out, err
 	}
@@ -225,7 +277,7 @@ func (r Resolver) resolveMissingIdentityLinkForAccount(ctx context.Context, acco
 	if isAuthoritativeSource {
 		emailVerification = "verified_authoritative"
 	}
-	updatedEmail, err := r.persistIdentityEmailForAccount(ctx, identityID, account, emailVerification)
+	updatedEmail, err := r.persistIdentityEmailForAccountWithHint(ctx, identityID, account, emailVerification, createdIdentity)
 	if err != nil {
 		return out, err
 	}
@@ -234,7 +286,7 @@ func (r Resolver) resolveMissingIdentityLinkForAccount(ctx context.Context, acco
 	}
 
 	if isAuthoritativeSource {
-		updated, err := r.persistIdentityAnchorsForAccount(ctx, identityID, account, "authoritative")
+		updated, err := r.persistIdentityAnchorsFromExtracted(ctx, identityID, account, anchors, "authoritative")
 		if err != nil {
 			return out, err
 		}
@@ -251,7 +303,7 @@ func (r Resolver) resolveMissingIdentityLinkForAccount(ctx context.Context, acco
 	return out, nil
 }
 
-func (r Resolver) upgradeProvisionalLinksByAnchors(ctx context.Context, authoritativeSources map[string]struct{}) (Stats, error) {
+func (r Resolver) upgradeProvisionalLinksByAnchors(ctx context.Context, authoritativeSources map[string]struct{}, anchorsAlreadyPersisted bool) (Stats, error) {
 	var out Stats
 	cursor := int64(0)
 	for {
@@ -272,23 +324,33 @@ func (r Resolver) upgradeProvisionalLinksByAnchors(ctx context.Context, authorit
 			if account.ID > cursor {
 				cursor = account.ID
 			}
-			var accountStats Stats
+		}
+
+		for start := 0; start < len(accounts); start += resolverAccountTxBatchSize {
+			end := min(start+resolverAccountTxBatchSize, len(accounts))
+			batch := accounts[start:end]
+			var batchStats Stats
 			err := r.withShortTransaction(ctx, func(txResolver Resolver) error {
-				var err error
-				accountStats, err = txResolver.upgradeProvisionalLinkByAnchors(ctx, account, authoritativeSources)
-				return err
+				for _, account := range batch {
+					accountStats, err := txResolver.upgradeProvisionalLinkByAnchors(ctx, account, authoritativeSources, anchorsAlreadyPersisted)
+					if err != nil {
+						return err
+					}
+					batchStats.add(accountStats)
+				}
+				return nil
 			})
 			if err != nil {
 				return out, err
 			}
-			out.add(accountStats)
+			out.add(batchStats)
 		}
 	}
 
 	return out, nil
 }
 
-func (r Resolver) upgradeProvisionalLinkByAnchors(ctx context.Context, account gen.Account, authoritativeSources map[string]struct{}) (Stats, error) {
+func (r Resolver) upgradeProvisionalLinkByAnchors(ctx context.Context, account gen.Account, authoritativeSources map[string]struct{}, anchorsAlreadyPersisted bool) (Stats, error) {
 	var out Stats
 	existing, err := r.Q.GetIdentityAccountLinkByAccountID(ctx, account.ID)
 	if err != nil {
@@ -301,9 +363,14 @@ func (r Resolver) upgradeProvisionalLinkByAnchors(ctx context.Context, account g
 		return out, nil
 	}
 
-	anchors, err := r.persistAccountAnchors(ctx, account)
-	if err != nil {
-		return out, err
+	var anchors []accountAnchor
+	if anchorsAlreadyPersisted {
+		anchors = extractAccountAnchors(account.ID, account.SourceKind, account.SourceName, account.ExternalID, account.AccountKind, account.EntityCategory, account.RawJson)
+	} else {
+		anchors, err = r.persistAccountAnchors(ctx, account)
+		if err != nil {
+			return out, err
+		}
 	}
 	if len(anchors) == 0 {
 		return out, nil
@@ -333,7 +400,7 @@ func (r Resolver) upgradeProvisionalLinkByAnchors(ctx context.Context, account g
 		if isAuthoritativeSource {
 			emailVerification = "verified_authoritative"
 		}
-		updatedEmail, err := r.persistIdentityEmailForAccount(ctx, identityID, account, emailVerification)
+		updatedEmail, err := r.persistIdentityEmailForAccountWithHint(ctx, identityID, account, emailVerification, false)
 		if err != nil {
 			return out, err
 		}
@@ -341,7 +408,7 @@ func (r Resolver) upgradeProvisionalLinkByAnchors(ctx context.Context, account g
 			out.UpdatedIdentityEmails++
 		}
 		if isAuthoritativeSource {
-			updated, err := r.persistIdentityAnchorsForAccount(ctx, identityID, account, "authoritative")
+			updated, err := r.persistIdentityAnchorsFromExtracted(ctx, identityID, account, anchors, "authoritative")
 			if err != nil {
 				return out, err
 			}
@@ -463,33 +530,43 @@ func (r Resolver) mergeEmptyProvisionalIdentity(ctx context.Context, sourceIdent
 }
 
 func (r Resolver) resolveIdentityIDForAccount(ctx context.Context, account gen.Account) (identityID int64, reason string, createdIdentity bool, err error) {
+	anchors := extractAccountAnchors(account.ID, account.SourceKind, account.SourceName, account.ExternalID, account.AccountKind, account.EntityCategory, account.RawJson)
+	identityID, reason, createdIdentity, _, err = r.resolveIdentityIDForAccountWithAnchors(ctx, account, anchors, false)
+	return identityID, reason, createdIdentity, err
+}
+
+func (r Resolver) resolveIdentityIDForAccountWithAnchors(ctx context.Context, account gen.Account, preExtractedAnchors []accountAnchor, anchorsPersisted bool) (identityID int64, reason string, createdIdentity bool, anchors []accountAnchor, err error) {
 	existing, err := r.Q.GetIdentityAccountLinkByAccountID(ctx, account.ID)
 	if err == nil {
 		if strings.EqualFold(strings.TrimSpace(existing.LinkReason), "manual") {
-			return existing.IdentityID, "manual", false, nil
+			return existing.IdentityID, "manual", false, preExtractedAnchors, nil
 		}
-		return existing.IdentityID, strings.TrimSpace(existing.LinkReason), false, nil
+		return existing.IdentityID, strings.TrimSpace(existing.LinkReason), false, preExtractedAnchors, nil
 	}
 	if !errors.Is(err, pgx.ErrNoRows) {
-		return 0, "", false, err
+		return 0, "", false, nil, err
 	}
 
 	email := normalizeEmail(account.Email)
 	accountKind := registry.NormalizeAccountKind(account.AccountKind)
-	anchors, err := r.persistAccountAnchors(ctx, account)
-	if err != nil {
-		return 0, "", false, err
+	if anchorsPersisted {
+		anchors = preExtractedAnchors
+	} else {
+		anchors, err = r.persistAccountAnchorsFromExtracted(ctx, account, preExtractedAnchors)
+		if err != nil {
+			return 0, "", false, nil, err
+		}
 	}
 	if len(anchors) > 0 {
 		anchorMatches, err := r.Q.ListIdentityAnchorMatchesForAccount(ctx, account.ID)
 		if err != nil {
-			return 0, "", false, err
+			return 0, "", false, anchors, err
 		}
 		if identityID, ok := uniqueAnchorIdentity(anchorMatches); ok {
 			if err := r.persistAutoAnchorEvidence(ctx, account, identityID, anchorMatches); err != nil {
-				return 0, "", false, err
+				return 0, "", false, anchors, err
 			}
-			return identityID, linkReasonAutoAnchor, false, nil
+			return identityID, linkReasonAutoAnchor, false, anchors, nil
 		}
 		if len(anchorMatchIdentitySet(anchorMatches)) > 1 {
 			identity, err := r.Q.CreateIdentity(ctx, gen.CreateIdentityParams{
@@ -500,12 +577,12 @@ func (r Resolver) resolveIdentityIDForAccount(ctx context.Context, account gen.A
 				IdentityKind:    accountKind,
 			})
 			if err != nil {
-				return 0, "", false, err
+				return 0, "", false, anchors, err
 			}
 			if err := r.persistAnchorConflictCandidates(ctx, account, identity.ID, anchorMatches); err != nil {
-				return 0, "", false, err
+				return 0, "", false, anchors, err
 			}
-			return identity.ID, linkReasonAutoProvisionalAnchorConflict, true, nil
+			return identity.ID, linkReasonAutoProvisionalAnchorConflict, true, anchors, nil
 		}
 	}
 
@@ -518,14 +595,14 @@ func (r Resolver) resolveIdentityIDForAccount(ctx context.Context, account gen.A
 			PrimaryEmail:          email,
 		})
 		if matchErr == nil {
-			return match.IdentityID, strings.TrimSpace(match.LinkReason), false, nil
+			return match.IdentityID, strings.TrimSpace(match.LinkReason), false, anchors, nil
 		}
 		if !errors.Is(matchErr, pgx.ErrNoRows) {
-			return 0, "", false, matchErr
+			return 0, "", false, anchors, matchErr
 		}
 		candidateCount, err := r.Q.CountIdentitiesByPrimaryEmail(ctx, email)
 		if err != nil {
-			return 0, "", false, err
+			return 0, "", false, anchors, err
 		}
 		if candidateCount > 0 {
 			provisionalReason = linkReasonAutoProvisionalAmbiguousEmail
@@ -535,7 +612,7 @@ func (r Resolver) resolveIdentityIDForAccount(ctx context.Context, account gen.A
 				PrimaryEmail:          email,
 			})
 			if err != nil {
-				return 0, "", false, err
+				return 0, "", false, anchors, err
 			}
 		}
 	}
@@ -548,14 +625,14 @@ func (r Resolver) resolveIdentityIDForAccount(ctx context.Context, account gen.A
 		IdentityKind:    accountKind,
 	})
 	if err != nil {
-		return 0, "", false, err
+		return 0, "", false, anchors, err
 	}
 	if provisionalReason == linkReasonAutoProvisionalAmbiguousEmail {
 		if err := r.persistAmbiguousEmailCandidates(ctx, account, identity.ID, email, ambiguousCandidates); err != nil {
-			return 0, "", false, err
+			return 0, "", false, anchors, err
 		}
 	}
-	return identity.ID, provisionalReason, true, nil
+	return identity.ID, provisionalReason, true, anchors, nil
 }
 
 func (r Resolver) persistAmbiguousEmailCandidates(ctx context.Context, account gen.Account, provisionalIdentityID int64, email string, candidates []gen.ListIdentityCandidatesByPrimaryEmailRow) error {
@@ -611,6 +688,13 @@ type accountAnchor struct {
 
 func (r Resolver) persistAccountAnchors(ctx context.Context, account gen.Account) ([]accountAnchor, error) {
 	anchors := extractAccountAnchors(account.ID, account.SourceKind, account.SourceName, account.ExternalID, account.AccountKind, account.EntityCategory, account.RawJson)
+	return r.persistAccountAnchorsFromExtracted(ctx, account, anchors)
+}
+
+func (r Resolver) persistAccountAnchorsFromExtracted(ctx context.Context, account gen.Account, anchors []accountAnchor) ([]accountAnchor, error) {
+	if len(anchors) == 0 {
+		return anchors, nil
+	}
 	for _, anchor := range anchors {
 		if _, err := r.Q.UpsertAccountAnchor(ctx, gen.UpsertAccountAnchorParams{
 			AccountID:             account.ID,
@@ -628,7 +712,99 @@ func (r Resolver) persistAccountAnchors(ctx context.Context, account gen.Account
 	return anchors, nil
 }
 
+func (r Resolver) persistAccountAnchorsBatch(ctx context.Context, accounts []gen.Account, anchorsByAccount map[int64][]accountAnchor) error {
+	bulk, ok := r.Q.(bulkQueryRunner)
+	if !ok {
+		return nil
+	}
+	total := 0
+	for _, list := range anchorsByAccount {
+		total += len(list)
+	}
+	if total == 0 {
+		return nil
+	}
+	params := gen.UpsertAccountAnchorsBulkParams{
+		AccountIds:             make([]int64, 0, total),
+		SourceKinds:            make([]string, 0, total),
+		SourceNames:            make([]string, 0, total),
+		AnchorKinds:            make([]string, 0, total),
+		Issuers:                make([]string, 0, total),
+		AnchorValues:           make([]string, 0, total),
+		NormalizedAnchorValues: make([]string, 0, total),
+		ExtractionMethods:      make([]string, 0, total),
+	}
+	for _, account := range accounts {
+		list := anchorsByAccount[account.ID]
+		if len(list) == 0 {
+			continue
+		}
+		sk := strings.TrimSpace(account.SourceKind)
+		sn := strings.TrimSpace(account.SourceName)
+		for _, anchor := range list {
+			params.AccountIds = append(params.AccountIds, account.ID)
+			params.SourceKinds = append(params.SourceKinds, sk)
+			params.SourceNames = append(params.SourceNames, sn)
+			params.AnchorKinds = append(params.AnchorKinds, anchor.Kind)
+			params.Issuers = append(params.Issuers, anchor.Issuer)
+			params.AnchorValues = append(params.AnchorValues, anchor.Value)
+			params.NormalizedAnchorValues = append(params.NormalizedAnchorValues, anchor.NormalizedValue)
+			params.ExtractionMethods = append(params.ExtractionMethods, anchor.Method)
+		}
+	}
+	return flushAccountAnchorsBulk(ctx, bulk, params)
+}
+
+func flushAccountAnchorsBulk(ctx context.Context, bulk bulkQueryRunner, all gen.UpsertAccountAnchorsBulkParams) error {
+	n := len(all.AccountIds)
+	for start := 0; start < n; start += resolverAnchorBulkBatchSize {
+		end := min(start+resolverAnchorBulkBatchSize, n)
+		if _, err := bulk.UpsertAccountAnchorsBulk(ctx, gen.UpsertAccountAnchorsBulkParams{
+			AccountIds:             all.AccountIds[start:end],
+			SourceKinds:            all.SourceKinds[start:end],
+			SourceNames:            all.SourceNames[start:end],
+			AnchorKinds:            all.AnchorKinds[start:end],
+			Issuers:                all.Issuers[start:end],
+			AnchorValues:           all.AnchorValues[start:end],
+			NormalizedAnchorValues: all.NormalizedAnchorValues[start:end],
+			ExtractionMethods:      all.ExtractionMethods[start:end],
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func flushIdentityAnchorsBulk(ctx context.Context, bulk bulkQueryRunner, all gen.UpsertIdentityAnchorsBulkParams) (int64, error) {
+	n := len(all.IdentityIds)
+	var updated int64
+	for start := 0; start < n; start += resolverAnchorBulkBatchSize {
+		end := min(start+resolverAnchorBulkBatchSize, n)
+		affected, err := bulk.UpsertIdentityAnchorsBulk(ctx, gen.UpsertIdentityAnchorsBulkParams{
+			IdentityIds:            all.IdentityIds[start:end],
+			AnchorKinds:            all.AnchorKinds[start:end],
+			Issuers:                all.Issuers[start:end],
+			AnchorValues:           all.AnchorValues[start:end],
+			NormalizedAnchorValues: all.NormalizedAnchorValues[start:end],
+			SourceKinds:            all.SourceKinds[start:end],
+			SourceNames:            all.SourceNames[start:end],
+			SourceAccountIds:       all.SourceAccountIds[start:end],
+			TrustLevels:            all.TrustLevels[start:end],
+			LifecycleStates:        all.LifecycleStates[start:end],
+		})
+		if err != nil {
+			return updated, err
+		}
+		updated += affected
+	}
+	return updated, nil
+}
+
 func (r Resolver) persistIdentityEmailForAccount(ctx context.Context, identityID int64, account gen.Account, verificationState string) (bool, error) {
+	return r.persistIdentityEmailForAccountWithHint(ctx, identityID, account, verificationState, false)
+}
+
+func (r Resolver) persistIdentityEmailForAccountWithHint(ctx context.Context, identityID int64, account gen.Account, verificationState string, isNewIdentity bool) (bool, error) {
 	email := normalizeEmail(account.Email)
 	if email == "" {
 		return false, nil
@@ -649,12 +825,15 @@ func (r Resolver) persistIdentityEmailForAccount(ctx context.Context, identityID
 		SourceName:        pgtype.Text{String: strings.TrimSpace(account.SourceName), Valid: strings.TrimSpace(account.SourceName) != ""},
 		SourceAccountID:   pgtype.Int8{Int64: account.ID, Valid: account.ID > 0},
 	}
-	existingEmails, err := r.Q.ListIdentityEmails(ctx, identityID)
-	if err != nil {
-		return false, err
+	updated := true
+	if !isNewIdentity {
+		existingEmails, err := r.Q.ListIdentityEmails(ctx, identityID)
+		if err != nil {
+			return false, err
+		}
+		updated = identityEmailWouldChange(existingEmails, params)
 	}
-	updated := identityEmailWouldChange(existingEmails, params)
-	_, err = r.Q.UpsertIdentityEmail(ctx, params)
+	_, err := r.Q.UpsertIdentityEmail(ctx, params)
 	if err != nil {
 		return false, err
 	}
@@ -770,8 +949,10 @@ func nullableInt8Equal(left, right pgtype.Int8) bool {
 	return !left.Valid || left.Int64 == right.Int64
 }
 
-func (r Resolver) persistIdentityAnchorsForAccount(ctx context.Context, identityID int64, account gen.Account, trustLevel string) (int64, error) {
-	anchors := extractAccountAnchors(account.ID, account.SourceKind, account.SourceName, account.ExternalID, account.AccountKind, account.EntityCategory, account.RawJson)
+func (r Resolver) persistIdentityAnchorsFromExtracted(ctx context.Context, identityID int64, account gen.Account, anchors []accountAnchor, trustLevel string) (int64, error) {
+	if len(anchors) == 0 {
+		return 0, nil
+	}
 	updated := int64(0)
 	for _, anchor := range anchors {
 		row, err := r.Q.UpsertIdentityAnchor(ctx, gen.UpsertIdentityAnchorParams{
@@ -797,17 +978,92 @@ func (r Resolver) persistIdentityAnchorsForAccount(ctx context.Context, identity
 	return updated, nil
 }
 
-func (r Resolver) refreshIdentityAnchors(ctx context.Context, authoritativeSources map[string]struct{}) (int64, error) {
+func (r Resolver) refreshIdentityAnchors(ctx context.Context, authoritativeSources map[string]struct{}) ([]gen.ListIdentityAccountAttributesByConfiguredSourcesRow, bool, int64, error) {
 	rows, err := r.Q.ListIdentityAccountAttributesByConfiguredSources(ctx, gen.ListIdentityAccountAttributesByConfiguredSourcesParams{
 		ConfiguredSourceKinds: r.ConfiguredSourceKinds,
 		ConfiguredSourceNames: r.ConfiguredSourceNames,
 	})
 	if err != nil {
-		return 0, err
+		return nil, false, 0, err
+	}
+
+	hasProvisional := false
+	if bulk, ok := r.Q.(bulkQueryRunner); ok {
+		acctAnchors := gen.UpsertAccountAnchorsBulkParams{
+			AccountIds:             make([]int64, 0, len(rows)),
+			SourceKinds:            make([]string, 0, len(rows)),
+			SourceNames:            make([]string, 0, len(rows)),
+			AnchorKinds:            make([]string, 0, len(rows)),
+			Issuers:                make([]string, 0, len(rows)),
+			AnchorValues:           make([]string, 0, len(rows)),
+			NormalizedAnchorValues: make([]string, 0, len(rows)),
+			ExtractionMethods:      make([]string, 0, len(rows)),
+		}
+		idAnchors := gen.UpsertIdentityAnchorsBulkParams{
+			IdentityIds:            make([]int64, 0, len(rows)/2),
+			AnchorKinds:            make([]string, 0, len(rows)/2),
+			Issuers:                make([]string, 0, len(rows)/2),
+			AnchorValues:           make([]string, 0, len(rows)/2),
+			NormalizedAnchorValues: make([]string, 0, len(rows)/2),
+			SourceKinds:            make([]string, 0, len(rows)/2),
+			SourceNames:            make([]string, 0, len(rows)/2),
+			SourceAccountIds:       make([]int64, 0, len(rows)/2),
+			TrustLevels:            make([]string, 0, len(rows)/2),
+			LifecycleStates:        make([]string, 0, len(rows)/2),
+		}
+
+		for _, row := range rows {
+			linkState := strings.TrimSpace(row.LinkState)
+			if linkState == "provisional" || linkState == "needs_review" {
+				hasProvisional = true
+			}
+			anchors := extractAccountAnchors(row.AccountID, row.SourceKind, row.SourceName, row.ExternalID, row.AccountKind, row.EntityCategory, row.RawJson)
+			if len(anchors) == 0 {
+				continue
+			}
+			sk := strings.TrimSpace(row.SourceKind)
+			sn := strings.TrimSpace(row.SourceName)
+			_, isAuth := authoritativeSources[sourceKey(row.SourceKind, row.SourceName)]
+			promoteToIdentity := isAuth && (linkState == "accepted" || linkState == "manual_confirmed")
+
+			for _, anchor := range anchors {
+				acctAnchors.AccountIds = append(acctAnchors.AccountIds, row.AccountID)
+				acctAnchors.SourceKinds = append(acctAnchors.SourceKinds, sk)
+				acctAnchors.SourceNames = append(acctAnchors.SourceNames, sn)
+				acctAnchors.AnchorKinds = append(acctAnchors.AnchorKinds, anchor.Kind)
+				acctAnchors.Issuers = append(acctAnchors.Issuers, anchor.Issuer)
+				acctAnchors.AnchorValues = append(acctAnchors.AnchorValues, anchor.Value)
+				acctAnchors.NormalizedAnchorValues = append(acctAnchors.NormalizedAnchorValues, anchor.NormalizedValue)
+				acctAnchors.ExtractionMethods = append(acctAnchors.ExtractionMethods, anchor.Method)
+
+				if promoteToIdentity {
+					idAnchors.IdentityIds = append(idAnchors.IdentityIds, row.IdentityID)
+					idAnchors.AnchorKinds = append(idAnchors.AnchorKinds, anchor.Kind)
+					idAnchors.Issuers = append(idAnchors.Issuers, anchor.Issuer)
+					idAnchors.AnchorValues = append(idAnchors.AnchorValues, anchor.Value)
+					idAnchors.NormalizedAnchorValues = append(idAnchors.NormalizedAnchorValues, anchor.NormalizedValue)
+					idAnchors.SourceKinds = append(idAnchors.SourceKinds, sk)
+					idAnchors.SourceNames = append(idAnchors.SourceNames, sn)
+					idAnchors.SourceAccountIds = append(idAnchors.SourceAccountIds, row.AccountID)
+					idAnchors.TrustLevels = append(idAnchors.TrustLevels, "authoritative")
+					idAnchors.LifecycleStates = append(idAnchors.LifecycleStates, "active")
+				}
+			}
+		}
+
+		if err := flushAccountAnchorsBulk(ctx, bulk, acctAnchors); err != nil {
+			return nil, hasProvisional, 0, err
+		}
+		updated, err := flushIdentityAnchorsBulk(ctx, bulk, idAnchors)
+		return rows, hasProvisional, updated, err
 	}
 
 	updated := int64(0)
 	for _, row := range rows {
+		linkState := strings.TrimSpace(row.LinkState)
+		if linkState == "provisional" || linkState == "needs_review" {
+			hasProvisional = true
+		}
 		account := gen.Account{
 			ID:             row.AccountID,
 			SourceKind:     row.SourceKind,
@@ -817,24 +1073,25 @@ func (r Resolver) refreshIdentityAnchors(ctx context.Context, authoritativeSourc
 			EntityCategory: row.EntityCategory,
 			RawJson:        row.RawJson,
 		}
-		if _, err := r.persistAccountAnchors(ctx, account); err != nil {
-			return updated, err
+		anchors, err := r.persistAccountAnchors(ctx, account)
+		if err != nil {
+			return nil, hasProvisional, updated, err
 		}
 		if _, ok := authoritativeSources[sourceKey(row.SourceKind, row.SourceName)]; !ok {
 			continue
 		}
-		switch strings.TrimSpace(row.LinkState) {
+		switch linkState {
 		case "accepted", "manual_confirmed":
 		default:
 			continue
 		}
-		n, err := r.persistIdentityAnchorsForAccount(ctx, row.IdentityID, account, "authoritative")
+		n, err := r.persistIdentityAnchorsFromExtracted(ctx, row.IdentityID, account, anchors, "authoritative")
 		if err != nil {
-			return updated, err
+			return nil, hasProvisional, updated, err
 		}
 		updated += n
 	}
-	return updated, nil
+	return rows, hasProvisional, updated, nil
 }
 
 func (r Resolver) authoritativeSourceSet(ctx context.Context) (map[string]struct{}, error) {
@@ -1161,10 +1418,36 @@ func firstNonEmptyString(values ...string) string {
 	return ""
 }
 
-func (r Resolver) refreshIdentityAttributes(ctx context.Context) (int64, error) {
-	authoritative, err := r.authoritativeSourceSet(ctx)
-	if err != nil {
-		return 0, err
+func (r Resolver) refreshIdentityAttributes(ctx context.Context, authoritative map[string]struct{}) (int64, error) {
+	if bulk, ok := r.Q.(bulkQueryRunner); ok {
+		lightRows, err := bulk.ListIdentityAccountAttributesLightByConfiguredSources(ctx, gen.ListIdentityAccountAttributesLightByConfiguredSourcesParams{
+			ConfiguredSourceKinds: r.ConfiguredSourceKinds,
+			ConfiguredSourceNames: r.ConfiguredSourceNames,
+		})
+		if err != nil {
+			return 0, err
+		}
+		if len(lightRows) == 0 {
+			return 0, nil
+		}
+		rows := make([]gen.ListIdentityAccountAttributesByConfiguredSourcesRow, len(lightRows))
+		for i, lr := range lightRows {
+			rows[i] = gen.ListIdentityAccountAttributesByConfiguredSourcesRow{
+				IdentityID:     lr.IdentityID,
+				LinkState:      lr.LinkState,
+				LinkReason:     lr.LinkReason,
+				IdentityKind:   lr.IdentityKind,
+				AccountID:      lr.AccountID,
+				SourceKind:     lr.SourceKind,
+				SourceName:     lr.SourceName,
+				ExternalID:     lr.ExternalID,
+				AccountKind:    lr.AccountKind,
+				EntityCategory: lr.EntityCategory,
+				Email:          lr.Email,
+				DisplayName:    lr.DisplayName,
+			}
+		}
+		return r.refreshIdentityAttributesFromRows(ctx, rows, authoritative)
 	}
 
 	rows, err := r.Q.ListIdentityAccountAttributesByConfiguredSources(ctx, gen.ListIdentityAccountAttributesByConfiguredSourcesParams{
@@ -1174,17 +1457,58 @@ func (r Resolver) refreshIdentityAttributes(ctx context.Context) (int64, error) 
 	if err != nil {
 		return 0, err
 	}
+	return r.refreshIdentityAttributesFromRows(ctx, rows, authoritative)
+}
+
+func (r Resolver) refreshIdentityAttributesFromRows(ctx context.Context, rows []gen.ListIdentityAccountAttributesByConfiguredSourcesRow, authoritative map[string]struct{}) (int64, error) {
 	if len(rows) == 0 {
 		return 0, nil
 	}
 
-	byIdentity := make(map[int64][]gen.ListIdentityAccountAttributesByConfiguredSourcesRow)
+	// Rows are ordered by (ia.identity_id, a.id), or if unsorted in mocks fall back to map grouping.
+	byIdentity := make(map[int64][]gen.ListIdentityAccountAttributesByConfiguredSourcesRow, len(rows)/2+1)
+	order := make([]int64, 0, len(rows)/2+1)
 	for _, row := range rows {
+		if _, seen := byIdentity[row.IdentityID]; !seen {
+			order = append(order, row.IdentityID)
+		}
 		byIdentity[row.IdentityID] = append(byIdentity[row.IdentityID], row)
 	}
 
+	if bulk, ok := r.Q.(bulkQueryRunner); ok {
+		ids := make([]int64, 0, len(order))
+		displayNames := make([]string, 0, len(order))
+		primaryEmails := make([]string, 0, len(order))
+		kinds := make([]string, 0, len(order))
+		for _, identityID := range order {
+			candidates := byIdentity[identityID]
+			email, displayName := chooseIdentityAttributes(candidates, authoritative)
+			kind := chooseIdentityKind(candidates)
+			ids = append(ids, identityID)
+			displayNames = append(displayNames, displayName)
+			primaryEmails = append(primaryEmails, email)
+			kinds = append(kinds, kind)
+		}
+		var updated int64
+		for start := 0; start < len(ids); start += resolverAttributeBulkBatchSize {
+			end := min(start+resolverAttributeBulkBatchSize, len(ids))
+			affected, err := bulk.UpdateIdentityAttributesBulk(ctx, gen.UpdateIdentityAttributesBulkParams{
+				Ids:           ids[start:end],
+				DisplayNames:  displayNames[start:end],
+				PrimaryEmails: primaryEmails[start:end],
+				Kinds:         kinds[start:end],
+			})
+			if err != nil {
+				return updated, err
+			}
+			updated += affected
+		}
+		return updated, nil
+	}
+
 	updated := int64(0)
-	for identityID, candidates := range byIdentity {
+	for _, identityID := range order {
+		candidates := byIdentity[identityID]
 		email, displayName := chooseIdentityAttributes(candidates, authoritative)
 		kind := chooseIdentityKind(candidates)
 		if err := r.Q.UpdateIdentityAttributes(ctx, gen.UpdateIdentityAttributesParams{

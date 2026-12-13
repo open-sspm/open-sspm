@@ -16,6 +16,7 @@ import (
 	"github.com/open-sspm/open-sspm/internal/http/querystate"
 	"github.com/open-sspm/open-sspm/internal/http/viewmodels"
 	"github.com/open-sspm/open-sspm/internal/http/views"
+	"golang.org/x/sync/errgroup"
 )
 
 const nonHumanIdentitiesPerPage = 20
@@ -75,9 +76,23 @@ func (h *Handlers) HandleNonHumanIdentities(c *echo.Context) error {
 	addVary(c, "HX-Request", "HX-Target")
 
 	ctx := c.Request().Context()
-	layout, stateView, err := h.LayoutData(ctx, c, "Non-Human Identities")
-	if err != nil {
-		return h.RenderError(c, err)
+	isPartial := isNonHumanIdentitiesInventoryTarget(c) || isNonHumanIdentitiesResultsTarget(c)
+	var (
+		layout    viewmodels.LayoutData
+		stateView connectorStateView
+		err       error
+	)
+	if isPartial {
+		stateView, err = h.LoadConnectorStateView(ctx)
+		if err != nil {
+			return h.RenderError(c, err)
+		}
+		layout = h.PartialLayoutData(c, "Non-Human Identities")
+	} else {
+		layout, stateView, err = h.LayoutData(ctx, c, "Non-Human Identities")
+		if err != nil {
+			return h.RenderError(c, err)
+		}
 	}
 
 	sourcePairs := availableIdentitySourcePairs(stateView)
@@ -117,18 +132,52 @@ func (h *Handlers) HandleNonHumanIdentities(c *echo.Context) error {
 		return render()
 	}
 
-	totalCount, err := h.Q.CountNonHumanPrincipalsByFilters(ctx, queryParams.CountParams())
-	if err != nil {
-		return h.RenderError(c, err)
-	}
-
-	pagination = newPaginatedListState(totalCount, queryState.Page, nonHumanIdentitiesPerPage)
-	rows, err := h.Q.ListNonHumanPrincipalsPageByFilters(ctx, queryParams.ListParams(int32(pagination.Offset()), int32(nonHumanIdentitiesPerPage)))
-	if err != nil {
-		return h.RenderError(c, err)
+	var (
+		totalCount int64
+		rows       []gen.ListNonHumanPrincipalsPageByFiltersRow
+	)
+	if queryState.Page <= 1 {
+		g, gctx := errgroup.WithContext(ctx)
+		g.Go(func() error {
+			cnt, err := h.Q.CountNonHumanPrincipalsByFilters(gctx, queryParams.CountParams())
+			if err != nil {
+				return err
+			}
+			totalCount = cnt
+			return nil
+		})
+		g.Go(func() error {
+			r, err := h.Q.ListNonHumanPrincipalsPageByFilters(gctx, queryParams.ListParams(0, int32(nonHumanIdentitiesPerPage)))
+			if err != nil {
+				return err
+			}
+			rows = r
+			return nil
+		})
+		if err := g.Wait(); err != nil {
+			return h.RenderError(c, err)
+		}
+		pagination = newPaginatedListState(totalCount, queryState.Page, nonHumanIdentitiesPerPage)
+	} else {
+		totalCount, err = h.Q.CountNonHumanPrincipalsByFilters(ctx, queryParams.CountParams())
+		if err != nil {
+			return h.RenderError(c, err)
+		}
+		pagination = newPaginatedListState(totalCount, queryState.Page, nonHumanIdentitiesPerPage)
+		rows, err = h.Q.ListNonHumanPrincipalsPageByFilters(ctx, queryParams.ListParams(int32(pagination.Offset()), int32(nonHumanIdentitiesPerPage)))
+		if err != nil {
+			return h.RenderError(c, err)
+		}
 	}
 
 	linkResolver := newIdentityLinkResolver(h, ctx, stateView)
+	for _, row := range rows {
+		if row.AccountableOwnerIdentityID <= 0 && (strings.TrimSpace(row.AccountableOwnerPrimaryEmail) != "" || strings.TrimSpace(row.AccountableOwnerDisplayName) != "") {
+			linkResolver.Queue(row.SourceKind, row.SourceName, "", row.AccountableOwnerPrimaryEmail, row.AccountableOwnerDisplayName)
+		}
+	}
+	linkResolver.Preload()
+
 	items := make([]viewmodels.NonHumanIdentitiesListItem, 0, len(rows))
 	for _, row := range rows {
 		items = append(items, nonHumanIdentitiesListItemFromRow(linkResolver, row))
@@ -181,27 +230,55 @@ func (h *Handlers) HandleNonHumanIdentityShow(c *echo.Context) error {
 		return h.RenderError(c, err)
 	}
 
-	assetRows, err := h.Q.ListNonHumanPrincipalAssetsByRef(ctx, principalRef)
-	if err != nil {
-		return h.RenderError(c, err)
+	var (
+		assetRows        []gen.ListNonHumanPrincipalAssetsByRefRow
+		credentialRows   []gen.ListNonHumanPrincipalCredentialsByRefRow
+		relationshipRows []gen.ListIdentityScopedAccountRelationshipsRow
+	)
+	g, gctx := errgroup.WithContext(ctx)
+	g.Go(func() error {
+		rows, err := h.Q.ListNonHumanPrincipalAssetsByRef(gctx, principalRef)
+		if err != nil {
+			return err
+		}
+		assetRows = rows
+		return nil
+	})
+	g.Go(func() error {
+		rows, err := h.Q.ListNonHumanPrincipalCredentialsByRef(gctx, principalRef)
+		if err != nil {
+			return err
+		}
+		credentialRows = rows
+		return nil
+	})
+	if principal.IdentityID > 0 {
+		g.Go(func() error {
+			rows, err := h.Q.ListIdentityScopedAccountRelationships(gctx, gen.ListIdentityScopedAccountRelationshipsParams{
+				IdentityID:     principal.IdentityID,
+				LifecycleState: "active",
+			})
+			if err != nil {
+				return err
+			}
+			relationshipRows = rows
+			return nil
+		})
 	}
-	credentialRows, err := h.Q.ListNonHumanPrincipalCredentialsByRef(ctx, principalRef)
-	if err != nil {
+	if err := g.Wait(); err != nil {
 		return h.RenderError(c, err)
 	}
 
 	linkResolver := newIdentityLinkResolver(h, ctx, stateView)
-	summary := nonHumanIdentitiesSummaryFromRow(linkResolver, principal)
-	relationshipRows := []gen.ListIdentityScopedAccountRelationshipsRow(nil)
-	if principal.IdentityID > 0 {
-		relationshipRows, err = h.Q.ListIdentityScopedAccountRelationships(ctx, gen.ListIdentityScopedAccountRelationshipsParams{
-			IdentityID:     principal.IdentityID,
-			LifecycleState: "active",
-		})
-		if err != nil {
-			return h.RenderError(c, err)
-		}
+	if principal.AccountableOwnerIdentityID <= 0 {
+		linkResolver.Queue(principal.SourceKind, principal.SourceName, "", principal.AccountableOwnerPrimaryEmail, principal.AccountableOwnerDisplayName)
 	}
+	for _, row := range credentialRows {
+		linkResolver.Queue(row.SourceKind, row.SourceName, row.CreatedByExternalID, "", row.CreatedByDisplayName)
+		linkResolver.Queue(row.SourceKind, row.SourceName, row.ApprovedByExternalID, "", row.ApprovedByDisplayName)
+	}
+	linkResolver.Preload()
+	summary := nonHumanIdentitiesSummaryFromRow(linkResolver, principal)
 	relationships := make([]viewmodels.NonHumanIdentityRelationshipItem, 0, len(relationshipRows))
 	for _, row := range relationshipRows {
 		relationships = append(relationships, nonHumanIdentityRelationshipItemFromRow(row))

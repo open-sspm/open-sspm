@@ -1,6 +1,7 @@
 package evaluator
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -8,7 +9,26 @@ import (
 	"strings"
 	"time"
 
+	"github.com/open-policy-agent/opa/v1/ast"
 	osspecv2 "github.com/open-sspm/open-sspm-spec/gen/go/opensspm/spec/v2"
+)
+
+var (
+	astKeySourceKind            = ast.StringTerm("source_kind")
+	astKeySourceName            = ast.StringTerm("source_name")
+	astKeyCredentialKind        = ast.StringTerm("credential_kind")
+	astKeyStatus                = ast.StringTerm("status")
+	astKeyExpiresAt             = ast.StringTerm("expires_at")
+	astKeyLastUsedAt            = ast.StringTerm("last_used_at")
+	astKeyCreatedAt             = ast.StringTerm("created_at")
+	astKeyCreatedByExternalID   = ast.StringTerm("created_by_external_id")
+	astKeyCreatedByDisplayName  = ast.StringTerm("created_by_display_name")
+	astKeyApprovedByExternalID  = ast.StringTerm("approved_by_external_id")
+	astKeyApprovedByDisplayName = ast.StringTerm("approved_by_display_name")
+	astKeyAssetRefKind          = ast.StringTerm("asset_ref_kind")
+	astKeyAssetRefExternalID    = ast.StringTerm("asset_ref_external_id")
+	astKeyScopeJSON             = ast.StringTerm("scope_json")
+	astKeyEvaluatedAt           = ast.StringTerm("evaluated_at")
 )
 
 type RiskSignal struct {
@@ -61,23 +81,23 @@ func (r *Registry) EvaluateCredential(input CredentialInput) (CredentialResult, 
 		return CredentialResult{}, errors.New("policy registry is nil")
 	}
 
-	input, err := normalizeCredentialInput(input)
-	if err != nil {
-		return CredentialResult{}, err
-	}
-
 	packs := r.packsFor(DomainCredential, "credential_risk_input.v1")
 	if len(packs) == 0 {
 		return CredentialResult{}, errors.New("credential policy pack not found")
 	}
 
-	entity := credentialEntityInput(input)
+	input, scopeTerm, err := normalizeCredentialInputAST(input)
+	if err != nil {
+		return CredentialResult{}, err
+	}
+
+	entityTerm := credentialEntityAST(input, scopeTerm)
 	result := CredentialResult{
 		RiskLevel: SeverityLow,
 		Signals:   make([]RiskSignal, 0, 4),
 	}
 	for _, pack := range packs {
-		evaluated, err := evaluateEntityPolicyPack(pack, entity)
+		evaluated, err := evaluateEntityPolicyPackAST(pack, entityTerm)
 		if err != nil {
 			return CredentialResult{}, err
 		}
@@ -94,7 +114,7 @@ func (r *Registry) EvaluateCredential(input CredentialInput) (CredentialResult, 
 	return result, nil
 }
 
-func normalizeCredentialInput(input CredentialInput) (CredentialInput, error) {
+func normalizeCredentialInputAST(input CredentialInput) (CredentialInput, *ast.Term, error) {
 	input.SourceKind = strings.ToLower(strings.TrimSpace(input.SourceKind))
 	input.SourceName = strings.TrimSpace(input.SourceName)
 	input.CredentialKind = strings.ToLower(strings.TrimSpace(input.CredentialKind))
@@ -112,54 +132,45 @@ func normalizeCredentialInput(input CredentialInput) (CredentialInput, error) {
 		input.EvaluatedAt = time.Now()
 	}
 	input.EvaluatedAt = input.EvaluatedAt.UTC()
-	scopeJSON, err := normalizeScopeJSON(input.ScopeJSON)
+	scopeTerm, err := normalizeScopeJSONToAST(input.ScopeJSON)
 	if err != nil {
-		return CredentialInput{}, err
+		return CredentialInput{}, nil, err
 	}
-	input.ScopeJSON = scopeJSON
-	return input, nil
+	return input, scopeTerm, nil
 }
 
-func credentialEntityInput(input CredentialInput) map[string]any {
-	return map[string]any{
-		"source_kind":              input.SourceKind,
-		"source_name":              input.SourceName,
-		"credential_kind":          input.CredentialKind,
-		"status":                   input.Status,
-		"expires_at":               nullableTimeString(input.ExpiresAt),
-		"last_used_at":             nullableTimeString(input.LastUsedAt),
-		"created_at":               nullableTimeString(input.CreatedAt),
-		"created_by_external_id":   input.CreatedByExternalID,
-		"created_by_display_name":  input.CreatedByDisplayName,
-		"approved_by_external_id":  input.ApprovedByExternalID,
-		"approved_by_display_name": input.ApprovedByDisplayName,
-		"asset_ref_kind":           input.AssetRefKind,
-		"asset_ref_external_id":    input.AssetRefExternalID,
-		"scope_json":               input.ScopeJSON,
-		"evaluated_at":             input.EvaluatedAt.Format(time.RFC3339Nano),
+func credentialEntityAST(input CredentialInput, scopeTerm *ast.Term) *ast.Term {
+	if scopeTerm == nil {
+		scopeTerm = astTermEmptyOb
 	}
+	return ast.NewTerm(ast.NewObject(
+		[2]*ast.Term{astKeySourceKind, ast.StringTerm(input.SourceKind)},
+		[2]*ast.Term{astKeySourceName, ast.StringTerm(input.SourceName)},
+		[2]*ast.Term{astKeyCredentialKind, ast.StringTerm(input.CredentialKind)},
+		[2]*ast.Term{astKeyStatus, ast.StringTerm(input.Status)},
+		[2]*ast.Term{astKeyExpiresAt, nullableTimeTerm(input.ExpiresAt)},
+		[2]*ast.Term{astKeyLastUsedAt, nullableTimeTerm(input.LastUsedAt)},
+		[2]*ast.Term{astKeyCreatedAt, nullableTimeTerm(input.CreatedAt)},
+		[2]*ast.Term{astKeyCreatedByExternalID, ast.StringTerm(input.CreatedByExternalID)},
+		[2]*ast.Term{astKeyCreatedByDisplayName, ast.StringTerm(input.CreatedByDisplayName)},
+		[2]*ast.Term{astKeyApprovedByExternalID, ast.StringTerm(input.ApprovedByExternalID)},
+		[2]*ast.Term{astKeyApprovedByDisplayName, ast.StringTerm(input.ApprovedByDisplayName)},
+		[2]*ast.Term{astKeyAssetRefKind, ast.StringTerm(input.AssetRefKind)},
+		[2]*ast.Term{astKeyAssetRefExternalID, ast.StringTerm(input.AssetRefExternalID)},
+		[2]*ast.Term{astKeyScopeJSON, scopeTerm},
+		[2]*ast.Term{astKeyEvaluatedAt, ast.StringTerm(input.EvaluatedAt.Format(time.RFC3339Nano))},
+	))
 }
 
 func (r *Registry) packsFor(domain Domain, schema string) []CompiledPack {
 	if r == nil {
 		return nil
 	}
-	schema = strings.TrimSpace(schema)
-	out := make([]CompiledPack, 0, 1)
-	for _, pack := range r.packs {
-		if pack.Policy.Metadata.Domain != domain {
-			continue
-		}
-		if strings.TrimSpace(pack.Policy.Inputs.Schema) != schema {
-			continue
-		}
-		out = append(out, pack)
-	}
-	return out
+	return r.packsByTarget[domainSchemaKey{domain: domain, schema: strings.TrimSpace(schema)}]
 }
 
-func evaluateEntityPolicyPack(pack CompiledPack, entity map[string]any) (osspecv2.EntityPolicyEvaluateResult, error) {
-	result, err := pack.evaluator.Evaluate(pack.Policy, entity)
+func evaluateEntityPolicyPackAST(pack CompiledPack, entityTerm *ast.Term) (osspecv2.EntityPolicyEvaluateResult, error) {
+	result, err := pack.evaluator.EvaluateAST(entityTerm)
 	if err != nil {
 		return osspecv2.EntityPolicyEvaluateResult{}, fmt.Errorf("%s: evaluate Rego policy: %w", pack.Policy.Metadata.ID, err)
 	}
@@ -212,41 +223,52 @@ func normalizeTimePtr(value *time.Time) *time.Time {
 	return &normalized
 }
 
-func nullableTimeString(value *time.Time) any {
+func nullableTimeTerm(value *time.Time) *ast.Term {
 	if value == nil {
-		return nil
+		return astTermNull
 	}
 	normalized := value.UTC()
 	if !validRegoRFC3339NanoTime(normalized) {
-		return nil
+		return astTermNull
 	}
-	return normalized.Format(time.RFC3339Nano)
+	return ast.StringTerm(normalized.Format(time.RFC3339Nano))
 }
 
 func validRegoRFC3339NanoTime(value time.Time) bool {
 	return !value.IsZero() && !value.Before(minRegoRFC3339NanoTime) && !value.After(maxRegoRFC3339NanoTime)
 }
 
-func normalizeScopeJSON(value any) (any, error) {
+func normalizeScopeJSONToAST(value any) (*ast.Term, error) {
 	switch v := value.(type) {
 	case nil:
-		return map[string]any{}, nil
+		return astTermEmptyOb, nil
 	case []byte:
-		return decodeScopeJSON(v)
+		return decodeScopeJSONToAST(v)
 	case json.RawMessage:
-		return decodeScopeJSON(v)
+		return decodeScopeJSONToAST(v)
 	default:
-		return value, nil
+		raw, err := json.Marshal(v)
+		if err != nil {
+			return nil, fmt.Errorf("encode credential scope_json: %w", err)
+		}
+		return decodeScopeJSONToAST(raw)
 	}
 }
 
-func decodeScopeJSON(data []byte) (any, error) {
+func decodeScopeJSONToAST(data []byte) (*ast.Term, error) {
 	if len(data) == 0 {
-		return map[string]any{}, nil
+		return astTermEmptyOb, nil
 	}
-	var decoded any
-	if err := json.Unmarshal(data, &decoded); err != nil {
+	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) == 0 || (len(trimmed) == 2 && trimmed[0] == '{' && trimmed[1] == '}') {
+		return astTermEmptyOb, nil
+	}
+	if !json.Valid(trimmed) {
+		return nil, fmt.Errorf("decode credential scope_json: invalid JSON")
+	}
+	val, err := ast.ValueFromReader(bytes.NewReader(trimmed))
+	if err != nil {
 		return nil, fmt.Errorf("decode credential scope_json: %w", err)
 	}
-	return decoded, nil
+	return ast.NewTerm(val), nil
 }

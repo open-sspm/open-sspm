@@ -6,7 +6,23 @@ WITH configured_sources AS (
   FROM unnest(sqlc.arg(configured_source_kinds)::text[]) WITH ORDINALITY AS k(kind, ord)
   JOIN unnest(sqlc.arg(configured_source_names)::text[]) WITH ORDINALITY AS n(name, ord) USING (ord)
 ),
-matching_accounts AS (
+matched_identity_ids AS (
+  SELECT i.id AS identity_id
+  FROM identities i
+  WHERE i.primary_email ILIKE ('%' || sqlc.arg(query)::text || '%')
+     OR i.display_name ILIKE ('%' || sqlc.arg(query)::text || '%')
+  UNION
+  SELECT ia.identity_id
+  FROM accounts a
+  JOIN configured_sources cs
+    ON cs.source_kind = a.source_kind
+   AND cs.source_name = a.source_name
+  JOIN identity_accounts ia ON ia.account_id = a.id
+  WHERE a.expired_at IS NULL
+    AND a.last_observed_run_id IS NOT NULL
+    AND a.external_id ILIKE ('%' || sqlc.arg(query)::text || '%')
+),
+matching_accounts AS MATERIALIZED (
   SELECT
     ia.identity_id,
     a.id AS account_id,
@@ -24,7 +40,8 @@ matching_accounts AS (
       THEN 1
       ELSE 2
     END AS match_rank
-  FROM identities i
+  FROM matched_identity_ids mid
+  JOIN identities i ON i.id = mid.identity_id
   JOIN identity_accounts ia ON ia.identity_id = i.id
   JOIN accounts a ON a.id = ia.account_id
   JOIN configured_sources cs
@@ -135,51 +152,69 @@ LIMIT sqlc.arg(limit_rows)::int;
 
 -- name: SearchDiscoveryAppsForCommand :many
 SELECT
-  pr.id::bigint AS id,
-  COALESCE(NULLIF(trim(pr.display_name), ''), pr.canonical_key)::text AS display_name,
-  COALESCE(pr.primary_domain, '')::text AS primary_domain,
-  COALESCE(pr.vendor_name, '')::text AS vendor_name,
-  pr.managed_state::text AS managed_state,
-  pr.risk_level::text AS risk_level,
-  pr.risk_score::int AS risk_score,
-  pr.last_seen_at::timestamptz AS last_seen_at
-FROM discovery_app_read_models_v pr
+  sa.id::bigint AS id,
+  COALESCE(NULLIF(trim(sa.display_name), ''), sa.canonical_key)::text AS display_name,
+  COALESCE(sa.primary_domain, '')::text AS primary_domain,
+  COALESCE(sa.vendor_name, '')::text AS vendor_name,
+  CASE
+    WHEN COALESCE(lower(trim(pb.connector_kind)), '') = '' OR COALESCE(trim(pb.connector_source_name), '') = '' THEN 'unmanaged'
+    WHEN NOT COALESCE(css.configured, false) THEN 'unmanaged'
+    WHEN NOT COALESCE(css.enabled, false) THEN 'unmanaged'
+    WHEN css.last_success_at IS NULL THEN 'unmanaged'
+    WHEN css.fresh_until_at IS NULL THEN 'unmanaged'
+    WHEN css.fresh_until_at < now() THEN 'unmanaged'
+    ELSE 'managed'
+  END::text AS managed_state,
+  COALESCE(risk.risk_level, 'low')::text AS risk_level,
+  COALESCE(risk.risk_score, 0)::int AS risk_score,
+  sa.last_seen_at::timestamptz AS last_seen_at
+FROM saas_apps sa
+LEFT JOIN saas_app_risk_read_models risk ON risk.saas_app_id = sa.id
+LEFT JOIN saas_app_bindings pb
+  ON pb.saas_app_id = sa.id
+ AND pb.is_primary
+LEFT JOIN connector_source_state css
+  ON css.source_kind = CASE COALESCE(lower(trim(pb.connector_kind)), '')
+      WHEN 'aws_identity_center' THEN 'aws'
+      ELSE COALESCE(lower(trim(pb.connector_kind)), '')
+    END
+ AND lower(trim(css.source_name)) = lower(COALESCE(trim(pb.connector_source_name), ''))
 WHERE EXISTS (
     SELECT 1
     FROM saas_app_sources sas
-    JOIN connector_source_state css
-      ON lower(trim(css.source_kind)) = lower(trim(sas.source_kind))
-     AND lower(trim(css.source_name)) = lower(trim(sas.source_name))
-    WHERE sas.saas_app_id = pr.id
+    JOIN connector_source_state css_src
+      ON lower(trim(css_src.source_kind)) = lower(trim(sas.source_kind))
+     AND lower(trim(css_src.source_name)) = lower(trim(sas.source_name))
+    WHERE sas.saas_app_id = sa.id
       AND sas.expired_at IS NULL
       AND sas.last_observed_run_id IS NOT NULL
-      AND css.configured
-      AND css.discovery_enabled
+      AND css_src.configured
+      AND css_src.discovery_enabled
   )
   AND (
-    pr.display_name ILIKE ('%' || sqlc.arg(query)::text || '%')
-    OR pr.primary_domain ILIKE ('%' || sqlc.arg(query)::text || '%')
-    OR pr.vendor_name ILIKE ('%' || sqlc.arg(query)::text || '%')
-    OR pr.canonical_key ILIKE ('%' || sqlc.arg(query)::text || '%')
+    sa.display_name ILIKE ('%' || sqlc.arg(query)::text || '%')
+    OR sa.primary_domain ILIKE ('%' || sqlc.arg(query)::text || '%')
+    OR sa.vendor_name ILIKE ('%' || sqlc.arg(query)::text || '%')
+    OR sa.canonical_key ILIKE ('%' || sqlc.arg(query)::text || '%')
   )
 ORDER BY
   CASE
-    WHEN lower(COALESCE(NULLIF(trim(pr.display_name), ''), pr.canonical_key)) = lower(trim(sqlc.arg(query)::text))
-      OR lower(COALESCE(pr.primary_domain, '')) = lower(trim(sqlc.arg(query)::text))
-      OR lower(COALESCE(pr.vendor_name, '')) = lower(trim(sqlc.arg(query)::text))
-      OR lower(pr.canonical_key) = lower(trim(sqlc.arg(query)::text))
+    WHEN lower(COALESCE(NULLIF(trim(sa.display_name), ''), sa.canonical_key)) = lower(trim(sqlc.arg(query)::text))
+      OR lower(COALESCE(sa.primary_domain, '')) = lower(trim(sqlc.arg(query)::text))
+      OR lower(COALESCE(sa.vendor_name, '')) = lower(trim(sqlc.arg(query)::text))
+      OR lower(sa.canonical_key) = lower(trim(sqlc.arg(query)::text))
     THEN 0
-    WHEN lower(COALESCE(NULLIF(trim(pr.display_name), ''), pr.canonical_key)) LIKE lower(trim(sqlc.arg(query)::text)) || '%'
-      OR lower(COALESCE(pr.primary_domain, '')) LIKE lower(trim(sqlc.arg(query)::text)) || '%'
-      OR lower(COALESCE(pr.vendor_name, '')) LIKE lower(trim(sqlc.arg(query)::text)) || '%'
-      OR lower(pr.canonical_key) LIKE lower(trim(sqlc.arg(query)::text)) || '%'
+    WHEN lower(COALESCE(NULLIF(trim(sa.display_name), ''), sa.canonical_key)) LIKE lower(trim(sqlc.arg(query)::text)) || '%'
+      OR lower(COALESCE(sa.primary_domain, '')) LIKE lower(trim(sqlc.arg(query)::text)) || '%'
+      OR lower(COALESCE(sa.vendor_name, '')) LIKE lower(trim(sqlc.arg(query)::text)) || '%'
+      OR lower(sa.canonical_key) LIKE lower(trim(sqlc.arg(query)::text)) || '%'
     THEN 1
     ELSE 2
   END ASC,
-  pr.risk_score DESC,
-  pr.last_seen_at DESC,
-  lower(COALESCE(NULLIF(trim(pr.display_name), ''), pr.canonical_key)) ASC,
-  pr.id ASC
+  COALESCE(risk.risk_score, 0) DESC,
+  sa.last_seen_at DESC,
+  lower(COALESCE(NULLIF(trim(sa.display_name), ''), sa.canonical_key)) ASC,
+  sa.id ASC
 LIMIT sqlc.arg(limit_rows)::int;
 
 -- name: SearchOktaAppsForCommand :many

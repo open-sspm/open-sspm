@@ -23,15 +23,30 @@ import (
 	"github.com/open-sspm/open-sspm/internal/http/viewmodels"
 	"github.com/open-sspm/open-sspm/internal/http/views"
 	identitydomain "github.com/open-sspm/open-sspm/internal/identity"
+	"golang.org/x/sync/errgroup"
 )
 
 func (h *Handlers) HandleIdentities(c *echo.Context) error {
 	addVary(c, "HX-Request", "HX-Target")
 
 	ctx := c.Request().Context()
-	layout, stateView, err := h.LayoutData(ctx, c, "Identities")
-	if err != nil {
-		return h.RenderError(c, err)
+	isPartial := isHX(c) && isHXTarget(c, "identities-results")
+	var (
+		layout    viewmodels.LayoutData
+		stateView connectorStateView
+		err       error
+	)
+	if isPartial {
+		stateView, err = h.LoadConnectorStateView(ctx)
+		if err != nil {
+			return h.RenderError(c, err)
+		}
+		layout = h.PartialLayoutData(c, "Identities")
+	} else {
+		layout, stateView, err = h.LayoutData(ctx, c, "Identities")
+		if err != nil {
+			return h.RenderError(c, err)
+		}
 	}
 
 	const perPage = 20
@@ -47,7 +62,7 @@ func (h *Handlers) HandleIdentities(c *echo.Context) error {
 		Query:                 queryState,
 	}
 	renderIdentities := func() error {
-		if isHX(c) && isHXTarget(c, "identities-results") {
+		if isPartial {
 			return h.RenderComponent(c, views.IdentitiesPageResultsSwap(data))
 		}
 		return h.RenderComponent(c, views.IdentitiesPage(data))
@@ -59,25 +74,6 @@ func (h *Handlers) HandleIdentities(c *echo.Context) error {
 	}
 
 	configuredSourceKinds, configuredSourceNames := identityConfiguredSourcePairs(sourcePairs)
-
-	summaryRow, err := h.Q.SummarizeIdentitiesInventoryByFilters(ctx, gen.SummarizeIdentitiesInventoryByFiltersParams{
-		ConfiguredSourceKinds: configuredSourceKinds,
-		ConfiguredSourceNames: configuredSourceNames,
-		Query:                 queryState.Q,
-		IdentityType:          queryState.IdentityType,
-		SourceKind:            queryState.Source.Kind,
-		SourceName:            queryState.Source.Name,
-	})
-	if err != nil {
-		return h.RenderError(c, err)
-	}
-	data.Summary = viewmodels.IdentitiesSummary{
-		Total:          summaryRow.TotalCount,
-		ActionRequired: summaryRow.ActionRequiredCount,
-		Privileged:     summaryRow.PrivilegedCount,
-		MissingAnchor:  summaryRow.MissingAnchorCount,
-		Suspended:      summaryRow.SuspendedCount,
-	}
 
 	listParams := func(offset int32) gen.ListIdentitiesInventoryPageByFiltersParams {
 		return gen.ListIdentitiesInventoryPageByFiltersParams{
@@ -115,12 +111,45 @@ func (h *Handlers) HandleIdentities(c *echo.Context) error {
 	requestedPage := max(page, 1)
 	requestedOffset, requestedOffsetOK := pageOffsetInt32(requestedPage, perPage)
 
-	var rows []gen.ListIdentitiesInventoryPageByFiltersRow
-	if requestedOffsetOK {
-		rows, err = h.Q.ListIdentitiesInventoryPageByFilters(ctx, listParams(requestedOffset))
+	var (
+		summaryRow gen.SummarizeIdentitiesInventoryByFiltersRow
+		rows       []gen.ListIdentitiesInventoryPageByFiltersRow
+	)
+	g, gctx := errgroup.WithContext(ctx)
+	g.Go(func() error {
+		sr, err := h.Q.SummarizeIdentitiesInventoryByFilters(gctx, gen.SummarizeIdentitiesInventoryByFiltersParams{
+			ConfiguredSourceKinds: configuredSourceKinds,
+			ConfiguredSourceNames: configuredSourceNames,
+			Query:                 queryState.Q,
+			IdentityType:          queryState.IdentityType,
+			SourceKind:            queryState.Source.Kind,
+			SourceName:            queryState.Source.Name,
+		})
 		if err != nil {
-			return h.RenderError(c, err)
+			return err
 		}
+		summaryRow = sr
+		return nil
+	})
+	if requestedOffsetOK {
+		g.Go(func() error {
+			r, err := h.Q.ListIdentitiesInventoryPageByFilters(gctx, listParams(requestedOffset))
+			if err != nil {
+				return err
+			}
+			rows = r
+			return nil
+		})
+	}
+	if err := g.Wait(); err != nil {
+		return h.RenderError(c, err)
+	}
+	data.Summary = viewmodels.IdentitiesSummary{
+		Total:          summaryRow.TotalCount,
+		ActionRequired: summaryRow.ActionRequiredCount,
+		Privileged:     summaryRow.PrivilegedCount,
+		MissingAnchor:  summaryRow.MissingAnchorCount,
+		Suspended:      summaryRow.SuspendedCount,
 	}
 
 	totalCount := int64(0)
@@ -445,32 +474,115 @@ func (h *Handlers) HandleIdentityShow(c *echo.Context) error {
 	addVary(c, "HX-Request", "HX-Target")
 
 	ctx := c.Request().Context()
-	layout, stateView, err := h.LayoutData(ctx, c, "Identity")
-	if err != nil {
-		return h.RenderError(c, err)
+	entitlementsTarget := isHX(c) && isHXTarget(c, "identity-entitlements-section")
+	linkedAccountsTarget := isHX(c) && isHXTarget(c, "identity-linked-accounts-section")
+	sectionTarget := entitlementsTarget || linkedAccountsTarget
+
+	var (
+		layout    viewmodels.LayoutData
+		stateView connectorStateView
+		err       error
+	)
+	if sectionTarget {
+		stateView, err = h.LoadConnectorStateView(ctx)
+		if err != nil {
+			return h.RenderError(c, err)
+		}
+		layout = h.PartialLayoutData(c, "Identity")
+	} else {
+		layout, stateView, err = h.LayoutData(ctx, c, "Identity")
+		if err != nil {
+			return h.RenderError(c, err)
+		}
 	}
 
 	id, err := strconv.ParseInt(strings.TrimSpace(c.Param("id")), 10, 64)
 	if err != nil || id <= 0 {
 		return c.String(http.StatusBadRequest, "invalid identity id")
 	}
-	if redirect, err := h.Q.GetIdentityMergeRedirect(ctx, id); err == nil {
-		return c.Redirect(http.StatusSeeOther, "/identities/"+strconv.FormatInt(redirect.TargetIdentityID, 10))
-	} else if !errors.Is(err, pgx.ErrNoRows) {
+	configuredSourceKinds, configuredSourceNames := configuredIdentitySourcePairsFromView(stateView)
+	var (
+		redirect           gen.IdentityMergeRedirect
+		hasRedirect        bool
+		summary            gen.GetIdentitySummaryByIDRow
+		summaryNotFound    bool
+		identityEmails     []gen.IdentityEmail
+		identityAnchors    []gen.IdentityAnchor
+		prefetchedAccts    []gen.Account
+		prefetchedAcctsErr error
+		acctsPrefetched    bool
+	)
+	gInit, gInitCtx := errgroup.WithContext(ctx)
+	gInit.Go(func() error {
+		r, err := h.Q.GetIdentityMergeRedirect(gInitCtx, id)
+		if err == nil {
+			redirect = r
+			hasRedirect = true
+			return nil
+		}
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		return err
+	})
+	gInit.Go(func() error {
+		s, err := h.Q.GetIdentitySummaryByID(gInitCtx, gen.GetIdentitySummaryByIDParams{
+			ID:                    id,
+			ConfiguredSourceKinds: configuredSourceKinds,
+			ConfiguredSourceNames: configuredSourceNames,
+		})
+		if err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				summaryNotFound = true
+				return nil
+			}
+			return err
+		}
+		summary = s
+		return nil
+	})
+	if !sectionTarget {
+		gInit.Go(func() error {
+			rows, err := h.Q.ListIdentityEmails(gInitCtx, id)
+			if err != nil {
+				return err
+			}
+			identityEmails = rows
+			return nil
+		})
+		gInit.Go(func() error {
+			rows, err := h.Q.ListIdentityAnchors(gInitCtx, id)
+			if err != nil {
+				return err
+			}
+			identityAnchors = rows
+			return nil
+		})
+	}
+	if sectionTarget || !isHX(c) || isHXBoosted(c) {
+		gInit.Go(func() error {
+			rows, err := h.Q.ListLinkedAccountsForIdentity(gInitCtx, id)
+			if err != nil {
+				if sectionTarget {
+					prefetchedAcctsErr = err
+					acctsPrefetched = true
+					return nil
+				}
+				return err
+			}
+			prefetchedAccts = rows
+			acctsPrefetched = true
+			return nil
+		})
+	}
+	if err := gInit.Wait(); err != nil {
 		return h.RenderError(c, err)
 	}
-
-	configuredSourceKinds, configuredSourceNames := configuredIdentitySourcePairsFromView(stateView)
-	summary, err := h.Q.GetIdentitySummaryByID(ctx, gen.GetIdentitySummaryByIDParams{
-		ID:                    id,
-		ConfiguredSourceKinds: configuredSourceKinds,
-		ConfiguredSourceNames: configuredSourceNames,
-	})
-	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return h.RenderPageNotFound(c)
-		}
-		return h.RenderError(c, err)
+	if hasRedirect {
+		return c.Redirect(http.StatusSeeOther, "/identities/"+strconv.FormatInt(redirect.TargetIdentityID, 10))
+	}
+	if summaryNotFound {
+		return h.RenderPageNotFound(c)
 	}
 
 	switch strings.TrimSpace(summary.Kind) {
@@ -506,23 +618,6 @@ func (h *Handlers) HandleIdentityShow(c *echo.Context) error {
 	}
 
 	h.trackNonHumanIdentitiesOutboundClick(c, "identity", summary.ID)
-
-	entitlementsTarget := isHX(c) && isHXTarget(c, "identity-entitlements-section")
-	linkedAccountsTarget := isHX(c) && isHXTarget(c, "identity-linked-accounts-section")
-	sectionTarget := entitlementsTarget || linkedAccountsTarget
-
-	var identityEmails []gen.IdentityEmail
-	var identityAnchors []gen.IdentityAnchor
-	if !sectionTarget {
-		identityEmails, err = h.Q.ListIdentityEmails(ctx, id)
-		if err != nil {
-			return h.RenderError(c, err)
-		}
-		identityAnchors, err = h.Q.ListIdentityAnchors(ctx, id)
-		if err != nil {
-			return h.RenderError(c, err)
-		}
-	}
 
 	data := viewmodels.IdentityShowViewData{
 		Layout: layout,
@@ -563,10 +658,23 @@ func (h *Handlers) HandleIdentityShow(c *echo.Context) error {
 	}
 
 	loadDetailSections := func() error {
-		accounts, err := h.Q.ListLinkedAccountsForIdentity(ctx, id)
-		if err != nil {
-			return err
+		var accounts []gen.Account
+		if acctsPrefetched {
+			if prefetchedAcctsErr != nil {
+				return prefetchedAcctsErr
+			}
+			accounts = prefetchedAccts
+		} else {
+			var err error
+			accounts, err = h.Q.ListLinkedAccountsForIdentity(ctx, id)
+			if err != nil {
+				return err
+			}
 		}
+
+		needLinkedPanel := !isHXBoosted(c) && (!sectionTarget || linkedAccountsTarget)
+		needEntitlementsPanel := !isHXBoosted(c) && (!sectionTarget || entitlementsTarget)
+		needProfileAndSummary := !sectionTarget
 
 		accountByID := make(map[int64]gen.Account, len(accounts))
 		accountDormantByID := make(map[int64]bool, len(accounts))
@@ -575,12 +683,14 @@ func (h *Handlers) HandleIdentityShow(c *echo.Context) error {
 		for _, account := range accounts {
 			accountByID[account.ID] = account
 			accountDormantByID[account.ID] = isDormantAt(now, account.LastLoginAt, 60*24*time.Hour)
-			accountLastSignInByID[account.ID] = relativeWithTitleDisplay(now, account.LastLoginAt, "—", "No account sign-in observed")
-			accountLastSignInUnixByID[account.ID] = timestamptzUnix(account.LastLoginAt)
+			if needLinkedPanel {
+				accountLastSignInByID[account.ID] = relativeWithTitleDisplay(now, account.LastLoginAt, "—", "No account sign-in observed")
+				accountLastSignInUnixByID[account.ID] = timestamptzUnix(account.LastLoginAt)
+			}
 		}
 
 		entitlementsByAccountID := make(map[int64]int, len(accounts))
-		entitlementViews := []viewmodels.IdentityEntitlementView{}
+		var entitlementViews []viewmodels.IdentityEntitlementView
 		adminCount := 0
 		adminByKind := map[string]int{}
 		if len(accounts) > 0 {
@@ -592,22 +702,36 @@ func (h *Handlers) HandleIdentityShow(c *echo.Context) error {
 			if err != nil {
 				return err
 			}
+			if needEntitlementsPanel {
+				entitlementViews = make([]viewmodels.IdentityEntitlementView, 0, len(entitlements))
+			}
 			for _, entitlement := range entitlements {
 				entitlementsByAccountID[entitlement.AccountID]++
+				if !needEntitlementsPanel && !needProfileAndSummary {
+					continue
+				}
 				account, ok := accountByID[entitlement.AccountID]
 				if !ok {
 					continue
 				}
-				view := identityEntitlementView(account, entitlement, now)
-				if view.IsAdmin {
+				if needEntitlementsPanel {
+					view := identityEntitlementView(account, entitlement, now)
+					if view.IsAdmin {
+						adminCount++
+						adminByKind[view.Kind]++
+					}
+					entitlementViews = append(entitlementViews, view)
+				} else if identityEntitlementIsAdmin(entitlement) {
 					adminCount++
-					adminByKind[view.Kind]++
+					adminByKind[strings.TrimSpace(entitlement.Kind)]++
 				}
-				entitlementViews = append(entitlementViews, view)
 			}
 		}
 
-		linkedAccounts := make([]viewmodels.IdentityLinkedAccountView, 0, len(accounts))
+		var linkedAccounts []viewmodels.IdentityLinkedAccountView
+		if needLinkedPanel {
+			linkedAccounts = make([]viewmodels.IdentityLinkedAccountView, 0, len(accounts))
+		}
 		totalEntitlements := 0
 		activeAccountCount := 0
 		dormantAccountCount := 0
@@ -619,19 +743,20 @@ func (h *Handlers) HandleIdentityShow(c *echo.Context) error {
 			if isActive {
 				activeAccountCount++
 			}
-			lastSignIn := accountLastSignInByID[account.ID]
 			dormant := accountDormantByID[account.ID]
 			if dormant {
 				dormantAccountCount++
 			}
-			linkedAccounts = append(linkedAccounts, viewmodels.IdentityLinkedAccountView{
-				Account:          account,
-				EntitlementCount: entitlementsByAccountID[account.ID],
-				DetailHref:       linkedAccountDetailHref(account),
-				LastSignIn:       lastSignIn,
-				LastSignInUnix:   accountLastSignInUnixByID[account.ID],
-				Dormant:          dormant,
-			})
+			if needLinkedPanel {
+				linkedAccounts = append(linkedAccounts, viewmodels.IdentityLinkedAccountView{
+					Account:          account,
+					EntitlementCount: entitlementsByAccountID[account.ID],
+					DetailHref:       linkedAccountDetailHref(account),
+					LastSignIn:       accountLastSignInByID[account.ID],
+					LastSignInUnix:   accountLastSignInUnixByID[account.ID],
+					Dormant:          dormant,
+				})
+			}
 
 			kindKey := strings.ToLower(strings.TrimSpace(account.SourceKind))
 			if kindKey == "" {
@@ -644,132 +769,137 @@ func (h *Handlers) HandleIdentityShow(c *echo.Context) error {
 			distinctSourceKinds = append(distinctSourceKinds, strings.TrimSpace(account.SourceKind))
 		}
 
-		entitlementSourceFilter := normalizeSourceKindFilter(rawEntitlementSourceFilter, distinctSourceKinds)
-		query.EntitlementSource = entitlementSourceFilter
-
-		statusLabel, statusTone := identityStatusFromAccounts(accounts)
-		profileHints := identityProfileHints(accounts)
-		lastActive := relativeWithTitleDisplay(now, maxIdentityActivity(accounts), "—", "No activity observed")
-		reviewSummary := identityReviewSummary(summary.AnchorState, adminCount, dormantAccountCount)
-		summaryTiles := identitydomain.BuildSummaryTiles(
-			len(linkedAccounts),
-			totalEntitlements,
-			adminCount,
-			dormantAccountCount,
-			distinctSourceKinds,
-			len(distinctSourceKinds),
-			adminByKind,
-		)
-		sortLinkedAccounts(linkedAccounts, accountSortMode)
-		filteredLinkedAccounts := filterLinkedAccounts(linkedAccounts, accountQuery)
-		filteredEntitlements := filterIdentityEntitlements(entitlementViews, entitlementQuery, entitlementAdminOnly, entitlementDormantOnly, entitlementSourceFilter)
-
-		entitlementSourceOptions := buildEntitlementSourceOptions(distinctSourceKinds, entitlementSourceFilter)
-		entitlementFilterCount := 0
-		if entitlementAdminOnly {
-			entitlementFilterCount++
-		}
-		if entitlementDormantOnly {
-			entitlementFilterCount++
-		}
-		if entitlementSourceFilter != "" {
-			entitlementFilterCount++
-		}
-		entitlementFilterChips := []viewmodels.IdentityFilterChip{}
-		if entitlementAdminOnly {
-			withoutAdmin := query
-			withoutAdmin.EntitlementAdmin = false
-			entitlementFilterChips = append(entitlementFilterChips, viewmodels.IdentityFilterChip{
-				Label:     "Admin only",
-				ClearHref: viewmodels.BuildIdentityShowHref(basePath, withoutAdmin),
-			})
-		}
-		if entitlementDormantOnly {
-			withoutDormant := query
-			withoutDormant.EntitlementDormant = false
-			entitlementFilterChips = append(entitlementFilterChips, viewmodels.IdentityFilterChip{
-				Label:     "Dormant account grants",
-				ClearHref: viewmodels.BuildIdentityShowHref(basePath, withoutDormant),
-			})
-		}
-		if entitlementSourceFilter != "" {
-			withoutSource := query
-			withoutSource.EntitlementSource = ""
-			entitlementFilterChips = append(entitlementFilterChips, viewmodels.IdentityFilterChip{
-				Label:     "Source: " + entitlementSourceFilterLabel(entitlementSourceOptions, entitlementSourceFilter),
-				ClearHref: viewmodels.BuildIdentityShowHref(basePath, withoutSource),
-			})
+		if needProfileAndSummary {
+			statusLabel, statusTone := identityStatusFromAccounts(accounts)
+			profileHints := identityProfileHints(accounts)
+			lastActive := relativeWithTitleDisplay(now, maxIdentityActivity(accounts), "—", "No activity observed")
+			reviewSummary := identityReviewSummary(summary.AnchorState, adminCount, dormantAccountCount)
+			summaryTiles := identitydomain.BuildSummaryTiles(
+				len(accounts),
+				totalEntitlements,
+				adminCount,
+				dormantAccountCount,
+				distinctSourceKinds,
+				len(distinctSourceKinds),
+				adminByKind,
+			)
+			data.Profile.StatusLabel = statusLabel
+			data.Profile.StatusTone = statusTone
+			data.Profile.Tags = profileHints.Tags
+			data.Profile.ReviewSummary = reviewSummary
+			data.Profile.Facts = identityProfileFacts(summary, profileHints, lastActive)
+			data.Summary = viewmodels.IdentityShowSummary{
+				Tiles: summaryTiles,
+			}
 		}
 
-		clearSearchQuery := query
-		clearSearchQuery.EntitlementQuery = ""
-
-		clearFiltersQuery := query
-		clearFiltersQuery.EntitlementAdmin = false
-		clearFiltersQuery.EntitlementDormant = false
-		clearFiltersQuery.EntitlementSource = ""
-
-		clearAccountSearchQuery := query
-		clearAccountSearchQuery.AccountQuery = ""
-
-		entitlementFormHiddenInputs := []viewmodels.IdentityFormHiddenInput{}
-		if accountQuery != "" {
-			entitlementFormHiddenInputs = append(entitlementFormHiddenInputs, viewmodels.IdentityFormHiddenInput{Name: "account_q", Value: accountQuery})
+		if needLinkedPanel {
+			entitlementSourceFilter := normalizeSourceKindFilter(rawEntitlementSourceFilter, distinctSourceKinds)
+			query.EntitlementSource = entitlementSourceFilter
+			sortLinkedAccounts(linkedAccounts, accountSortMode)
+			filteredLinkedAccounts := filterLinkedAccounts(linkedAccounts, accountQuery)
+			clearAccountSearchQuery := query
+			clearAccountSearchQuery.AccountQuery = ""
+			data.LinkedAccounts = viewmodels.IdentityShowLinkedAccountsPanel{
+				Total:          len(linkedAccounts),
+				Active:         activeAccountCount,
+				Dormant:        dormantAccountCount,
+				Visible:        len(filteredLinkedAccounts),
+				Items:          filteredLinkedAccounts,
+				Query:          accountQuery,
+				QueryClearHref: viewmodels.BuildIdentityShowHref(basePath, clearAccountSearchQuery),
+				SortMode:       accountSortMode,
+				HasItems:       len(filteredLinkedAccounts) > 0,
+				HasFilter:      accountQuery != "",
+				Loaded:         true,
+				LoadHref:       loadHref,
+			}
 		}
-		if accountSortMode != viewmodels.IdentityLinkedAccountSortGrants {
-			entitlementFormHiddenInputs = append(entitlementFormHiddenInputs, viewmodels.IdentityFormHiddenInput{Name: "account_sort", Value: string(accountSortMode)})
-		}
 
-		hasEntitlementFilter := entitlementQuery != "" || entitlementFilterCount > 0
+		if needEntitlementsPanel {
+			entitlementSourceFilter := normalizeSourceKindFilter(rawEntitlementSourceFilter, distinctSourceKinds)
+			query.EntitlementSource = entitlementSourceFilter
+			filteredEntitlements := filterIdentityEntitlements(entitlementViews, entitlementQuery, entitlementAdminOnly, entitlementDormantOnly, entitlementSourceFilter)
 
-		data.Profile.StatusLabel = statusLabel
-		data.Profile.StatusTone = statusTone
-		data.Profile.Tags = profileHints.Tags
-		data.Profile.ReviewSummary = reviewSummary
-		data.Profile.Facts = identityProfileFacts(summary, profileHints, lastActive)
-		data.Summary = viewmodels.IdentityShowSummary{
-			Tiles: summaryTiles,
-		}
-		data.LinkedAccounts = viewmodels.IdentityShowLinkedAccountsPanel{
-			Total:          len(linkedAccounts),
-			Active:         activeAccountCount,
-			Dormant:        dormantAccountCount,
-			Visible:        len(filteredLinkedAccounts),
-			Items:          filteredLinkedAccounts,
-			Query:          accountQuery,
-			QueryClearHref: viewmodels.BuildIdentityShowHref(basePath, clearAccountSearchQuery),
-			SortMode:       accountSortMode,
-			HasItems:       len(filteredLinkedAccounts) > 0,
-			HasFilter:      accountQuery != "",
-			Loaded:         true,
-			LoadHref:       loadHref,
-		}
-		data.Entitlements = viewmodels.IdentityShowEntitlementsPanel{
-			Total:            totalEntitlements,
-			Visible:          len(filteredEntitlements),
-			Items:            filteredEntitlements,
-			Query:            entitlementQuery,
-			QueryClearHref:   viewmodels.BuildIdentityShowHref(basePath, clearSearchQuery),
-			AdminOnly:        entitlementAdminOnly,
-			DormantOnly:      entitlementDormantOnly,
-			SourceFilter:     entitlementSourceFilter,
-			SourceOptions:    entitlementSourceOptions,
-			FilterCount:      entitlementFilterCount,
-			FilterChips:      entitlementFilterChips,
-			ClearFiltersHref: viewmodels.BuildIdentityShowHref(basePath, clearFiltersQuery),
-			FormHiddenInputs: entitlementFormHiddenInputs,
-			Groups:           identitydomain.BuildEntitlementGroups(filteredEntitlements),
-			HasItems:         len(filteredEntitlements) > 0,
-			HasFilter:        hasEntitlementFilter,
-			Loaded:           true,
-			LoadHref:         loadHref,
+			entitlementSourceOptions := buildEntitlementSourceOptions(distinctSourceKinds, entitlementSourceFilter)
+			entitlementFilterCount := 0
+			if entitlementAdminOnly {
+				entitlementFilterCount++
+			}
+			if entitlementDormantOnly {
+				entitlementFilterCount++
+			}
+			if entitlementSourceFilter != "" {
+				entitlementFilterCount++
+			}
+			entitlementFilterChips := []viewmodels.IdentityFilterChip{}
+			if entitlementAdminOnly {
+				withoutAdmin := query
+				withoutAdmin.EntitlementAdmin = false
+				entitlementFilterChips = append(entitlementFilterChips, viewmodels.IdentityFilterChip{
+					Label:     "Admin only",
+					ClearHref: viewmodels.BuildIdentityShowHref(basePath, withoutAdmin),
+				})
+			}
+			if entitlementDormantOnly {
+				withoutDormant := query
+				withoutDormant.EntitlementDormant = false
+				entitlementFilterChips = append(entitlementFilterChips, viewmodels.IdentityFilterChip{
+					Label:     "Dormant account grants",
+					ClearHref: viewmodels.BuildIdentityShowHref(basePath, withoutDormant),
+				})
+			}
+			if entitlementSourceFilter != "" {
+				withoutSource := query
+				withoutSource.EntitlementSource = ""
+				entitlementFilterChips = append(entitlementFilterChips, viewmodels.IdentityFilterChip{
+					Label:     "Source: " + entitlementSourceFilterLabel(entitlementSourceOptions, entitlementSourceFilter),
+					ClearHref: viewmodels.BuildIdentityShowHref(basePath, withoutSource),
+				})
+			}
+
+			clearSearchQuery := query
+			clearSearchQuery.EntitlementQuery = ""
+
+			clearFiltersQuery := query
+			clearFiltersQuery.EntitlementAdmin = false
+			clearFiltersQuery.EntitlementDormant = false
+			clearFiltersQuery.EntitlementSource = ""
+
+			entitlementFormHiddenInputs := []viewmodels.IdentityFormHiddenInput{}
+			if accountQuery != "" {
+				entitlementFormHiddenInputs = append(entitlementFormHiddenInputs, viewmodels.IdentityFormHiddenInput{Name: "account_q", Value: accountQuery})
+			}
+			if accountSortMode != viewmodels.IdentityLinkedAccountSortGrants {
+				entitlementFormHiddenInputs = append(entitlementFormHiddenInputs, viewmodels.IdentityFormHiddenInput{Name: "account_sort", Value: string(accountSortMode)})
+			}
+
+			hasEntitlementFilter := entitlementQuery != "" || entitlementFilterCount > 0
+			data.Entitlements = viewmodels.IdentityShowEntitlementsPanel{
+				Total:            totalEntitlements,
+				Visible:          len(filteredEntitlements),
+				Items:            filteredEntitlements,
+				Query:            entitlementQuery,
+				QueryClearHref:   viewmodels.BuildIdentityShowHref(basePath, clearSearchQuery),
+				AdminOnly:        entitlementAdminOnly,
+				DormantOnly:      entitlementDormantOnly,
+				SourceFilter:     entitlementSourceFilter,
+				SourceOptions:    entitlementSourceOptions,
+				FilterCount:      entitlementFilterCount,
+				FilterChips:      entitlementFilterChips,
+				ClearFiltersHref: viewmodels.BuildIdentityShowHref(basePath, clearFiltersQuery),
+				FormHiddenInputs: entitlementFormHiddenInputs,
+				Groups:           identitydomain.BuildEntitlementGroups(filteredEntitlements),
+				HasItems:         len(filteredEntitlements) > 0,
+				HasFilter:        hasEntitlementFilter,
+				Loaded:           true,
+				LoadHref:         loadHref,
+			}
 		}
 		return nil
 	}
 
 	if sectionTarget || !isHX(c) || isHXBoosted(c) {
-		lazyLinkedAccounts := data.LinkedAccounts
-		lazyEntitlements := data.Entitlements
 		if err := loadDetailSections(); err != nil {
 			if entitlementsTarget {
 				return h.renderIdentityShowSectionError(c, err, "identity-entitlements-section", "Access grants", loadHref)
@@ -778,10 +908,6 @@ func (h *Handlers) HandleIdentityShow(c *echo.Context) error {
 				return h.renderIdentityShowSectionError(c, err, "identity-linked-accounts-section", "Source accounts", loadHref)
 			}
 			return h.RenderError(c, err)
-		}
-		if isHXBoosted(c) {
-			data.LinkedAccounts = lazyLinkedAccounts
-			data.Entitlements = lazyEntitlements
 		}
 	}
 

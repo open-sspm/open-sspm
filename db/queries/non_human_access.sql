@@ -574,6 +574,44 @@ FROM non_human_principal_read_models_v pr
 WHERE pr.principal_ref = sqlc.arg(principal_ref)::text;
 
 -- name: ListNonHumanPrincipalAssetsByRef :many
+WITH target_assets AS (
+  SELECT aa.id AS app_asset_id
+  FROM app_assets aa
+  WHERE aa.id = CASE
+      WHEN sqlc.arg(principal_ref)::text ~ '^app-asset-[0-9]{1,19}$'
+        THEN CASE
+          WHEN substr(sqlc.arg(principal_ref)::text, 11)::numeric <= 9223372036854775807
+            THEN substr(sqlc.arg(principal_ref)::text, 11)::bigint
+          ELSE NULL
+        END
+      ELSE NULL
+    END
+    AND aa.expired_at IS NULL
+    AND aa.last_observed_run_id IS NOT NULL
+  UNION
+  SELECT aa.id AS app_asset_id
+  FROM identities i
+  JOIN identity_accounts ia ON ia.identity_id = i.id
+  JOIN accounts a ON a.id = ia.account_id
+  JOIN app_assets aa
+    ON aa.source_kind = a.source_kind
+   AND aa.source_name = a.source_name
+   AND lower(trim(aa.external_id)) = lower(trim(non_human_account_asset_external_id(a.source_kind, a.entity_category, a.external_id)))
+  WHERE i.id = CASE
+      WHEN sqlc.arg(principal_ref)::text ~ '^identity-[0-9]{1,19}$'
+        THEN CASE
+          WHEN substr(sqlc.arg(principal_ref)::text, 10)::numeric <= 9223372036854775807
+            THEN substr(sqlc.arg(principal_ref)::text, 10)::bigint
+          ELSE NULL
+        END
+      ELSE NULL
+    END
+    AND i.kind IN ('service', 'bot')
+    AND a.expired_at IS NULL
+    AND a.last_observed_run_id IS NOT NULL
+    AND aa.expired_at IS NULL
+    AND aa.last_observed_run_id IS NOT NULL
+)
 SELECT
   pr.id::bigint AS id,
   pr.source_kind::text AS source_kind,
@@ -592,9 +630,8 @@ SELECT
   pr.evidence_freshness::text AS evidence_freshness,
   pr.evidence_confidence::text AS evidence_confidence,
   pr.evidence_confidence_reason::text AS evidence_confidence_reason
-FROM non_human_principal_asset_links_v nhpal
-JOIN connected_app_read_models_v pr ON pr.id = nhpal.app_asset_id
-WHERE nhpal.principal_ref = sqlc.arg(principal_ref)::text
+FROM target_assets ta
+JOIN connected_app_read_models_v pr ON pr.id = ta.app_asset_id
 ORDER BY
   CASE pr.governance_state
     WHEN 'action_required' THEN 0
@@ -607,7 +644,81 @@ ORDER BY
   pr.id ASC;
 
 -- name: ListNonHumanPrincipalCredentialsByRef :many
-WITH credential_matches AS (
+WITH target_assets AS (
+  SELECT aa.id AS app_asset_id, aa.source_kind, aa.source_name, aa.asset_kind, aa.external_id, aa.display_name
+  FROM app_assets aa
+  WHERE aa.id = CASE
+      WHEN sqlc.arg(principal_ref)::text ~ '^app-asset-[0-9]{1,19}$'
+        THEN CASE
+          WHEN substr(sqlc.arg(principal_ref)::text, 11)::numeric <= 9223372036854775807
+            THEN substr(sqlc.arg(principal_ref)::text, 11)::bigint
+          ELSE NULL
+        END
+      ELSE NULL
+    END
+    AND aa.expired_at IS NULL
+    AND aa.last_observed_run_id IS NOT NULL
+  UNION
+  SELECT aa.id AS app_asset_id, aa.source_kind, aa.source_name, aa.asset_kind, aa.external_id, aa.display_name
+  FROM identities i
+  JOIN identity_accounts ia ON ia.identity_id = i.id
+  JOIN accounts a ON a.id = ia.account_id
+  JOIN app_assets aa
+    ON aa.source_kind = a.source_kind
+   AND aa.source_name = a.source_name
+   AND lower(trim(aa.external_id)) = lower(trim(non_human_account_asset_external_id(a.source_kind, a.entity_category, a.external_id)))
+  WHERE i.id = CASE
+      WHEN sqlc.arg(principal_ref)::text ~ '^identity-[0-9]{1,19}$'
+        THEN CASE
+          WHEN substr(sqlc.arg(principal_ref)::text, 10)::numeric <= 9223372036854775807
+            THEN substr(sqlc.arg(principal_ref)::text, 10)::bigint
+          ELSE NULL
+        END
+      ELSE NULL
+    END
+    AND i.kind IN ('service', 'bot')
+    AND a.expired_at IS NULL
+    AND a.last_observed_run_id IS NOT NULL
+    AND aa.expired_at IS NULL
+    AND aa.last_observed_run_id IS NOT NULL
+),
+target_cred_refs AS (
+  SELECT DISTINCT
+    ta.app_asset_id,
+    ta.source_kind,
+    ta.source_name,
+    ta.asset_kind,
+    ta.external_id,
+    ta.display_name,
+    ref.asset_ref_kind,
+    ref.asset_ref_external_id
+  FROM target_assets ta
+  CROSS JOIN LATERAL (
+    SELECT
+      'app_asset'::text AS asset_ref_kind,
+      CASE
+        WHEN trim(COALESCE(ta.asset_kind, '')) = '' THEN trim(ta.external_id)
+        ELSE trim(ta.asset_kind) || ':' || trim(ta.external_id)
+      END AS asset_ref_external_id
+    UNION ALL
+    SELECT
+      'app_asset'::text AS asset_ref_kind,
+      trim(ta.external_id) AS asset_ref_external_id
+    UNION ALL
+    SELECT
+      trim(ta.asset_kind) AS asset_ref_kind,
+      CASE
+        WHEN trim(COALESCE(ta.asset_kind, '')) = '' THEN trim(ta.external_id)
+        ELSE trim(ta.asset_kind) || ':' || trim(ta.external_id)
+      END AS asset_ref_external_id
+    WHERE lower(trim(COALESCE(ta.source_kind, ''))) = 'google_workspace'
+      AND trim(COALESCE(ta.asset_kind, '')) <> ''
+  ) ref
+  WHERE trim(COALESCE(ta.external_id, '')) <> ''
+    AND trim(COALESCE(ref.asset_ref_kind, '')) <> ''
+    AND trim(COALESCE(ref.asset_ref_external_id, '')) <> ''
+),
+credential_matches AS (
   SELECT DISTINCT ON (ca.id)
     ca.id::bigint AS id,
     ca.source_kind::text AS source_kind,
@@ -623,29 +734,25 @@ WITH credential_matches AS (
     ca.created_by_external_id::text AS created_by_external_id,
     ca.approved_by_display_name::text AS approved_by_display_name,
     ca.approved_by_external_id::text AS approved_by_external_id,
-    aa.id::bigint AS app_asset_id,
-    COALESCE(NULLIF(trim(aa.display_name), ''), aa.external_id)::text AS app_asset_display_name
-  FROM non_human_principal_asset_links_v nhpal
-  JOIN app_assets aa ON aa.id = nhpal.app_asset_id
-  JOIN non_human_app_asset_credential_refs_v nhac
-    ON nhac.app_asset_id = aa.id
+    tcr.app_asset_id::bigint AS app_asset_id,
+    COALESCE(NULLIF(trim(tcr.display_name), ''), tcr.external_id)::text AS app_asset_display_name
+  FROM target_cred_refs tcr
   JOIN credential_artifacts ca
-    ON ca.source_kind = nhac.source_kind
-   AND ca.source_name = nhac.source_name
-   AND ca.asset_ref_kind = nhac.asset_ref_kind
-   AND ca.asset_ref_external_id = nhac.asset_ref_external_id
+    ON ca.source_kind = tcr.source_kind
+   AND ca.source_name = tcr.source_name
+   AND ca.asset_ref_kind = tcr.asset_ref_kind
+   AND ca.asset_ref_external_id = tcr.asset_ref_external_id
    AND ca.expired_at IS NULL
    AND ca.last_observed_run_id IS NOT NULL
   LEFT JOIN credential_artifact_risk_read_models risk
     ON risk.credential_artifact_id = ca.id
-  WHERE nhpal.principal_ref = sqlc.arg(principal_ref)::text
   ORDER BY
     ca.id,
-    CASE nhac.asset_ref_kind
-      WHEN aa.asset_kind THEN 0
+    CASE tcr.asset_ref_kind
+      WHEN tcr.asset_kind THEN 0
       ELSE 1
     END ASC,
-    length(nhac.asset_ref_external_id) DESC
+    length(tcr.asset_ref_external_id) DESC
 )
 SELECT
   cm.id,

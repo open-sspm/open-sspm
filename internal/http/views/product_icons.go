@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 )
 
 type ProductIconView struct {
@@ -31,24 +32,59 @@ func (i ProductIconView) Style() string {
 	return "--product-icon-color:#" + sanitizeSimpleIconHex(i.Hex) + ";"
 }
 
+const productIconResultCacheLimit = 4096
+
 func ProductIconFor(label string, hints ...string) ProductIconView {
-	fallbackLabel := firstNonEmpty(append([]string{label}, hints...)...)
+	cacheKey := buildProductIconCacheKey(label, hints)
+	if cached, ok := productIconResultCache.Load(cacheKey); ok {
+		return cached.(ProductIconView)
+	}
+
+	fallbackLabel := strings.TrimSpace(label)
+	if fallbackLabel == "" {
+		fallbackLabel = firstNonEmpty(hints...)
+	}
 	if fallbackLabel == "" {
 		fallbackLabel = "?"
 	}
 
+	result := ProductIconView{Label: fallbackLabel}
 	index := loadProductIconIndex()
 	for _, candidate := range productIconCandidates(label, hints...) {
 		if icon, ok := index.lookup[candidate]; ok {
 			icon.Label = fallbackLabel
 			icon.Path = simpleIconSVGPath(icon.Slug)
 			if icon.HasIcon() {
-				return icon
+				result = icon
+				break
 			}
 		}
 	}
 
-	return ProductIconView{Label: fallbackLabel}
+	if productIconResultCacheCount.Load() < productIconResultCacheLimit {
+		if _, loaded := productIconResultCache.LoadOrStore(cacheKey, result); !loaded {
+			productIconResultCacheCount.Add(1)
+		}
+	}
+	return result
+}
+
+func buildProductIconCacheKey(label string, hints []string) string {
+	if len(hints) == 0 {
+		return label
+	}
+	n := len(label) + len(hints)
+	for _, h := range hints {
+		n += len(h)
+	}
+	var b strings.Builder
+	b.Grow(n)
+	b.WriteString(label)
+	for _, h := range hints {
+		b.WriteByte(0)
+		b.WriteString(h)
+	}
+	return b.String()
 }
 
 type productIconIndex struct {
@@ -74,9 +110,13 @@ type simpleIconDuplicateAlias struct {
 }
 
 var (
-	productIconIndexOnce sync.Once
-	productIconIndexData productIconIndex
-	productIconPathCache sync.Map
+	productIconIndexOnce        sync.Once
+	productIconIndexData        productIconIndex
+	productIconPathCache        sync.Map
+	productIconResultCache      sync.Map
+	productIconResultCacheCount atomic.Int64
+	simpleIconsRootOnce         sync.Once
+	simpleIconsRootDir          string
 )
 
 var simpleIconPathRegex = regexp.MustCompile(`(?i)<path\b[^>]*\bd="([^"]+)"[^>]*>`)
@@ -342,7 +382,16 @@ func readSimpleIconSVGPath(slug string) string {
 		return ""
 	}
 
-	data, ok := readFirstExistingFile(simpleIconsPathCandidates("web/static/vendor/simple-icons/icons/" + slug + ".svg"))
+	var data []byte
+	var ok bool
+	if root := resolveSimpleIconsRootDir(); root != "" {
+		if raw, err := os.ReadFile(filepath.Join(root, "icons", slug+".svg")); err == nil {
+			data = raw
+			ok = true
+		}
+	} else {
+		data, ok = readFirstExistingFile(simpleIconsPathCandidates("web/static/vendor/simple-icons/icons/" + slug + ".svg"))
+	}
 	if !ok {
 		return ""
 	}
@@ -373,6 +422,18 @@ func sanitizeSimpleIconHex(hex string) string {
 		}
 	}
 	return strings.ToUpper(hex)
+}
+
+func resolveSimpleIconsRootDir() string {
+	simpleIconsRootOnce.Do(func() {
+		for _, path := range simpleIconsDataPathCandidates() {
+			if _, err := os.Stat(path); err == nil {
+				simpleIconsRootDir = filepath.Dir(path)
+				return
+			}
+		}
+	})
+	return simpleIconsRootDir
 }
 
 func simpleIconsDataPathCandidates() []string {

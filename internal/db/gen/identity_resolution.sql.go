@@ -922,6 +922,92 @@ func (q *Queries) UpsertAccountAnchor(ctx context.Context, arg UpsertAccountAnch
 	return i, err
 }
 
+const upsertAccountAnchorsBulk = `-- name: UpsertAccountAnchorsBulk :execrows
+WITH input AS (
+  SELECT DISTINCT ON (
+    ($1::bigint[])[i],
+    ($2::text[])[i],
+    ($3::text[])[i],
+    lower(trim(($4::text[])[i]))
+  )
+    ($1::bigint[])[i] AS account_id,
+    ($5::text[])[i] AS source_kind,
+    ($6::text[])[i] AS source_name,
+    ($2::text[])[i] AS anchor_kind,
+    ($3::text[])[i] AS issuer,
+    ($7::text[])[i] AS anchor_value,
+    lower(trim(($4::text[])[i])) AS normalized_anchor_value,
+    COALESCE(NULLIF(trim(($8::text[])[i]), ''), 'connector') AS extraction_method
+  FROM generate_subscripts($1::bigint[], 1) AS s(i)
+  ORDER BY
+    ($1::bigint[])[i],
+    ($2::text[])[i],
+    ($3::text[])[i],
+    lower(trim(($4::text[])[i])),
+    i DESC
+)
+INSERT INTO account_anchors (
+  account_id,
+  source_kind,
+  source_name,
+  anchor_kind,
+  issuer,
+  anchor_value,
+  normalized_anchor_value,
+  extraction_method,
+  last_seen_at,
+  updated_at
+)
+SELECT
+  account_id,
+  source_kind,
+  source_name,
+  anchor_kind,
+  issuer,
+  anchor_value,
+  normalized_anchor_value,
+  extraction_method,
+  now(),
+  now()
+FROM input
+ON CONFLICT (account_id, anchor_kind, issuer, normalized_anchor_value)
+DO UPDATE SET
+  anchor_value = EXCLUDED.anchor_value,
+  extraction_method = EXCLUDED.extraction_method,
+  last_seen_at = EXCLUDED.last_seen_at,
+  updated_at = EXCLUDED.updated_at
+WHERE account_anchors.anchor_value IS DISTINCT FROM EXCLUDED.anchor_value
+   OR account_anchors.extraction_method IS DISTINCT FROM EXCLUDED.extraction_method
+`
+
+type UpsertAccountAnchorsBulkParams struct {
+	AccountIds             []int64  `json:"account_ids"`
+	AnchorKinds            []string `json:"anchor_kinds"`
+	Issuers                []string `json:"issuers"`
+	NormalizedAnchorValues []string `json:"normalized_anchor_values"`
+	SourceKinds            []string `json:"source_kinds"`
+	SourceNames            []string `json:"source_names"`
+	AnchorValues           []string `json:"anchor_values"`
+	ExtractionMethods      []string `json:"extraction_methods"`
+}
+
+func (q *Queries) UpsertAccountAnchorsBulk(ctx context.Context, arg UpsertAccountAnchorsBulkParams) (int64, error) {
+	result, err := q.db.Exec(ctx, upsertAccountAnchorsBulk,
+		arg.AccountIds,
+		arg.AnchorKinds,
+		arg.Issuers,
+		arg.NormalizedAnchorValues,
+		arg.SourceKinds,
+		arg.SourceNames,
+		arg.AnchorValues,
+		arg.ExtractionMethods,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const upsertCandidateLinkEvidence = `-- name: UpsertCandidateLinkEvidence :one
 INSERT INTO identity_link_evidence (
   account_id,
@@ -1143,6 +1229,159 @@ func (q *Queries) UpsertIdentityAnchor(ctx context.Context, arg UpsertIdentityAn
 		&i.UpdatedAt,
 	)
 	return i, err
+}
+
+const upsertIdentityAnchorsBulk = `-- name: UpsertIdentityAnchorsBulk :execrows
+WITH input AS (
+  SELECT DISTINCT ON (
+    ($1::text[])[i],
+    ($2::text[])[i],
+    lower(trim(($3::text[])[i]))
+  )
+    ($4::bigint[])[i] AS identity_id,
+    ($1::text[])[i] AS anchor_kind,
+    ($2::text[])[i] AS issuer,
+    ($5::text[])[i] AS anchor_value,
+    lower(trim(($3::text[])[i])) AS normalized_anchor_value,
+    NULLIF(trim(($6::text[])[i]), '') AS source_kind,
+    NULLIF(trim(($7::text[])[i]), '') AS source_name,
+    NULLIF(($8::bigint[])[i], 0) AS source_account_id,
+    COALESCE(NULLIF(trim(($9::text[])[i]), ''), 'source_observed') AS trust_level,
+    COALESCE(NULLIF(trim(($10::text[])[i]), ''), 'active') AS lifecycle_state
+  FROM generate_subscripts($4::bigint[], 1) AS s(i)
+  ORDER BY
+    ($1::text[])[i],
+    ($2::text[])[i],
+    lower(trim(($3::text[])[i])),
+    ($4::bigint[])[i] ASC,
+    ($8::bigint[])[i] DESC,
+    i DESC
+)
+INSERT INTO identity_anchors (
+  identity_id,
+  anchor_kind,
+  issuer,
+  anchor_value,
+  normalized_anchor_value,
+  source_kind,
+  source_name,
+  source_account_id,
+  trust_level,
+  lifecycle_state,
+  last_seen_at,
+  updated_at
+)
+SELECT
+  identity_id,
+  anchor_kind,
+  issuer,
+  anchor_value,
+  normalized_anchor_value,
+  source_kind,
+  source_name,
+  source_account_id,
+  trust_level,
+  lifecycle_state,
+  now(),
+  now()
+FROM input
+ON CONFLICT (anchor_kind, issuer, normalized_anchor_value)
+WHERE lifecycle_state = 'active'
+DO UPDATE SET
+  anchor_value = CASE
+    WHEN identity_anchors.identity_id = EXCLUDED.identity_id THEN EXCLUDED.anchor_value
+    ELSE identity_anchors.anchor_value
+  END,
+  source_kind = CASE
+    WHEN identity_anchors.identity_id = EXCLUDED.identity_id THEN COALESCE(EXCLUDED.source_kind, identity_anchors.source_kind)
+    ELSE identity_anchors.source_kind
+  END,
+  source_name = CASE
+    WHEN identity_anchors.identity_id = EXCLUDED.identity_id THEN COALESCE(EXCLUDED.source_name, identity_anchors.source_name)
+    ELSE identity_anchors.source_name
+  END,
+  source_account_id = CASE
+    WHEN identity_anchors.identity_id = EXCLUDED.identity_id THEN COALESCE(EXCLUDED.source_account_id, identity_anchors.source_account_id)
+    ELSE identity_anchors.source_account_id
+  END,
+  trust_level = CASE
+    WHEN identity_anchors.identity_id <> EXCLUDED.identity_id THEN identity_anchors.trust_level
+    WHEN CASE identity_anchors.trust_level
+      WHEN 'authoritative' THEN 0
+      WHEN 'manual' THEN 1
+      WHEN 'source_observed' THEN 2
+      ELSE 3
+    END <= CASE EXCLUDED.trust_level
+      WHEN 'authoritative' THEN 0
+      WHEN 'manual' THEN 1
+      WHEN 'source_observed' THEN 2
+      ELSE 3
+    END THEN identity_anchors.trust_level
+    ELSE EXCLUDED.trust_level
+  END,
+  last_seen_at = CASE
+    WHEN identity_anchors.identity_id = EXCLUDED.identity_id THEN EXCLUDED.last_seen_at
+    ELSE identity_anchors.last_seen_at
+  END,
+  updated_at = CASE
+    WHEN identity_anchors.identity_id = EXCLUDED.identity_id THEN EXCLUDED.updated_at
+    ELSE identity_anchors.updated_at
+  END
+WHERE identity_anchors.identity_id = EXCLUDED.identity_id
+  AND (
+    identity_anchors.anchor_value IS DISTINCT FROM EXCLUDED.anchor_value
+    OR identity_anchors.source_kind IS DISTINCT FROM COALESCE(EXCLUDED.source_kind, identity_anchors.source_kind)
+    OR identity_anchors.source_name IS DISTINCT FROM COALESCE(EXCLUDED.source_name, identity_anchors.source_name)
+    OR identity_anchors.source_account_id IS DISTINCT FROM COALESCE(EXCLUDED.source_account_id, identity_anchors.source_account_id)
+    OR identity_anchors.trust_level IS DISTINCT FROM (
+      CASE
+        WHEN CASE identity_anchors.trust_level
+          WHEN 'authoritative' THEN 0
+          WHEN 'manual' THEN 1
+          WHEN 'source_observed' THEN 2
+          ELSE 3
+        END <= CASE EXCLUDED.trust_level
+          WHEN 'authoritative' THEN 0
+          WHEN 'manual' THEN 1
+          WHEN 'source_observed' THEN 2
+          ELSE 3
+        END THEN identity_anchors.trust_level
+        ELSE EXCLUDED.trust_level
+      END
+    )
+  )
+`
+
+type UpsertIdentityAnchorsBulkParams struct {
+	AnchorKinds            []string `json:"anchor_kinds"`
+	Issuers                []string `json:"issuers"`
+	NormalizedAnchorValues []string `json:"normalized_anchor_values"`
+	IdentityIds            []int64  `json:"identity_ids"`
+	AnchorValues           []string `json:"anchor_values"`
+	SourceKinds            []string `json:"source_kinds"`
+	SourceNames            []string `json:"source_names"`
+	SourceAccountIds       []int64  `json:"source_account_ids"`
+	TrustLevels            []string `json:"trust_levels"`
+	LifecycleStates        []string `json:"lifecycle_states"`
+}
+
+func (q *Queries) UpsertIdentityAnchorsBulk(ctx context.Context, arg UpsertIdentityAnchorsBulkParams) (int64, error) {
+	result, err := q.db.Exec(ctx, upsertIdentityAnchorsBulk,
+		arg.AnchorKinds,
+		arg.Issuers,
+		arg.NormalizedAnchorValues,
+		arg.IdentityIds,
+		arg.AnchorValues,
+		arg.SourceKinds,
+		arg.SourceNames,
+		arg.SourceAccountIds,
+		arg.TrustLevels,
+		arg.LifecycleStates,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const upsertIdentityEmail = `-- name: UpsertIdentityEmail :one

@@ -225,6 +225,139 @@ func (q *Queries) InsertEventDedupeKey(ctx context.Context, arg InsertEventDedup
 	return i, err
 }
 
+const insertEventDedupeKeysBulk = `-- name: InsertEventDedupeKeysBulk :many
+WITH input AS (
+  SELECT
+    i::bigint AS ord,
+    ($1::text[])[i] AS source_kind,
+    NULLIF(($2::bigint[])[i], 0) AS source_id,
+    ($3::text[])[i] AS source_name,
+    ($4::bytea[])[i] AS dedupe_hash,
+    ($5::text[])[i] AS dedupe_key,
+    ($6::timestamptz[])[i] AS event_received_at,
+    ($7::uuid[])[i] AS event_id
+  FROM generate_subscripts($7::uuid[], 1) AS s(i)
+),
+deduped AS (
+  SELECT
+    d.source_kind,
+    d.source_id,
+    d.source_name,
+    d.dedupe_hash,
+    d.dedupe_key,
+    d.event_received_at,
+    d.event_id,
+    c.batch_count
+  FROM (
+    SELECT DISTINCT ON (source_kind, source_name, dedupe_hash)
+      source_kind,
+      source_id,
+      source_name,
+      dedupe_hash,
+      dedupe_key,
+      event_received_at,
+      event_id
+    FROM input
+    ORDER BY source_kind, source_name, dedupe_hash, ord ASC
+  ) d
+  JOIN (
+    SELECT source_kind, source_name, dedupe_hash, count(*)::bigint AS batch_count
+    FROM input
+    GROUP BY source_kind, source_name, dedupe_hash
+  ) c
+    ON c.source_kind = d.source_kind
+   AND c.source_name = d.source_name
+   AND c.dedupe_hash = d.dedupe_hash
+),
+upserted AS (
+  INSERT INTO event_dedupe_keys (
+    source_kind,
+    source_id,
+    source_name,
+    dedupe_hash,
+    dedupe_key,
+    event_received_at,
+    event_id,
+    duplicate_count
+  )
+  SELECT
+    d.source_kind,
+    d.source_id,
+    d.source_name,
+    d.dedupe_hash,
+    d.dedupe_key,
+    d.event_received_at,
+    d.event_id,
+    d.batch_count - 1
+  FROM deduped d
+  ON CONFLICT (source_kind, source_name, dedupe_hash) DO UPDATE SET
+    last_seen_at = now(),
+    duplicate_count = event_dedupe_keys.duplicate_count + (EXCLUDED.duplicate_count + 1)
+  RETURNING source_kind, source_name, dedupe_hash, event_id, event_received_at
+)
+SELECT
+  i.ord::bigint AS ord,
+  (u.event_id = i.event_id)::boolean AS inserted,
+  u.event_id,
+  u.event_received_at
+FROM input i
+JOIN upserted u
+  ON u.source_kind = i.source_kind
+ AND u.source_name = i.source_name
+ AND u.dedupe_hash = i.dedupe_hash
+ORDER BY i.ord ASC
+`
+
+type InsertEventDedupeKeysBulkParams struct {
+	SourceKinds      []string             `json:"source_kinds"`
+	SourceIds        []int64              `json:"source_ids"`
+	SourceNames      []string             `json:"source_names"`
+	DedupeHashes     [][]byte             `json:"dedupe_hashes"`
+	DedupeKeys       []string             `json:"dedupe_keys"`
+	EventReceivedAts []pgtype.Timestamptz `json:"event_received_ats"`
+	EventIds         []pgtype.UUID        `json:"event_ids"`
+}
+
+type InsertEventDedupeKeysBulkRow struct {
+	Ord             int64              `json:"ord"`
+	Inserted        bool               `json:"inserted"`
+	EventID         pgtype.UUID        `json:"event_id"`
+	EventReceivedAt pgtype.Timestamptz `json:"event_received_at"`
+}
+
+func (q *Queries) InsertEventDedupeKeysBulk(ctx context.Context, arg InsertEventDedupeKeysBulkParams) ([]InsertEventDedupeKeysBulkRow, error) {
+	rows, err := q.db.Query(ctx, insertEventDedupeKeysBulk,
+		arg.SourceKinds,
+		arg.SourceIds,
+		arg.SourceNames,
+		arg.DedupeHashes,
+		arg.DedupeKeys,
+		arg.EventReceivedAts,
+		arg.EventIds,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []InsertEventDedupeKeysBulkRow
+	for rows.Next() {
+		var i InsertEventDedupeKeysBulkRow
+		if err := rows.Scan(
+			&i.Ord,
+			&i.Inserted,
+			&i.EventID,
+			&i.EventReceivedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const insertEventTarget = `-- name: InsertEventTarget :exec
 INSERT INTO event_targets (
   event_received_at,
@@ -281,6 +414,210 @@ func (q *Queries) InsertEventTarget(ctx context.Context, arg InsertEventTargetPa
 		arg.IdentityID,
 		arg.SaasAppID,
 		arg.Envelope,
+	)
+	return err
+}
+
+const insertEventTargetsBulk = `-- name: InsertEventTargetsBulk :exec
+INSERT INTO event_targets (
+  event_received_at,
+  event_id,
+  ordinal,
+  role,
+  target_kind,
+  target_id,
+  target_name,
+  target_email,
+  identity_id,
+  saas_app_id,
+  envelope
+)
+SELECT
+  ($1::timestamptz[])[i],
+  ($2::uuid[])[i],
+  ($3::int[])[i],
+  ($4::text[])[i],
+  ($5::text[])[i],
+  ($6::text[])[i],
+  ($7::text[])[i],
+  ($8::text[])[i],
+  NULLIF(($9::bigint[])[i], 0),
+  NULLIF(($10::bigint[])[i], 0),
+  ($11::jsonb[])[i]
+FROM generate_subscripts($2::uuid[], 1) AS s(i)
+`
+
+type InsertEventTargetsBulkParams struct {
+	EventReceivedAts []pgtype.Timestamptz `json:"event_received_ats"`
+	EventIds         []pgtype.UUID        `json:"event_ids"`
+	Ordinals         []int32              `json:"ordinals"`
+	Roles            []string             `json:"roles"`
+	TargetKinds      []string             `json:"target_kinds"`
+	TargetIds        []string             `json:"target_ids"`
+	TargetNames      []string             `json:"target_names"`
+	TargetEmails     []string             `json:"target_emails"`
+	IdentityIds      []int64              `json:"identity_ids"`
+	SaasAppIds       []int64              `json:"saas_app_ids"`
+	Envelopes        [][]byte             `json:"envelopes"`
+}
+
+func (q *Queries) InsertEventTargetsBulk(ctx context.Context, arg InsertEventTargetsBulkParams) error {
+	_, err := q.db.Exec(ctx, insertEventTargetsBulk,
+		arg.EventReceivedAts,
+		arg.EventIds,
+		arg.Ordinals,
+		arg.Roles,
+		arg.TargetKinds,
+		arg.TargetIds,
+		arg.TargetNames,
+		arg.TargetEmails,
+		arg.IdentityIds,
+		arg.SaasAppIds,
+		arg.Envelopes,
+	)
+	return err
+}
+
+const insertEventsBulk = `-- name: InsertEventsBulk :exec
+INSERT INTO events (
+  id,
+  received_at,
+  occurred_at,
+  observed_at,
+  ingest_id,
+  source_kind,
+  source_id,
+  source_name,
+  channel,
+  provider_event_id,
+  dedupe_key,
+  dedupe_hash,
+  event_type,
+  category,
+  action,
+  severity,
+  actor_kind,
+  actor_id,
+  actor_email,
+  actor_display_name,
+  target_kind,
+  target_id,
+  target_name,
+  target_ref,
+  outcome,
+  ip,
+  user_agent,
+  identity_id,
+  saas_app_id,
+  envelope,
+  raw,
+  trace_id
+)
+SELECT
+  ($1::uuid[])[i],
+  ($2::timestamptz[])[i],
+  ($3::timestamptz[])[i],
+  ($4::timestamptz[])[i],
+  NULLIF(($5::bigint[])[i], 0),
+  ($6::text[])[i],
+  NULLIF(($7::bigint[])[i], 0),
+  ($8::text[])[i],
+  ($9::text[])[i],
+  ($10::text[])[i],
+  ($11::text[])[i],
+  ($12::bytea[])[i],
+  ($13::text[])[i],
+  ($14::text[])[i],
+  ($15::text[])[i],
+  ($16::smallint[])[i],
+  ($17::text[])[i],
+  ($18::text[])[i],
+  ($19::text[])[i],
+  ($20::text[])[i],
+  ($21::text[])[i],
+  ($22::text[])[i],
+  ($23::text[])[i],
+  ($24::jsonb[])[i],
+  ($25::text[])[i],
+  NULLIF(($26::text[])[i], '')::inet,
+  ($27::text[])[i],
+  NULLIF(($28::bigint[])[i], 0),
+  NULLIF(($29::bigint[])[i], 0),
+  ($30::jsonb[])[i],
+  ($31::jsonb[])[i],
+  ($32::text[])[i]
+FROM generate_subscripts($1::uuid[], 1) AS s(i)
+`
+
+type InsertEventsBulkParams struct {
+	Ids               []pgtype.UUID        `json:"ids"`
+	ReceivedAts       []pgtype.Timestamptz `json:"received_ats"`
+	OccurredAts       []pgtype.Timestamptz `json:"occurred_ats"`
+	ObservedAts       []pgtype.Timestamptz `json:"observed_ats"`
+	IngestIds         []int64              `json:"ingest_ids"`
+	SourceKinds       []string             `json:"source_kinds"`
+	SourceIds         []int64              `json:"source_ids"`
+	SourceNames       []string             `json:"source_names"`
+	Channels          []string             `json:"channels"`
+	ProviderEventIds  []string             `json:"provider_event_ids"`
+	DedupeKeys        []string             `json:"dedupe_keys"`
+	DedupeHashes      [][]byte             `json:"dedupe_hashes"`
+	EventTypes        []string             `json:"event_types"`
+	Categories        []string             `json:"categories"`
+	Actions           []string             `json:"actions"`
+	Severities        []int16              `json:"severities"`
+	ActorKinds        []string             `json:"actor_kinds"`
+	ActorIds          []string             `json:"actor_ids"`
+	ActorEmails       []string             `json:"actor_emails"`
+	ActorDisplayNames []string             `json:"actor_display_names"`
+	TargetKinds       []string             `json:"target_kinds"`
+	TargetIds         []string             `json:"target_ids"`
+	TargetNames       []string             `json:"target_names"`
+	TargetRefs        [][]byte             `json:"target_refs"`
+	Outcomes          []string             `json:"outcomes"`
+	IpTexts           []string             `json:"ip_texts"`
+	UserAgents        []string             `json:"user_agents"`
+	IdentityIds       []int64              `json:"identity_ids"`
+	SaasAppIds        []int64              `json:"saas_app_ids"`
+	Envelopes         [][]byte             `json:"envelopes"`
+	Raws              [][]byte             `json:"raws"`
+	TraceIds          []string             `json:"trace_ids"`
+}
+
+func (q *Queries) InsertEventsBulk(ctx context.Context, arg InsertEventsBulkParams) error {
+	_, err := q.db.Exec(ctx, insertEventsBulk,
+		arg.Ids,
+		arg.ReceivedAts,
+		arg.OccurredAts,
+		arg.ObservedAts,
+		arg.IngestIds,
+		arg.SourceKinds,
+		arg.SourceIds,
+		arg.SourceNames,
+		arg.Channels,
+		arg.ProviderEventIds,
+		arg.DedupeKeys,
+		arg.DedupeHashes,
+		arg.EventTypes,
+		arg.Categories,
+		arg.Actions,
+		arg.Severities,
+		arg.ActorKinds,
+		arg.ActorIds,
+		arg.ActorEmails,
+		arg.ActorDisplayNames,
+		arg.TargetKinds,
+		arg.TargetIds,
+		arg.TargetNames,
+		arg.TargetRefs,
+		arg.Outcomes,
+		arg.IpTexts,
+		arg.UserAgents,
+		arg.IdentityIds,
+		arg.SaasAppIds,
+		arg.Envelopes,
+		arg.Raws,
+		arg.TraceIds,
 	)
 	return err
 }

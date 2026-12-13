@@ -6,10 +6,10 @@ import (
 	"strings"
 
 	"github.com/labstack/echo/v5"
-	connregistry "github.com/open-sspm/open-sspm/internal/connectors/registry"
 	"github.com/open-sspm/open-sspm/internal/db/gen"
 	"github.com/open-sspm/open-sspm/internal/http/viewmodels"
 	"github.com/open-sspm/open-sspm/internal/http/views"
+	"golang.org/x/sync/errgroup"
 )
 
 // HandleDashboard renders the dashboard page.
@@ -17,109 +17,122 @@ func (h *Handlers) HandleDashboard(c *echo.Context) error {
 	addVary(c, "HX-Request", "HX-Target")
 
 	ctx := c.Request().Context()
-	layout, stateView, err := h.LayoutData(ctx, c, "Posture")
-	if err != nil {
-		return h.RenderError(c, err)
-	}
-
-	identityCount, err := h.dashboardIdentityCount(ctx, stateView)
-	if err != nil {
-		return h.RenderError(c, err)
-	}
-
-	discoveryAppCount, err := h.dashboardDiscoveryAppCount(ctx, stateView)
-	if err != nil {
-		return h.RenderError(c, err)
-	}
-
-	appAssetCount, err := h.dashboardAppAssetCount(ctx, stateView)
-	if err != nil {
-		return h.RenderError(c, err)
-	}
-
-	credentialsAttention, err := h.dashboardCredentialsAttention(ctx)
-	if err != nil {
-		return h.RenderError(c, err)
-	}
-
-	unreviewedDiscoveryApps, err := h.dashboardUnreviewedDiscoveryAppCount(ctx, stateView)
-	if err != nil {
-		return h.RenderError(c, err)
-	}
-
-	suspendedHumanIdentities, err := h.dashboardSuspendedHumanIdentityCount(ctx, stateView)
-	if err != nil {
-		return h.RenderError(c, err)
-	}
-
-	var connectorStates []connregistry.ConnectorState
-	if h.Registry != nil {
-		connectorStates, err = h.Registry.LoadStates(ctx, h.Q)
+	isPartial := isHX(c) && isHXTarget(c, "dashboard-content")
+	var (
+		layout    viewmodels.LayoutData
+		stateView connectorStateView
+		err       error
+	)
+	if isPartial {
+		stateView, err = h.LoadConnectorStateView(ctx)
+		if err != nil {
+			return h.RenderError(c, err)
+		}
+		layout = h.PartialLayoutData(c, "Posture")
+	} else {
+		layout, stateView, err = h.LayoutData(ctx, c, "Posture")
 		if err != nil {
 			return h.RenderError(c, err)
 		}
 	}
 
-	connectorHealth, err := buildConnectorHealthViewData(h.Cfg, h.Q, ctx, connectorStates, h.Syncer != nil)
-	if err != nil {
+	var (
+		identityCount            int64
+		suspendedHumanIdentities int64
+		discoveryAppCount        int64
+		unreviewedDiscoveryApps  int64
+		appAssetCount            int64
+		credentialsAttention     viewmodels.DashboardCredentialsAttention
+		connectorHealth          viewmodels.ConnectorHealthViewData
+		rulesetSummaries         []gen.ListFindingRulesetSummariesRow
+	)
+
+	g, gctx := errgroup.WithContext(ctx)
+
+	g.Go(func() error {
+		total, suspended, err := h.dashboardIdentitySummary(gctx, stateView)
+		if err != nil {
+			return err
+		}
+		identityCount = total
+		suspendedHumanIdentities = suspended
+		return nil
+	})
+	g.Go(func() error {
+		total, unreviewed, err := h.dashboardDiscoverySummary(gctx, stateView)
+		if err != nil {
+			return err
+		}
+		discoveryAppCount = total
+		unreviewedDiscoveryApps = unreviewed
+		return nil
+	})
+	g.Go(func() error {
+		count, err := h.dashboardAppAssetCount(gctx, stateView)
+		if err != nil {
+			return err
+		}
+		appAssetCount = count
+		return nil
+	})
+	g.Go(func() error {
+		att, err := h.dashboardCredentialsAttention(gctx)
+		if err != nil {
+			return err
+		}
+		credentialsAttention = att
+		return nil
+	})
+	g.Go(func() error {
+		health, err := buildConnectorHealthViewData(h.Cfg, h.Q, gctx, stateView.States(), h.Syncer != nil)
+		if err != nil {
+			return err
+		}
+		connectorHealth = health
+		return nil
+	})
+	g.Go(func() error {
+		rows, err := h.Q.ListFindingRulesetSummaries(gctx)
+		if err != nil {
+			return err
+		}
+		rulesetSummaries = rows
+		return nil
+	})
+
+	if err := g.Wait(); err != nil {
 		return h.RenderError(c, err)
 	}
 
-	rulesets, err := h.Q.ListRulesets(ctx)
-	if err != nil {
-		return h.RenderError(c, err)
-	}
-
-	frameworkPosture := make([]viewmodels.DashboardFrameworkPostureItem, 0, 5)
+	frameworkPosture := make([]viewmodels.DashboardFrameworkPostureItem, 0, len(rulesetSummaries))
 	findingSeverity := viewmodels.DashboardFindingSeverity{}
-	for _, rs := range rulesets {
-		if strings.TrimSpace(rs.Status) != "active" {
+	for _, row := range rulesetSummaries {
+		findingSeverity.Evaluated += row.EvaluatedRules
+		findingSeverity.Open += row.OpenFail
+		findingSeverity.Critical += row.CriticalFail
+		findingSeverity.High += row.HighFail
+		findingSeverity.Medium += row.MediumFail
+		findingSeverity.Low += row.LowFail
+		findingSeverity.Informational += row.InfoFail
+
+		if row.TotalRules == 0 || row.EvaluatedRules == 0 {
 			continue
 		}
 
-		scopeKind := strings.TrimSpace(rs.ScopeKind)
-		var sourceKind string
-		switch scopeKind {
-		case "global":
-		case "connector_instance":
-			if rs.ConnectorKind.Valid {
-				sourceKind = strings.TrimSpace(rs.ConnectorKind.String)
-			}
-			if sourceKind == "" {
-				continue
-			}
-		default:
-			continue
-		}
-
-		rows, err := h.Q.ListFindingRulesetCurrentByRulesetKey(ctx, gen.ListFindingRulesetCurrentByRulesetKeyParams{
-			ScopeKind:  scopeKind,
-			SourceKind: sourceKind,
-			SourceName: "",
-			Key:        strings.TrimSpace(rs.Key),
-		})
-		if err != nil {
-			return h.RenderError(c, err)
-		}
-		counts := dashboardFrameworkPostureCounts(rows)
-		dashboardAccumulateFindingSeverity(&findingSeverity, rows)
-		if counts.TotalRules == 0 || counts.EvaluatedRules == 0 {
-			continue
-		}
-
-		name := strings.TrimSpace(rs.Name)
+		key := strings.TrimSpace(row.RulesetKey)
+		name := strings.TrimSpace(row.RulesetName)
 		if name == "" {
-			name = strings.TrimSpace(rs.Key)
+			name = key
 		}
 
 		frameworkPosture = append(frameworkPosture, viewmodels.DashboardFrameworkPostureItem{
-			Key:         strings.TrimSpace(rs.Key),
+			Key:         key,
 			Name:        name,
-			PassedCount: counts.PassedRules,
-			TotalCount:  counts.TotalRules,
-			PassPercent: dashboardPercent(counts.PassedRules, counts.TotalRules),
+			PassedCount: row.PassedRules,
+			TotalCount:  row.TotalRules,
+			PassPercent: dashboardPercent(row.PassedRules, row.TotalRules),
 			BadgeLabel:  dashboardFrameworkBadgeLabel(name),
-			Href:        "/findings/rulesets/" + strings.TrimSpace(rs.Key),
+			Href:        "/findings/rulesets/" + key,
 		})
 	}
 
@@ -149,7 +162,7 @@ func (h *Handlers) HandleDashboard(c *echo.Context) error {
 		FrameworkPosture:           frameworkPosture,
 	}
 
-	if isHX(c) && isHXTarget(c, "dashboard-content") {
+	if isPartial {
 		return h.RenderComponent(c, views.DashboardContent(data))
 	}
 	return h.RenderComponent(c, views.DashboardPage(data))
@@ -180,59 +193,34 @@ func dashboardAccumulateFindingSeverity(summary *viewmodels.DashboardFindingSeve
 	}
 }
 
-type dashboardPostureCounts struct {
-	TotalRules     int64
-	PassedRules    int64
-	EvaluatedRules int64
-}
-
-func dashboardFrameworkPostureCounts(rows []gen.ListFindingRulesetCurrentByRulesetKeyRow) dashboardPostureCounts {
-	counts := dashboardPostureCounts{TotalRules: int64(len(rows))}
-	for _, row := range rows {
-		if !row.CurrentEvaluatedAt.Valid {
-			continue
-		}
-		counts.EvaluatedRules++
-		if strings.TrimSpace(row.CurrentStatus) == "pass" {
-			counts.PassedRules++
-		}
-	}
-	return counts
-}
-
-func (h *Handlers) dashboardIdentityCount(ctx context.Context, stateView connectorStateView) (int64, error) {
+func (h *Handlers) dashboardIdentitySummary(ctx context.Context, stateView connectorStateView) (int64, int64, error) {
 	sourcePairs := availableIdentitySourcePairs(stateView)
 	if len(sourcePairs) == 0 {
-		return 0, nil
+		return 0, 0, nil
 	}
 
 	configuredKinds, configuredNames := identityConfiguredSourcePairs(sourcePairs)
-	return h.Q.CountIdentitiesInventoryByFilters(ctx, gen.CountIdentitiesInventoryByFiltersParams{
+	summary, err := h.Q.SummarizeIdentitiesForDashboard(ctx, gen.SummarizeIdentitiesForDashboardParams{
 		ConfiguredSourceKinds: configuredKinds,
 		ConfiguredSourceNames: configuredNames,
 	})
+	if err != nil {
+		return 0, 0, err
+	}
+	return summary.TotalCount, summary.SuspendedHumanCount, nil
 }
 
-func (h *Handlers) dashboardDiscoveryAppCount(ctx context.Context, stateView connectorStateView) (int64, error) {
+func (h *Handlers) dashboardDiscoverySummary(ctx context.Context, stateView connectorStateView) (int64, int64, error) {
 	sourceOptions := discoverySourceOptions(stateView)
 	if len(sourceOptions) == 0 {
-		return 0, nil
+		return 0, 0, nil
 	}
 
-	// Empty source filters count across all configured, discovery-enabled sources; SQL enforces that scope.
-	return h.Q.CountSaaSAppsByFilters(ctx, gen.CountSaaSAppsByFiltersParams{})
-}
-
-func (h *Handlers) dashboardUnreviewedDiscoveryAppCount(ctx context.Context, stateView connectorStateView) (int64, error) {
-	sourceOptions := discoverySourceOptions(stateView)
-	if len(sourceOptions) == 0 {
-		return 0, nil
+	summary, err := h.Q.SummarizeDiscoveryAppsForDashboard(ctx)
+	if err != nil {
+		return 0, 0, err
 	}
-
-	// Empty source filters count across all configured, discovery-enabled sources; SQL enforces that scope.
-	return h.Q.CountSaaSAppsByFilters(ctx, gen.CountSaaSAppsByFiltersParams{
-		ReviewDisposition: "unreviewed",
-	})
+	return summary.TotalCount, summary.UnreviewedCount, nil
 }
 
 func (h *Handlers) dashboardCredentialsAttention(ctx context.Context) (viewmodels.DashboardCredentialsAttention, error) {
@@ -246,24 +234,6 @@ func (h *Handlers) dashboardCredentialsAttention(ctx context.Context) (viewmodel
 		Critical: summary.Critical,
 		High:     summary.High,
 	}, nil
-}
-
-func (h *Handlers) dashboardSuspendedHumanIdentityCount(ctx context.Context, stateView connectorStateView) (int64, error) {
-	sourcePairs := availableIdentitySourcePairs(stateView)
-	if len(sourcePairs) == 0 {
-		return 0, nil
-	}
-
-	configuredKinds, configuredNames := identityConfiguredSourcePairs(sourcePairs)
-	summary, err := h.Q.SummarizeIdentitiesInventoryByFilters(ctx, gen.SummarizeIdentitiesInventoryByFiltersParams{
-		ConfiguredSourceKinds: configuredKinds,
-		ConfiguredSourceNames: configuredNames,
-		IdentityType:          "human",
-	})
-	if err != nil {
-		return 0, err
-	}
-	return summary.SuspendedCount, nil
 }
 
 func (h *Handlers) dashboardAppAssetCount(ctx context.Context, stateView connectorStateView) (int64, error) {

@@ -73,6 +73,7 @@ func (s *Scheduler) Wake(ctx context.Context, wakeup Wakeup) (bool, error) {
 		}
 		return false, fmt.Errorf("create tail job: %w", err)
 	}
+	_ = s.q.NotifyTailSyncJobs(ctx)
 	return true, nil
 }
 

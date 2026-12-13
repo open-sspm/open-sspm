@@ -21,15 +21,30 @@ import (
 	"github.com/open-sspm/open-sspm/internal/http/querystate"
 	"github.com/open-sspm/open-sspm/internal/http/viewmodels"
 	"github.com/open-sspm/open-sspm/internal/http/views"
+	"golang.org/x/sync/errgroup"
 )
 
 func (h *Handlers) HandleAppAssets(c *echo.Context) error {
 	addVary(c, "HX-Request", "HX-Target")
 
 	ctx := c.Request().Context()
-	layout, stateView, err := h.LayoutData(ctx, c, "App Assets")
-	if err != nil {
-		return h.RenderError(c, err)
+	isPartial := isHX(c) && isHXTarget(c, "app-assets-results")
+	var (
+		layout    viewmodels.LayoutData
+		stateView connectorStateView
+		err       error
+	)
+	if isPartial {
+		stateView, err = h.LoadConnectorStateView(ctx)
+		if err != nil {
+			return h.RenderError(c, err)
+		}
+		layout = h.PartialLayoutData(c, "App Assets")
+	} else {
+		layout, stateView, err = h.LayoutData(ctx, c, "App Assets")
+		if err != nil {
+			return h.RenderError(c, err)
+		}
 	}
 
 	sources := availableProgrammaticSources(stateView)
@@ -78,50 +93,121 @@ func (h *Handlers) HandleAppAssets(c *echo.Context) error {
 
 	if len(activeSources) == 1 {
 		source := activeSources[0]
-		totalCount, err = h.Q.CountAppAssetsBySourceAndQueryAndKind(ctx, gen.CountAppAssetsBySourceAndQueryAndKindParams{
-			SourceKind: source.SourceKind,
-			SourceName: source.SourceName,
-			AssetKind:  queryState.AssetKind,
-			Query:      queryState.Q,
-		})
-		if err != nil {
-			return h.RenderError(c, err)
-		}
-
-		pagination = newPaginatedListState(totalCount, page, perPage)
-		assets, err = h.Q.ListAppAssetsPageBySourceAndQueryAndKind(ctx, gen.ListAppAssetsPageBySourceAndQueryAndKindParams{
-			SourceKind: source.SourceKind,
-			SourceName: source.SourceName,
-			AssetKind:  queryState.AssetKind,
-			Query:      queryState.Q,
-			PageLimit:  int32(perPage),
-			PageOffset: int32(pagination.Offset()),
-		})
-		if err != nil {
-			return h.RenderError(c, err)
+		if page <= 1 {
+			g, gctx := errgroup.WithContext(ctx)
+			g.Go(func() error {
+				cnt, err := h.Q.CountAppAssetsBySourceAndQueryAndKind(gctx, gen.CountAppAssetsBySourceAndQueryAndKindParams{
+					SourceKind: source.SourceKind,
+					SourceName: source.SourceName,
+					AssetKind:  queryState.AssetKind,
+					Query:      queryState.Q,
+				})
+				if err != nil {
+					return err
+				}
+				totalCount = cnt
+				return nil
+			})
+			g.Go(func() error {
+				rows, err := h.Q.ListAppAssetsPageBySourceAndQueryAndKind(gctx, gen.ListAppAssetsPageBySourceAndQueryAndKindParams{
+					SourceKind: source.SourceKind,
+					SourceName: source.SourceName,
+					AssetKind:  queryState.AssetKind,
+					Query:      queryState.Q,
+					PageLimit:  int32(perPage),
+					PageOffset: 0,
+				})
+				if err != nil {
+					return err
+				}
+				assets = rows
+				return nil
+			})
+			if err := g.Wait(); err != nil {
+				return h.RenderError(c, err)
+			}
+			pagination = newPaginatedListState(totalCount, page, perPage)
+		} else {
+			totalCount, err = h.Q.CountAppAssetsBySourceAndQueryAndKind(ctx, gen.CountAppAssetsBySourceAndQueryAndKindParams{
+				SourceKind: source.SourceKind,
+				SourceName: source.SourceName,
+				AssetKind:  queryState.AssetKind,
+				Query:      queryState.Q,
+			})
+			if err != nil {
+				return h.RenderError(c, err)
+			}
+			pagination = newPaginatedListState(totalCount, page, perPage)
+			assets, err = h.Q.ListAppAssetsPageBySourceAndQueryAndKind(ctx, gen.ListAppAssetsPageBySourceAndQueryAndKindParams{
+				SourceKind: source.SourceKind,
+				SourceName: source.SourceName,
+				AssetKind:  queryState.AssetKind,
+				Query:      queryState.Q,
+				PageLimit:  int32(perPage),
+				PageOffset: int32(pagination.Offset()),
+			})
+			if err != nil {
+				return h.RenderError(c, err)
+			}
 		}
 	} else {
 		sourceKinds, sourceNames := programmaticConfiguredSourcePairs(activeSources)
-		totalCount, err = h.Q.CountAppAssetsBySourcesAndQueryAndKind(ctx, gen.CountAppAssetsBySourcesAndQueryAndKindParams{
-			ConfiguredSourceKinds: sourceKinds,
-			ConfiguredSourceNames: sourceNames,
-			AssetKind:             queryState.AssetKind,
-			Query:                 queryState.Q,
-		})
-		if err != nil {
-			return h.RenderError(c, err)
-		}
-		pagination = newPaginatedListState(totalCount, page, perPage)
-		assets, err = h.Q.ListAppAssetsPageBySourcesAndQueryAndKind(ctx, gen.ListAppAssetsPageBySourcesAndQueryAndKindParams{
-			ConfiguredSourceKinds: sourceKinds,
-			ConfiguredSourceNames: sourceNames,
-			AssetKind:             queryState.AssetKind,
-			Query:                 queryState.Q,
-			PageLimit:             int32(perPage),
-			PageOffset:            int32(pagination.Offset()),
-		})
-		if err != nil {
-			return h.RenderError(c, err)
+		if page <= 1 {
+			g, gctx := errgroup.WithContext(ctx)
+			g.Go(func() error {
+				cnt, err := h.Q.CountAppAssetsBySourcesAndQueryAndKind(gctx, gen.CountAppAssetsBySourcesAndQueryAndKindParams{
+					ConfiguredSourceKinds: sourceKinds,
+					ConfiguredSourceNames: sourceNames,
+					AssetKind:             queryState.AssetKind,
+					Query:                 queryState.Q,
+				})
+				if err != nil {
+					return err
+				}
+				totalCount = cnt
+				return nil
+			})
+			g.Go(func() error {
+				rows, err := h.Q.ListAppAssetsPageBySourcesAndQueryAndKind(gctx, gen.ListAppAssetsPageBySourcesAndQueryAndKindParams{
+					ConfiguredSourceKinds: sourceKinds,
+					ConfiguredSourceNames: sourceNames,
+					AssetKind:             queryState.AssetKind,
+					Query:                 queryState.Q,
+					PageLimit:             int32(perPage),
+					PageOffset:            0,
+				})
+				if err != nil {
+					return err
+				}
+				assets = rows
+				return nil
+			})
+			if err := g.Wait(); err != nil {
+				return h.RenderError(c, err)
+			}
+			pagination = newPaginatedListState(totalCount, page, perPage)
+		} else {
+			totalCount, err = h.Q.CountAppAssetsBySourcesAndQueryAndKind(ctx, gen.CountAppAssetsBySourcesAndQueryAndKindParams{
+				ConfiguredSourceKinds: sourceKinds,
+				ConfiguredSourceNames: sourceNames,
+				AssetKind:             queryState.AssetKind,
+				Query:                 queryState.Q,
+			})
+			if err != nil {
+				return h.RenderError(c, err)
+			}
+			pagination = newPaginatedListState(totalCount, page, perPage)
+			assets, err = h.Q.ListAppAssetsPageBySourcesAndQueryAndKind(ctx, gen.ListAppAssetsPageBySourcesAndQueryAndKindParams{
+				ConfiguredSourceKinds: sourceKinds,
+				ConfiguredSourceNames: sourceNames,
+				AssetKind:             queryState.AssetKind,
+				Query:                 queryState.Q,
+				PageLimit:             int32(perPage),
+				PageOffset:            int32(pagination.Offset()),
+			})
+			if err != nil {
+				return h.RenderError(c, err)
+			}
 		}
 	}
 
@@ -162,35 +248,60 @@ func (h *Handlers) HandleAppAssets(c *echo.Context) error {
 		refToAssetID[credentialSourceRefKey(assetSourceKind, assetSourceName, refKind, refExternalID)] = asset.ID
 	}
 
-	if len(assetIDs) > 0 {
-		owners, err := h.Q.ListAppAssetOwnersByAssetIDs(ctx, assetIDs)
-		if err != nil {
+	if len(assetIDs) > 0 || len(refGroups) > 0 {
+		var (
+			owners      []gen.AppAssetOwner
+			groupCounts = make([][]gen.ListCredentialArtifactCountsByAssetRefRow, 0, len(refGroups))
+			groupOrder  = make([]*sourceCredentialRefs, 0, len(refGroups))
+		)
+		for _, group := range refGroups {
+			if len(group.refKinds) == 0 {
+				continue
+			}
+			groupOrder = append(groupOrder, group)
+		}
+		groupCounts = make([][]gen.ListCredentialArtifactCountsByAssetRefRow, len(groupOrder))
+
+		g, gctx := errgroup.WithContext(ctx)
+		if len(assetIDs) > 0 {
+			g.Go(func() error {
+				rows, err := h.Q.ListAppAssetOwnersByAssetIDs(gctx, assetIDs)
+				if err != nil {
+					return err
+				}
+				owners = rows
+				return nil
+			})
+		}
+		for idx, group := range groupOrder {
+			g.Go(func() error {
+				countRows, err := h.Q.ListCredentialArtifactCountsByAssetRef(gctx, gen.ListCredentialArtifactCountsByAssetRefParams{
+					SourceKind:          group.sourceKind,
+					SourceName:          group.sourceName,
+					AssetRefKinds:       group.refKinds,
+					AssetRefExternalIds: group.refExternalIDs,
+				})
+				if err != nil {
+					return err
+				}
+				groupCounts[idx] = countRows
+				return nil
+			})
+		}
+		if err := g.Wait(); err != nil {
 			return h.RenderError(c, err)
 		}
 		for _, owner := range owners {
 			ownerCounts[owner.AppAssetID]++
 		}
-	}
-
-	for _, group := range refGroups {
-		if len(group.refKinds) == 0 {
-			continue
-		}
-		countRows, err := h.Q.ListCredentialArtifactCountsByAssetRef(ctx, gen.ListCredentialArtifactCountsByAssetRefParams{
-			SourceKind:          group.sourceKind,
-			SourceName:          group.sourceName,
-			AssetRefKinds:       group.refKinds,
-			AssetRefExternalIds: group.refExternalIDs,
-		})
-		if err != nil {
-			return h.RenderError(c, err)
-		}
-		for _, row := range countRows {
-			assetID, ok := refToAssetID[credentialSourceRefKey(group.sourceKind, group.sourceName, row.AssetRefKind, row.AssetRefExternalID)]
-			if !ok {
-				continue
+		for idx, group := range groupOrder {
+			for _, row := range groupCounts[idx] {
+				assetID, ok := refToAssetID[credentialSourceRefKey(group.sourceKind, group.sourceName, row.AssetRefKind, row.AssetRefExternalID)]
+				if !ok {
+					continue
+				}
+				credentialCounts[assetID] = int(row.CredentialCount)
 			}
-			credentialCounts[assetID] = int(row.CredentialCount)
 		}
 	}
 
@@ -369,9 +480,23 @@ func (h *Handlers) HandleCredentials(c *echo.Context) error {
 	addVary(c, "HX-Request", "HX-Target")
 
 	ctx := c.Request().Context()
-	layout, stateView, err := h.LayoutData(ctx, c, "Credentials")
-	if err != nil {
-		return h.RenderError(c, err)
+	isPartial := isHX(c) && isHXTarget(c, "credentials-results")
+	var (
+		layout    viewmodels.LayoutData
+		stateView connectorStateView
+		err       error
+	)
+	if isPartial {
+		stateView, err = h.LoadConnectorStateView(ctx)
+		if err != nil {
+			return h.RenderError(c, err)
+		}
+		layout = h.PartialLayoutData(c, "Credentials")
+	} else {
+		layout, stateView, err = h.LayoutData(ctx, c, "Credentials")
+		if err != nil {
+			return h.RenderError(c, err)
+		}
 	}
 
 	sources := availableProgrammaticSources(stateView)
@@ -413,63 +538,110 @@ func (h *Handlers) HandleCredentials(c *echo.Context) error {
 
 	if len(activeSources) == 1 {
 		source := activeSources[0]
-		totalCount, err = h.Q.CountCredentialArtifactsBySourceAndQueryAndFilters(ctx, gen.CountCredentialArtifactsBySourceAndQueryAndFiltersParams{
-			EvaluatedAt:     evaluatedAt,
-			SourceKind:      source.SourceKind,
-			SourceName:      source.SourceName,
-			CredentialKinds: credentialKinds,
-			Status:          queryState.Status,
-			RiskLevels:      riskLevels,
-			ExpiryState:     queryState.ExpiryState,
-			ExpiresInDays:   int32(queryState.ExpiresInDays),
-			Owner:           ownerFilter,
-			Asset:           queryState.Asset,
-			NewerDays:       int32(queryState.NewerThanDays),
-			Query:           queryState.Q,
+		var (
+			rows    []gen.ListCredentialArtifactsPageBySourceAndQueryAndFiltersRow
+			summary gen.SummarizeCredentialsBySourceAndQueryRow
+		)
+		g, gctx := errgroup.WithContext(ctx)
+		if page > 1 {
+			g.Go(func() error {
+				cnt, err := h.Q.CountCredentialArtifactsBySourceAndQueryAndFilters(gctx, gen.CountCredentialArtifactsBySourceAndQueryAndFiltersParams{
+					EvaluatedAt:     evaluatedAt,
+					SourceKind:      source.SourceKind,
+					SourceName:      source.SourceName,
+					CredentialKinds: credentialKinds,
+					Status:          queryState.Status,
+					RiskLevels:      riskLevels,
+					ExpiryState:     queryState.ExpiryState,
+					ExpiresInDays:   int32(queryState.ExpiresInDays),
+					Owner:           ownerFilter,
+					Asset:           queryState.Asset,
+					NewerDays:       int32(queryState.NewerThanDays),
+					Query:           queryState.Q,
+				})
+				if err != nil {
+					return err
+				}
+				totalCount = cnt
+				return nil
+			})
+		}
+		g.Go(func() error {
+			s, err := h.Q.SummarizeCredentialsBySourceAndQuery(gctx, gen.SummarizeCredentialsBySourceAndQueryParams{
+				EvaluatedAt:     evaluatedAt,
+				SourceKind:      source.SourceKind,
+				SourceName:      source.SourceName,
+				CredentialKinds: credentialKinds,
+				Owner:           ownerFilter,
+				Asset:           queryState.Asset,
+				NewerDays:       int32(queryState.NewerThanDays),
+				Query:           queryState.Q,
+			})
+			if err != nil {
+				return err
+			}
+			summary = s
+			return nil
 		})
-		if err != nil {
+		if page <= 1 {
+			g.Go(func() error {
+				r, err := h.Q.ListCredentialArtifactsPageBySourceAndQueryAndFilters(gctx, gen.ListCredentialArtifactsPageBySourceAndQueryAndFiltersParams{
+					EvaluatedAt:     evaluatedAt,
+					SourceKind:      source.SourceKind,
+					SourceName:      source.SourceName,
+					CredentialKinds: credentialKinds,
+					Status:          queryState.Status,
+					RiskLevels:      riskLevels,
+					ExpiryState:     queryState.ExpiryState,
+					ExpiresInDays:   int32(queryState.ExpiresInDays),
+					Owner:           ownerFilter,
+					Asset:           queryState.Asset,
+					NewerDays:       int32(queryState.NewerThanDays),
+					SortBy:          queryState.SortBy,
+					Query:           queryState.Q,
+					PageLimit:       int32(perPage),
+					PageOffset:      0,
+				})
+				if err != nil {
+					return err
+				}
+				rows = r
+				return nil
+			})
+		}
+		if err := g.Wait(); err != nil {
 			return h.RenderError(c, err)
 		}
-
+		if page <= 1 && len(rows) > 0 {
+			totalCount = rows[0].TotalCount
+		}
 		pagination = newPaginatedListState(totalCount, page, perPage)
-		rows, err := h.Q.ListCredentialArtifactsPageBySourceAndQueryAndFilters(ctx, gen.ListCredentialArtifactsPageBySourceAndQueryAndFiltersParams{
-			EvaluatedAt:     evaluatedAt,
-			SourceKind:      source.SourceKind,
-			SourceName:      source.SourceName,
-			CredentialKinds: credentialKinds,
-			Status:          queryState.Status,
-			RiskLevels:      riskLevels,
-			ExpiryState:     queryState.ExpiryState,
-			ExpiresInDays:   int32(queryState.ExpiresInDays),
-			Owner:           ownerFilter,
-			Asset:           queryState.Asset,
-			NewerDays:       int32(queryState.NewerThanDays),
-			SortBy:          queryState.SortBy,
-			Query:           queryState.Q,
-			PageLimit:       int32(perPage),
-			PageOffset:      int32(pagination.Offset()),
-		})
-		if err != nil {
-			return h.RenderError(c, err)
+		if page > 1 {
+			rows, err = h.Q.ListCredentialArtifactsPageBySourceAndQueryAndFilters(ctx, gen.ListCredentialArtifactsPageBySourceAndQueryAndFiltersParams{
+				EvaluatedAt:     evaluatedAt,
+				SourceKind:      source.SourceKind,
+				SourceName:      source.SourceName,
+				CredentialKinds: credentialKinds,
+				Status:          queryState.Status,
+				RiskLevels:      riskLevels,
+				ExpiryState:     queryState.ExpiryState,
+				ExpiresInDays:   int32(queryState.ExpiresInDays),
+				Owner:           ownerFilter,
+				Asset:           queryState.Asset,
+				NewerDays:       int32(queryState.NewerThanDays),
+				SortBy:          queryState.SortBy,
+				Query:           queryState.Q,
+				PageLimit:       int32(perPage),
+				PageOffset:      int32(pagination.Offset()),
+			})
+			if err != nil {
+				return h.RenderError(c, err)
+			}
 		}
 
 		items = make([]viewmodels.CredentialArtifactListItem, 0, len(rows))
 		for _, row := range rows {
 			items = append(items, buildCredentialListItem(now, credentialListRowFromBySource(row)))
-		}
-
-		summary, err := h.Q.SummarizeCredentialsBySourceAndQuery(ctx, gen.SummarizeCredentialsBySourceAndQueryParams{
-			EvaluatedAt:     evaluatedAt,
-			SourceKind:      source.SourceKind,
-			SourceName:      source.SourceName,
-			CredentialKinds: credentialKinds,
-			Owner:           ownerFilter,
-			Asset:           queryState.Asset,
-			NewerDays:       int32(queryState.NewerThanDays),
-			Query:           queryState.Q,
-		})
-		if err != nil {
-			return h.RenderError(c, err)
 		}
 		data.Summary = viewmodels.CredentialsSummary{
 			Total:           summary.Total,
@@ -482,62 +654,110 @@ func (h *Handlers) HandleCredentials(c *echo.Context) error {
 		}
 	} else {
 		sourceKinds, sourceNames := programmaticConfiguredSourcePairs(activeSources)
-		totalCount, err = h.Q.CountCredentialArtifactsBySourcesAndQueryAndFilters(ctx, gen.CountCredentialArtifactsBySourcesAndQueryAndFiltersParams{
-			EvaluatedAt:           evaluatedAt,
-			ConfiguredSourceKinds: sourceKinds,
-			ConfiguredSourceNames: sourceNames,
-			CredentialKinds:       credentialKinds,
-			Status:                queryState.Status,
-			RiskLevels:            riskLevels,
-			ExpiryState:           queryState.ExpiryState,
-			ExpiresInDays:         int32(queryState.ExpiresInDays),
-			Owner:                 ownerFilter,
-			Asset:                 queryState.Asset,
-			NewerDays:             int32(queryState.NewerThanDays),
-			Query:                 queryState.Q,
+		var (
+			rows    []gen.ListCredentialArtifactsPageBySourcesAndQueryAndFiltersRow
+			summary gen.SummarizeCredentialsBySourcesAndQueryRow
+		)
+		g, gctx := errgroup.WithContext(ctx)
+		if page > 1 {
+			g.Go(func() error {
+				cnt, err := h.Q.CountCredentialArtifactsBySourcesAndQueryAndFilters(gctx, gen.CountCredentialArtifactsBySourcesAndQueryAndFiltersParams{
+					EvaluatedAt:           evaluatedAt,
+					ConfiguredSourceKinds: sourceKinds,
+					ConfiguredSourceNames: sourceNames,
+					CredentialKinds:       credentialKinds,
+					Status:                queryState.Status,
+					RiskLevels:            riskLevels,
+					ExpiryState:           queryState.ExpiryState,
+					ExpiresInDays:         int32(queryState.ExpiresInDays),
+					Owner:                 ownerFilter,
+					Asset:                 queryState.Asset,
+					NewerDays:             int32(queryState.NewerThanDays),
+					Query:                 queryState.Q,
+				})
+				if err != nil {
+					return err
+				}
+				totalCount = cnt
+				return nil
+			})
+		}
+		g.Go(func() error {
+			s, err := h.Q.SummarizeCredentialsBySourcesAndQuery(gctx, gen.SummarizeCredentialsBySourcesAndQueryParams{
+				EvaluatedAt:           evaluatedAt,
+				ConfiguredSourceKinds: sourceKinds,
+				ConfiguredSourceNames: sourceNames,
+				CredentialKinds:       credentialKinds,
+				Owner:                 ownerFilter,
+				Asset:                 queryState.Asset,
+				NewerDays:             int32(queryState.NewerThanDays),
+				Query:                 queryState.Q,
+			})
+			if err != nil {
+				return err
+			}
+			summary = s
+			return nil
 		})
-		if err != nil {
+		if page <= 1 {
+			g.Go(func() error {
+				r, err := h.Q.ListCredentialArtifactsPageBySourcesAndQueryAndFilters(gctx, gen.ListCredentialArtifactsPageBySourcesAndQueryAndFiltersParams{
+					EvaluatedAt:           evaluatedAt,
+					ConfiguredSourceKinds: sourceKinds,
+					ConfiguredSourceNames: sourceNames,
+					CredentialKinds:       credentialKinds,
+					Status:                queryState.Status,
+					RiskLevels:            riskLevels,
+					ExpiryState:           queryState.ExpiryState,
+					ExpiresInDays:         int32(queryState.ExpiresInDays),
+					Owner:                 ownerFilter,
+					Asset:                 queryState.Asset,
+					NewerDays:             int32(queryState.NewerThanDays),
+					SortBy:                queryState.SortBy,
+					Query:                 queryState.Q,
+					PageLimit:             int32(perPage),
+					PageOffset:            0,
+				})
+				if err != nil {
+					return err
+				}
+				rows = r
+				return nil
+			})
+		}
+		if err := g.Wait(); err != nil {
 			return h.RenderError(c, err)
 		}
+		if page <= 1 && len(rows) > 0 {
+			totalCount = rows[0].TotalCount
+		}
 		pagination = newPaginatedListState(totalCount, page, perPage)
-		rows, err := h.Q.ListCredentialArtifactsPageBySourcesAndQueryAndFilters(ctx, gen.ListCredentialArtifactsPageBySourcesAndQueryAndFiltersParams{
-			EvaluatedAt:           evaluatedAt,
-			ConfiguredSourceKinds: sourceKinds,
-			ConfiguredSourceNames: sourceNames,
-			CredentialKinds:       credentialKinds,
-			Status:                queryState.Status,
-			RiskLevels:            riskLevels,
-			ExpiryState:           queryState.ExpiryState,
-			ExpiresInDays:         int32(queryState.ExpiresInDays),
-			Owner:                 ownerFilter,
-			Asset:                 queryState.Asset,
-			NewerDays:             int32(queryState.NewerThanDays),
-			SortBy:                queryState.SortBy,
-			Query:                 queryState.Q,
-			PageLimit:             int32(perPage),
-			PageOffset:            int32(pagination.Offset()),
-		})
-		if err != nil {
-			return h.RenderError(c, err)
+		if page > 1 {
+			rows, err = h.Q.ListCredentialArtifactsPageBySourcesAndQueryAndFilters(ctx, gen.ListCredentialArtifactsPageBySourcesAndQueryAndFiltersParams{
+				EvaluatedAt:           evaluatedAt,
+				ConfiguredSourceKinds: sourceKinds,
+				ConfiguredSourceNames: sourceNames,
+				CredentialKinds:       credentialKinds,
+				Status:                queryState.Status,
+				RiskLevels:            riskLevels,
+				ExpiryState:           queryState.ExpiryState,
+				ExpiresInDays:         int32(queryState.ExpiresInDays),
+				Owner:                 ownerFilter,
+				Asset:                 queryState.Asset,
+				NewerDays:             int32(queryState.NewerThanDays),
+				SortBy:                queryState.SortBy,
+				Query:                 queryState.Q,
+				PageLimit:             int32(perPage),
+				PageOffset:            int32(pagination.Offset()),
+			})
+			if err != nil {
+				return h.RenderError(c, err)
+			}
 		}
 
 		items = make([]viewmodels.CredentialArtifactListItem, 0, len(rows))
 		for _, row := range rows {
 			items = append(items, buildCredentialListItem(now, credentialListRowFromBySources(row)))
-		}
-
-		summary, err := h.Q.SummarizeCredentialsBySourcesAndQuery(ctx, gen.SummarizeCredentialsBySourcesAndQueryParams{
-			EvaluatedAt:           evaluatedAt,
-			ConfiguredSourceKinds: sourceKinds,
-			ConfiguredSourceNames: sourceNames,
-			CredentialKinds:       credentialKinds,
-			Owner:                 ownerFilter,
-			Asset:                 queryState.Asset,
-			NewerDays:             int32(queryState.NewerThanDays),
-			Query:                 queryState.Q,
-		})
-		if err != nil {
-			return h.RenderError(c, err)
 		}
 		data.Summary = viewmodels.CredentialsSummary{
 			Total:           summary.Total,
@@ -1099,6 +1319,12 @@ func credentialSignalEvidence(signal evaluator.RiskSignal, expiresAt, lastUsedAt
 	return strings.TrimSpace(signal.Evidence)
 }
 
+type queuedIdentityExtRef struct {
+	sourceKind string
+	sourceName string
+	externalID string
+}
+
 type identityLinkResolver struct {
 	h                    *Handlers
 	ctx                  context.Context
@@ -1106,6 +1332,10 @@ type identityLinkResolver struct {
 	configuredNames      []string
 	emailHrefByCandidate map[string]string
 	actorHrefByKey       map[string]string
+	pendingExtRefs       []queuedIdentityExtRef
+	pendingExtKeys       map[string]struct{}
+	pendingEmails        []string
+	pendingEmailSet      map[string]struct{}
 }
 
 func newIdentityLinkResolver(h *Handlers, ctx context.Context, stateView connectorStateView) *identityLinkResolver {
@@ -1117,6 +1347,128 @@ func newIdentityLinkResolver(h *Handlers, ctx context.Context, stateView connect
 		configuredNames:      configuredNames,
 		emailHrefByCandidate: map[string]string{},
 		actorHrefByKey:       map[string]string{},
+	}
+}
+
+// Queue registers a candidate lookup for subsequent batch resolution via Preload.
+func (r *identityLinkResolver) Queue(sourceKind, sourceName, externalID, email, displayName string) {
+	if r == nil {
+		return
+	}
+	queueEmail := func(raw string) {
+		if cand := emailCandidate(raw); cand != "" {
+			if _, ok := r.emailHrefByCandidate[cand]; ok {
+				return
+			}
+			if r.pendingEmailSet == nil {
+				r.pendingEmailSet = make(map[string]struct{}, 16)
+			}
+			if _, ok := r.pendingEmailSet[cand]; !ok {
+				r.pendingEmailSet[cand] = struct{}{}
+				r.pendingEmails = append(r.pendingEmails, cand)
+			}
+		}
+	}
+	queueEmail(externalID)
+	queueEmail(email)
+	queueEmail(displayName)
+
+	sk := strings.TrimSpace(sourceKind)
+	sn := strings.TrimSpace(sourceName)
+	ext := strings.TrimSpace(externalID)
+	if sk != "" && sn != "" && ext != "" {
+		cacheKey := strings.ToLower(sk) + "|" + strings.ToLower(sn) + "|" + strings.ToLower(ext)
+		if _, ok := r.actorHrefByKey[cacheKey]; !ok {
+			if r.pendingExtKeys == nil {
+				r.pendingExtKeys = make(map[string]struct{}, 16)
+			}
+			if _, ok := r.pendingExtKeys[cacheKey]; !ok {
+				r.pendingExtKeys[cacheKey] = struct{}{}
+				r.pendingExtRefs = append(r.pendingExtRefs, queuedIdentityExtRef{
+					sourceKind: sk,
+					sourceName: sn,
+					externalID: ext,
+				})
+			}
+		}
+	}
+}
+
+// Preload resolves all queued source/external-id and email lookups in at most
+// two parallel bulk SQL queries.
+func (r *identityLinkResolver) Preload() {
+	if r == nil || r.h == nil || r.h.Q == nil {
+		return
+	}
+	extRefs := r.pendingExtRefs
+	emails := r.pendingEmails
+	r.pendingExtRefs = nil
+	r.pendingExtKeys = nil
+	r.pendingEmails = nil
+	r.pendingEmailSet = nil
+
+	if len(extRefs) == 0 && len(emails) == 0 {
+		return
+	}
+
+	var (
+		extRows   []gen.FindIdentitiesBySourceAndExternalIDsRow
+		emailRows []gen.FindUnambiguousIdentitiesByPrimaryEmailsRow
+		extErr    error
+		emailErr  error
+	)
+
+	var g errgroup.Group
+	if len(extRefs) > 0 {
+		kinds := make([]string, len(extRefs))
+		names := make([]string, len(extRefs))
+		extIDs := make([]string, len(extRefs))
+		for i, ref := range extRefs {
+			kinds[i] = ref.sourceKind
+			names[i] = ref.sourceName
+			extIDs[i] = ref.externalID
+		}
+		g.Go(func() error {
+			rows, err := r.h.Q.FindIdentitiesBySourceAndExternalIDs(r.ctx, gen.FindIdentitiesBySourceAndExternalIDsParams{
+				SourceKinds: kinds,
+				SourceNames: names,
+				ExternalIds: extIDs,
+			})
+			extRows = rows
+			extErr = err
+			return nil
+		})
+	}
+	if len(emails) > 0 {
+		g.Go(func() error {
+			rows, err := r.h.Q.FindUnambiguousIdentitiesByPrimaryEmails(r.ctx, emails)
+			emailRows = rows
+			emailErr = err
+			return nil
+		})
+	}
+	_ = g.Wait()
+
+	if len(extRefs) > 0 && extErr == nil {
+		for _, ref := range extRefs {
+			cacheKey := strings.ToLower(ref.sourceKind) + "|" + strings.ToLower(ref.sourceName) + "|" + strings.ToLower(ref.externalID)
+			r.actorHrefByKey[cacheKey] = ""
+		}
+		for _, row := range extRows {
+			cacheKey := strings.ToLower(strings.TrimSpace(row.SourceKind)) + "|" + strings.ToLower(strings.TrimSpace(row.SourceName)) + "|" + strings.ToLower(strings.TrimSpace(row.ExternalID))
+			r.actorHrefByKey[cacheKey] = "/identities/" + strconv.FormatInt(row.IdentityID, 10)
+		}
+	}
+	if len(emails) > 0 && emailErr == nil {
+		for _, cand := range emails {
+			r.emailHrefByCandidate[cand] = ""
+		}
+		for _, row := range emailRows {
+			cand := emailCandidate(row.NormalizedEmail)
+			if cand != "" {
+				r.emailHrefByCandidate[cand] = "/identities/" + strconv.FormatInt(row.IdentityID, 10)
+			}
+		}
 	}
 }
 

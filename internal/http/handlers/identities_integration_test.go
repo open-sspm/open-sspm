@@ -336,6 +336,43 @@ func TestHandleIdentityShowRedirectsNonHumanAndMergedIdentities(t *testing.T) {
 	})
 }
 
+func TestHandleIdentityShowBoostedRendersProfileAndSummary(t *testing.T) {
+	withCommandSearchTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, _ *gen.Queries, h *Handlers) {
+		runID := insertCommandSearchSyncRun(t, ctx, pool, configstore.KindGitHub, "acme")
+		identityID := insertCommandSearchIdentity(t, ctx, pool, "human", "person@example.com", "Example Person")
+		accountID := insertCommandSearchAccount(t, ctx, pool, runID, commandSearchAccountSeed{
+			SourceKind:     configstore.KindGitHub,
+			SourceName:     "acme",
+			ExternalID:     "github-user-1",
+			Email:          "person@example.com",
+			DisplayName:    "Example Person",
+			Status:         "active",
+			AccountKind:    "human",
+			EntityCategory: "user",
+			RawJSON:        `{"status":"active","manager":"Jane Manager","department":"Engineering","title":"Admin","mfa":true,"location":"Paris"}`,
+		})
+		insertCommandSearchIdentityAccountLink(t, ctx, pool, identityID, accountID)
+		insertDashboardEntitlement(t, ctx, pool, runID, accountID, "github_team_repo_permission", "github_repo:acme/private-repo", "admin", `{}`)
+
+		boosted := renderIdentityShow(t, h, identityID, map[string]string{
+			"HX-Request": "true",
+			"HX-Boosted": "true",
+		})
+		for _, want := range []string{
+			"Active",
+			"Privileged access",
+			"Jane Manager",
+			"Engineering · Admin",
+			"Enabled",
+			"Paris",
+			`hx-trigger="intersect once"`,
+		} {
+			assertContains(t, boosted, want)
+		}
+		assertNotContains(t, boosted, "GitHub team repo permission")
+	})
+}
+
 func renderIdentityShow(t *testing.T, h *Handlers, identityID int64, headers map[string]string) string {
 	t.Helper()
 

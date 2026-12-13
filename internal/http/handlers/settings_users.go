@@ -357,12 +357,14 @@ func (h *Handlers) HandleSettingsUserUpdate(c *echo.Context) error {
 		if err := tx.Commit(ctx); err != nil {
 			return h.RenderError(c, err)
 		}
+		authn.InvalidateUser(userID)
 	}
 
 	if changePassword && !passwordUpdated {
 		if err := h.Q.UpdateAuthUserPasswordHash(ctx, gen.UpdateAuthUserPasswordHashParams{ID: userID, PasswordHash: passwordHash}); err != nil {
 			return h.RenderError(c, err)
 		}
+		authn.InvalidateUser(userID)
 	}
 
 	if !changeRole && !changePassword {
@@ -482,6 +484,7 @@ func (h *Handlers) HandleSettingsUserDelete(c *echo.Context) error {
 	if err := tx.Commit(ctx); err != nil {
 		return h.RenderError(c, err)
 	}
+	authn.InvalidateUser(userID)
 
 	return h.settingsUsersMutationSuccess(c, viewmodels.ToastViewData{
 		Category:    "success",

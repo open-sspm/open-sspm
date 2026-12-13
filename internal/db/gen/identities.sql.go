@@ -39,92 +39,52 @@ WITH configured_sources AS (
   FROM unnest($6::text[]) WITH ORDINALITY AS k(kind, ord)
   JOIN unnest($7::text[]) WITH ORDINALITY AS n(name, ord) USING (ord)
 ),
-all_active_accounts AS (
+account_rollups AS (
   SELECT
     ia.identity_id,
-    a.id AS account_id,
-    a.source_kind,
-    a.source_name,
-    a.external_id,
-    a.created_at,
-    a.last_observed_at,
-    lower(trim(COALESCE(NULLIF(a.status, ''), NULLIF(a.raw_json->>'status', ''), 'unknown'))) AS normalized_status
+    MAX(a.last_observed_at) AS last_seen_at,
+    COUNT(*)::bigint AS account_count,
+    BOOL_OR(lower(trim(COALESCE(NULLIF(a.status, ''), NULLIF(a.raw_json->>'status', ''), 'unknown'))) IN ('active', 'enabled')) AS has_active,
+    BOOL_OR(lower(trim(COALESCE(NULLIF(a.status, ''), NULLIF(a.raw_json->>'status', ''), 'unknown'))) IN ('suspended', 'disabled', 'inactive', 'locked')) AS has_suspended,
+    BOOL_AND(lower(trim(COALESCE(NULLIF(a.status, ''), NULLIF(a.raw_json->>'status', ''), 'unknown'))) IN ('deleted', 'deprovisioned', 'terminated')) AS all_deleted,
+    BOOL_OR(COALESCE(iss.is_authoritative, FALSE)) AS has_authoritative_anchor,
+    BOOL_OR(
+      ($8::text = '' OR a.source_kind = $8::text)
+      AND ($9::text = '' OR a.source_name = $9::text)
+    ) AS matches_source_filter,
+    BOOL_OR(
+      $10::text <> ''
+      AND a.external_id ILIKE ('%' || $10::text || '%')
+    ) AS matches_external_id_query
   FROM identity_accounts ia
   JOIN accounts a ON a.id = ia.account_id
   JOIN configured_sources cs
     ON cs.source_kind = a.source_kind
    AND cs.source_name = a.source_name
+  LEFT JOIN identity_source_settings iss
+    ON iss.source_kind = a.source_kind
+   AND iss.source_name = a.source_name
+   AND iss.is_authoritative
   WHERE a.expired_at IS NULL
     AND a.last_observed_run_id IS NOT NULL
-),
-filtered_source_accounts AS (
-  SELECT identity_id, account_id, source_kind, source_name, external_id, created_at, last_observed_at, normalized_status
-  FROM all_active_accounts aa
-  WHERE (
-      $8::text = ''
-      OR aa.source_kind = $8::text
-    )
-    AND (
-      $9::text = ''
-      OR aa.source_name = $9::text
-    )
-),
-filtered_identities AS (
-	SELECT
-	  i.id,
-	  COALESCE(NULLIF(trim(i.kind), ''), 'unknown') AS identity_type
-  FROM identities i
-  WHERE
-    (
-      $10::text = ''
-      OR i.primary_email ILIKE ('%' || $10::text || '%')
-      OR i.display_name ILIKE ('%' || $10::text || '%')
-      OR EXISTS (
-        SELECT 1
-        FROM all_active_accounts aa
-        WHERE aa.identity_id = i.id
-          AND aa.external_id ILIKE ('%' || $10::text || '%')
-      )
-    )
-    AND (
-      $11::text = ''
-      OR i.kind = $11::text
-      OR ($11::text = 'human' AND i.kind = 'unknown')
-    )
-),
-candidate_identities AS (
-  SELECT fi.id, fi.identity_type
-  FROM filtered_identities fi
-  WHERE EXISTS (
-    SELECT 1
-    FROM filtered_source_accounts fsa
-    WHERE fsa.identity_id = fi.id
-  )
-),
-account_rollups AS (
-  SELECT
-    aa.identity_id,
-    MAX(aa.last_observed_at) AS last_seen_at,
-    COUNT(*)::bigint AS account_count,
-    BOOL_OR(aa.normalized_status IN ('active', 'enabled')) AS has_active,
-    BOOL_OR(aa.normalized_status IN ('suspended', 'disabled', 'inactive', 'locked')) AS has_suspended,
-    BOOL_AND(aa.normalized_status IN ('deleted', 'deprovisioned', 'terminated')) AS all_deleted,
-    BOOL_OR(COALESCE(iss.is_authoritative, FALSE)) AS has_authoritative_anchor
-  FROM all_active_accounts aa
-  LEFT JOIN identity_source_settings iss
-    ON iss.source_kind = aa.source_kind
-   AND iss.source_name = aa.source_name
-   AND iss.is_authoritative
-  GROUP BY aa.identity_id
+  GROUP BY ia.identity_id
 ),
 privileged_counts AS (
   SELECT
-    aa.identity_id,
+    ia.identity_id,
     COUNT(DISTINCT e.id)::bigint AS privileged_roles
-  FROM all_active_accounts aa
-  JOIN entitlements e ON e.app_user_id = aa.account_id
-  WHERE e.expired_at IS NULL
+  FROM entitlements e
+  JOIN accounts a ON a.id = e.app_user_id
+  JOIN configured_sources cs
+    ON cs.source_kind = a.source_kind
+   AND cs.source_name = a.source_name
+  JOIN identity_accounts ia ON ia.account_id = a.id
+  WHERE ($2::bool OR $5::text <> '')
+    AND e.expired_at IS NULL
     AND e.last_observed_run_id IS NOT NULL
+    AND a.expired_at IS NULL
+    AND a.last_observed_run_id IS NOT NULL
+    AND e.kind IN ('github_team_repo_permission', 'datadog_role', 'aws_permission_set')
     AND (
       (
         e.kind = 'github_team_repo_permission'
@@ -149,13 +109,13 @@ privileged_counts AS (
         )
       )
     )
-  GROUP BY aa.identity_id
+  GROUP BY ia.identity_id
 ),
 base_metrics AS (
-	SELECT
-	  ci.id,
-	  ci.identity_type,
-	  COALESCE(ar.has_authoritative_anchor, FALSE)::boolean AS has_authoritative_anchor,
+  SELECT
+    i.id,
+    COALESCE(NULLIF(trim(i.kind), ''), 'unknown') AS identity_type,
+    COALESCE(ar.has_authoritative_anchor, FALSE)::boolean AS has_authoritative_anchor,
     COALESCE(pc.privileged_roles, 0)::bigint AS privileged_roles,
     ar.last_seen_at::timestamptz AS last_seen_at,
     CASE
@@ -171,9 +131,23 @@ base_metrics AS (
       WHEN ar.last_seen_at >= now() - interval '90 days' THEN 'aging'
       ELSE 'stale'
     END AS activity_state
-  FROM candidate_identities ci
-  LEFT JOIN account_rollups ar ON ar.identity_id = ci.id
-  LEFT JOIN privileged_counts pc ON pc.identity_id = ci.id
+  FROM identities i
+  JOIN account_rollups ar
+    ON ar.identity_id = i.id
+   AND ar.matches_source_filter
+  LEFT JOIN privileged_counts pc ON pc.identity_id = i.id
+  WHERE
+    (
+      $10::text = ''
+      OR i.primary_email ILIKE ('%' || $10::text || '%')
+      OR i.display_name ILIKE ('%' || $10::text || '%')
+      OR ar.matches_external_id_query
+    )
+    AND (
+      $11::text = ''
+      OR i.kind = $11::text
+      OR ($11::text = 'human' AND i.kind = 'unknown')
+    )
 ),
 base AS (
   SELECT
@@ -296,58 +270,77 @@ func (q *Queries) CreateIdentity(ctx context.Context, arg CreateIdentityParams) 
 	return i, err
 }
 
-const findUnambiguousIdentityByPrimaryEmail = `-- name: FindUnambiguousIdentityByPrimaryEmail :one
-WITH configured_sources AS (
-  SELECT
-    k.kind AS source_kind,
-    n.name AS source_name
-  FROM unnest($1::text[]) WITH ORDINALITY AS k(kind, ord)
-  JOIN unnest($2::text[]) WITH ORDINALITY AS n(name, ord) USING (ord)
-),
-configured_accounts AS (
-  SELECT DISTINCT ia.identity_id, a.source_kind, a.source_name
-  FROM identity_accounts ia
-  JOIN accounts a ON a.id = ia.account_id
-  JOIN configured_sources cs
-    ON cs.source_kind = a.source_kind
-   AND cs.source_name = a.source_name
-  WHERE a.expired_at IS NULL
-    AND a.last_observed_run_id IS NOT NULL
-),
-authoritative_identities AS (
-  SELECT DISTINCT ca.identity_id
-  FROM configured_accounts ca
-  JOIN identity_source_settings iss
-    ON iss.source_kind = ca.source_kind
-   AND iss.source_name = ca.source_name
-   AND iss.is_authoritative
+const findUnambiguousIdentitiesByPrimaryEmails = `-- name: FindUnambiguousIdentitiesByPrimaryEmails :many
+WITH requested_emails AS (
+  SELECT DISTINCT lower(trim(e)) AS normalized_email
+  FROM unnest($1::text[]) AS e
+  WHERE trim(e) <> ''
 ),
 email_claims AS (
+  SELECT DISTINCT ie.normalized_email, ie.identity_id
+  FROM identity_emails ie
+  JOIN requested_emails re ON re.normalized_email = ie.normalized_email
+  JOIN identities owner ON owner.id = ie.identity_id
+  WHERE ie.lifecycle_state = 'active'
+    AND owner.resolution_state NOT IN ('merged', 'disabled')
+),
+single_claimants AS (
+  SELECT
+    normalized_email,
+    min(identity_id)::bigint AS identity_id
+  FROM email_claims
+  GROUP BY normalized_email
+  HAVING count(*) = 1
+)
+SELECT
+  sc.normalized_email::text AS normalized_email,
+  i.id::bigint AS identity_id
+FROM single_claimants sc
+JOIN identities i ON i.id = sc.identity_id
+WHERE i.resolution_state = 'confirmed'
+`
+
+type FindUnambiguousIdentitiesByPrimaryEmailsRow struct {
+	NormalizedEmail string `json:"normalized_email"`
+	IdentityID      int64  `json:"identity_id"`
+}
+
+func (q *Queries) FindUnambiguousIdentitiesByPrimaryEmails(ctx context.Context, primaryEmails []string) ([]FindUnambiguousIdentitiesByPrimaryEmailsRow, error) {
+	rows, err := q.db.Query(ctx, findUnambiguousIdentitiesByPrimaryEmails, primaryEmails)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []FindUnambiguousIdentitiesByPrimaryEmailsRow
+	for rows.Next() {
+		var i FindUnambiguousIdentitiesByPrimaryEmailsRow
+		if err := rows.Scan(&i.NormalizedEmail, &i.IdentityID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const findUnambiguousIdentityByPrimaryEmail = `-- name: FindUnambiguousIdentityByPrimaryEmail :one
+WITH email_claims AS MATERIALIZED (
   SELECT DISTINCT ie.identity_id
   FROM identity_emails ie
   JOIN identities owner ON owner.id = ie.identity_id
   WHERE ie.normalized_email = lower(trim($3::text))
     AND ie.lifecycle_state = 'active'
     AND owner.resolution_state NOT IN ('merged', 'disabled')
-),
-candidates AS (
-  SELECT
-    i.id,
-    (ai.identity_id IS NOT NULL) AS is_authoritative
-  FROM identities i
-  JOIN email_claims ec ON ec.identity_id = i.id
-  LEFT JOIN authoritative_identities ai ON ai.identity_id = i.id
-),
-top_tier AS (
-  SELECT id
-  FROM candidates
-  WHERE is_authoritative = (SELECT bool_or(is_authoritative) FROM candidates)
 )
 SELECT i.id, i.kind, i.display_name, i.primary_email, i.created_at, i.updated_at, i.resolution_state, i.identity_kind, i.primary_email_id
 FROM identities i
-JOIN top_tier t ON t.id = i.id
-WHERE (SELECT count(*) FROM candidates) = 1
+JOIN email_claims ec ON ec.identity_id = i.id
+WHERE (SELECT count(*) FROM email_claims) = 1
   AND i.resolution_state = 'confirmed'
+  AND COALESCE(cardinality($1::text[]), 0) >= 0
+  AND COALESCE(cardinality($2::text[]), 0) >= 0
 `
 
 type FindUnambiguousIdentityByPrimaryEmailParams struct {
@@ -398,7 +391,8 @@ authoritative_identities AS (
     ON iss.source_kind = anchor.source_kind
    AND iss.source_name = anchor.source_name
    AND iss.is_authoritative
-  WHERE anchor.expired_at IS NULL
+  WHERE ia.identity_id = $1
+    AND anchor.expired_at IS NULL
     AND anchor.last_observed_run_id IS NOT NULL
 )
 SELECT
@@ -463,97 +457,61 @@ WITH configured_sources AS (
   FROM unnest($10::text[]) WITH ORDINALITY AS k(kind, ord)
   JOIN unnest($11::text[]) WITH ORDINALITY AS n(name, ord) USING (ord)
 ),
-all_active_accounts AS (
+account_rollups AS (
   SELECT
     ia.identity_id,
-    a.id AS account_id,
-    a.source_kind,
-    a.source_name,
-    a.external_id,
-    a.created_at,
-    a.last_observed_at,
-    lower(trim(COALESCE(NULLIF(a.status, ''), NULLIF(a.raw_json->>'status', ''), 'unknown'))) AS normalized_status
+    COUNT(DISTINCT (a.source_kind, a.source_name))::bigint AS integration_count,
+    MAX(a.last_observed_at) AS last_seen_at,
+    MIN(a.created_at) AS first_seen_at,
+    COUNT(*)::bigint AS account_count,
+    BOOL_OR(lower(trim(COALESCE(NULLIF(a.status, ''), NULLIF(a.raw_json->>'status', ''), 'unknown'))) IN ('active', 'enabled')) AS has_active,
+    BOOL_OR(lower(trim(COALESCE(NULLIF(a.status, ''), NULLIF(a.raw_json->>'status', ''), 'unknown'))) IN ('suspended', 'disabled', 'inactive', 'locked')) AS has_suspended,
+    BOOL_AND(lower(trim(COALESCE(NULLIF(a.status, ''), NULLIF(a.raw_json->>'status', ''), 'unknown'))) IN ('deleted', 'deprovisioned', 'terminated')) AS all_deleted,
+    BOOL_OR(COALESCE(iss.is_authoritative, FALSE)) AS has_authoritative_anchor,
+    BOOL_OR(
+      ($12::text = '' OR a.source_kind = $12::text)
+      AND ($13::text = '' OR a.source_name = $13::text)
+    ) AS matches_source_filter,
+    BOOL_OR(
+      $14::text <> ''
+      AND a.external_id ILIKE ('%' || $14::text || '%')
+    ) AS matches_external_id_query,
+    (ARRAY_AGG(a.source_kind ORDER BY (iss.is_authoritative IS NOT TRUE), a.id) FILTER (
+      WHERE ($12::text = '' OR a.source_kind = $12::text)
+        AND ($13::text = '' OR a.source_name = $13::text)
+    ))[1] AS primary_source_kind,
+    (ARRAY_AGG(a.source_name ORDER BY (iss.is_authoritative IS NOT TRUE), a.id) FILTER (
+      WHERE ($12::text = '' OR a.source_kind = $12::text)
+        AND ($13::text = '' OR a.source_name = $13::text)
+    ))[1] AS primary_source_name
   FROM identity_accounts ia
   JOIN accounts a ON a.id = ia.account_id
   JOIN configured_sources cs
     ON cs.source_kind = a.source_kind
    AND cs.source_name = a.source_name
+  LEFT JOIN identity_source_settings iss
+    ON iss.source_kind = a.source_kind
+   AND iss.source_name = a.source_name
+   AND iss.is_authoritative
   WHERE a.expired_at IS NULL
     AND a.last_observed_run_id IS NOT NULL
-),
-filtered_source_accounts AS (
-  SELECT identity_id, account_id, source_kind, source_name, external_id, created_at, last_observed_at, normalized_status
-  FROM all_active_accounts aa
-  WHERE (
-      $12::text = ''
-      OR aa.source_kind = $12::text
-    )
-    AND (
-      $13::text = ''
-      OR aa.source_name = $13::text
-    )
-),
-filtered_identities AS (
-  SELECT
-    i.id,
-    i.display_name,
-    i.primary_email,
-    i.kind AS identity_type,
-    i.created_at AS identity_created_at
-  FROM identities i
-  WHERE
-    (
-      $14::text = ''
-      OR i.primary_email ILIKE ('%' || $14::text || '%')
-      OR i.display_name ILIKE ('%' || $14::text || '%')
-      OR EXISTS (
-        SELECT 1
-        FROM all_active_accounts aa
-        WHERE aa.identity_id = i.id
-          AND aa.external_id ILIKE ('%' || $14::text || '%')
-      )
-    )
-    AND (
-      $15::text = ''
-      OR i.kind = $15::text
-      OR ($15::text = 'human' AND i.kind = 'unknown')
-    )
-),
-candidate_identities AS (
-  SELECT fi.id, fi.display_name, fi.primary_email, fi.identity_type, fi.identity_created_at
-  FROM filtered_identities fi
-  WHERE EXISTS (
-    SELECT 1
-    FROM filtered_source_accounts fsa
-    WHERE fsa.identity_id = fi.id
-  )
-),
-account_rollups AS (
-  SELECT
-    aa.identity_id,
-    COUNT(DISTINCT (aa.source_kind, aa.source_name))::bigint AS integration_count,
-    MAX(aa.last_observed_at) AS last_seen_at,
-    MIN(aa.created_at) AS first_seen_at,
-    COUNT(*)::bigint AS account_count,
-    BOOL_OR(aa.normalized_status IN ('active', 'enabled')) AS has_active,
-    BOOL_OR(aa.normalized_status IN ('suspended', 'disabled', 'inactive', 'locked')) AS has_suspended,
-    BOOL_AND(aa.normalized_status IN ('deleted', 'deprovisioned', 'terminated')) AS all_deleted,
-    BOOL_OR(COALESCE(iss.is_authoritative, FALSE)) AS has_authoritative_anchor
-  FROM all_active_accounts aa
-  LEFT JOIN identity_source_settings iss
-    ON iss.source_kind = aa.source_kind
-   AND iss.source_name = aa.source_name
-   AND iss.is_authoritative
-  GROUP BY aa.identity_id
+  GROUP BY ia.identity_id
 ),
 privileged_counts AS (
   SELECT
-    aa.identity_id,
+    ia.identity_id,
     COUNT(DISTINCT e.id)::bigint AS privileged_roles
-  FROM all_active_accounts aa
-  JOIN entitlements e ON e.app_user_id = aa.account_id
+  FROM entitlements e
+  JOIN accounts a ON a.id = e.app_user_id
+  JOIN configured_sources cs
+    ON cs.source_kind = a.source_kind
+   AND cs.source_name = a.source_name
+  JOIN identity_accounts ia ON ia.account_id = a.id
   WHERE e.expired_at IS NULL
     AND e.last_observed_run_id IS NOT NULL
+    AND a.expired_at IS NULL
+    AND a.last_observed_run_id IS NOT NULL
+    AND e.kind IN ('github_team_repo_permission', 'datadog_role', 'aws_permission_set')
     AND (
       (
         e.kind = 'github_team_repo_permission'
@@ -578,33 +536,21 @@ privileged_counts AS (
         )
       )
     )
-  GROUP BY aa.identity_id
-),
-primary_source AS (
-  SELECT DISTINCT ON (fsa.identity_id)
-    fsa.identity_id,
-    fsa.source_kind,
-    fsa.source_name
-  FROM filtered_source_accounts fsa
-  LEFT JOIN identity_source_settings iss
-    ON iss.source_kind = fsa.source_kind
-   AND iss.source_name = fsa.source_name
-   AND iss.is_authoritative
-  ORDER BY fsa.identity_id, (iss.is_authoritative IS NOT TRUE), fsa.account_id
+  GROUP BY ia.identity_id
 ),
 base_metrics AS (
   SELECT
-    ci.id,
-    ci.display_name,
-    ci.primary_email,
-    ci.identity_type,
+    i.id,
+    i.display_name,
+    i.primary_email,
+    i.kind AS identity_type,
     COALESCE(ar.has_authoritative_anchor, FALSE)::boolean AS has_authoritative_anchor,
-    COALESCE(ps.source_kind, '') AS source_kind,
-    COALESCE(ps.source_name, '') AS source_name,
+    COALESCE(ar.primary_source_kind, '')::text AS source_kind,
+    COALESCE(ar.primary_source_name, '')::text AS source_name,
     COALESCE(ar.integration_count, 0)::bigint AS integration_count,
     COALESCE(pc.privileged_roles, 0)::bigint AS privileged_roles,
     ar.last_seen_at::timestamptz AS last_seen_at,
-    COALESCE(ar.first_seen_at, ci.identity_created_at)::timestamptz AS first_seen_at,
+    COALESCE(ar.first_seen_at, i.created_at)::timestamptz AS first_seen_at,
     CASE
       WHEN COALESCE(ar.account_count, 0) = 0 THEN 'orphaned'
       WHEN COALESCE(ar.has_active, FALSE) THEN 'active'
@@ -618,10 +564,23 @@ base_metrics AS (
       WHEN ar.last_seen_at >= now() - interval '90 days' THEN 'aging'
       ELSE 'stale'
     END AS activity_state
-  FROM candidate_identities ci
-  LEFT JOIN account_rollups ar ON ar.identity_id = ci.id
-  LEFT JOIN primary_source ps ON ps.identity_id = ci.id
-  LEFT JOIN privileged_counts pc ON pc.identity_id = ci.id
+  FROM identities i
+  JOIN account_rollups ar
+    ON ar.identity_id = i.id
+   AND ar.matches_source_filter
+  LEFT JOIN privileged_counts pc ON pc.identity_id = i.id
+  WHERE
+    (
+      $14::text = ''
+      OR i.primary_email ILIKE ('%' || $14::text || '%')
+      OR i.display_name ILIKE ('%' || $14::text || '%')
+      OR ar.matches_external_id_query
+    )
+    AND (
+      $15::text = ''
+      OR i.kind = $15::text
+      OR ($15::text = 'human' AND i.kind = 'unknown')
+    )
 ),
 base AS (
   SELECT
@@ -889,38 +848,35 @@ func (q *Queries) ListIdentitiesInventoryPageByFilters(ctx context.Context, arg 
 }
 
 const listIdentityCandidatesByPrimaryEmail = `-- name: ListIdentityCandidatesByPrimaryEmail :many
-WITH configured_sources AS (
+WITH email_claims AS MATERIALIZED (
+  SELECT DISTINCT ie.identity_id
+  FROM identity_emails ie
+  JOIN identities owner ON owner.id = ie.identity_id
+  WHERE ie.normalized_email = lower(trim($1::text))
+    AND ie.lifecycle_state = 'active'
+    AND owner.resolution_state NOT IN ('merged', 'disabled')
+),
+configured_sources AS (
   SELECT
     k.kind AS source_kind,
     n.name AS source_name
-  FROM unnest($1::text[]) WITH ORDINALITY AS k(kind, ord)
-  JOIN unnest($2::text[]) WITH ORDINALITY AS n(name, ord) USING (ord)
+  FROM unnest($2::text[]) WITH ORDINALITY AS k(kind, ord)
+  JOIN unnest($3::text[]) WITH ORDINALITY AS n(name, ord) USING (ord)
 ),
-configured_accounts AS (
-  SELECT DISTINCT ia.identity_id, a.source_kind, a.source_name
-  FROM identity_accounts ia
+authoritative_identities AS (
+  SELECT DISTINCT ia.identity_id
+  FROM email_claims ec
+  JOIN identity_accounts ia ON ia.identity_id = ec.identity_id
   JOIN accounts a ON a.id = ia.account_id
   JOIN configured_sources cs
     ON cs.source_kind = a.source_kind
    AND cs.source_name = a.source_name
+  JOIN identity_source_settings iss
+    ON iss.source_kind = a.source_kind
+   AND iss.source_name = a.source_name
+   AND iss.is_authoritative
   WHERE a.expired_at IS NULL
     AND a.last_observed_run_id IS NOT NULL
-),
-authoritative_identities AS (
-  SELECT DISTINCT ca.identity_id
-  FROM configured_accounts ca
-  JOIN identity_source_settings iss
-    ON iss.source_kind = ca.source_kind
-   AND iss.source_name = ca.source_name
-   AND iss.is_authoritative
-),
-email_claims AS (
-  SELECT DISTINCT ie.identity_id
-  FROM identity_emails ie
-  JOIN identities owner ON owner.id = ie.identity_id
-  WHERE ie.normalized_email = lower(trim($3::text))
-    AND ie.lifecycle_state = 'active'
-    AND owner.resolution_state NOT IN ('merged', 'disabled')
 )
 SELECT
   i.id AS identity_id,
@@ -933,9 +889,9 @@ ORDER BY (ai.identity_id IS NOT NULL) DESC, i.id ASC
 `
 
 type ListIdentityCandidatesByPrimaryEmailParams struct {
+	PrimaryEmail          string   `json:"primary_email"`
 	ConfiguredSourceKinds []string `json:"configured_source_kinds"`
 	ConfiguredSourceNames []string `json:"configured_source_names"`
-	PrimaryEmail          string   `json:"primary_email"`
 }
 
 type ListIdentityCandidatesByPrimaryEmailRow struct {
@@ -947,7 +903,7 @@ type ListIdentityCandidatesByPrimaryEmailRow struct {
 // Returns existing identities that share an email so ambiguous resolver runs can
 // persist review candidates without attaching the account to one of them.
 func (q *Queries) ListIdentityCandidatesByPrimaryEmail(ctx context.Context, arg ListIdentityCandidatesByPrimaryEmailParams) ([]ListIdentityCandidatesByPrimaryEmailRow, error) {
-	rows, err := q.db.Query(ctx, listIdentityCandidatesByPrimaryEmail, arg.ConfiguredSourceKinds, arg.ConfiguredSourceNames, arg.PrimaryEmail)
+	rows, err := q.db.Query(ctx, listIdentityCandidatesByPrimaryEmail, arg.PrimaryEmail, arg.ConfiguredSourceKinds, arg.ConfiguredSourceNames)
 	if err != nil {
 		return nil, err
 	}
@@ -967,38 +923,35 @@ func (q *Queries) ListIdentityCandidatesByPrimaryEmail(ctx context.Context, arg 
 }
 
 const resolveIdentityByPrimaryEmail = `-- name: ResolveIdentityByPrimaryEmail :one
-WITH configured_sources AS (
+WITH email_claims AS MATERIALIZED (
+  SELECT DISTINCT ie.identity_id
+  FROM identity_emails ie
+  JOIN identities owner ON owner.id = ie.identity_id
+  WHERE ie.normalized_email = lower(trim($1::text))
+    AND ie.lifecycle_state = 'active'
+    AND owner.resolution_state NOT IN ('merged', 'disabled')
+),
+configured_sources AS (
   SELECT
     k.kind AS source_kind,
     n.name AS source_name
-  FROM unnest($1::text[]) WITH ORDINALITY AS k(kind, ord)
-  JOIN unnest($2::text[]) WITH ORDINALITY AS n(name, ord) USING (ord)
+  FROM unnest($2::text[]) WITH ORDINALITY AS k(kind, ord)
+  JOIN unnest($3::text[]) WITH ORDINALITY AS n(name, ord) USING (ord)
 ),
-configured_accounts AS (
-  SELECT DISTINCT ia.identity_id, a.source_kind, a.source_name
-  FROM identity_accounts ia
+authoritative_identities AS (
+  SELECT DISTINCT ia.identity_id
+  FROM email_claims ec
+  JOIN identity_accounts ia ON ia.identity_id = ec.identity_id
   JOIN accounts a ON a.id = ia.account_id
   JOIN configured_sources cs
     ON cs.source_kind = a.source_kind
    AND cs.source_name = a.source_name
+  JOIN identity_source_settings iss
+    ON iss.source_kind = a.source_kind
+   AND iss.source_name = a.source_name
+   AND iss.is_authoritative
   WHERE a.expired_at IS NULL
     AND a.last_observed_run_id IS NOT NULL
-),
-authoritative_identities AS (
-  SELECT DISTINCT ca.identity_id
-  FROM configured_accounts ca
-  JOIN identity_source_settings iss
-    ON iss.source_kind = ca.source_kind
-   AND iss.source_name = ca.source_name
-   AND iss.is_authoritative
-),
-email_claims AS (
-  SELECT DISTINCT ie.identity_id
-  FROM identity_emails ie
-  JOIN identities owner ON owner.id = ie.identity_id
-  WHERE ie.normalized_email = lower(trim($3::text))
-    AND ie.lifecycle_state = 'active'
-    AND owner.resolution_state NOT IN ('merged', 'disabled')
 ),
 candidates AS (
   SELECT
@@ -1026,9 +979,9 @@ LIMIT 1
 `
 
 type ResolveIdentityByPrimaryEmailParams struct {
+	PrimaryEmail          string   `json:"primary_email"`
 	ConfiguredSourceKinds []string `json:"configured_source_kinds"`
 	ConfiguredSourceNames []string `json:"configured_source_names"`
-	PrimaryEmail          string   `json:"primary_email"`
 }
 
 type ResolveIdentityByPrimaryEmailRow struct {
@@ -1041,9 +994,61 @@ type ResolveIdentityByPrimaryEmailRow struct {
 // can create a safe provisional identity and queue/review candidates instead
 // of attaching the account to a deterministic low-id identity.
 func (q *Queries) ResolveIdentityByPrimaryEmail(ctx context.Context, arg ResolveIdentityByPrimaryEmailParams) (ResolveIdentityByPrimaryEmailRow, error) {
-	row := q.db.QueryRow(ctx, resolveIdentityByPrimaryEmail, arg.ConfiguredSourceKinds, arg.ConfiguredSourceNames, arg.PrimaryEmail)
+	row := q.db.QueryRow(ctx, resolveIdentityByPrimaryEmail, arg.PrimaryEmail, arg.ConfiguredSourceKinds, arg.ConfiguredSourceNames)
 	var i ResolveIdentityByPrimaryEmailRow
 	err := row.Scan(&i.IdentityID, &i.LinkReason)
+	return i, err
+}
+
+const summarizeIdentitiesForDashboard = `-- name: SummarizeIdentitiesForDashboard :one
+WITH configured_sources AS (
+  SELECT
+    k.kind AS source_kind,
+    n.name AS source_name
+  FROM unnest($1::text[]) WITH ORDINALITY AS k(kind, ord)
+  JOIN unnest($2::text[]) WITH ORDINALITY AS n(name, ord) USING (ord)
+),
+account_rollups AS (
+  SELECT
+    ia.identity_id,
+    BOOL_OR(lower(trim(COALESCE(NULLIF(a.status, ''), NULLIF(a.raw_json->>'status', ''), 'unknown'))) IN ('active', 'enabled')) AS has_active,
+    BOOL_OR(lower(trim(COALESCE(NULLIF(a.status, ''), NULLIF(a.raw_json->>'status', ''), 'unknown'))) IN ('suspended', 'disabled', 'inactive', 'locked')) AS has_suspended,
+    BOOL_AND(lower(trim(COALESCE(NULLIF(a.status, ''), NULLIF(a.raw_json->>'status', ''), 'unknown'))) IN ('deleted', 'deprovisioned', 'terminated')) AS all_deleted
+  FROM identity_accounts ia
+  JOIN accounts a ON a.id = ia.account_id
+  JOIN configured_sources cs
+    ON cs.source_kind = a.source_kind
+   AND cs.source_name = a.source_name
+  WHERE a.expired_at IS NULL
+    AND a.last_observed_run_id IS NOT NULL
+  GROUP BY ia.identity_id
+)
+SELECT
+  COUNT(*)::bigint AS total_count,
+  COUNT(*) FILTER (
+    WHERE i.kind IN ('human', 'unknown')
+      AND NOT ar.has_active
+      AND NOT ar.all_deleted
+      AND ar.has_suspended
+  )::bigint AS suspended_human_count
+FROM identities i
+JOIN account_rollups ar ON ar.identity_id = i.id
+`
+
+type SummarizeIdentitiesForDashboardParams struct {
+	ConfiguredSourceKinds []string `json:"configured_source_kinds"`
+	ConfiguredSourceNames []string `json:"configured_source_names"`
+}
+
+type SummarizeIdentitiesForDashboardRow struct {
+	TotalCount          int64 `json:"total_count"`
+	SuspendedHumanCount int64 `json:"suspended_human_count"`
+}
+
+func (q *Queries) SummarizeIdentitiesForDashboard(ctx context.Context, arg SummarizeIdentitiesForDashboardParams) (SummarizeIdentitiesForDashboardRow, error) {
+	row := q.db.QueryRow(ctx, summarizeIdentitiesForDashboard, arg.ConfiguredSourceKinds, arg.ConfiguredSourceNames)
+	var i SummarizeIdentitiesForDashboardRow
+	err := row.Scan(&i.TotalCount, &i.SuspendedHumanCount)
 	return i, err
 }
 
@@ -1055,92 +1060,51 @@ WITH configured_sources AS (
   FROM unnest($1::text[]) WITH ORDINALITY AS k(kind, ord)
   JOIN unnest($2::text[]) WITH ORDINALITY AS n(name, ord) USING (ord)
 ),
-all_active_accounts AS (
+account_rollups AS (
   SELECT
     ia.identity_id,
-    a.id AS account_id,
-    a.source_kind,
-    a.source_name,
-    a.external_id,
-    a.created_at,
-    a.last_observed_at,
-    lower(trim(COALESCE(NULLIF(a.status, ''), NULLIF(a.raw_json->>'status', ''), 'unknown'))) AS normalized_status
+    MAX(a.last_observed_at) AS last_seen_at,
+    COUNT(*)::bigint AS account_count,
+    BOOL_OR(lower(trim(COALESCE(NULLIF(a.status, ''), NULLIF(a.raw_json->>'status', ''), 'unknown'))) IN ('active', 'enabled')) AS has_active,
+    BOOL_OR(lower(trim(COALESCE(NULLIF(a.status, ''), NULLIF(a.raw_json->>'status', ''), 'unknown'))) IN ('suspended', 'disabled', 'inactive', 'locked')) AS has_suspended,
+    BOOL_AND(lower(trim(COALESCE(NULLIF(a.status, ''), NULLIF(a.raw_json->>'status', ''), 'unknown'))) IN ('deleted', 'deprovisioned', 'terminated')) AS all_deleted,
+    BOOL_OR(COALESCE(iss.is_authoritative, FALSE)) AS has_authoritative_anchor,
+    BOOL_OR(
+      ($3::text = '' OR a.source_kind = $3::text)
+      AND ($4::text = '' OR a.source_name = $4::text)
+    ) AS matches_source_filter,
+    BOOL_OR(
+      $5::text <> ''
+      AND a.external_id ILIKE ('%' || $5::text || '%')
+    ) AS matches_external_id_query
   FROM identity_accounts ia
   JOIN accounts a ON a.id = ia.account_id
   JOIN configured_sources cs
     ON cs.source_kind = a.source_kind
    AND cs.source_name = a.source_name
+  LEFT JOIN identity_source_settings iss
+    ON iss.source_kind = a.source_kind
+   AND iss.source_name = a.source_name
+   AND iss.is_authoritative
   WHERE a.expired_at IS NULL
     AND a.last_observed_run_id IS NOT NULL
-),
-filtered_source_accounts AS (
-  SELECT identity_id, account_id, source_kind, source_name, external_id, created_at, last_observed_at, normalized_status
-  FROM all_active_accounts aa
-  WHERE (
-      $3::text = ''
-      OR aa.source_kind = $3::text
-    )
-    AND (
-      $4::text = ''
-      OR aa.source_name = $4::text
-    )
-),
-filtered_identities AS (
-  SELECT
-    i.id,
-    i.kind AS identity_type
-  FROM identities i
-  WHERE
-    (
-      $5::text = ''
-      OR i.primary_email ILIKE ('%' || $5::text || '%')
-      OR i.display_name ILIKE ('%' || $5::text || '%')
-      OR EXISTS (
-        SELECT 1
-        FROM all_active_accounts aa
-        WHERE aa.identity_id = i.id
-          AND aa.external_id ILIKE ('%' || $5::text || '%')
-      )
-    )
-    AND (
-      $6::text = ''
-      OR i.kind = $6::text
-      OR ($6::text = 'human' AND i.kind = 'unknown')
-    )
-),
-candidate_identities AS (
-  SELECT fi.id, fi.identity_type
-  FROM filtered_identities fi
-  WHERE EXISTS (
-    SELECT 1
-    FROM filtered_source_accounts fsa
-    WHERE fsa.identity_id = fi.id
-  )
-),
-account_rollups AS (
-  SELECT
-    aa.identity_id,
-    MAX(aa.last_observed_at) AS last_seen_at,
-    COUNT(*)::bigint AS account_count,
-    BOOL_OR(aa.normalized_status IN ('active', 'enabled')) AS has_active,
-    BOOL_OR(aa.normalized_status IN ('suspended', 'disabled', 'inactive', 'locked')) AS has_suspended,
-    BOOL_AND(aa.normalized_status IN ('deleted', 'deprovisioned', 'terminated')) AS all_deleted,
-    BOOL_OR(COALESCE(iss.is_authoritative, FALSE)) AS has_authoritative_anchor
-  FROM all_active_accounts aa
-  LEFT JOIN identity_source_settings iss
-    ON iss.source_kind = aa.source_kind
-   AND iss.source_name = aa.source_name
-   AND iss.is_authoritative
-  GROUP BY aa.identity_id
+  GROUP BY ia.identity_id
 ),
 privileged_counts AS (
   SELECT
-    aa.identity_id,
+    ia.identity_id,
     COUNT(DISTINCT e.id)::bigint AS privileged_roles
-  FROM all_active_accounts aa
-  JOIN entitlements e ON e.app_user_id = aa.account_id
+  FROM entitlements e
+  JOIN accounts a ON a.id = e.app_user_id
+  JOIN configured_sources cs
+    ON cs.source_kind = a.source_kind
+   AND cs.source_name = a.source_name
+  JOIN identity_accounts ia ON ia.account_id = a.id
   WHERE e.expired_at IS NULL
     AND e.last_observed_run_id IS NOT NULL
+    AND a.expired_at IS NULL
+    AND a.last_observed_run_id IS NOT NULL
+    AND e.kind IN ('github_team_repo_permission', 'datadog_role', 'aws_permission_set')
     AND (
       (
         e.kind = 'github_team_repo_permission'
@@ -1165,12 +1129,12 @@ privileged_counts AS (
         )
       )
     )
-  GROUP BY aa.identity_id
+  GROUP BY ia.identity_id
 ),
 base_metrics AS (
   SELECT
-    ci.id,
-    ci.identity_type,
+    i.id,
+    i.kind AS identity_type,
     COALESCE(ar.has_authoritative_anchor, FALSE)::boolean AS has_authoritative_anchor,
     COALESCE(pc.privileged_roles, 0)::bigint AS privileged_roles,
     CASE
@@ -1186,9 +1150,23 @@ base_metrics AS (
       WHEN ar.last_seen_at >= now() - interval '90 days' THEN 'aging'
       ELSE 'stale'
     END AS activity_state
-  FROM candidate_identities ci
-  LEFT JOIN account_rollups ar ON ar.identity_id = ci.id
-  LEFT JOIN privileged_counts pc ON pc.identity_id = ci.id
+  FROM identities i
+  JOIN account_rollups ar
+    ON ar.identity_id = i.id
+   AND ar.matches_source_filter
+  LEFT JOIN privileged_counts pc ON pc.identity_id = i.id
+  WHERE
+    (
+      $5::text = ''
+      OR i.primary_email ILIKE ('%' || $5::text || '%')
+      OR i.display_name ILIKE ('%' || $5::text || '%')
+      OR ar.matches_external_id_query
+    )
+    AND (
+      $6::text = ''
+      OR i.kind = $6::text
+      OR ($6::text = 'human' AND i.kind = 'unknown')
+    )
 ),
 base AS (
   SELECT
@@ -1325,6 +1303,11 @@ SET
   kind = COALESCE(NULLIF(trim($3::text), ''), identities.kind),
   updated_at = now()
 WHERE id = $4::bigint
+  AND (
+    identities.display_name IS DISTINCT FROM COALESCE(NULLIF(trim($1::text), ''), identities.display_name)
+    OR identities.primary_email IS DISTINCT FROM lower(trim(COALESCE(NULLIF(trim($2::text), ''), identities.primary_email)))
+    OR identities.kind IS DISTINCT FROM COALESCE(NULLIF(trim($3::text), ''), identities.kind)
+  )
 `
 
 type UpdateIdentityAttributesParams struct {
@@ -1342,4 +1325,48 @@ func (q *Queries) UpdateIdentityAttributes(ctx context.Context, arg UpdateIdenti
 		arg.ID,
 	)
 	return err
+}
+
+const updateIdentityAttributesBulk = `-- name: UpdateIdentityAttributesBulk :execrows
+WITH input AS (
+  SELECT
+    ($1::bigint[])[i] AS id,
+    ($2::text[])[i] AS display_name,
+    ($3::text[])[i] AS primary_email,
+    ($4::text[])[i] AS kind
+  FROM generate_subscripts($1::bigint[], 1) AS s(i)
+)
+UPDATE identities i
+SET
+  display_name = COALESCE(NULLIF(trim(inp.display_name), ''), i.display_name),
+  primary_email = lower(trim(COALESCE(NULLIF(trim(inp.primary_email), ''), i.primary_email))),
+  kind = COALESCE(NULLIF(trim(inp.kind), ''), i.kind),
+  updated_at = now()
+FROM input inp
+WHERE i.id = inp.id
+  AND (
+    i.display_name IS DISTINCT FROM COALESCE(NULLIF(trim(inp.display_name), ''), i.display_name)
+    OR i.primary_email IS DISTINCT FROM lower(trim(COALESCE(NULLIF(trim(inp.primary_email), ''), i.primary_email)))
+    OR i.kind IS DISTINCT FROM COALESCE(NULLIF(trim(inp.kind), ''), i.kind)
+  )
+`
+
+type UpdateIdentityAttributesBulkParams struct {
+	Ids           []int64  `json:"ids"`
+	DisplayNames  []string `json:"display_names"`
+	PrimaryEmails []string `json:"primary_emails"`
+	Kinds         []string `json:"kinds"`
+}
+
+func (q *Queries) UpdateIdentityAttributesBulk(ctx context.Context, arg UpdateIdentityAttributesBulkParams) (int64, error) {
+	result, err := q.db.Exec(ctx, updateIdentityAttributesBulk,
+		arg.Ids,
+		arg.DisplayNames,
+		arg.PrimaryEmails,
+		arg.Kinds,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }

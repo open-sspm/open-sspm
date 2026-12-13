@@ -127,6 +127,35 @@ func (q *Queries) GetOktaAppBySourceAndExternalIDWithIntegration(ctx context.Con
 	return i, err
 }
 
+const getOktaMetricsSummary = `-- name: GetOktaMetricsSummary :one
+SELECT
+  (
+    SELECT count(*)
+    FROM accounts
+    WHERE source_kind = 'okta'
+      AND expired_at IS NULL
+      AND last_observed_run_id IS NOT NULL
+  )::bigint AS account_count,
+  (
+    SELECT count(*)
+    FROM okta_apps
+    WHERE expired_at IS NULL
+      AND last_observed_run_id IS NOT NULL
+  )::bigint AS app_count
+`
+
+type GetOktaMetricsSummaryRow struct {
+	AccountCount int64 `json:"account_count"`
+	AppCount     int64 `json:"app_count"`
+}
+
+func (q *Queries) GetOktaMetricsSummary(ctx context.Context) (GetOktaMetricsSummaryRow, error) {
+	row := q.db.QueryRow(ctx, getOktaMetricsSummary)
+	var i GetOktaMetricsSummaryRow
+	err := row.Scan(&i.AccountCount, &i.AppCount)
+	return i, err
+}
+
 const listDistinctOktaAppStatuses = `-- name: ListDistinctOktaAppStatuses :many
 SELECT DISTINCT UPPER(TRIM(oa.status))::text AS status
 FROM okta_apps oa

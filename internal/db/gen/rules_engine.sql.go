@@ -227,6 +227,121 @@ func (q *Queries) ListActiveRulesByRulesetID(ctx context.Context, rulesetID int6
 	return items, nil
 }
 
+const listRuleAttestationsByRulesetAndScope = `-- name: ListRuleAttestationsByRulesetAndScope :many
+SELECT DISTINCT ON (ra.rule_id)
+  ra.id, ra.rule_id, ra.scope_kind, ra.source_kind, ra.source_name, ra.status, ra.notes, ra.expires_at, ra.created_at, ra.updated_at
+FROM rule_attestations ra
+JOIN rules r ON r.id = ra.rule_id
+WHERE r.ruleset_id = $1
+  AND ra.scope_kind = $2
+  AND ra.source_kind = $3
+  AND (
+    ra.source_name = $4
+    OR ($4 <> '' AND ra.source_name = '')
+  )
+ORDER BY ra.rule_id, CASE WHEN ra.source_name = $4 THEN 0 ELSE 1 END
+`
+
+type ListRuleAttestationsByRulesetAndScopeParams struct {
+	RulesetID  int64  `json:"ruleset_id"`
+	ScopeKind  string `json:"scope_kind"`
+	SourceKind string `json:"source_kind"`
+	SourceName string `json:"source_name"`
+}
+
+func (q *Queries) ListRuleAttestationsByRulesetAndScope(ctx context.Context, arg ListRuleAttestationsByRulesetAndScopeParams) ([]RuleAttestation, error) {
+	rows, err := q.db.Query(ctx, listRuleAttestationsByRulesetAndScope,
+		arg.RulesetID,
+		arg.ScopeKind,
+		arg.SourceKind,
+		arg.SourceName,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []RuleAttestation
+	for rows.Next() {
+		var i RuleAttestation
+		if err := rows.Scan(
+			&i.ID,
+			&i.RuleID,
+			&i.ScopeKind,
+			&i.SourceKind,
+			&i.SourceName,
+			&i.Status,
+			&i.Notes,
+			&i.ExpiresAt,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listRuleOverridesByRulesetAndScope = `-- name: ListRuleOverridesByRulesetAndScope :many
+SELECT DISTINCT ON (ro.rule_id)
+  ro.id, ro.rule_id, ro.scope_kind, ro.source_kind, ro.source_name, ro.params, ro.enabled, ro.created_at, ro.updated_at
+FROM rule_overrides ro
+JOIN rules r ON r.id = ro.rule_id
+WHERE r.ruleset_id = $1
+  AND ro.scope_kind = $2
+  AND ro.source_kind = $3
+  AND (
+    ro.source_name = $4
+    OR ($4 <> '' AND ro.source_name = '')
+  )
+ORDER BY ro.rule_id, CASE WHEN ro.source_name = $4 THEN 0 ELSE 1 END
+`
+
+type ListRuleOverridesByRulesetAndScopeParams struct {
+	RulesetID  int64  `json:"ruleset_id"`
+	ScopeKind  string `json:"scope_kind"`
+	SourceKind string `json:"source_kind"`
+	SourceName string `json:"source_name"`
+}
+
+func (q *Queries) ListRuleOverridesByRulesetAndScope(ctx context.Context, arg ListRuleOverridesByRulesetAndScopeParams) ([]RuleOverride, error) {
+	rows, err := q.db.Query(ctx, listRuleOverridesByRulesetAndScope,
+		arg.RulesetID,
+		arg.ScopeKind,
+		arg.SourceKind,
+		arg.SourceName,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []RuleOverride
+	for rows.Next() {
+		var i RuleOverride
+		if err := rows.Scan(
+			&i.ID,
+			&i.RuleID,
+			&i.ScopeKind,
+			&i.SourceKind,
+			&i.SourceName,
+			&i.Params,
+			&i.Enabled,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listRulesets = `-- name: ListRulesets :many
 SELECT id, key, name, description, source, source_version, source_date, scope_kind, connector_kind, status, definition_hash, created_at, updated_at, definition_json
 FROM rulesets

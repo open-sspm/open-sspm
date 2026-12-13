@@ -56,6 +56,10 @@ const (
 
 type Config struct {
 	DatabaseURL                 string
+	DBMaxConns                  int32
+	DBMinConns                  int32
+	DBMaxConnLifetime           time.Duration
+	DBMaxConnIdleTime           time.Duration
 	ConnectorSecretKey          []byte
 	HTTPAddr                    string
 	MetricsAddr                 string
@@ -253,6 +257,8 @@ func applyDurationEnvOverrides(cfg *Config) error {
 		{key: "EVENT_INBOX_STALE_PROCESSING_TIMEOUT", target: &cfg.EventInbox.StaleProcessingTimeout, requirePositive: true},
 		{key: "EVENT_EVALUATOR_WORKER_POLL_INTERVAL", target: &cfg.EventEvaluatorWorker.PollInterval, requirePositive: true},
 		{key: "EVENT_PARTITION_MAINTENANCE_INTERVAL", target: &cfg.EventPartitions.MaintenanceInterval, requirePositive: true},
+		{key: "DB_MAX_CONN_LIFETIME", target: &cfg.DBMaxConnLifetime, requirePositive: true},
+		{key: "DB_MAX_CONN_IDLE_TIME", target: &cfg.DBMaxConnIdleTime, requirePositive: true},
 	}
 	for _, override := range overrides {
 		if err := applyDurationEnvOverride(override.target, override.key, override.requirePositive); err != nil {
@@ -286,6 +292,8 @@ func applyIntEnvOverrides(cfg *Config) error {
 		{key: "EVENT_EVALUATOR_WORKER_MAX_ATTEMPTS", target: &cfg.EventEvaluatorWorker.MaxAttempts},
 		{key: "EVENT_PARTITION_FUTURE_DAYS", target: &cfg.EventPartitions.FutureDays},
 		{key: "EVENT_RETENTION_DAYS", target: &cfg.EventPartitions.RetentionDays},
+		{key: "DB_MAX_CONNS", target: &cfg.DBMaxConns},
+		{key: "DB_MIN_CONNS", target: &cfg.DBMinConns},
 	}
 	for _, override := range overrides {
 		n, ok, err := parsePositiveInt32Env(override.key)

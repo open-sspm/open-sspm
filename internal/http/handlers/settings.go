@@ -277,6 +277,9 @@ func (h *Handlers) handleConnectorToggle(c *echo.Context, kind string) error {
 	}); err != nil {
 		return h.RenderError(c, err)
 	}
+	if h.Registry != nil {
+		h.Registry.InvalidateStateCache()
+	}
 	if isHX(c) {
 		data, err := h.buildConnectorsViewData(ctx, c, "", "", nil)
 		if err != nil {
@@ -329,6 +332,9 @@ func (h *Handlers) handleConnectorSave(c *echo.Context, kind string) error {
 			return h.renderConnectorsPage(c, kind, "", connectorAlert(err))
 		}
 		return h.RenderError(c, err)
+	}
+	if h.Registry != nil {
+		h.Registry.InvalidateStateCache()
 	}
 	if isHX(c) {
 		return h.connectorMutationSuccess(c, kind)

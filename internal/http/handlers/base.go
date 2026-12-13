@@ -10,6 +10,8 @@ import (
 	"net/http"
 	"sort"
 	"strings"
+	"sync"
+	"time"
 	"unicode"
 
 	"github.com/a-h/templ"
@@ -47,22 +49,128 @@ type SyncRunner interface {
 	RunOnce(context.Context) error
 }
 
+type rulesetsNavCache struct {
+	mu        sync.RWMutex
+	items     []viewmodels.FindingsRulesetItem
+	expiresAt time.Time
+}
+
+func (c *rulesetsNavCache) get(ttl time.Duration, fetch func() ([]viewmodels.FindingsRulesetItem, error)) ([]viewmodels.FindingsRulesetItem, error) {
+	if ttl <= 0 {
+		return fetch()
+	}
+	now := time.Now()
+	c.mu.RLock()
+	if now.Before(c.expiresAt) {
+		out := append([]viewmodels.FindingsRulesetItem(nil), c.items...)
+		c.mu.RUnlock()
+		return out, nil
+	}
+	c.mu.RUnlock()
+
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	now = time.Now()
+	if now.Before(c.expiresAt) {
+		return append([]viewmodels.FindingsRulesetItem(nil), c.items...), nil
+	}
+	items, err := fetch()
+	if err != nil {
+		return nil, err
+	}
+	c.items = append([]viewmodels.FindingsRulesetItem(nil), items...)
+	c.expiresAt = now.Add(ttl)
+	return append([]viewmodels.FindingsRulesetItem(nil), c.items...), nil
+}
+
 // Handlers groups all HTTP handlers and shared dependencies.
 type Handlers struct {
-	Cfg      config.Config
-	Q        *gen.Queries
-	Pool     *pgxpool.Pool
-	Sessions *scs.SessionManager
-	Syncer   SyncRunner
-	Registry *registry.ConnectorRegistry
-
-	PolicyRegistry *evaluator.Registry
+	Cfg              config.Config
+	Q                *gen.Queries
+	Pool             *pgxpool.Pool
+	Sessions         *scs.SessionManager
+	Syncer           SyncRunner
+	Registry         *registry.ConnectorRegistry
+	PolicyRegistry   *evaluator.Registry
+	AsyncAnalytics   bool
+	RulesetsCacheTTL time.Duration
 
 	oktaAppStatusesCache oktaAppStatusesCache
+	rulesetsCache        rulesetsNavCache
+	nhiAnalyticsMu       sync.Mutex
+	nhiAnalyticsCh       chan gen.InsertNonHumanAccessEventParams
+	nhiAnalyticsClosed   bool
+	nhiAnalyticsWG       sync.WaitGroup
+}
+
+// Close drains and stops any background handler goroutines (such as async
+// non-human identity analytics). Safe to call multiple times.
+func (h *Handlers) Close() {
+	if h == nil {
+		return
+	}
+	h.nhiAnalyticsMu.Lock()
+	ch := h.nhiAnalyticsCh
+	if !h.nhiAnalyticsClosed {
+		h.nhiAnalyticsClosed = true
+		if ch != nil {
+			close(ch)
+		}
+	}
+	h.nhiAnalyticsMu.Unlock()
+	h.nhiAnalyticsWG.Wait()
 }
 
 func (h *Handlers) connectorConfigStore() *configstore.Store {
 	return configstore.NewStore(h.Pool, h.Q, h.Cfg.ConnectorSecretKey)
+}
+
+// PartialLayoutData constructs lightweight layout metadata without querying
+// navigation rulesets or connector sidebar badges. Use it for HTMX fragment
+// swaps that do not render the outer page shell.
+func (h *Handlers) PartialLayoutData(c *echo.Context, title string) viewmodels.LayoutData {
+	principal, ok := authn.PrincipalFromContext(c)
+	csrfToken, _ := c.Get(middleware.DefaultCSRFConfig.ContextKey).(string)
+	activePath := ""
+	if c != nil && c.Request() != nil && c.Request().URL != nil {
+		activePath = c.Request().URL.Path
+	}
+	return viewmodels.LayoutData{
+		Title:      title,
+		CSRFToken:  csrfToken,
+		UserEmail:  principal.Email,
+		UserRole:   principal.Role,
+		IsAdmin:    ok && principal.IsAdmin(),
+		ActivePath: activePath,
+	}
+}
+
+func (h *Handlers) listFindingsRulesetNavItems(ctx context.Context) ([]viewmodels.FindingsRulesetItem, error) {
+	return h.rulesetsCache.get(h.RulesetsCacheTTL, func() ([]viewmodels.FindingsRulesetItem, error) {
+		rulesets, err := h.Q.ListRulesets(ctx)
+		if err != nil {
+			return nil, err
+		}
+		findingsRulesets := make([]viewmodels.FindingsRulesetItem, 0, len(rulesets))
+		for _, ruleset := range rulesets {
+			rulesetKey := strings.TrimSpace(ruleset.Key)
+			if rulesetKey == "" {
+				continue
+			}
+			rulesetName := strings.TrimSpace(ruleset.Name)
+			if rulesetName == "" {
+				rulesetName = rulesetKey
+			}
+			findingsRulesets = append(findingsRulesets, viewmodels.FindingsRulesetItem{
+				Key:           rulesetKey,
+				Name:          rulesetName,
+				ConnectorKind: strings.TrimSpace(ruleset.ConnectorKind.String),
+				Status:        strings.TrimSpace(ruleset.Status),
+				Href:          "/findings/rulesets/" + rulesetKey,
+			})
+		}
+		return findingsRulesets, nil
+	})
 }
 
 // LayoutData builds the common layout data for page rendering.
@@ -78,28 +186,9 @@ func (h *Handlers) LayoutData(ctx context.Context, c *echo.Context, title string
 	datadog := stateView.Datadog()
 	aws := stateView.AWSIdentityCenter()
 	entra := stateView.Entra()
-	rulesets, err := h.Q.ListRulesets(ctx)
+	findingsRulesets, err := h.listFindingsRulesetNavItems(ctx)
 	if err != nil {
 		return viewmodels.LayoutData{}, stateView, err
-	}
-	findingsRulesets := make([]viewmodels.FindingsRulesetItem, 0, len(rulesets))
-	for _, ruleset := range rulesets {
-		rulesetKey := strings.TrimSpace(ruleset.Key)
-		if rulesetKey == "" {
-			continue
-		}
-		rulesetName := strings.TrimSpace(ruleset.Name)
-		if rulesetName == "" {
-			rulesetName = rulesetKey
-		}
-
-		findingsRulesets = append(findingsRulesets, viewmodels.FindingsRulesetItem{
-			Key:           rulesetKey,
-			Name:          rulesetName,
-			ConnectorKind: strings.TrimSpace(ruleset.ConnectorKind.String),
-			Status:        strings.TrimSpace(ruleset.Status),
-			Href:          "/findings/rulesets/" + rulesetKey,
-		})
 	}
 
 	layout := viewmodels.LayoutData{

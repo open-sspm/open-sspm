@@ -55,6 +55,10 @@ type ProgressEvent struct {
 	Message string
 }
 
+const discoveryBulkChunkSize = 2000
+
+var emptyJSONObject = []byte("{}")
+
 func WriteRows(ctx context.Context, q *gen.Queries, params WriteRowsParams) error {
 	sourceKind := strings.TrimSpace(params.SourceKind)
 	sourceName := strings.TrimSpace(params.SourceName)
@@ -71,27 +75,11 @@ func WriteRows(ctx context.Context, q *gen.Queries, params WriteRowsParams) erro
 		Message: fmt.Sprintf("writing %d discovery records", total),
 	})
 
-	appMeta := map[string]AppMetadata{}
-	firstSeenByKey := map[string]time.Time{}
-	lastSeenByKey := map[string]time.Time{}
-	addMeta := func(key string, seenAt time.Time, sample AppMetadata) {
-		if key == "" {
-			return
-		}
-		if _, ok := appMeta[key]; !ok {
-			appMeta[key] = sample
-			firstSeenByKey[key] = seenAt
-			lastSeenByKey[key] = seenAt
-			return
-		}
-		// Within a batch, keep the first non-empty category to avoid row-order
-		// churn. The DB upsert lets later non-empty batches replace it so
-		// connector/catalog improvements can supersede earlier inferred metadata.
-		if appMeta[key].Category == "" && sample.Category != "" {
-			meta := appMeta[key]
-			meta.Category = sample.Category
-			appMeta[key] = meta
-		}
+	estApps := max(len(params.Sources), min(len(params.Events), 256))
+	appMeta := make(map[string]AppMetadata, estApps)
+	firstSeenByKey := make(map[string]time.Time, estApps)
+	lastSeenByKey := make(map[string]time.Time, estApps)
+	updateSeen := func(key string, seenAt time.Time) {
 		if seenAt.Before(firstSeenByKey[key]) {
 			firstSeenByKey[key] = seenAt
 		}
@@ -99,32 +87,57 @@ func WriteRows(ctx context.Context, q *gen.Queries, params WriteRowsParams) erro
 			lastSeenByKey[key] = seenAt
 		}
 	}
+	recordMeta := func(key string, seenAt time.Time, appID, appName, appDomain, vendorName, category string) {
+		if key == "" {
+			return
+		}
+		if existing, ok := appMeta[key]; ok {
+			updateSeen(key, seenAt)
+			if existing.Category != "" {
+				return
+			}
+			// Only recompute category if existing had empty category and this row differs.
+			if strings.TrimSpace(category) == "" &&
+				strings.TrimSpace(appDomain) == existing.Domain &&
+				strings.TrimSpace(appName) == existing.DisplayName &&
+				strings.TrimSpace(vendorName) == existing.VendorName {
+				return
+			}
+			sample := BuildMetadata(CanonicalInput{
+				SourceKind:       sourceKind,
+				SourceName:       sourceName,
+				SourceAppID:      appID,
+				SourceAppName:    appName,
+				SourceDomain:     appDomain,
+				SourceVendorName: vendorName,
+				SourceCategory:   category,
+			})
+			if sample.Category != "" {
+				existing.Category = sample.Category
+				appMeta[key] = existing
+			}
+			return
+		}
+		meta := BuildMetadata(CanonicalInput{
+			SourceKind:       sourceKind,
+			SourceName:       sourceName,
+			SourceAppID:      appID,
+			SourceAppName:    appName,
+			SourceDomain:     appDomain,
+			SourceVendorName: vendorName,
+			SourceCategory:   category,
+		})
+		meta.CanonicalKey = key
+		appMeta[key] = meta
+		firstSeenByKey[key] = seenAt
+		lastSeenByKey[key] = seenAt
+	}
 
 	for _, source := range params.Sources {
-		meta := BuildMetadata(CanonicalInput{
-			SourceKind:       sourceKind,
-			SourceName:       sourceName,
-			SourceAppID:      source.SourceAppID,
-			SourceAppName:    source.SourceAppName,
-			SourceDomain:     source.SourceAppDomain,
-			SourceVendorName: source.SourceVendorName,
-			SourceCategory:   source.SourceCategory,
-		})
-		meta.CanonicalKey = source.CanonicalKey
-		addMeta(source.CanonicalKey, source.SeenAt, meta)
+		recordMeta(source.CanonicalKey, source.SeenAt, source.SourceAppID, source.SourceAppName, source.SourceAppDomain, source.SourceVendorName, source.SourceCategory)
 	}
 	for _, event := range params.Events {
-		meta := BuildMetadata(CanonicalInput{
-			SourceKind:       sourceKind,
-			SourceName:       sourceName,
-			SourceAppID:      event.SourceAppID,
-			SourceAppName:    event.SourceAppName,
-			SourceDomain:     event.SourceAppDomain,
-			SourceVendorName: event.SourceVendorName,
-			SourceCategory:   event.SourceCategory,
-		})
-		meta.CanonicalKey = event.CanonicalKey
-		addMeta(event.CanonicalKey, event.ObservedAt, meta)
+		recordMeta(event.CanonicalKey, event.ObservedAt, event.SourceAppID, event.SourceAppName, event.SourceAppDomain, event.SourceVendorName, event.SourceCategory)
 	}
 
 	if len(appMeta) > 0 {
@@ -146,16 +159,19 @@ func WriteRows(ctx context.Context, q *gen.Queries, params WriteRowsParams) erro
 			firstSeenAts = append(firstSeenAts, pgTimestamptz(firstSeenAt))
 			lastSeenAts = append(lastSeenAts, pgTimestamptz(lastSeenAt))
 		}
-		if _, err := q.UpsertSaaSAppsBulk(ctx, gen.UpsertSaaSAppsBulkParams{
-			CanonicalKeys:  canonicalKeys,
-			DisplayNames:   displayNames,
-			PrimaryDomains: primaryDomains,
-			VendorNames:    vendorNames,
-			Categories:     categories,
-			FirstSeenAts:   firstSeenAts,
-			LastSeenAts:    lastSeenAts,
-		}); err != nil {
-			return fmt.Errorf("upsert saas apps: %w", err)
+		for start := 0; start < len(canonicalKeys); start += discoveryBulkChunkSize {
+			end := min(start+discoveryBulkChunkSize, len(canonicalKeys))
+			if _, err := q.UpsertSaaSAppsBulk(ctx, gen.UpsertSaaSAppsBulkParams{
+				CanonicalKeys:  canonicalKeys[start:end],
+				DisplayNames:   displayNames[start:end],
+				PrimaryDomains: primaryDomains[start:end],
+				VendorNames:    vendorNames[start:end],
+				Categories:     categories[start:end],
+				FirstSeenAts:   firstSeenAts[start:end],
+				LastSeenAts:    lastSeenAts[start:end],
+			}); err != nil {
+				return fmt.Errorf("upsert saas apps: %w", err)
+			}
 		}
 	}
 
@@ -213,17 +229,20 @@ func writeSourceRows(ctx context.Context, q *gen.Queries, params WriteRowsParams
 		sourceAppDomains = append(sourceAppDomains, source.SourceAppDomain)
 		seenAts = append(seenAts, pgTimestamptz(source.SeenAt))
 	}
-	if _, err := q.UpsertSaaSAppSourcesBulkBySource(ctx, gen.UpsertSaaSAppSourcesBulkBySourceParams{
-		SourceKind:       sourceKind,
-		SourceName:       sourceName,
-		SeenInRunID:      params.RunID,
-		CanonicalKeys:    canonicalKeys,
-		SourceAppIds:     sourceAppIDs,
-		SourceAppNames:   sourceAppNames,
-		SourceAppDomains: sourceAppDomains,
-		SeenAts:          seenAts,
-	}); err != nil {
-		return fmt.Errorf("upsert saas app sources: %w", err)
+	for start := 0; start < len(canonicalKeys); start += discoveryBulkChunkSize {
+		end := min(start+discoveryBulkChunkSize, len(canonicalKeys))
+		if _, err := q.UpsertSaaSAppSourcesBulkBySource(ctx, gen.UpsertSaaSAppSourcesBulkBySourceParams{
+			SourceKind:       sourceKind,
+			SourceName:       sourceName,
+			SeenInRunID:      params.RunID,
+			CanonicalKeys:    canonicalKeys[start:end],
+			SourceAppIds:     sourceAppIDs[start:end],
+			SourceAppNames:   sourceAppNames[start:end],
+			SourceAppDomains: sourceAppDomains[start:end],
+			SeenAts:          seenAts[start:end],
+		}); err != nil {
+			return fmt.Errorf("upsert saas app sources: %w", err)
+		}
 	}
 	return nil
 }
@@ -257,24 +276,27 @@ func writeEventRows(ctx context.Context, q *gen.Queries, params WriteRowsParams,
 		rawJSONs = append(rawJSONs, normalizeJSON(event.RawJSON))
 		ingestedBySignal[event.SignalKind]++
 	}
-	if _, err := q.UpsertSaaSAppEventsBulkBySource(ctx, gen.UpsertSaaSAppEventsBulkBySourceParams{
-		SourceKind:        sourceKind,
-		SourceName:        sourceName,
-		SeenInRunID:       params.RunID,
-		CanonicalKeys:     canonicalKeys,
-		SignalKinds:       signalKinds,
-		EventExternalIds:  eventExternalIDs,
-		SourceAppIds:      sourceAppIDs,
-		SourceAppNames:    sourceAppNames,
-		SourceAppDomains:  sourceAppDomains,
-		ActorExternalIds:  actorExternalIDs,
-		ActorEmails:       actorEmails,
-		ActorDisplayNames: actorDisplayNames,
-		ObservedAts:       observedAts,
-		ScopesJsons:       scopesJSONs,
-		RawJsons:          rawJSONs,
-	}); err != nil {
-		return fmt.Errorf("upsert saas app events: %w", err)
+	for start := 0; start < len(canonicalKeys); start += discoveryBulkChunkSize {
+		end := min(start+discoveryBulkChunkSize, len(canonicalKeys))
+		if _, err := q.UpsertSaaSAppEventsBulkBySource(ctx, gen.UpsertSaaSAppEventsBulkBySourceParams{
+			SourceKind:        sourceKind,
+			SourceName:        sourceName,
+			SeenInRunID:       params.RunID,
+			CanonicalKeys:     canonicalKeys[start:end],
+			SignalKinds:       signalKinds[start:end],
+			EventExternalIds:  eventExternalIDs[start:end],
+			SourceAppIds:      sourceAppIDs[start:end],
+			SourceAppNames:    sourceAppNames[start:end],
+			SourceAppDomains:  sourceAppDomains[start:end],
+			ActorExternalIds:  actorExternalIDs[start:end],
+			ActorEmails:       actorEmails[start:end],
+			ActorDisplayNames: actorDisplayNames[start:end],
+			ObservedAts:       observedAts[start:end],
+			ScopesJsons:       scopesJSONs[start:end],
+			RawJsons:          rawJSONs[start:end],
+		}); err != nil {
+			return fmt.Errorf("upsert saas app events: %w", err)
+		}
 	}
 	for signalKind, count := range ingestedBySignal {
 		metrics.DiscoveryEventsIngestedTotal.WithLabelValues(sourceKind, signalKind).Add(float64(count))
@@ -297,7 +319,7 @@ func pgTimestamptz(t time.Time) pgtype.Timestamptz {
 
 func normalizeJSON(b []byte) []byte {
 	if len(b) == 0 {
-		return []byte("{}")
+		return emptyJSONObject
 	}
 	return b
 }
