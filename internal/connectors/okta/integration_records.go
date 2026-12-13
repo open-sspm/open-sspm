@@ -375,7 +375,6 @@ func (i *OktaIntegration) syncOktaAppGroupAssignmentsRecords(ctx context.Context
 	var firstErr error
 	var errOnce sync.Once
 	var wg sync.WaitGroup
-	var seenGroups sync.Map
 	jobs := make(chan string, len(appExternalIDs))
 	var done atomic.Int64
 
@@ -394,12 +393,14 @@ func (i *OktaIntegration) syncOktaAppGroupAssignmentsRecords(ctx context.Context
 				return
 			}
 			batch := make([]records.StateUpsert, 0, len(assignments)*2)
+			seenInApp := make(map[string]struct{}, len(assignments))
 			for _, assignment := range assignments {
 				gid := strings.TrimSpace(assignment.Group.ID)
 				if gid == "" {
 					continue
 				}
-				if _, already := seenGroups.LoadOrStore(gid, struct{}{}); !already {
+				if _, already := seenInApp[gid]; !already {
+					seenInApp[gid] = struct{}{}
 					batch = append(batch, groupStateRecord(i.sourceName, assignment.Group))
 				}
 				batch = append(batch, appGroupAssignmentRecord(i.sourceName, appExternalID, assignment))

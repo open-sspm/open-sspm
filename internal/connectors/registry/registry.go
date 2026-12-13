@@ -21,6 +21,7 @@ type ConnectorRegistry struct {
 
 	cacheMu        sync.RWMutex
 	cacheTTL       time.Duration
+	cacheGen       uint64
 	cachedStates   []ConnectorState
 	cachedStatesAt time.Time
 }
@@ -66,17 +67,20 @@ func (r *ConnectorRegistry) EnableStateCache(ttl time.Duration) {
 	}
 	r.cacheMu.Lock()
 	r.cacheTTL = ttl
+	r.cacheGen++
 	r.cachedStates = nil
 	r.cachedStatesAt = time.Time{}
 	r.cacheMu.Unlock()
 }
 
-// InvalidateStateCache clears any cached connector states.
+// InvalidateStateCache clears any cached connector states and advances the
+// invalidation generation so in-flight loads cannot repopulate stale configs.
 func (r *ConnectorRegistry) InvalidateStateCache() {
 	if r == nil {
 		return
 	}
 	r.cacheMu.Lock()
+	r.cacheGen++
 	r.cachedStates = nil
 	r.cachedStatesAt = time.Time{}
 	r.cacheMu.Unlock()
@@ -90,29 +94,7 @@ func (r *ConnectorRegistry) Get(kind string) (ConnectorDefinition, bool) {
 
 // LoadStates loads the state of all connectors from the database.
 func (r *ConnectorRegistry) LoadStates(ctx context.Context, q *gen.Queries) ([]ConnectorState, error) {
-	if r.cacheTTL > 0 {
-		r.cacheMu.RLock()
-		if len(r.cachedStates) > 0 && time.Since(r.cachedStatesAt) < r.cacheTTL {
-			out := make([]ConnectorState, len(r.cachedStates))
-			copy(out, r.cachedStates)
-			r.cacheMu.RUnlock()
-			return out, nil
-		}
-		r.cacheMu.RUnlock()
-	}
-	states, err := r.loadStatesInternal(ctx, q, false)
-	if err != nil {
-		return nil, err
-	}
-	if r.cacheTTL > 0 {
-		cached := make([]ConnectorState, len(states))
-		copy(cached, states)
-		r.cacheMu.Lock()
-		r.cachedStates = cached
-		r.cachedStatesAt = time.Now()
-		r.cacheMu.Unlock()
-	}
-	return states, nil
+	return r.loadStatesInternal(ctx, q, false)
 }
 
 // LoadStatesWithMetrics loads the state of all connectors including metrics.
@@ -121,15 +103,19 @@ func (r *ConnectorRegistry) LoadStatesWithMetrics(ctx context.Context, q *gen.Qu
 }
 
 func (r *ConnectorRegistry) loadStatesInternal(ctx context.Context, q *gen.Queries, withMetrics bool) ([]ConnectorState, error) {
-	var states []ConnectorState
-	if withMetrics && r.cacheTTL > 0 {
-		r.cacheMu.RLock()
-		if len(r.cachedStates) > 0 && time.Since(r.cachedStatesAt) < r.cacheTTL {
-			states = make([]ConnectorState, len(r.cachedStates))
-			copy(states, r.cachedStates)
-		}
-		r.cacheMu.RUnlock()
+	var (
+		states   []ConnectorState
+		startGen uint64
+		cacheTTL time.Duration
+	)
+	r.cacheMu.RLock()
+	cacheTTL = r.cacheTTL
+	startGen = r.cacheGen
+	if cacheTTL > 0 && len(r.cachedStates) > 0 && time.Since(r.cachedStatesAt) < cacheTTL {
+		states = make([]ConnectorState, len(r.cachedStates))
+		copy(states, r.cachedStates)
 	}
+	r.cacheMu.RUnlock()
 
 	if states == nil {
 		store := configstore.NewStoreWithCipher(nil, q, r.secretCipher)
@@ -201,12 +187,14 @@ func (r *ConnectorRegistry) loadStatesInternal(ctx context.Context, q *gen.Queri
 			states = append(states, state)
 		}
 
-		if r.cacheTTL > 0 {
+		if cacheTTL > 0 {
 			cached := make([]ConnectorState, len(states))
 			copy(cached, states)
 			r.cacheMu.Lock()
-			r.cachedStates = cached
-			r.cachedStatesAt = time.Now()
+			if r.cacheTTL > 0 && r.cacheGen == startGen {
+				r.cachedStates = cached
+				r.cachedStatesAt = time.Now()
+			}
 			r.cacheMu.Unlock()
 		}
 	}

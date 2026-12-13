@@ -250,9 +250,8 @@ func (h *Handlers) HandleAppAssets(c *echo.Context) error {
 
 	if len(assetIDs) > 0 || len(refGroups) > 0 {
 		var (
-			owners      []gen.AppAssetOwner
-			groupCounts = make([][]gen.ListCredentialArtifactCountsByAssetRefRow, 0, len(refGroups))
-			groupOrder  = make([]*sourceCredentialRefs, 0, len(refGroups))
+			owners     []gen.AppAssetOwner
+			groupOrder = make([]*sourceCredentialRefs, 0, len(refGroups))
 		)
 		for _, group := range refGroups {
 			if len(group.refKinds) == 0 {
@@ -260,9 +259,10 @@ func (h *Handlers) HandleAppAssets(c *echo.Context) error {
 			}
 			groupOrder = append(groupOrder, group)
 		}
-		groupCounts = make([][]gen.ListCredentialArtifactCountsByAssetRefRow, len(groupOrder))
+		groupCounts := make([][]gen.ListCredentialArtifactCountsByAssetRefRow, len(groupOrder))
 
 		g, gctx := errgroup.WithContext(ctx)
+		g.SetLimit(4)
 		if len(assetIDs) > 0 {
 			g.Go(func() error {
 				rows, err := h.Q.ListAppAssetOwnersByAssetIDs(gctx, assetIDs)

@@ -157,6 +157,21 @@ func (p *EventQueueProcessor) ProcessQueued(ctx context.Context, limit int32) (E
 
 	processedIDs := make([]int64, 0, len(rows))
 	var pendingSignals, pendingFindings int
+	flushPartialProcessed := func(stopErr error) {
+		if len(processedIDs) == 0 || errors.Is(stopErr, errEventEvaluationLeaseLost) || ctx.Err() != nil {
+			return
+		}
+		if updated, markErr := claim.MarkProcessedBulk(ctx, processedIDs); markErr == nil {
+			result.Processed += int(updated)
+			if updated > 0 {
+				result.Signals += pendingSignals
+				result.Findings += pendingFindings
+			}
+		}
+		processedIDs = processedIDs[:0]
+		pendingSignals = 0
+		pendingFindings = 0
+	}
 
 	if batchSink, ok := p.signalSink.(BatchEventSignalSink); ok {
 		type evaluatedRow struct {
@@ -221,9 +236,7 @@ func (p *EventQueueProcessor) ProcessQueued(ctx context.Context, limit int32) (E
 			// Fall back to per-row writes to isolate any failing signal.
 			for _, item := range evaluated {
 				if err := eventQueueContextError(processCtx); err != nil {
-					if len(processedIDs) > 0 {
-						_, _ = claim.MarkProcessedBulk(ctx, processedIDs)
-					}
+					flushPartialProcessed(err)
 					return finishEventQueueLeaseStop(result, claim, err)
 				}
 				var (
@@ -241,14 +254,13 @@ func (p *EventQueueProcessor) ProcessQueued(ctx context.Context, limit int32) (E
 					}
 				}
 				if err := eventQueueContextError(processCtx); err != nil {
-					if len(processedIDs) > 0 {
-						_, _ = claim.MarkProcessedBulk(ctx, processedIDs)
-					}
+					flushPartialProcessed(err)
 					return finishEventQueueLeaseStop(result, claim, err)
 				}
 				if procErr != nil {
 					dead, marked, markErr := p.markFailedRowWithClaim(processCtx, claim, item.row, procErr)
 					if markErr != nil {
+						flushPartialProcessed(nil)
 						return result, errors.Join(procErr, markErr)
 					}
 					if !marked {
@@ -270,9 +282,7 @@ func (p *EventQueueProcessor) ProcessQueued(ctx context.Context, limit int32) (E
 	} else {
 		for _, row := range rows {
 			if err := eventQueueContextError(processCtx); err != nil {
-				if len(processedIDs) > 0 {
-					_, _ = claim.MarkProcessedBulk(ctx, processedIDs)
-				}
+				flushPartialProcessed(err)
 				return finishEventQueueLeaseStop(result, claim, err)
 			}
 			ev, found := eventsByKey[makeEventEvalKey(row.EventReceivedAt, row.EventID)]
@@ -286,11 +296,13 @@ func (p *EventQueueProcessor) ProcessQueued(ctx context.Context, limit int32) (E
 				rowResult, procErr = p.processRowWithEvent(processCtx, row, ev)
 			}
 			if err := eventQueueContextError(processCtx); err != nil {
+				flushPartialProcessed(err)
 				return finishEventQueueLeaseStop(result, claim, err)
 			}
 			if procErr != nil {
 				dead, marked, markErr := p.markFailedRowWithClaim(processCtx, claim, row, procErr)
 				if markErr != nil {
+					flushPartialProcessed(nil)
 					return result, errors.Join(procErr, markErr)
 				}
 				if !marked {
