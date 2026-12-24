@@ -422,6 +422,32 @@ func (q *Queries) ListRecentNonSuccessSyncRunsBySource(ctx context.Context, arg 
 	return items, nil
 }
 
+const lockSyncRunForFinalization = `-- name: LockSyncRunForFinalization :one
+SELECT status
+FROM sync_runs
+WHERE id = $1 AND source_kind = $2 AND source_name = $3 AND run_mode = $4
+FOR UPDATE
+`
+
+type LockSyncRunForFinalizationParams struct {
+	ID         int64  `json:"id"`
+	SourceKind string `json:"source_kind"`
+	SourceName string `json:"source_name"`
+	RunMode    string `json:"run_mode"`
+}
+
+func (q *Queries) LockSyncRunForFinalization(ctx context.Context, arg LockSyncRunForFinalizationParams) (string, error) {
+	row := q.db.QueryRow(ctx, lockSyncRunForFinalization,
+		arg.ID,
+		arg.SourceKind,
+		arg.SourceName,
+		arg.RunMode,
+	)
+	var status string
+	err := row.Scan(&status)
+	return status, err
+}
+
 const markSyncRunSuccess = `-- name: MarkSyncRunSuccess :exec
 UPDATE sync_runs
 SET status = 'success', finished_at = now(), message = '', stats = $2, error_kind = ''

@@ -1,6 +1,7 @@
 package okta
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"testing"
@@ -110,30 +111,42 @@ func TestFinalizeOktaRecordSnapshotsCompletesAndExpiresThroughProjector(t *testi
 			t.Fatalf("entitlement counts = %+v, want observed=0 expired=1", payload.Counts)
 		}
 
-		if err := finalizeOktaRecordSnapshots(ctx, q, pool, runID2, sourceName, time.Second); err != nil {
+		// The persisted counts describe the original run. Replaying a successful
+		// finalization must not rewrite them or apply any expirations again.
+		if err := finalizeOktaRecordSnapshots(ctx, q, pool, runID2, sourceName, 2*time.Second); err != nil {
 			t.Fatalf("finalizeOktaRecordSnapshots(run2 repeat) err = %v", err)
 		}
 		assertRecordFinalizeCounts(t, ctx, pool, sourceName, 1, 0, 0, 0)
-		if err := pool.QueryRow(ctx, `SELECT status, stats FROM sync_runs WHERE id = $1`, runID2).Scan(&status, &stats); err != nil {
+		var replayStats []byte
+		if err := pool.QueryRow(ctx, `SELECT status, stats FROM sync_runs WHERE id = $1`, runID2).Scan(&status, &replayStats); err != nil {
 			t.Fatalf("query repeated sync run err = %v", err)
 		}
-		if status != "success" {
-			t.Fatalf("repeated sync run status = %q, want success", status)
+		if status != "success" || !bytes.Equal(replayStats, stats) {
+			t.Fatalf("replay changed completed sync run: status=%q stats=%s, want success with %s", status, replayStats, stats)
 		}
-		payload = statsPayload{}
-		if err := json.Unmarshal(stats, &payload); err != nil {
-			t.Fatalf("unmarshal repeated sync run stats err = %v", err)
+
+		// A late replay must not resurrect the old records or expire the new user.
+		if err := finalizeOktaRecordSnapshots(ctx, q, pool, runID1, sourceName, 3*time.Second); err != nil {
+			t.Fatalf("finalizeOktaRecordSnapshots(run1 after run2) err = %v", err)
 		}
-		for _, key := range []string{
-			"source_accounts_expired",
-			"okta_groups_expired",
-			"okta_apps_expired",
-			"entitlements_expired",
-		} {
-			if payload.Counts[key] != 0 {
-				t.Fatalf("repeated finalization count %s = %d, want 0; counts = %+v", key, payload.Counts[key], payload.Counts)
-			}
+		assertRecordFinalizeCounts(t, ctx, pool, sourceName, 1, 0, 0, 0)
+		assertRecordFinalizeCount(t, ctx, pool, "active new user", `
+			SELECT count(*) FROM accounts
+			WHERE source_kind = 'okta' AND source_name = $1 AND external_id = '00u-new'
+			  AND last_observed_run_id = $2 AND expired_at IS NULL
+		`, 1, sourceName, runID2)
+
+		abandoned, err := registry.StartSyncRun(ctx, q, "okta", sourceName)
+		if err != nil {
+			t.Fatal(err)
 		}
+		if _, err := registry.StartSyncRun(ctx, q, "okta", sourceName); err != nil {
+			t.Fatal(err)
+		}
+		if err := finalizeOktaRecordSnapshots(ctx, q, pool, abandoned, sourceName, time.Second); err == nil {
+			t.Fatal("expected a reclaimed run to reject finalization")
+		}
+		assertRecordFinalizeCounts(t, ctx, pool, sourceName, 1, 0, 0, 0)
 	})
 }
 
