@@ -19,6 +19,14 @@ func TestUpsertSourceAccountsBulkBySourceCoalescesEmail(t *testing.T) {
 			sourceKind = "github"
 			sourceName = "acme"
 		)
+		t.Run("inserts missing email as blank", func(t *testing.T) {
+			runID := insertSyncRun(t, ctx, pool, sourceKind, sourceName)
+			upsertSourceAccountForTest(t, ctx, pool, q, runID, sourceKind, sourceName, "no-email", nil)
+			if got := fetchSourceAccountEmail(t, ctx, pool, sourceKind, sourceName, "no-email"); got != "" {
+				t.Fatalf("first email = %q, want blank", got)
+			}
+		})
+
 		cases := []struct {
 			name         string
 			externalID   string

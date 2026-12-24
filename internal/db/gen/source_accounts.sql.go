@@ -916,7 +916,7 @@ WITH input AS (
   SELECT
     i,
     ($4::text[])[i] AS external_id,
-    lower(trim(($5::text[])[i])) AS email,
+    COALESCE(lower(trim(($5::text[])[i])), '') AS email,
     ($6::text[])[i] AS display_name,
     CASE
       WHEN lower(trim(($7::text[])[i])) IN ('human', 'service', 'bot', 'unknown')

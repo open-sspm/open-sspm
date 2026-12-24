@@ -3,7 +3,7 @@ WITH input AS (
   SELECT
     i,
     (sqlc.arg(external_ids)::text[])[i] AS external_id,
-    lower(trim((sqlc.arg(emails)::text[])[i])) AS email,
+    COALESCE(lower(trim((sqlc.arg(emails)::text[])[i])), '') AS email,
     (sqlc.arg(display_names)::text[])[i] AS display_name,
     CASE
       WHEN lower(trim((sqlc.arg(account_kinds)::text[])[i])) IN ('human', 'service', 'bot', 'unknown')
