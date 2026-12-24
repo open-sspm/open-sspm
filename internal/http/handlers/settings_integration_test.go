@@ -19,6 +19,9 @@ import (
 
 func TestHandleConnectorSaveRefreshesSourceStateAndDiscoveryVisibility(t *testing.T) {
 	withCommandSearchTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, q *gen.Queries, h *Handlers) {
+		// Saving a connector preserves its enabled state. Start with a working
+		// source and opt it into discovery through the configuration form.
+		upsertCommandSearchConnectorConfig(t, ctx, pool, configstore.KindOkta, true, configstore.OktaConfig{Domain: "acme.okta.com", Token: "existing"})
 		runID := insertCommandSearchSyncRun(t, ctx, pool, configstore.KindOkta, "acme.okta.com")
 		insertCommandSearchDiscoveryApp(
 			t,
@@ -65,6 +68,36 @@ func TestHandleConnectorSaveRefreshesSourceStateAndDiscoveryVisibility(t *testin
 
 		body = renderDiscoveryApps(t, h, "http://example.com/discovery/apps")
 		assertContains(t, body, "Visible After Save")
+	})
+}
+
+func TestConnectorValidationKeepsModeAndPublicFieldsOnly(t *testing.T) {
+	withCommandSearchTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, q *gen.Queries, h *Handlers) {
+		upsertCommandSearchConnectorConfig(t, ctx, pool, configstore.KindVault, true, configstore.VaultConfig{Address: "https://vault.example.com", AuthType: configstore.VaultAuthTypeToken, Token: "existing-credential"})
+		for _, hx := range []bool{false, true} {
+			c, rec := newConnectorActionFormContext(http.MethodPost, "http://example.com/settings/connectors/vault", "vault", url.Values{
+				"address":            {"https://new.example.com"},
+				"namespace":          {"test-namespace"},
+				"auth_type":          {"approle"},
+				"approle_mount_path": {"custom-approle"},
+				"approle_secret_id":  {"new-credential"},
+			})
+			if hx {
+				c.Request().Header.Set("HX-Request", "true")
+			}
+			if err := h.HandleConnectorAction(c); err != nil {
+				t.Fatal(err)
+			}
+			if hx && rec.Code != http.StatusUnprocessableEntity {
+				t.Fatalf("invalid Vault config status = %d", rec.Code)
+			}
+			body := rec.Body.String()
+			for _, want := range []string{"test-namespace", "custom-approle", "https://new.example.com", `value="approle" selected`, "Re-enter any new credentials", "removes the stored token"} {
+				assertContains(t, body, want)
+			}
+			assertNotContains(t, body, "new-credential")
+			assertNotContains(t, body, "existing-credential")
+		}
 	})
 }
 
@@ -243,9 +276,12 @@ func TestHandleSettingsUserDeleteDialogDoesNotOpenWhenForbidden(t *testing.T) {
 		}
 		body := rec.Body.String()
 		assertContains(t, body, "Delete not allowed")
-		assertContains(t, body, "You cannot delete your own user.")
+		assertContains(t, body, "You cannot delete your own account.")
 		assertNotContains(t, body, `id="settings-users-delete-modal"`)
-		assertNotContains(t, body, "Delete user</button>")
+		assertNotContains(t, body, "Delete account")
+		if rec.Header().Get("HX-Retarget") != "#settings-users-panel" {
+			t.Fatal("blocked delete must refresh the list with a message")
+		}
 	})
 }
 

@@ -66,9 +66,13 @@ func (h *Handlers) buildSourceAccountInventoryPage(c *echo.Context, opts sourceA
 	enabled := stateView.Enabled(opts.ConnectorKind)
 	sourceName := stateView.SourceName(opts.ConnectorKind)
 	if !configured || !enabled || sourceName == "" {
+		msg := opts.unavailableMessage(configured, enabled)
+		if st := stateView.Raw(opts.ConnectorKind); st != nil && st.ConfigError != "" {
+			msg = "Can’t read the saved configuration for " + opts.ConnectorName + "."
+		}
 		return sourceAccountInventoryResult{
 			PageData: viewmodels.SourceAccountInventoryPageData{
-				PaginatedListPageData: pagination.PageData(layout, 0, opts.unavailableMessage(configured, enabled), opts.EmptyStateHref),
+				PaginatedListPageData: pagination.PageData(layout, 0, msg, opts.EmptyStateHref),
 				Query:                 query,
 			},
 		}, nil

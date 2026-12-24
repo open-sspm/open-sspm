@@ -12,7 +12,3 @@ type GitHubUsersViewData struct {
 	Users    []GitHubUserListItem
 	HasUsers bool
 }
-
-type GitHubAccountsNeedingAnchorViewData struct {
-	SourceAccountsNeedingAnchorPageData
-}

@@ -3,6 +3,7 @@ package viewmodels
 import "github.com/open-sspm/open-sspm/internal/http/querystate"
 
 type NonHumanIdentitiesListItem struct {
+	RelationshipRole       string
 	PrincipalRef           string
 	IdentityID             int64
 	AppAssetID             int64
@@ -32,6 +33,7 @@ type NonHumanIdentitiesViewData struct {
 }
 
 type NonHumanIdentitiesSummaryView struct {
+	RelationshipRole             string
 	PrincipalRef                 string
 	IdentityID                   int64
 	IdentityHref                 string

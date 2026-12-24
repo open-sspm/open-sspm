@@ -257,15 +257,6 @@ html {
       border-radius: var(--scrollbar-radius);
     }
   }
-
-  @view-transition {
-    navigation: auto;
-  }
-  @media (prefers-reduced-motion: reduce) {
-    @view-transition {
-      navigation: none;
-    }
-  }
 }
 
 /* ---------------------------------------------------------------------------
@@ -721,8 +712,8 @@ html {
       max-height: min(calc(100dvh - 2rem), calc(100% - 2rem));
 
       > header {
-        @apply flex shrink-0 flex-col gap-2 text-center sm:text-left;
-        > h2 { @apply text-lg leading-none font-semibold; }
+        @apply flex shrink-0 flex-col gap-2 text-left;
+        > h2 { @apply pr-9 text-lg leading-tight font-semibold wrap-anywhere; }
         > p { @apply text-muted-foreground text-sm; }
       }
       > section {
@@ -1629,7 +1620,7 @@ html {
   }
 
   .osspm-askbar-stack {
-    @apply min-w-0 flex-1;
+    @apply relative min-w-0 flex-1;
   }
 
   .osspm-askbar {
@@ -1640,10 +1631,6 @@ html {
   .osspm-askbar:focus-within {
     @apply border-foreground/70;
     box-shadow: 0 0 0 3px color-mix(in oklab, var(--ring) 14%, transparent);
-  }
-
-  .osspm-askbar-container-with-hints .osspm-askbar {
-    @apply rounded-b-none;
   }
 
   .osspm-askbar-search-row {
@@ -1678,6 +1665,8 @@ html {
   .osspm-askbar-clear {
     @apply inline-flex h-7 w-7 items-center justify-center rounded-md border-0 bg-transparent text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring/40;
   }
+
+  [data-link-picker] .osspm-askbar-shortcut { display: none; }
 
   .osspm-askbar-clear[hidden] {
     display: none;
@@ -1771,7 +1760,12 @@ html {
   }
 
   .osspm-askbar-hints {
-    @apply flex min-h-12 flex-wrap items-center gap-2 rounded-b-xl border border-t-0 border-border bg-background px-4 py-2 text-xs;
+    @apply absolute inset-x-0 top-full z-20 mt-1 hidden flex-wrap items-center gap-2 rounded-lg border border-border bg-popover px-4 py-2 text-xs shadow-sm;
+  }
+
+  .osspm-askbar-container:not([data-hints-dismissed]) .osspm-askbar-stack:has(.osspm-askbar-input:focus) .osspm-askbar-hints,
+  .osspm-askbar-hints:focus-within {
+    display: flex;
   }
 
   .osspm-askbar-hints-label {
@@ -2076,6 +2070,10 @@ html {
 
 @layer components {
   .osspm-table-fixed { width: 100%; table-layout: fixed; }
+  .osspm-table-fixed :is(th, td) {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
   .osspm-table-compact :is(th, td) {
     padding-top: calc(var(--spacing) * 3);
     padding-bottom: calc(var(--spacing) * 3);
@@ -2181,7 +2179,7 @@ html {
     color: var(--color-muted-foreground);
     overflow-wrap: anywhere;
   }
-  .osspm-num { text-align: right; font-variant-numeric: tabular-nums; font-feature-settings: "tnum"; }
+  .table .osspm-num, .osspm-num { text-align: right; font-variant-numeric: tabular-nums; font-feature-settings: "tnum"; }
   .osspm-truncate { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 }
@@ -2191,30 +2189,11 @@ html {
    --------------------------------------------------------------------------- */
 
 @layer components {
-  @keyframes open-sspm-busy-spin {
-    to { transform: rotate(360deg); }
-  }
+  [data-busy-inline-indicator] { display: inline-flex; }
+  [data-results-progress] { visibility: hidden; }
+  [data-results-progress][data-active] { visibility: visible; }
+  [data-busy-region][aria-busy="true"] { cursor: progress; }
 
-  [data-busy-inline-indicator] { display: none; }
-  [aria-busy="true"] > [data-busy-inline-indicator],
-  [data-busy-inline-indicator-active] { display: inline-flex; }
-
-  [data-busy-region][aria-busy="true"],
-  .card[aria-busy="true"] {
-    position: relative;
-    cursor: progress;
-  }
-  [data-busy-region][aria-busy="true"]::after,
-  .card[aria-busy="true"]::after {
-    content: "";
-    position: absolute;
-    inset: 0;
-    border-radius: inherit;
-    background: color-mix(in oklab, var(--color-background) 55%, transparent);
-    backdrop-filter: blur(1px);
-    pointer-events: none;
-    z-index: 10;
-  }
   /* Dashboard ------------------------------------------------------------ */
 
   .dashboard-attention-grid {
@@ -2261,23 +2240,71 @@ html {
     }
   }
 
-  /* Busy Overlay --------------------------------------------------------- */
+  /* Evidence tables keep the same record order on small screens. */
+  .osspm-records {
+    table-layout: fixed;
+    overflow-wrap: anywhere;
+  }
 
-  [data-busy-region][aria-busy="true"]::before,
-  .card[aria-busy="true"]::before {
+  .osspm-records :is(th,td) {
+    @apply py-3 pr-3 text-left align-top;
+  }
+
+  .osspm-records th {
+    @apply text-xs font-medium text-muted-foreground;
+  }
+
+  .osspm-disclosure {
+    @apply inline-flex cursor-pointer items-center gap-2 hover:underline;
+  }
+
+  .osspm-disclosure::before {
     content: "";
-    position: absolute;
-    left: 50%;
-    top: 50%;
-    width: calc(var(--spacing) * 5);
-    height: calc(var(--spacing) * 5);
-    margin-left: calc(var(--spacing) * -2.5);
-    margin-top: calc(var(--spacing) * -2.5);
-    border-radius: 9999px;
-    border: 2px solid color-mix(in oklab, var(--color-foreground) 20%, transparent);
-    border-top-color: color-mix(in oklab, var(--color-foreground) 75%, transparent);
-    animation: open-sspm-busy-spin 0.8s linear infinite;
-    pointer-events: none;
-    z-index: 11;
+    @apply size-1.5 shrink-0 -rotate-45 border-r border-b border-current;
+  }
+
+  details[open] > .osspm-disclosure::before {
+    @apply rotate-45;
+  }
+
+  .osspm-records :is(th, td, code) {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  @media (width < 64rem) {
+    .osspm-records, .osspm-records tbody, .osspm-records tbody tr {
+      display: block;
+    }
+
+    .osspm-records thead {
+      @apply sr-only;
+    }
+
+    .osspm-records tbody tr {
+      @apply space-y-2 py-4;
+    }
+
+    .osspm-records tbody td[data-label] {
+      @apply grid grid-cols-[6rem_minmax(0,1fr)] items-baseline gap-x-3 p-0 text-left whitespace-normal;
+    }
+
+    .osspm-records tbody td[data-label]::before {
+      content: attr(data-label);
+      @apply text-xs font-normal text-muted-foreground;
+    }
+
+    .osspm-records tbody td[data-label] > * {
+      grid-column: 2;
+      min-width: 0;
+    }
+
+    .osspm-oauth-list tbody td[data-label="App"] {
+      display: block;
+    }
+
+    .osspm-oauth-list tbody td[data-label="App"]::before {
+      content: none;
+    }
   }
 }

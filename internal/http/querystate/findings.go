@@ -37,6 +37,11 @@ func (q FindingsRulesQuery) Href() string {
 	return encodeURL(q.BasePath, q.Values())
 }
 
+func (q FindingsRulesQuery) WithStatus(status string) FindingsRulesQuery {
+	q.Status = status
+	return q
+}
+
 func (q FindingsRulesQuery) FilterCount() int {
 	count := 0
 	for _, value := range []string{q.Status, q.Severity, q.Monitoring} {

@@ -435,6 +435,7 @@ func (h *Handlers) buildConnectedAppsViewData(ctx context.Context, layout viewmo
 	google := stateView.GoogleWorkspace()
 	sourceName := google.SourceName()
 	if !google.Configured() || !google.Enabled() || sourceName == "" {
+		data.Unavailable = true
 		data.PaginatedListPageData.EmptyStateMsg = connectorUnavailableMessage("Google Workspace", google.Configured(), google.Enabled())
 		return data, nil
 	}
@@ -526,16 +527,9 @@ func (h *Handlers) buildConnectedAppShowViewData(ctx context.Context, layout vie
 	}
 	likelyOwners := make([]viewmodels.AppAssetOwnerItem, 0, len(owners))
 	for _, owner := range owners {
-		displayName := strings.TrimSpace(owner.OwnerDisplayName)
-		if displayName == "" {
-			displayName = strings.TrimSpace(owner.OwnerEmail)
-		}
-		if displayName == "" {
-			displayName = strings.TrimSpace(owner.OwnerExternalID)
-		}
 		likelyOwners = append(likelyOwners, viewmodels.AppAssetOwnerItem{
 			OwnerKind:         fallbackDash(strings.TrimSpace(owner.OwnerKind)),
-			OwnerDisplayName:  fallbackDash(displayName),
+			OwnerDisplayName:  assetOwnerName(owner),
 			OwnerEmail:        fallbackDash(strings.TrimSpace(owner.OwnerEmail)),
 			OwnerExternalID:   fallbackDash(strings.TrimSpace(owner.OwnerExternalID)),
 			OwnerIdentityHref: linkResolver.Resolve(strings.TrimSpace(summary.SourceKind), strings.TrimSpace(summary.SourceName), owner.OwnerExternalID, owner.OwnerEmail, owner.OwnerDisplayName),
@@ -577,8 +571,7 @@ func (h *Handlers) buildConnectedAppShowViewData(ctx context.Context, layout vie
 			UserHref:       linkResolver.Resolve(strings.TrimSpace(row.SourceKind), strings.TrimSpace(row.SourceName), row.CreatedByExternalID, email, row.CreatedByDisplayName),
 			Status:         fallbackDash(strings.TrimSpace(row.Status)),
 			RiskLevel:      strings.TrimSpace(row.RiskLevel),
-			ScopeSummary:   summarizeDiscoveryScopes(row.ScopeJson),
-			ScopeCount:     connectedAppScopeCount(row.ScopeJson),
+			Scopes:         discoveryScopeValues(row.ScopeJson),
 			LastUsedAt:     calendarDateDisplay(maxTimestamp(row.LastUsedAtSource, row.LastObservedAt)),
 			CanRevoke:      layout.IsAdmin && strings.TrimSpace(raw.UserKey) != "" && strings.TrimSpace(raw.ClientID) != "",
 		})
@@ -625,10 +618,10 @@ func (h *Handlers) buildConnectedAppShowViewData(ctx context.Context, layout vie
 			actor = strings.TrimSpace(event.ActorExternalID)
 		}
 		eventItems = append(eventItems, viewmodels.ConnectedAppDiscoveryEventItem{
-			SignalKind:    strings.TrimSpace(event.SignalKind),
-			ObservedAt:    calendarDateDisplay(event.ObservedAt),
-			Actor:         fallbackDash(actor),
-			ScopesSummary: summarizeDiscoveryScopes(event.ScopesJson),
+			SignalKind: strings.TrimSpace(event.SignalKind),
+			ObservedAt: calendarDateDisplay(event.ObservedAt),
+			Actor:      fallbackDash(actor),
+			Scopes:     discoveryScopeValues(event.ScopesJson),
 		})
 	}
 
@@ -697,6 +690,7 @@ func (h *Handlers) buildConnectedAppShowViewData(ctx context.Context, layout vie
 		GovernanceStateInput: governanceStateInput,
 		TicketRefInput:       ticketRefInput,
 		NotesInput:           notesInput,
+		EditingGovernance:    hasFormInput && opts.alert != nil && opts.alert.Destructive,
 		HasLikelyOwners:      len(likelyOwners) > 0,
 		HasGrants:            len(grants) > 0,
 		HasEvidence:          len(sourceItems) > 0,
@@ -745,14 +739,6 @@ func (h *Handlers) renderAppAssetShow(c *echo.Context, appID int64, opts connect
 
 func canonicalAppAssetDetailURL(appID int64) string {
 	return "/app-assets/" + strconv.FormatInt(appID, 10)
-}
-
-func connectedAppScopeCount(raw []byte) int {
-	scopes := make([]string, 0, 8)
-	if len(raw) > 0 {
-		_ = json.Unmarshal(raw, &scopes)
-	}
-	return len(scopes)
 }
 
 func connectedAppGrantExport(rows []gen.ListCredentialArtifactsForAssetRefRow) []map[string]any {

@@ -9,6 +9,33 @@ import (
 	"context"
 )
 
+const confirmManualAccountLink = `-- name: ConfirmManualAccountLink :execrows
+INSERT INTO identity_accounts (identity_id, account_id, link_reason, confidence, link_state, updated_at)
+VALUES ($1::bigint, $2::bigint, 'manual', 1, 'manual_confirmed', now())
+ON CONFLICT (account_id) DO UPDATE SET
+  identity_id = EXCLUDED.identity_id,
+  link_reason = EXCLUDED.link_reason,
+  confidence = EXCLUDED.confidence,
+  link_state = EXCLUDED.link_state,
+  updated_at = EXCLUDED.updated_at
+WHERE identity_accounts.identity_id = $3::bigint
+`
+
+type ConfirmManualAccountLinkParams struct {
+	IdentityID         int64 `json:"identity_id"`
+	AccountID          int64 `json:"account_id"`
+	PreviousIdentityID int64 `json:"previous_identity_id"`
+}
+
+// An intervening assignment must not be overwritten by a stale picker.
+func (q *Queries) ConfirmManualAccountLink(ctx context.Context, arg ConfirmManualAccountLinkParams) (int64, error) {
+	result, err := q.db.Exec(ctx, confirmManualAccountLink, arg.IdentityID, arg.AccountID, arg.PreviousIdentityID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const countAccountsMissingIdentityLinkByConfiguredSources = `-- name: CountAccountsMissingIdentityLinkByConfiguredSources :one
 WITH configured_sources AS (
   SELECT
@@ -192,6 +219,56 @@ func (q *Queries) GetIdentityBySourceAndExternalID(ctx context.Context, arg GetI
 		&i.ResolutionState,
 		&i.IdentityKind,
 		&i.PrimaryEmailID,
+	)
+	return i, err
+}
+
+const getManualLinkAccount = `-- name: GetManualLinkAccount :one
+SELECT a.id, a.source_kind, a.source_name, a.display_name, a.email, a.external_id,
+       COALESCE(ia.identity_id, 0)::bigint AS current_identity_id,
+       COALESCE(NULLIF(trim(current_person.display_name), ''), current_person.primary_email, '')::text AS current_identity_label
+FROM accounts a
+LEFT JOIN identity_accounts ia ON ia.account_id = a.id
+LEFT JOIN identities current_person ON current_person.id = ia.identity_id
+WHERE a.id = $1::bigint
+  AND a.source_kind IN ('github', 'entra', 'google_workspace', 'aws', 'datadog')
+  AND a.expired_at IS NULL AND a.last_observed_run_id IS NOT NULL
+  AND a.entity_category IN ('user', 'unknown')
+  AND NOT EXISTS (
+    SELECT 1
+    FROM identity_accounts other
+    JOIN accounts anchor ON anchor.id = other.account_id
+    JOIN identity_source_settings iss
+      ON iss.source_kind = anchor.source_kind AND iss.source_name = anchor.source_name
+    WHERE other.identity_id = ia.identity_id AND iss.is_authoritative
+      AND anchor.expired_at IS NULL AND anchor.last_observed_run_id IS NOT NULL
+  )
+`
+
+type GetManualLinkAccountRow struct {
+	ID                   int64  `json:"id"`
+	SourceKind           string `json:"source_kind"`
+	SourceName           string `json:"source_name"`
+	DisplayName          string `json:"display_name"`
+	Email                string `json:"email"`
+	ExternalID           string `json:"external_id"`
+	CurrentIdentityID    int64  `json:"current_identity_id"`
+	CurrentIdentityLabel string `json:"current_identity_label"`
+}
+
+// This is the same unanchored, observed user population as the provider queues.
+func (q *Queries) GetManualLinkAccount(ctx context.Context, accountID int64) (GetManualLinkAccountRow, error) {
+	row := q.db.QueryRow(ctx, getManualLinkAccount, accountID)
+	var i GetManualLinkAccountRow
+	err := row.Scan(
+		&i.ID,
+		&i.SourceKind,
+		&i.SourceName,
+		&i.DisplayName,
+		&i.Email,
+		&i.ExternalID,
+		&i.CurrentIdentityID,
+		&i.CurrentIdentityLabel,
 	)
 	return i, err
 }
@@ -495,6 +572,94 @@ func (q *Queries) ListLinkedAccountsForIdentity(ctx context.Context, identityID 
 			&i.Status,
 			&i.AccountKind,
 			&i.EntityCategory,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listManualLinkTargets = `-- name: ListManualLinkTargets :many
+WITH sources AS (
+  SELECT k.kind, n.name
+  FROM unnest($2::text[]) WITH ORDINALITY AS k(kind, ord)
+  JOIN unnest($3::text[]) WITH ORDINALITY AS n(name, ord) USING (ord)
+),
+candidates AS (
+  SELECT DISTINCT ON (i.id)
+    i.id, i.display_name, i.primary_email, i.kind, a.source_kind, a.source_name, a.external_id
+  FROM sources s
+  JOIN identity_source_settings iss
+    ON iss.source_kind = s.kind AND iss.source_name = s.name AND iss.is_authoritative
+  JOIN accounts a ON a.source_kind = s.kind AND a.source_name = s.name
+  JOIN identity_accounts ia ON ia.account_id = a.id
+  JOIN identities i ON i.id = ia.identity_id
+  WHERE a.expired_at IS NULL AND a.last_observed_run_id IS NOT NULL
+    AND i.resolution_state NOT IN ('merged', 'disabled')
+    AND (
+      ($4::bigint > 0 AND i.id = $4::bigint)
+      OR (
+        $4::bigint = 0 AND $1::text <> ''
+        AND (
+          i.display_name ILIKE ('%' || $1::text || '%')
+          OR i.primary_email ILIKE ('%' || $1::text || '%')
+          OR i.id::text = $1::text
+          OR a.external_id ILIKE ('%' || $1::text || '%')
+        )
+      )
+    )
+  ORDER BY i.id, a.id
+)
+SELECT id, display_name, primary_email, kind, source_kind, source_name, external_id FROM candidates
+ORDER BY lower(primary_email) = lower($1::text) DESC, lower(display_name), id
+LIMIT 11
+`
+
+type ListManualLinkTargetsParams struct {
+	Query                 string   `json:"query"`
+	ConfiguredSourceKinds []string `json:"configured_source_kinds"`
+	ConfiguredSourceNames []string `json:"configured_source_names"`
+	IdentityID            int64    `json:"identity_id"`
+}
+
+type ListManualLinkTargetsRow struct {
+	ID           int64  `json:"id"`
+	DisplayName  string `json:"display_name"`
+	PrimaryEmail string `json:"primary_email"`
+	Kind         string `json:"kind"`
+	SourceKind   string `json:"source_kind"`
+	SourceName   string `json:"source_name"`
+	ExternalID   string `json:"external_id"`
+}
+
+// Only a person with a current authoritative account can resolve this queue.
+// Pick one matching account per identity for disambiguation.
+func (q *Queries) ListManualLinkTargets(ctx context.Context, arg ListManualLinkTargetsParams) ([]ListManualLinkTargetsRow, error) {
+	rows, err := q.db.Query(ctx, listManualLinkTargets,
+		arg.Query,
+		arg.ConfiguredSourceKinds,
+		arg.ConfiguredSourceNames,
+		arg.IdentityID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListManualLinkTargetsRow
+	for rows.Next() {
+		var i ListManualLinkTargetsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.DisplayName,
+			&i.PrimaryEmail,
+			&i.Kind,
+			&i.SourceKind,
+			&i.SourceName,
+			&i.ExternalID,
 		); err != nil {
 			return nil, err
 		}

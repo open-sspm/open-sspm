@@ -50,7 +50,6 @@ func FindingsRulesTableConfig(data viewmodels.FindingsRulesetViewData) TableFram
 	return TableFrameConfig{
 		ID:               "rules-card",
 		ResultsID:        "rules-results",
-		Title:            "Rules",
 		Variant:          TableVariantInventory,
 		Caption:          "Rules in this ruleset with severity, monitoring, and current status.",
 		LoadingLabel:     "Updating rules…",
@@ -93,7 +92,14 @@ func AppAssetsTableConfig(data viewmodels.AppAssetsViewData) TableFrameConfig {
 		TotalPages:       data.TotalPages,
 		PageHref:         AppAssetsPageHref(data.Query),
 	}
-	if data.Layout.IsAdmin && !hasFilters {
+	if len(data.Sources) == 0 {
+		cfg.EmptyTitle = "No app asset sources available"
+		cfg.HasFilters = false
+		cfg.EmptyKind = TableEmptyInitial
+	} else if !hasFilters {
+		cfg.EmptyDescription = "No app assets have been synced from the enabled sources yet."
+	}
+	if data.Layout.IsAdmin && len(data.Sources) == 0 {
 		cfg.EmptyActionHref = "/settings/connectors"
 		cfg.EmptyActionLabel = "Configure connectors"
 	}
@@ -147,8 +153,7 @@ func ConnectorHealthTableConfig(data viewmodels.ConnectorHealthViewData) TableFr
 	return TableFrameConfig{
 		ID:               "connector-health-frame",
 		ResultsID:        "connector-health-results",
-		Title:            "Connector health",
-		Description:      data.SummaryLabel,
+		ResultSummary:    data.SummaryLabel,
 		Variant:          TableVariantOperational,
 		Caption:          "Connector health, recent successful runs, success rates, durations, and actions.",
 		LoadingLabel:     "Updating connector health…",
@@ -167,7 +172,7 @@ func ResourceAccessColumns() []TableColumnConfig {
 		{Label: "Account", Priority: TableColumnPrimary, SortKey: "account"},
 		{Label: "Permission", Priority: TableColumnSecondary, SortKey: "permission"},
 		{Label: "Kind", Priority: TableColumnSecondary, SortKey: "kind"},
-		{Label: "Link", Priority: TableColumnOptional},
+		{Label: "Link reason", Priority: TableColumnOptional},
 	}
 }
 
@@ -203,9 +208,9 @@ func AppAssetsColumns() []TableColumnConfig {
 func NonHumanIdentitiesColumns() []TableColumnConfig {
 	return []TableColumnConfig{
 		{Label: "Principal", Priority: TableColumnPrimary},
-		{Label: "Owner", Priority: TableColumnSecondary},
+		{Label: "Owner or contact", Priority: TableColumnSecondary},
 		{Label: "Risk", Priority: TableColumnPrimary},
-		{Label: "Activity", Priority: TableColumnSecondary},
+		{Label: "Last seen", Priority: TableColumnSecondary},
 		{Label: "Links", Priority: TableColumnOptional, Align: TableColumnAlignEnd},
 	}
 }
@@ -213,9 +218,9 @@ func NonHumanIdentitiesColumns() []TableColumnConfig {
 func ConnectorsColumns() []TableColumnConfig {
 	return []TableColumnConfig{
 		{Label: "Connector", Priority: TableColumnPrimary},
-		{Label: "Configured", Priority: TableColumnSecondary},
+		{Label: "Configuration", Priority: TableColumnSecondary},
 		{Label: "Enabled", Priority: TableColumnPrimary},
-		{Label: "Identity source", Priority: TableColumnSecondary},
+		{Label: "Use as identity source", Priority: TableColumnSecondary},
 		{Label: "Actions", Priority: TableColumnPrimary, Align: TableColumnAlignEnd},
 	}
 }

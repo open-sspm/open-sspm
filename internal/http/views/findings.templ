@@ -1,38 +1,69 @@
 package views
 
-import "github.com/open-sspm/open-sspm/internal/http/viewmodels"
+import (
+	"github.com/open-sspm/open-sspm/internal/http/viewmodels"
+	"strings"
+)
 
 templ FindingsPage(data viewmodels.FindingsRulesetsViewData) {
 	@Layout(data.Layout) {
 		if data.HasRulesets {
-			@ColumnsTable("") {
-				<table class="table osspm-table-compact osspm-table-list">
-					<caption class="sr-only">Rulesets available for evaluation, grouped by source.</caption>
-					<thead>
-						<tr>
-							<th>Ruleset</th>
-							<th>Source</th>
-							<th>Version</th>
-						</tr>
-					</thead>
-					<tbody>
-						for _, rs := range data.Rulesets {
-							<tr data-row-href={ rs.Href }>
-								<td class="whitespace-normal">
-									<a class="osspm-cell-primary no-underline hover:underline" href={ rs.Href }>{ rs.Name }</a>
-									if rs.Description != "" {
-										<span class="osspm-cell-secondary">{ rs.Description }</span>
+			<table class="osspm-records osspm-table-list w-full text-sm wrap-anywhere">
+				<caption class="sr-only">Active rulesets and the latest results across all configured sources.</caption>
+				<thead>
+					<tr class="border-b">
+						<th scope="col">Ruleset</th>
+						<th scope="col" class="w-[18%]">Failing controls</th>
+						<th scope="col" class="w-[20%]">Evaluated</th>
+						<th scope="col" class="w-[20%]">Last evaluation</th>
+					</tr>
+				</thead>
+				<tbody class="divide-y">
+					for _, rs := range data.Rulesets {
+						<tr data-row-href={ rs.Href }>
+							<td data-label="Ruleset">
+								<a class="font-medium no-underline hover:underline" href={ rs.Href }>{ rs.Name }</a>
+								<div class="mt-1 text-xs text-muted-foreground">
+									if rs.ConnectorKind!="" {
+										{ HumanizeConnectorKind(rs.ConnectorKind) } ·
 									}
-								</td>
-								<td class="text-muted-foreground">{ rs.Source }</td>
-								<td class="text-muted-foreground">{ rs.SourceVersion }</td>
-							</tr>
-						}
-					</tbody>
-				</table>
-			}
+									{ rs.Source }
+									if !strings.Contains(rs.Name,rs.SourceVersion) {
+										{ " " }{ rs.SourceVersion }
+									}
+								</div>
+								if rs.Description!="" {
+									<p class="mt-1 text-xs text-muted-foreground">{ rs.Description }</p>
+								}
+							</td>
+							<td data-label="Failing controls" class="tabular-nums">
+								if rs.Failed>0 {
+									<a class={ "font-medium underline underline-offset-4",RuleStatusTextClass("fail") } href={ rs.FailuresHref }>{ FormatInt64(rs.Failed) } failing<span class="sr-only">controls in { rs.Name }</span></a>
+								} else if rs.Evaluated>0 {
+									0 failing
+								} else {
+									<span class="text-muted-foreground">Not evaluated</span>
+								}
+							</td>
+							<td data-label="Evaluated" class="tabular-nums">
+								{ FormatInt64(rs.Evaluated) } of { FormatInt64(rs.Total) }
+							</td>
+							<td data-label="Last evaluation" class="text-muted-foreground">
+								if rs.LastEvaluation.Label!="" {
+									{ rs.LastEvaluation.Label }
+								} else {
+									—
+								}
+							</td>
+						</tr>
+					}
+				</tbody>
+			</table>
 		} else {
-			@EmptyState("No rulesets found", "Run open-sspm admin seed-rules to load compliance rulesets.") {
+			if data.Layout.IsAdmin {
+				@EmptyState("No active rulesets", "Run open-sspm admin seed-rules to load compliance rulesets.")
+			} else {
+				@EmptyState("No active rulesets", "An administrator can load compliance rulesets.")
 			}
 		}
 	}

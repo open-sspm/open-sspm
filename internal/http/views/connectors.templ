@@ -9,7 +9,6 @@ import (
 templ ConnectorsPage(data viewmodels.ConnectorsViewData) {
 	@Layout(data.Layout) {
 		@ConnectorsPanel(data)
-
 		if data.OpenKind != "" {
 			@ConnectorDialog(data, data.OpenKind, false, data.Alert)
 		}
@@ -35,7 +34,7 @@ templ connectorsPanel(data viewmodels.ConnectorsViewData, oob bool) {
 			hx-swap-oob="outerHTML"
 		}
 	>
-		if data.Alert != nil {
+		if data.Alert != nil && data.OpenKind=="" {
 			@Alert(data.Alert.Title, IsAlertDestructive(data.Alert.Class)) {
 				<p>{ data.Alert.Message }</p>
 			}
@@ -45,6 +44,13 @@ templ connectorsPanel(data viewmodels.ConnectorsViewData, oob bool) {
 				<p>Connector settings updated.</p>
 			}
 		}
+		if len(data.UnreadableEnabled) > 0 {
+			@Alert("Some saved configurations are unreadable", true) {
+				<p>Check the server’s connector encryption key and saved settings. Restore access before editing these connectors.</p>
+				<a class="underline" href="/settings/connector-health">View connector health</a>
+			}
+		}
+		<p class="mb-3 text-sm text-muted-foreground">Identity sources supply the accounts used to link people across providers. Changing a source can change which accounts are linked.</p>
 		@connectorsTable(data)
 	</div>
 }
@@ -55,7 +61,7 @@ templ connectorsTable(data viewmodels.ConnectorsViewData) {
 	@TableResults(cfg) {
 		@TableDesktop() {
 			<div class="overflow-x-auto">
-				<table class="table osspm-table-fixed osspm-table-compact osspm-table-list align-top">
+				<table class="table osspm-table-compact osspm-table-list align-top">
 					@TableCaption(cfg.Caption)
 					<thead>
 						<tr>
@@ -114,38 +120,43 @@ templ connectorMobileCard(data viewmodels.ConnectorsViewData, item ConnectorList
 				<h3 class="font-medium">{ item.Name }</h3>
 				<p class="mt-1 text-sm text-muted-foreground">{ item.Description }</p>
 			</div>
-			if item.Configured {
-				<span class="text-xs text-muted-foreground">Configured</span>
-			} else {
-				<span class="badge-outline">Not configured</span>
-			}
+			@connectorConfigurationStatus(item)
 		</div>
-		<div class="mt-4 flex flex-wrap items-center gap-x-6 gap-y-3">
-			<form method="post" action={ "/settings/connectors/" + item.Kind + "/toggle" } hx-post={ "/settings/connectors/" + item.Kind + "/toggle" } hx-target="closest article" { mutationAttrs... }>
-				@CSRFInput(data.Layout.CSRFToken)
-				<label class="flex items-center gap-2 text-sm">
-					<input type="checkbox" role="switch" aria-label={ item.Name + " connector" } name="enabled" value="true" checked?={ item.Enabled } data-autosubmit="true" data-focus-key={ "connector-mobile-" + item.Kind + "-enabled" } class="input"/>
-					<input type="hidden" name="enabled" value="false"/>
-					<span>Enabled</span>
-				</label>
-			</form>
-			if item.AuthoritativeCapable {
-				<form method="post" action={ "/settings/connectors/" + item.Kind + "/authoritative" } hx-post={ "/settings/connectors/" + item.Kind + "/authoritative" } hx-target="closest article" { mutationAttrs... }>
+		if !item.Unreadable {
+			<div class="mt-4 flex flex-wrap items-center gap-x-6 gap-y-3">
+				<form method="post" action={ "/settings/connectors/" + item.Kind + "/toggle" } hx-post={ "/settings/connectors/" + item.Kind + "/toggle" } hx-target="closest article" { mutationAttrs... }>
 					@CSRFInput(data.Layout.CSRFToken)
 					<label class="flex items-center gap-2 text-sm">
-						<input type="checkbox" role="switch" aria-label={ item.Name + " authoritative identity source" } name="authoritative" value="true" checked?={ item.Authoritative } data-autosubmit="true" data-focus-key={ "connector-mobile-" + item.Kind + "-authoritative" } class="input"/>
-						<input type="hidden" name="authoritative" value="false"/>
-						<span>Authoritative IdP</span>
+						<input type="checkbox" role="switch" aria-label={ "Enable " + item.Name + " sync" } name="enabled" value="true" checked?={ item.Enabled } disabled?={ !item.Configured && !item.Enabled } data-autosubmit="true" data-focus-key={ "connector-mobile-" + item.Kind + "-enabled" } class="input"/>
+						<input type="hidden" name="enabled" value="false"/>
+						<span>Enabled</span>
 					</label>
 				</form>
-			}
-			<a href={ "/settings/connectors?open=" + item.Kind } hx-get={ "/settings/connectors/" + item.Kind + "/dialog" } hx-target="body" hx-swap="beforeend" hx-push-url="false" class="btn-sm-outline ml-auto">Configure</a>
-		</div>
+				if item.AuthoritativeCapable {
+					<form method="post" action={ "/settings/connectors/" + item.Kind + "/authoritative" } hx-post={ "/settings/connectors/" + item.Kind + "/authoritative" } hx-target="closest article" { mutationAttrs... }>
+						@CSRFInput(data.Layout.CSRFToken)
+						<label class="flex items-center gap-2 text-sm">
+							<input type="checkbox" role="switch" aria-label={ "Use " + item.Name + " as identity source" } name="authoritative" value="true" checked?={ item.Authoritative } disabled?={ !item.Configured && !item.Authoritative } data-autosubmit="true" data-focus-key={ "connector-mobile-" + item.Kind + "-authoritative" } class="input"/>
+							<input type="hidden" name="authoritative" value="false"/>
+							<span>Use as identity source</span>
+						</label>
+					</form>
+				}
+				<a href={ "/settings/connectors?open=" + item.Kind } hx-get={ "/settings/connectors/" + item.Kind + "/dialog" } hx-target="body" hx-swap="beforeend" hx-push-url="false" class="btn-sm-outline ml-auto">Configure</a>
+			</div>
+		} else {
+			@unreadableConnectorState(item)
+		}
 	</article>
 }
 
 templ ConnectorDialog(data viewmodels.ConnectorsViewData, kind string, htmx bool, alert *viewmodels.ConnectorAlert) {
-	if kind == configstore.KindOkta {
+	if _, unreadable := data.UnreadableEnabled[kind]; unreadable {
+		@Alert("Can’t read configuration", true) {
+			<p>Check the server’s connector encryption key and saved settings before editing this connector.</p>
+			<a href="/settings/connectors" class="underline">Back to connectors</a>
+		}
+	} else if kind == configstore.KindOkta {
 		@connectorDialogFrame("connector-okta-modal", htmx, "Okta configuration", "", "/settings/connectors#connector-okta-configure", "/settings/connectors/okta", "Save", data.Layout.CSRFToken, alert) {
 			@OktaConnectorFields(data)
 		}
@@ -178,7 +189,7 @@ templ ConnectorDialog(data viewmodels.ConnectorsViewData, kind string, htmx bool
 
 templ connectorDialogFrame(id string, htmx bool, title string, description string, closeHref string, formAction string, submitLabel string, csrfToken string, alert *viewmodels.ConnectorAlert) {
 	if htmx {
-		@HtmxFormDialog(id, true, title, description, formAction, submitLabel, csrfToken) {
+		@HtmxFormDialog(id, true, title, description, formAction, submitLabel, csrfToken, false) {
 			@connectorDialogAlert(alert)
 			{ children... }
 		}
@@ -194,6 +205,7 @@ templ connectorDialogAlert(alert *viewmodels.ConnectorAlert) {
 	if alert != nil {
 		@Alert(alert.Title, IsAlertDestructive(alert.Class)) {
 			<p>{ alert.Message }</p>
+			<p>Re-enter any new credentials before saving.</p>
 		}
 	}
 }
@@ -205,9 +217,9 @@ templ OktaConnectorFields(data viewmodels.ConnectorsViewData) {
 	</label>
 	<label class="field">
 		<span class="label">API token</span>
-		<input type="password" name="token" class="input w-full" placeholder="Leave blank to keep"/>
+		<input type="password" autocomplete="new-password" name="token" class="input w-full"/>
 		if data.Okta.HasToken {
-			<p class="text-xs text-muted-foreground">Current: { data.Okta.TokenMasked }</p>
+			<p class="text-xs text-muted-foreground">Saved · { data.Okta.TokenMasked } · Leave blank to keep</p>
 		}
 	</label>
 	<label class="field">
@@ -221,46 +233,53 @@ templ OktaConnectorFields(data viewmodels.ConnectorsViewData) {
 	</label>
 	<label class="field">
 		<span class="label">Event inbox mode</span>
-		<select name="event_inbox_mode" class="input w-full">
+		<select name="event_inbox_mode" data-connector-mode class="select w-full">
 			<option value={ configstore.OktaEventInboxModePolling } selected?={ data.Okta.EventInboxMode == configstore.OktaEventInboxModePolling }>Polling</option>
 			<option value={ configstore.OktaEventInboxModeEventHook } selected?={ data.Okta.EventInboxMode == configstore.OktaEventInboxModeEventHook }>Event Hook</option>
 			<option value={ configstore.OktaEventInboxModeEventBridge } selected?={ data.Okta.EventInboxMode == configstore.OktaEventInboxModeEventBridge }>EventBridge</option>
 			<option value={ configstore.OktaEventInboxModeHybrid } selected?={ data.Okta.EventInboxMode == configstore.OktaEventInboxModeHybrid }>Hybrid</option>
 		</select>
-		<p class="text-xs text-muted-foreground">Polling remains the backfill and recovery path; EventBridge is optional for AWS customers.</p>
+		<p class="text-xs text-muted-foreground">Polling uses the API token. Hybrid also needs at least one receiver.</p>
 	</label>
-	<label class="field">
-		<span class="label">Event Hook receiver</span>
-		<div class="flex items-center gap-3">
-			<input type="checkbox" role="switch" aria-label="Okta Event Hook receiver" name="event_hook_enabled" value="true" checked?={ data.Okta.EventHookEnabled } class="input"/>
-			<input type="hidden" name="event_hook_enabled" value="false"/>
-			<span class="text-sm text-muted-foreground">Accept selected Okta push events without AWS.</span>
-		</div>
-		<p class="text-xs text-muted-foreground">Endpoint: <code>/ingest/okta/events</code>. Recommended events: SSO, OAuth consent, and application user membership.</p>
-	</label>
-	<label class="field">
-		<span class="label">Event Hook secret</span>
-		<input type="password" name="event_hook_secret" class="input w-full" placeholder="Leave blank to keep"/>
-		if data.Okta.HasEventHookSecret {
-			<p class="text-xs text-muted-foreground">Current: { data.Okta.EventHookMasked }</p>
-		}
-	</label>
-	<label class="field">
-		<span class="label">EventBridge receiver</span>
-		<div class="flex items-center gap-3">
-			<input type="checkbox" role="switch" aria-label="Okta EventBridge receiver" name="eventbridge_enabled" value="true" checked?={ data.Okta.EventBridgeEnabled } class="input"/>
-			<input type="hidden" name="eventbridge_enabled" value="false"/>
-			<span class="text-sm text-muted-foreground">Accept full System Log push via AWS EventBridge.</span>
-		</div>
-		<p class="text-xs text-muted-foreground">Endpoint: <code>/ingest/okta/eventbridge</code>. Use when AWS is available.</p>
-	</label>
-	<label class="field">
-		<span class="label">EventBridge secret</span>
-		<input type="password" name="eventbridge_secret" class="input w-full" placeholder="Leave blank to keep"/>
-		if data.Okta.HasEventBridgeSecret {
-			<p class="text-xs text-muted-foreground">Current: { data.Okta.EventBridgeMasked }</p>
-		}
-	</label>
+	if data.Okta.EventHookEnabled || data.Okta.EventBridgeEnabled {
+		<p data-connector-modes="polling" class="text-xs text-muted-foreground">Saving in polling mode turns off both receivers and keeps their secrets.</p>
+	}
+	<fieldset data-connector-modes="event_hook hybrid" class="min-w-0 space-y-4">
+		<label class="field">
+			<span class="label">Event Hook receiver</span>
+			<div class="flex items-center gap-3">
+				<input type="checkbox" role="switch" aria-label="Okta Event Hook receiver" name="event_hook_enabled" value="true" checked?={ data.Okta.EventHookEnabled } class="input"/>
+				<input type="hidden" name="event_hook_enabled" value="false"/>
+				<span class="text-sm text-muted-foreground">Accept selected Okta push events without AWS.</span>
+			</div>
+			<p class="text-xs text-muted-foreground">Send SSO, OAuth consent and app membership events to <code>/ingest/okta/events</code>.</p>
+		</label>
+		<label class="field">
+			<span class="label">Event Hook secret</span>
+			<input type="password" autocomplete="new-password" name="event_hook_secret" class="input w-full"/>
+			if data.Okta.HasEventHookSecret {
+				<p class="text-xs text-muted-foreground">Saved · { data.Okta.EventHookMasked } · Leave blank to keep</p>
+			}
+		</label>
+	</fieldset>
+	<fieldset data-connector-modes="eventbridge hybrid" class="min-w-0 space-y-4">
+		<label class="field">
+			<span class="label">EventBridge receiver</span>
+			<div class="flex items-center gap-3">
+				<input type="checkbox" role="switch" aria-label="Okta EventBridge receiver" name="eventbridge_enabled" value="true" checked?={ data.Okta.EventBridgeEnabled } class="input"/>
+				<input type="hidden" name="eventbridge_enabled" value="false"/>
+				<span class="text-sm text-muted-foreground">Accept full System Log push via AWS EventBridge.</span>
+			</div>
+			<p class="text-xs text-muted-foreground">Send events to <code>/ingest/okta/eventbridge</code>.</p>
+		</label>
+		<label class="field">
+			<span class="label">EventBridge secret</span>
+			<input type="password" autocomplete="new-password" name="eventbridge_secret" class="input w-full"/>
+			if data.Okta.HasEventBridgeSecret {
+				<p class="text-xs text-muted-foreground">Saved · { data.Okta.EventBridgeMasked } · Leave blank to keep</p>
+			}
+		</label>
+	</fieldset>
 	if data.Okta.EventInboxCompletenessNote != "" {
 		<p class="text-xs text-amber-700 dark:text-amber-300">{ data.Okta.EventInboxCompletenessNote }</p>
 	}
@@ -303,7 +322,6 @@ templ GoogleWorkspaceConnectorFields(data viewmodels.ConnectorsViewData) {
 	<label class="field">
 		<span class="label">Customer ID</span>
 		<input type="text" name="customer_id" class="input w-full" value={ data.GoogleWorkspace.CustomerID } placeholder="C0123abc"/>
-		<p class="text-xs text-muted-foreground">Google Workspace customer ID (for example, C0123abc).</p>
 	</label>
 	<label class="field">
 		<span class="label">Primary domain (optional)</span>
@@ -316,22 +334,32 @@ templ GoogleWorkspaceConnectorFields(data viewmodels.ConnectorsViewData) {
 	</label>
 	<label class="field">
 		<span class="label">Authentication mode</span>
-		<select name="auth_type" class="input w-full">
+		<select name="auth_type" data-connector-mode class="select w-full">
 			<option value="service_account_json" selected?={ data.GoogleWorkspace.AuthType == "service_account_json" }>Service account JSON</option>
 			<option value="adc" selected?={ data.GoogleWorkspace.AuthType == "adc" }>ADC / Workload Identity</option>
 		</select>
 	</label>
-	<label class="field">
-		<span class="label">Service account JSON (for JSON auth mode)</span>
-		<textarea name="service_account_json" class="input w-full h-32" placeholder="Leave blank to keep existing service account JSON"></textarea>
-		if data.GoogleWorkspace.HasServiceAccountJSON {
-			<p class="text-xs text-muted-foreground">Current: { data.GoogleWorkspace.ServiceAccountMask }</p>
+	<fieldset data-connector-modes="service_account_json" class="min-w-0 space-y-4">
+		if data.GoogleWorkspace.ServiceAccountEmail!="" {
+			<p class="text-sm text-muted-foreground">Saving JSON credentials removes the ADC service account email.</p>
 		}
-	</label>
-	<label class="field">
-		<span class="label">Service account email (for ADC auth mode)</span>
-		<input type="text" name="service_account_email" class="input w-full" value={ data.GoogleWorkspace.ServiceAccountEmail } placeholder="svc@example.iam.gserviceaccount.com"/>
-	</label>
+		<label class="field">
+			<span class="label">Service account JSON</span>
+			<textarea autocomplete="off" spellcheck="false" name="service_account_json" class="input w-full h-32"></textarea>
+			if data.GoogleWorkspace.HasServiceAccountJSON {
+				<p class="text-xs text-muted-foreground">Saved · { data.GoogleWorkspace.ServiceAccountMask } · Leave blank to keep</p>
+			}
+		</label>
+	</fieldset>
+	<fieldset data-connector-modes="adc" class="min-w-0 space-y-4">
+		if data.GoogleWorkspace.HasServiceAccountJSON {
+			<p class="text-sm font-medium">Saving ADC credentials deletes the stored service account JSON.</p>
+		}
+		<label class="field">
+			<span class="label">Service account email</span>
+			<input type="text" name="service_account_email" class="input w-full" value={ data.GoogleWorkspace.ServiceAccountEmail } placeholder="svc@example.iam.gserviceaccount.com"/>
+		</label>
+	</fieldset>
 	<label class="field">
 		<span class="label">SaaS discovery</span>
 		<div class="flex items-center gap-3">
@@ -353,11 +381,10 @@ templ EntraConnectorFields(data viewmodels.ConnectorsViewData) {
 	</label>
 	<label class="field">
 		<span class="label">Client secret</span>
-		<input type="password" name="client_secret" class="input w-full" placeholder="Leave blank to keep"/>
+		<input type="password" autocomplete="new-password" name="client_secret" class="input w-full"/>
 		if data.Entra.HasClientSecret {
-			<p class="text-xs text-muted-foreground">Current: { data.Entra.ClientSecretMasked }</p>
+			<p class="text-xs text-muted-foreground">Saved · { data.Entra.ClientSecretMasked } · Leave blank to keep</p>
 		}
-		<p class="text-xs text-muted-foreground">Requires Graph application permissions: User.Read.All, Group.Read.All, Application.Read.All, AppRoleAssignment.Read.All, RoleManagement.Read.Directory.</p>
 	</label>
 	<label class="field">
 		<span class="label">SaaS discovery</span>
@@ -366,8 +393,22 @@ templ EntraConnectorFields(data viewmodels.ConnectorsViewData) {
 			<input type="hidden" name="discovery_enabled" value="false"/>
 			<span class="text-sm text-muted-foreground">Collect sign-in and OAuth grant evidence for discovery inventory.</span>
 		</div>
-		<p class="text-xs text-muted-foreground">Requires Graph permissions: AuditLog.Read.All, Directory.Read.All, DelegatedPermissionGrant.Read.All.</p>
 	</label>
+	<details class="space-y-3 border-t pt-3 text-sm">
+		<summary class="osspm-disclosure font-medium">Required Microsoft Graph permissions</summary>
+		<p>Directory sync</p>
+		<ul class="font-mono text-xs leading-5 text-muted-foreground wrap-anywhere">
+			for _,permission:=range []string{"User.Read.All","Group.Read.All","Application.Read.All","AppRoleAssignment.Read.All","RoleManagement.Read.Directory"} {
+				<li>{ permission }</li>
+			}
+		</ul>
+		<p>Additional permissions for discovery</p>
+		<ul class="font-mono text-xs leading-5 text-muted-foreground wrap-anywhere">
+			for _,permission:=range []string{"AuditLog.Read.All","Directory.Read.All","DelegatedPermissionGrant.Read.All"} {
+				<li>{ permission }</li>
+			}
+		</ul>
+	</details>
 }
 
 templ GitHubConnectorFields(data viewmodels.ConnectorsViewData) {
@@ -376,29 +417,32 @@ templ GitHubConnectorFields(data viewmodels.ConnectorsViewData) {
 		<input type="text" name="org" class="input w-full" value={ data.GitHub.Org } placeholder="example-org"/>
 	</label>
 	<label class="field">
-		<span class="label">API base URL</span>
-		<input type="text" name="api_base" class="input w-full" value={ data.GitHub.APIBase } placeholder="https://api.github.com"/>
-	</label>
-	<label class="field">
-		<span class="label">Enterprise slug (optional)</span>
-		<input type="text" name="enterprise" class="input w-full" value={ data.GitHub.Enterprise } placeholder="example-enterprise"/>
-		<p class="text-xs text-muted-foreground">Required if SAML SSO is configured at the enterprise level (enables email resolution via enterprise external identities).</p>
-	</label>
-	<label class="field">
 		<span class="label">Personal access token</span>
-		<input type="password" name="token" class="input w-full" placeholder="Leave blank to keep"/>
+		<input type="password" autocomplete="new-password" name="token" class="input w-full"/>
 		if data.GitHub.HasToken {
-			<p class="text-xs text-muted-foreground">Current: { data.GitHub.TokenMasked }</p>
+			<p class="text-xs text-muted-foreground">Saved · { data.GitHub.TokenMasked } · Leave blank to keep</p>
 		}
 	</label>
-	<label class="field">
-		<span class="label">SCIM provisioning</span>
-		<div class="flex items-center gap-3">
-			<input type="checkbox" role="switch" aria-label="SCIM provisioning" name="scim_enabled" value="true" checked?={ data.GitHub.SCIMEnabled } class="input"/>
-			<input type="hidden" name="scim_enabled" value="false"/>
-			<span class="text-sm text-muted-foreground">Prefer SCIM users to populate emails for auto-linking (requires org admin access + SSO-authorized token).</span>
-		</div>
-	</label>
+	<details open?={ data.GitHub.SCIMEnabled || data.GitHub.Enterprise!="" || (data.GitHub.APIBase!="" && data.GitHub.APIBase!="https://api.github.com") } class="space-y-4 border-t pt-3">
+		<summary class="osspm-disclosure text-sm font-medium">Enterprise, API URL and SCIM</summary>
+		<label class="field">
+			<span class="label">API base URL</span>
+			<input type="text" name="api_base" class="input w-full" value={ data.GitHub.APIBase } placeholder="https://api.github.com"/>
+		</label>
+		<label class="field">
+			<span class="label">Enterprise slug (optional)</span>
+			<input type="text" name="enterprise" class="input w-full" value={ data.GitHub.Enterprise } placeholder="example-enterprise"/>
+			<p class="text-xs text-muted-foreground">Required for email matching with enterprise SAML SSO.</p>
+		</label>
+		<label class="field">
+			<span class="label">SCIM provisioning</span>
+			<div class="flex items-center gap-3">
+				<input type="checkbox" role="switch" aria-label="SCIM provisioning" name="scim_enabled" value="true" checked?={ data.GitHub.SCIMEnabled } class="input"/>
+				<input type="hidden" name="scim_enabled" value="false"/>
+				<span class="text-sm text-muted-foreground">Use SCIM email addresses for matching. Requires organization admin access and an SSO-authorized token.</span>
+			</div>
+		</label>
+	</details>
 }
 
 templ DatadogConnectorFields(data viewmodels.ConnectorsViewData) {
@@ -408,16 +452,16 @@ templ DatadogConnectorFields(data viewmodels.ConnectorsViewData) {
 	</label>
 	<label class="field">
 		<span class="label">API key</span>
-		<input type="password" name="api_key" class="input w-full" placeholder="Leave blank to keep"/>
+		<input type="password" autocomplete="new-password" name="api_key" class="input w-full"/>
 		if data.Datadog.HasAPIKey {
-			<p class="text-xs text-muted-foreground">Current: { data.Datadog.APIKeyMasked }</p>
+			<p class="text-xs text-muted-foreground">Saved · { data.Datadog.APIKeyMasked } · Leave blank to keep</p>
 		}
 	</label>
 	<label class="field">
 		<span class="label">Application key</span>
-		<input type="password" name="app_key" class="input w-full" placeholder="Leave blank to keep"/>
+		<input type="password" autocomplete="new-password" name="app_key" class="input w-full"/>
 		if data.Datadog.HasAppKey {
-			<p class="text-xs text-muted-foreground">Current: { data.Datadog.AppKeyMasked }</p>
+			<p class="text-xs text-muted-foreground">Saved · { data.Datadog.AppKeyMasked } · Leave blank to keep</p>
 		}
 	</label>
 }
@@ -433,33 +477,35 @@ templ AWSIdentityCenterConnectorFields(data viewmodels.ConnectorsViewData) {
 	</label>
 	<label class="field">
 		<span class="label">Credentials</span>
-		<select name="auth_type" class="input w-full">
-			<option value="default_chain" selected?={ data.AWSIdentityCenter.AuthType == "default_chain" }>Use runtime credentials (recommended)</option>
-			<option value="access_key" selected?={ data.AWSIdentityCenter.AuthType == "access_key" }>Use access keys</option>
+		<select name="auth_type" data-connector-mode class="select w-full">
+			<option value="default_chain" selected?={ data.AWSIdentityCenter.AuthType == "default_chain" }>Runtime credentials</option>
+			<option value="access_key" selected?={ data.AWSIdentityCenter.AuthType == "access_key" }>Access keys</option>
 		</select>
-		<p class="text-xs text-muted-foreground">Runtime credentials use the AWS SDK default chain (IAM role/IRSA/OIDC/env). Selecting runtime clears stored access keys on save.</p>
+		<p data-connector-modes="default_chain" class="text-xs text-muted-foreground">The AWS SDK uses the runtime’s role or environment. Saving this mode clears stored access keys and the session token.</p>
 	</label>
-	<label class="field">
-		<span class="label">Access key ID</span>
-		<input type="text" name="access_key_id" class="input w-full" placeholder="Leave blank to keep"/>
-		if data.AWSIdentityCenter.HasAccessKeyID {
-			<p class="text-xs text-muted-foreground">Current: { data.AWSIdentityCenter.AccessKeyIDMask }</p>
-		}
-	</label>
-	<label class="field">
-		<span class="label">Secret access key</span>
-		<input type="password" name="secret_access_key" class="input w-full" placeholder="Leave blank to keep"/>
-		if data.AWSIdentityCenter.HasSecretKey {
-			<p class="text-xs text-muted-foreground">Current: { data.AWSIdentityCenter.SecretKeyMask }</p>
-		}
-	</label>
-	<label class="field">
-		<span class="label">Session token (optional)</span>
-		<input type="password" name="session_token" class="input w-full" placeholder="Leave blank to keep"/>
-		if data.AWSIdentityCenter.HasSessionToken {
-			<p class="text-xs text-muted-foreground">Current: { data.AWSIdentityCenter.SessionTokenMask }</p>
-		}
-	</label>
+	<fieldset data-connector-modes="access_key" class="min-w-0 space-y-4">
+		<label class="field">
+			<span class="label">Access key ID</span>
+			<input type="text" name="access_key_id" class="input w-full"/>
+			if data.AWSIdentityCenter.HasAccessKeyID {
+				<p class="text-xs text-muted-foreground">Saved · { data.AWSIdentityCenter.AccessKeyIDMask } · Leave blank to keep</p>
+			}
+		</label>
+		<label class="field">
+			<span class="label">Secret access key</span>
+			<input type="password" autocomplete="new-password" name="secret_access_key" class="input w-full"/>
+			if data.AWSIdentityCenter.HasSecretKey {
+				<p class="text-xs text-muted-foreground">Saved · { data.AWSIdentityCenter.SecretKeyMask } · Leave blank to keep</p>
+			}
+		</label>
+		<label class="field">
+			<span class="label">Session token (optional)</span>
+			<input type="password" autocomplete="new-password" name="session_token" class="input w-full"/>
+			if data.AWSIdentityCenter.HasSessionToken {
+				<p class="text-xs text-muted-foreground">Saved · { data.AWSIdentityCenter.SessionTokenMask } · Leave blank to keep</p>
+			}
+		</label>
+	</fieldset>
 	<label class="field">
 		<span class="label">Instance ARN</span>
 		<input type="text" name="instance_arn" class="input w-full" value={ data.AWSIdentityCenter.InstanceARN } placeholder="arn:aws:sso:::instance/..."/>
@@ -486,71 +532,93 @@ templ VaultConnectorFields(data viewmodels.ConnectorsViewData) {
 	</label>
 	<label class="field">
 		<span class="label">Authentication</span>
-		<select name="auth_type" class="input w-full">
+		<select name="auth_type" data-connector-mode class="select w-full">
 			<option value="token" selected?={ data.Vault.AuthType == "token" }>Token</option>
 			<option value="approle" selected?={ data.Vault.AuthType == "approle" }>AppRole</option>
 		</select>
 	</label>
-	<label class="field">
-		<span class="label">Token</span>
-		<input type="password" name="token" class="input w-full" placeholder="Leave blank to keep"/>
+	<fieldset data-connector-modes="token" class="min-w-0 space-y-4">
+		if data.Vault.HasAppRoleRoleID || data.Vault.HasAppRoleSecretID {
+			<p class="text-sm font-medium">Saving a token removes the stored AppRole credentials.</p>
+		}
+		<label class="field">
+			<span class="label">Token</span>
+			<input type="password" autocomplete="new-password" name="token" class="input w-full"/>
+			if data.Vault.HasToken {
+				<p class="text-xs text-muted-foreground">Saved · { data.Vault.TokenMasked } · Leave blank to keep</p>
+			}
+		</label>
+	</fieldset>
+	<fieldset data-connector-modes="approle" class="min-w-0 space-y-4">
 		if data.Vault.HasToken {
-			<p class="text-xs text-muted-foreground">Current: { data.Vault.TokenMasked }</p>
+			<p class="text-sm font-medium">Saving AppRole credentials removes the stored token.</p>
 		}
-	</label>
-	<label class="field">
-		<span class="label">AppRole mount path</span>
-		<input type="text" name="approle_mount_path" class="input w-full" value={ data.Vault.AppRoleMountPath } placeholder="approle"/>
-	</label>
-	<label class="field">
-		<span class="label">AppRole role ID</span>
-		<input type="text" name="approle_role_id" class="input w-full" value={ data.Vault.AppRoleRoleID } placeholder="Leave blank to keep"/>
-		if data.Vault.HasAppRoleRoleID {
-			<p class="text-xs text-muted-foreground">Current value is configured.</p>
-		}
-	</label>
-	<label class="field">
-		<span class="label">AppRole secret ID</span>
-		<input type="password" name="approle_secret_id" class="input w-full" placeholder="Leave blank to keep"/>
-		if data.Vault.HasAppRoleSecretID {
-			<p class="text-xs text-muted-foreground">Current: { data.Vault.AppRoleSecretMasked }</p>
-		}
-	</label>
-	<label class="field">
-		<span class="label">Auth role inventory</span>
-		<div class="flex items-center gap-3">
-			<input type="checkbox" role="switch" aria-label="Vault auth role inventory" name="scan_auth_roles" value="true" checked?={ data.Vault.ScanAuthRoles } class="input"/>
-			<input type="hidden" name="scan_auth_roles" value="false"/>
-			<span class="text-sm text-muted-foreground">Collect auth roles from AppRole/Kubernetes/JWT/OIDC mounts.</span>
-		</div>
-	</label>
-	<label class="field">
-		<span class="label">TLS verification</span>
-		<div class="flex items-center gap-3">
-			<input type="checkbox" role="switch" aria-label="Vault TLS skip verification" name="tls_skip_verify" value="true" checked?={ data.Vault.TLSSkipVerify } class="input"/>
-			<input type="hidden" name="tls_skip_verify" value="false"/>
-			<span class="text-sm text-muted-foreground">Skip TLS certificate verification (use only for trusted/self-hosted environments).</span>
-		</div>
-	</label>
-	<label class="field">
-		<span class="label">Custom CA certificate PEM (optional)</span>
-		<textarea name="tls_ca_cert_pem" class="input w-full h-32" placeholder="Leave blank to keep existing custom CA cert"></textarea>
-		if data.Vault.HasTLSCACert {
-			<p class="text-xs text-muted-foreground">Custom CA certificate is configured.</p>
-		}
-	</label>
+		<label class="field">
+			<span class="label">AppRole mount path</span>
+			<input type="text" name="approle_mount_path" class="input w-full" value={ data.Vault.AppRoleMountPath } placeholder="approle"/>
+		</label>
+		<label class="field">
+			<span class="label">AppRole role ID</span>
+			<input type="text" name="approle_role_id" class="input w-full"/>
+			if data.Vault.HasAppRoleRoleID {
+				<p class="text-xs text-muted-foreground">Role ID saved. Leave blank to keep it.</p>
+			}
+		</label>
+		<label class="field">
+			<span class="label">AppRole secret ID</span>
+			<input type="password" autocomplete="new-password" name="approle_secret_id" class="input w-full"/>
+			if data.Vault.HasAppRoleSecretID {
+				<p class="text-xs text-muted-foreground">Saved · { data.Vault.AppRoleSecretMasked } · Leave blank to keep</p>
+			}
+		</label>
+	</fieldset>
+	<details open?={ data.Vault.TLSSkipVerify || data.Vault.HasTLSCACert || data.Alert!=nil } class="space-y-4 border-t pt-3">
+		<summary class="osspm-disclosure text-sm font-medium">Auth role inventory and TLS</summary>
+		<label class="field">
+			<span class="label">Auth role inventory</span>
+			<div class="flex items-center gap-3">
+				<input type="checkbox" role="switch" aria-label="Vault auth role inventory" name="scan_auth_roles" value="true" checked?={ data.Vault.ScanAuthRoles } class="input"/>
+				<input type="hidden" name="scan_auth_roles" value="false"/>
+				<span class="text-sm text-muted-foreground">Collect auth roles from AppRole/Kubernetes/JWT/OIDC mounts.</span>
+			</div>
+		</label>
+		<label class="field">
+			<span class="label">TLS verification</span>
+			<div class="flex items-center gap-3">
+				<input type="checkbox" role="switch" aria-label="Vault TLS skip verification" name="tls_skip_verify" value="true" checked?={ data.Vault.TLSSkipVerify } class="input"/>
+				<input type="hidden" name="tls_skip_verify" value="false"/>
+				<span class="text-sm text-muted-foreground">Skip TLS certificate verification. This disables server identity checks.</span>
+			</div>
+		</label>
+		<label class="field">
+			<span class="label">Custom CA certificate PEM (optional)</span>
+			<textarea name="tls_ca_cert_pem" class="input w-full h-32"></textarea>
+			if data.Vault.HasTLSCACert {
+				<p class="text-xs text-muted-foreground">Custom certificate saved. Leave blank to keep it.</p>
+			}
+		</label>
+	</details>
 }
 
-templ ConfiguredBadge(configured bool) {
-	if configured {
-		<div class="inline-flex items-center justify-center">
-			@IconCheck("size-4 text-muted-foreground")
-			<span class="sr-only">Configured</span>
-		</div>
+templ connectorConfigurationStatus(item ConnectorListItem) {
+	if item.Unreadable {
+		<span class="text-sm text-destructive">Can’t read configuration</span>
+	} else if item.Configured {
+		<span class="text-sm text-muted-foreground">Configured</span>
 	} else {
-		<span class="text-muted-foreground">-</span>
-		<span class="sr-only">Not configured</span>
+		<span class="text-sm">Not configured</span>
 	}
+}
+
+templ unreadableConnectorState(item ConnectorListItem) {
+	<div class="flex flex-wrap items-center gap-3 text-sm">
+		if item.Enabled {
+			<span>Enabled</span>
+		} else {
+			<span>Disabled</span>
+		}
+		<a class="underline underline-offset-4" href="/settings/connector-health">Check health</a>
+	</div>
 }
 
 templ ConnectorRow(data viewmodels.ConnectorsViewData, item ConnectorListItem) {
@@ -565,7 +633,7 @@ templ connectorRow(data viewmodels.ConnectorsViewData, item ConnectorListItem, o
 			hx-swap-oob="true"
 		}
 	>
-		<td>
+		<td class="whitespace-normal wrap-anywhere">
 			<div class="space-y-1">
 				<div class="font-medium">{ item.Name }</div>
 				<div class="text-xs text-muted-foreground">{ item.Description }</div>
@@ -574,34 +642,37 @@ templ connectorRow(data viewmodels.ConnectorsViewData, item ConnectorListItem, o
 				}
 			</div>
 		</td>
-		<td>@ConfiguredBadge(item.Configured)</td>
-		<td>
-			<form method="post" action={ "/settings/connectors/" + item.Kind + "/toggle" } hx-post={ "/settings/connectors/" + item.Kind + "/toggle" } hx-target="closest tr" { mutationAttrs... }>
-				@CSRFInput(data.Layout.CSRFToken)
-				<label class="flex items-center gap-2 whitespace-nowrap">
-					<input type="checkbox" role="switch" aria-label={ item.Name + " connector" } name="enabled" value="true" checked?={ item.Enabled } data-autosubmit="true" data-focus-key={ "connector-" + item.domKey() + "-enabled" } class="input"/>
-					<input type="hidden" name="enabled" value="false"/>
-				</label>
-			</form>
-		</td>
-		if item.AuthoritativeCapable {
-			<td>
-				<div class="flex items-center justify-between gap-3">
-					<span class="text-xs text-muted-foreground">Authoritative IdP</span>
-					<form method="post" action={ "/settings/connectors/" + item.Kind + "/authoritative" } hx-post={ "/settings/connectors/" + item.Kind + "/authoritative" } hx-target="closest tr" { mutationAttrs... }>
-						@CSRFInput(data.Layout.CSRFToken)
-						<label class="flex items-center gap-2 whitespace-nowrap">
-							<input type="checkbox" role="switch" aria-label={ item.Name + " authoritative identity source" } name="authoritative" value="true" checked?={ item.Authoritative } data-autosubmit="true" data-focus-key={ "connector-" + item.domKey() + "-authoritative" } class="input"/>
-							<input type="hidden" name="authoritative" value="false"/>
-						</label>
-					</form>
-				</div>
-			</td>
+		<td class="whitespace-normal">@connectorConfigurationStatus(item)</td>
+		if item.Unreadable {
+			<td colspan="3">@unreadableConnectorState(item)</td>
 		} else {
-			<td><span class="text-muted-foreground">&mdash;</span></td>
+			<td>
+				<form method="post" action={ "/settings/connectors/" + item.Kind + "/toggle" } hx-post={ "/settings/connectors/" + item.Kind + "/toggle" } hx-target="closest tr" { mutationAttrs... }>
+					@CSRFInput(data.Layout.CSRFToken)
+					<label class="flex items-center gap-2 whitespace-nowrap">
+						<input type="checkbox" role="switch" aria-label={ "Enable " + item.Name + " sync" } name="enabled" value="true" checked?={ item.Enabled } disabled?={ !item.Configured && !item.Enabled } data-autosubmit="true" data-focus-key={ "connector-" + item.domKey() + "-enabled" } class="input"/>
+						<input type="hidden" name="enabled" value="false"/>
+					</label>
+				</form>
+			</td>
+			if item.AuthoritativeCapable {
+				<td>
+					<div class="flex items-center justify-between gap-3">
+						<form method="post" action={ "/settings/connectors/" + item.Kind + "/authoritative" } hx-post={ "/settings/connectors/" + item.Kind + "/authoritative" } hx-target="closest tr" { mutationAttrs... }>
+							@CSRFInput(data.Layout.CSRFToken)
+							<label class="flex items-center gap-2 whitespace-nowrap">
+								<input type="checkbox" role="switch" aria-label={ "Use " + item.Name + " as identity source" } name="authoritative" value="true" checked?={ item.Authoritative } disabled?={ !item.Configured && !item.Authoritative } data-autosubmit="true" data-focus-key={ "connector-" + item.domKey() + "-authoritative" } class="input"/>
+								<input type="hidden" name="authoritative" value="false"/>
+							</label>
+						</form>
+					</div>
+				</td>
+			} else {
+				<td><span class="text-muted-foreground">&mdash;</span></td>
+			}
+			<td class="text-right">
+				<a id={ "connector-" + item.domKey() + "-configure" } href={ "/settings/connectors?open=" + item.Kind } hx-get={ "/settings/connectors/" + item.Kind + "/dialog" } hx-target="body" hx-swap="beforeend" hx-push-url="false" class="btn-sm-outline">Configure</a>
+			</td>
 		}
-		<td class="text-right">
-			<a id={ "connector-" + item.domKey() + "-configure" } href={ "/settings/connectors?open=" + item.Kind } hx-get={ "/settings/connectors/" + item.Kind + "/dialog" } hx-target="body" hx-swap="beforeend" hx-push-url="false" class="btn-sm-outline">Configure</a>
-		</td>
 	</tr>
 }

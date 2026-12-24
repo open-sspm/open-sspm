@@ -1,23 +1,24 @@
 package views
 
-import (
-	"github.com/open-sspm/open-sspm/internal/http/viewmodels"
-)
+import "github.com/open-sspm/open-sspm/internal/http/viewmodels"
 
 templ LoginPage(data viewmodels.LoginViewData) {
 	@PublicLayout("Sign in", data.CSRFToken, data.Toast) {
 		<div class="-mx-4 -my-8 lg:-mx-10 lg:-my-12">
 			<div class="mx-auto flex min-h-[calc(100svh-4rem)] w-full max-w-sm flex-col justify-center px-6 py-16">
-				<h1 class="mb-8 text-2xl font-semibold tracking-tight">Sign in</h1>
-
 				if data.SetupRequired {
-					@Alert("Setup required", false) {
-						<p>No login users exist yet.</p>
-						<p class="text-sm text-muted-foreground">Run this on the server to create the first admin user:</p>
-						<pre class="text-xs whitespace-pre-wrap rounded-md border border-border bg-muted p-3"><code>open-sspm admin users bootstrap-admin --email you@example.com</code></pre>
-						<p class="text-sm text-muted-foreground">For local development you can also set <span class="font-mono">DEV_SEED_ADMIN=1</span>.</p>
-					}
+					<div class="space-y-5">
+						<h1 class="text-2xl font-semibold tracking-tight">Create the first admin</h1>
+						<p class="text-sm text-muted-foreground">Run this command on the server with your email address. Then return here to sign in.</p>
+						@externalIdentifier("open-sspm admin users bootstrap-admin --email you@example.com", "Copy admin setup command")
+						<details class="space-y-2 text-sm">
+							<summary class="osspm-disclosure font-medium">Local development</summary>
+							<p class="text-muted-foreground">For a local test instance, set <code>DEV_SEED_ADMIN=1</code> before starting the server.</p>
+						</details>
+						<a class="btn-outline" href="/login">Return to sign in</a>
+					</div>
 				} else {
+					<h1 class="mb-8 text-2xl font-semibold tracking-tight">Sign in</h1>
 					@LoginForm(data)
 				}
 			</div>
@@ -48,17 +49,14 @@ templ LoginForm(data viewmodels.LoginViewData) {
 		>
 			@CSRFInput(data.CSRFToken)
 			<input type="hidden" name="next" value={ data.Next }/>
-
 			<label class="field">
 				<span class="label">Email</span>
 				<input type="email" name="email" class="input" autocomplete="username" required value={ data.Email } autofocus/>
 			</label>
-
 			<label class="field">
 				<span class="label">Password</span>
 				<input type="password" name="password" class="input" autocomplete="current-password" required/>
 			</label>
-
 			<button type="submit" class="btn-primary w-full">Sign in</button>
 		</form>
 	</div>

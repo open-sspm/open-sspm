@@ -57,7 +57,7 @@ func (h *Handlers) HandleAWSUsers(c *echo.Context) error {
 }
 
 func (h *Handlers) HandleAWSAccountsNeedingAnchor(c *echo.Context) error {
-	needsAnchor, err := h.buildSourceAccountsNeedingAnchorPage(c, sourceAccountsNeedingAnchorOptions{
+	return h.renderSourceAccountsNeedingAnchor(c, sourceAccountsNeedingAnchorOptions{
 		Title:              "Unlinked AWS Identity Center Users",
 		BasePath:           "/accounts/needs-anchor/aws",
 		ConnectorName:      "AWS Identity Center",
@@ -77,13 +77,4 @@ func (h *Handlers) HandleAWSAccountsNeedingAnchor(c *echo.Context) error {
 			return configuredSourceName, nil
 		},
 	})
-	if err != nil {
-		return h.renderSourceAccountsNeedingAnchorError(c, err)
-	}
-
-	data := viewmodels.AWSAccountsNeedingAnchorViewData{
-		SourceAccountsNeedingAnchorPageData: needsAnchor.PageData,
-	}
-
-	return h.renderListWithHX(c, "aws-needs-anchor-results", views.AWSAccountsNeedingAnchorPageResults(data), views.AWSAccountsNeedingAnchorPage(data))
 }

@@ -23,9 +23,10 @@ type ConnectedAppListItem struct {
 
 type ConnectedAppsViewData struct {
 	PaginatedListPageData
-	Query    querystate.ConnectedAppsQuery
-	Items    []ConnectedAppListItem
-	HasItems bool
+	Query       querystate.ConnectedAppsQuery
+	Items       []ConnectedAppListItem
+	HasItems    bool
+	Unavailable bool
 }
 
 type ConnectedAppSummaryView struct {
@@ -61,8 +62,7 @@ type ConnectedAppGrantItem struct {
 	UserHref       string
 	Status         string
 	RiskLevel      string
-	ScopeSummary   string
-	ScopeCount     int
+	Scopes         []string
 	LastUsedAt     TimeDisplay
 	CanRevoke      bool
 }
@@ -79,10 +79,10 @@ type ConnectedAppDiscoverySourceItem struct {
 }
 
 type ConnectedAppDiscoveryEventItem struct {
-	SignalKind    string
-	ObservedAt    TimeDisplay
-	Actor         string
-	ScopesSummary string
+	SignalKind string
+	ObservedAt TimeDisplay
+	Actor      string
+	Scopes     []string
 }
 
 type ConnectedAppShowViewData struct {
@@ -97,6 +97,7 @@ type ConnectedAppShowViewData struct {
 	GovernanceStateInput string
 	TicketRefInput       string
 	NotesInput           string
+	EditingGovernance    bool
 	HasLikelyOwners      bool
 	HasGrants            bool
 	HasEvidence          bool

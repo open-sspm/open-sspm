@@ -17,117 +17,117 @@ templ SettingsConnectorHealthPanel(data viewmodels.ConnectorHealthViewData) {
 		if data.ShowWarning && data.WarningMessage != "" {
 			@Alert("Attention required", data.WarningDestructive) {
 				<p>{ data.WarningMessage }</p>
+				if len(data.UnreadableConnectors) > 0 {
+					<a class="underline" href="/settings/connectors">Check connectors</a>
+				}
 			}
 		}
-
 		{{ cfg := ConnectorHealthTableConfig(data) }}
 		@TableFrame(cfg) {
 			@TableFrameBody() {
-			@TableResults(cfg) {
-			@TableDesktop() {
-			@ColumnsTable("") {
-			<table class="table osspm-table-compact osspm-table-list">
-				@TableCaption(cfg.Caption)
-				<thead>
-					<tr>
-						for _, column := range ConnectorHealthColumns(data.LookbackLabel) {
-							@TableColumnHeader(column, TableSortConfig{})
-						}
-					</tr>
-				</thead>
-					<tbody>
-						for idx, item := range data.Items {
-							<tr>
-								<td class="font-medium whitespace-nowrap">{ item.Name }</td>
-								<td><span class={ item.StatusClass }>{ item.StatusLabel }</span></td>
-								<td class="text-muted-foreground">
-									if len(item.Lanes) > 0 {
-										<div class="space-y-1">
-											for _, lane := range item.Lanes {
-												<div class="flex items-baseline gap-1.5 whitespace-nowrap">
-													<span class="text-xs text-muted-foreground/70">{ lane.Label }</span>
-													<span>{ lane.LastSuccess }</span>
-												</div>
-											}
-										</div>
-									} else {
-										{ item.LastSuccessLabel }
+				@TableResults(cfg) {
+					@TableDesktop() {
+						<table class="table osspm-table-compact osspm-table-list">
+							@TableCaption(cfg.Caption)
+							<thead>
+								<tr>
+									for _, column := range ConnectorHealthColumns(data.LookbackLabel) {
+										@TableColumnHeader(column, TableSortConfig{})
 									}
-								</td>
-								<td class="text-muted-foreground">
-									if len(item.Lanes) > 0 {
-										<div class="space-y-1">
-											for _, lane := range item.Lanes {
-												<div class="flex items-baseline gap-1.5 whitespace-nowrap">
-													<span class="text-xs text-muted-foreground/70">{ lane.Label }</span>
-													<span>{ lane.LastRun }</span>
+								</tr>
+							</thead>
+							<tbody>
+								for idx, item := range data.Items {
+									<tr>
+										<td class="font-medium whitespace-normal">{ item.Name }</td>
+										<td><span class={ item.StatusClass }>{ item.StatusLabel }</span></td>
+										<td class="text-muted-foreground">
+											if len(item.Lanes) > 0 {
+												<div class="space-y-1">
+													for _, lane := range item.Lanes {
+														<div class="flex items-baseline gap-1.5 whitespace-nowrap">
+															<span class="text-xs text-muted-foreground/70">{ lane.Label }</span>
+															<span>{ lane.LastSuccess }</span>
+														</div>
+													}
 												</div>
+											} else {
+												{ item.LastSuccessLabel }
 											}
-										</div>
-									} else {
-										{ item.LastRunLabel }
-									}
-								</td>
-								<td class="osspm-table-column-optional text-muted-foreground">
-									if len(item.Lanes) > 0 {
-										<div class="space-y-1">
-											for _, lane := range item.Lanes {
-												<div class="flex items-baseline gap-1.5 whitespace-nowrap">
-													<span class="text-xs text-muted-foreground/70">{ lane.Label }</span>
-													<span>{ lane.SuccessRate }</span>
+										</td>
+										<td class="text-muted-foreground">
+											if len(item.Lanes) > 0 {
+												<div class="space-y-1">
+													for _, lane := range item.Lanes {
+														<div class="flex items-baseline gap-1.5 whitespace-nowrap">
+															<span class="text-xs text-muted-foreground/70">{ lane.Label }</span>
+															<span>{ lane.LastRun }</span>
+														</div>
+													}
 												</div>
+											} else {
+												{ item.LastRunLabel }
 											}
-										</div>
-									} else {
-										{ item.SuccessRate7d }
-									}
-								</td>
-								<td class="osspm-table-column-optional text-muted-foreground">
-									if len(item.Lanes) > 0 {
-										<div class="space-y-1">
-											for _, lane := range item.Lanes {
-												<div class="flex items-baseline gap-1.5 whitespace-nowrap">
-													<span class="text-xs text-muted-foreground/70">{ lane.Label }</span>
-													<span>{ lane.AvgDuration }</span>
+										</td>
+										<td class="osspm-table-column-optional text-muted-foreground">
+											if len(item.Lanes) > 0 {
+												<div class="space-y-1">
+													for _, lane := range item.Lanes {
+														<div class="flex items-baseline gap-1.5 whitespace-nowrap">
+															<span class="text-xs text-muted-foreground/70">{ lane.Label }</span>
+															<span>{ lane.SuccessRate }</span>
+														</div>
+													}
 												</div>
+											} else {
+												{ item.SuccessRate7d }
 											}
-										</div>
-									} else {
-										{ item.AvgDuration7d }
-									}
-								</td>
-								<td class="text-right">
-									@ConnectorHealthActions(data, item, idx, "desktop")
-								</td>
-							</tr>
-						}
-					</tbody>
-			</table>
-			}
-			}
-			@TableMobile() {
-				for idx, item := range data.Items {
-					<article class="osspm-mobile-list-row">
-						<div class="flex items-start justify-between gap-3">
-							<div><h3 class="font-medium">{ item.Name }</h3><span class={ item.StatusClass }>{ item.StatusLabel }</span></div>
-							@ConnectorHealthActions(data, item, idx, "mobile")
-						</div>
-						if len(item.Lanes) > 0 {
-							<div class="mt-4 space-y-3">
-								for _, lane := range item.Lanes {
-									<div class="border-l border-border/70 pl-3 text-sm">
-										<div class="font-medium">{ lane.Label }</div>
-										<dl class="mt-2 grid grid-cols-2 gap-2 text-muted-foreground"><div><dt class="text-xs">Last success</dt><dd>{ lane.LastSuccess }</dd></div><div><dt class="text-xs">Last run</dt><dd>{ lane.LastRun }</dd></div><div><dt class="text-xs">Success</dt><dd>{ lane.SuccessRate }</dd></div><div><dt class="text-xs">Average</dt><dd>{ lane.AvgDuration }</dd></div></dl>
-									</div>
+										</td>
+										<td class="osspm-table-column-optional text-muted-foreground">
+											if len(item.Lanes) > 0 {
+												<div class="space-y-1">
+													for _, lane := range item.Lanes {
+														<div class="flex items-baseline gap-1.5 whitespace-nowrap">
+															<span class="text-xs text-muted-foreground/70">{ lane.Label }</span>
+															<span>{ lane.AvgDuration }</span>
+														</div>
+													}
+												</div>
+											} else {
+												{ item.AvgDuration7d }
+											}
+										</td>
+										<td class="text-right">
+											@ConnectorHealthActions(data, item, idx, "desktop")
+										</td>
+									</tr>
 								}
-							</div>
-						} else {
-							<dl class="mt-4 grid grid-cols-2 gap-3 text-sm text-muted-foreground"><div><dt class="text-xs">Last success</dt><dd>{ item.LastSuccessLabel }</dd></div><div><dt class="text-xs">Last run</dt><dd>{ item.LastRunLabel }</dd></div><div><dt class="text-xs">{ data.LookbackLabel }{ " success" }</dt><dd>{ item.SuccessRate7d }</dd></div><div><dt class="text-xs">Average duration</dt><dd>{ item.AvgDuration7d }</dd></div></dl>
+							</tbody>
+						</table>
+					}
+					@TableMobile() {
+						for idx, item := range data.Items {
+							<article class="osspm-mobile-list-row">
+								<div class="flex items-start justify-between gap-3">
+									<div><h3 class="font-medium">{ item.Name }</h3><span class={ item.StatusClass }>{ item.StatusLabel }</span></div>
+									@ConnectorHealthActions(data, item, idx, "mobile")
+								</div>
+								if len(item.Lanes) > 0 {
+									<div class="mt-4 space-y-3">
+										for _, lane := range item.Lanes {
+											<div class="border-l border-border/70 pl-3 text-sm">
+												<div class="font-medium">{ lane.Label }</div>
+												<dl class="mt-2 grid grid-cols-2 gap-2 text-muted-foreground"><div><dt class="text-xs">Last success</dt><dd>{ lane.LastSuccess }</dd></div><div><dt class="text-xs">Last run</dt><dd>{ lane.LastRun }</dd></div><div><dt class="text-xs">Success</dt><dd>{ lane.SuccessRate }</dd></div><div><dt class="text-xs">Average</dt><dd>{ lane.AvgDuration }</dd></div></dl>
+											</div>
+										}
+									</div>
+								} else {
+									<dl class="mt-4 grid grid-cols-2 gap-3 text-sm text-muted-foreground"><div><dt class="text-xs">Last success</dt><dd>{ item.LastSuccessLabel }</dd></div><div><dt class="text-xs">Last run</dt><dd>{ item.LastRunLabel }</dd></div><div><dt class="text-xs">{ data.LookbackLabel }{ " success" }</dt><dd>{ item.SuccessRate7d }</dd></div><div><dt class="text-xs">Average duration</dt><dd>{ item.AvgDuration7d }</dd></div></dl>
+								}
+							</article>
 						}
-					</article>
+					}
 				}
-			}
-			}
 			}
 		}
 	</div>
@@ -158,7 +158,7 @@ templ ConnectorHealthActions(data viewmodels.ConnectorHealthViewData, item viewm
 templ ConnectorHealthErrorDetailsDialog(data viewmodels.ConnectorHealthErrorDetailsDialogViewData) {
 	<dialog
 		id={ data.DialogID }
-		class="dialog w-full max-w-6xl"
+		class="dialog w-full max-w-3xl"
 		data-open
 		aria-labelledby={ data.DialogID + "-title" }
 		aria-describedby={ data.DialogID + "-description" }
@@ -169,65 +169,45 @@ templ ConnectorHealthErrorDetailsDialog(data viewmodels.ConnectorHealthErrorDeta
 			</button>
 			<header>
 				<h2 id={ data.DialogID + "-title" }>{ data.ConnectorName }{ " errors" }</h2>
-					<p id={ data.DialogID + "-description" } class="text-sm text-muted-foreground break-words" hx-disable>
-						Latest failed runs for { data.ConnectorName }{ " · " }{ data.SourceName }.
-					</p>
+				<p id={ data.DialogID + "-description" } class="text-sm text-muted-foreground wrap-anywhere" hx-disable>
+					{ data.SourceName }
+				</p>
 			</header>
 			<section class="space-y-4">
-				@ColumnsTable("") {
-				<table class="table osspm-table-fixed osspm-table-compact osspm-table-list align-top">
-					<thead>
-						<tr>
-							<th>Finished</th>
-							<th>Scope</th>
-							<th>Status</th>
-							<th>Error kind</th>
-							<th>Preview</th>
-							<th>Details</th>
-						</tr>
-					</thead>
-						<tbody>
-							if data.HasRows {
-								for _, row := range data.Rows {
-									<tr>
-										<td class="text-muted-foreground whitespace-nowrap" title={ row.FinishedAt.Title }>{ row.FinishedAt.Label }</td>
-										<td class="text-muted-foreground whitespace-nowrap">{ row.LaneLabel }</td>
-										<td><span class={ row.StatusClass }>{ row.StatusLabel }</span></td>
-										<td class="text-muted-foreground whitespace-nowrap">{ row.ErrorKind }</td>
-										<td>
-											if row.HasMessage {
-												<div class="max-w-md whitespace-pre-wrap break-words text-xs leading-relaxed">{ row.MessagePreview }</div>
-												if row.PreviewTruncated {
-													<div class="mt-1 text-xs text-muted-foreground">Preview truncated.</div>
+				if !data.HasRows {
+					<p>No failed runs for this connector.</p>
+					for _, lane := range data.LastSuccess {
+						<p class="text-sm text-muted-foreground">{ lane.Label } · Last successful sync { lane.LastSuccess }</p>
+					}
+				} else {
+					<ul class="divide-y text-sm">
+						for _,row:=range data.Rows {
+							<li class="space-y-2 py-4">
+								<div class="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+									<span class="font-medium">{ row.LaneLabel }</span>
+									<span class={ row.StatusClass }>{ row.StatusLabel }</span>
+									<span class="min-w-0 text-muted-foreground wrap-anywhere">{ row.ErrorKind }</span>
+									<span class="ml-auto text-xs text-muted-foreground" title={ row.FinishedAt.Title }>{ row.FinishedAt.Label }</span>
+								</div>
+								if row.HasMessage {
+									<p class="whitespace-pre-wrap wrap-anywhere" hx-disable>{ row.MessagePreview }</p>
+									if row.PreviewTruncated {
+										<details>
+											<summary id={ row.ExpandControlID } class="osspm-disclosure font-medium">Show full error</summary>
+											<div id={ row.ExpandContentID } class="mt-2 space-y-2">
+												<pre class="max-h-80 overflow-auto whitespace-pre-wrap wrap-anywhere bg-muted/30 p-3 text-xs leading-relaxed" hx-disable><code>{ row.MessageFull }</code></pre>
+												if row.FullTextTruncated {
+													<p class="text-xs text-muted-foreground">Showing the first 20,000 characters.</p>
 												}
-											} else {
-												<span class="text-muted-foreground">No message</span>
-											}
-										</td>
-										<td>
-											if row.HasMessage {
-												<details>
-													<summary id={ row.ExpandControlID } class="btn-sm-link px-0 cursor-pointer">Show details</summary>
-													<div id={ row.ExpandContentID } class="mt-2 space-y-2">
-														<pre class="max-h-80 max-w-[32rem] overflow-auto whitespace-pre-wrap break-words rounded-md border border-border bg-muted/30 p-3 text-xs leading-relaxed"><code>{ row.MessageFull }</code></pre>
-														if row.FullTextTruncated {
-															<p class="text-xs text-muted-foreground">Full text truncated at 20,000 characters.</p>
-														}
-													</div>
-												</details>
-											} else {
-												<span class="text-muted-foreground">—</span>
-											}
-										</td>
-									</tr>
+											</div>
+										</details>
+									}
+								} else {
+									<p class="text-muted-foreground">No message recorded</p>
 								}
-							} else {
-								<tr>
-									<td colspan="6" class="text-sm text-muted-foreground">No failed runs for this connector.</td>
-								</tr>
-							}
-						</tbody>
-					</table>
+							</li>
+						}
+					</ul>
 				}
 			</section>
 			<footer>

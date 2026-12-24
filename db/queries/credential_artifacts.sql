@@ -164,12 +164,13 @@ WITH rated_credentials AS (
     AND ca.expired_at IS NULL
     AND ca.last_observed_run_id IS NOT NULL
     AND (
-      cardinality(sqlc.arg(credential_kinds)::text[]) = 0
+      COALESCE(cardinality(sqlc.arg(credential_kinds)::text[]), 0) = 0
       OR ca.credential_kind = ANY(sqlc.arg(credential_kinds)::text[])
     )
     AND (
       sqlc.arg(status)::text = ''
       OR lower(ca.status) = lower(sqlc.arg(status)::text)
+      OR (lower(sqlc.arg(status)::text) = 'pending_approval' AND lower(ca.status) = 'pending')
     )
     AND (
       sqlc.arg(owner)::text = ''
@@ -217,7 +218,7 @@ SELECT count(*)::bigint
 FROM latest rc
 WHERE
   (
-    cardinality(sqlc.arg(risk_levels)::text[]) = 0
+    COALESCE(cardinality(sqlc.arg(risk_levels)::text[]), 0) = 0
     OR rc.risk_level = ANY(sqlc.arg(risk_levels)::text[])
   )
   AND (
@@ -277,12 +278,13 @@ WITH rated_credentials AS (
     AND ca.expired_at IS NULL
     AND ca.last_observed_run_id IS NOT NULL
     AND (
-      cardinality(sqlc.arg(credential_kinds)::text[]) = 0
+      COALESCE(cardinality(sqlc.arg(credential_kinds)::text[]), 0) = 0
       OR ca.credential_kind = ANY(sqlc.arg(credential_kinds)::text[])
     )
     AND (
       sqlc.arg(status)::text = ''
       OR lower(ca.status) = lower(sqlc.arg(status)::text)
+      OR (lower(sqlc.arg(status)::text) = 'pending_approval' AND lower(ca.status) = 'pending')
     )
     AND (
       sqlc.arg(owner)::text = ''
@@ -334,7 +336,7 @@ SELECT
 FROM latest rc
 WHERE
   (
-    cardinality(sqlc.arg(risk_levels)::text[]) = 0
+    COALESCE(cardinality(sqlc.arg(risk_levels)::text[]), 0) = 0
     OR rc.risk_level = ANY(sqlc.arg(risk_levels)::text[])
   )
   AND (
@@ -427,12 +429,13 @@ rated_credentials AS (
     ca.expired_at IS NULL
     AND ca.last_observed_run_id IS NOT NULL
     AND (
-      cardinality(sqlc.arg(credential_kinds)::text[]) = 0
+      COALESCE(cardinality(sqlc.arg(credential_kinds)::text[]), 0) = 0
       OR ca.credential_kind = ANY(sqlc.arg(credential_kinds)::text[])
     )
     AND (
       sqlc.arg(status)::text = ''
       OR lower(ca.status) = lower(sqlc.arg(status)::text)
+      OR (lower(sqlc.arg(status)::text) = 'pending_approval' AND lower(ca.status) = 'pending')
     )
     AND (
       sqlc.arg(owner)::text = ''
@@ -480,7 +483,7 @@ SELECT count(*)::bigint
 FROM latest rc
 WHERE
   (
-    cardinality(sqlc.arg(risk_levels)::text[]) = 0
+    COALESCE(cardinality(sqlc.arg(risk_levels)::text[]), 0) = 0
     OR rc.risk_level = ANY(sqlc.arg(risk_levels)::text[])
   )
   AND (
@@ -548,12 +551,13 @@ rated_credentials AS (
     ca.expired_at IS NULL
     AND ca.last_observed_run_id IS NOT NULL
     AND (
-      cardinality(sqlc.arg(credential_kinds)::text[]) = 0
+      COALESCE(cardinality(sqlc.arg(credential_kinds)::text[]), 0) = 0
       OR ca.credential_kind = ANY(sqlc.arg(credential_kinds)::text[])
     )
     AND (
       sqlc.arg(status)::text = ''
       OR lower(ca.status) = lower(sqlc.arg(status)::text)
+      OR (lower(sqlc.arg(status)::text) = 'pending_approval' AND lower(ca.status) = 'pending')
     )
     AND (
       sqlc.arg(owner)::text = ''
@@ -605,7 +609,7 @@ SELECT
 FROM latest rc
 WHERE
   (
-    cardinality(sqlc.arg(risk_levels)::text[]) = 0
+    COALESCE(cardinality(sqlc.arg(risk_levels)::text[]), 0) = 0
     OR rc.risk_level = ANY(sqlc.arg(risk_levels)::text[])
   )
   AND (
@@ -697,12 +701,13 @@ rated_credentials AS (
     ca.expired_at IS NULL
     AND ca.last_observed_run_id IS NOT NULL
     AND (
-      cardinality(sqlc.arg(credential_kinds)::text[]) = 0
+      COALESCE(cardinality(sqlc.arg(credential_kinds)::text[]), 0) = 0
       OR ca.credential_kind = ANY(sqlc.arg(credential_kinds)::text[])
     )
     AND (
       sqlc.arg(status)::text = ''
       OR lower(ca.status) = lower(sqlc.arg(status)::text)
+      OR (lower(sqlc.arg(status)::text) = 'pending_approval' AND lower(ca.status) = 'pending')
     )
     AND (
       sqlc.arg(owner)::text = ''
@@ -736,7 +741,7 @@ SELECT
 FROM versioned rc
 WHERE
   (
-    cardinality(sqlc.arg(risk_levels)::text[]) = 0
+    COALESCE(cardinality(sqlc.arg(risk_levels)::text[]), 0) = 0
     OR rc.risk_level = ANY(sqlc.arg(risk_levels)::text[])
   )
   AND (
@@ -787,137 +792,9 @@ ORDER BY
   rc.id ASC
 LIMIT sqlc.arg(page_limit)::int;
 
--- name: SummarizeCredentialsBySourceAndQuery :one
--- Returns counts of distinct active credentials for the credentials stat strip
--- and segment chips. Distinct rather than lineage-grouped so that two
--- same-named credentials with different external_id values both contribute to
--- the risk-level counts and are not hidden behind a single lineage row.
--- Respects source/q/credential_kind/owner/asset/newer scoping; segment-style
--- filters (status/risk/expiry) are intentionally excluded so cards can show
--- segment sizes while a segment is active.
-WITH rated_credentials AS (
-  SELECT
-    ca.expires_at_source,
-    ca.status,
-    ca.asset_ref_kind,
-    ca.asset_ref_external_id,
-    ca.display_name,
-    ca.external_id,
-    ca.created_by_external_id,
-    ca.approved_by_external_id,
-    COALESCE(risk.risk_level, 'low')::text AS risk_level,
-    COALESCE(NULLIF(trim(aa.display_name), ''), '')::text AS asset_name
-  FROM credential_artifacts ca
-  LEFT JOIN credential_artifact_risk_read_models risk
-    ON risk.credential_artifact_id = ca.id
-  LEFT JOIN app_assets aa
-    ON aa.source_kind = ca.source_kind
-   AND aa.source_name = ca.source_name
-   AND aa.expired_at IS NULL
-   AND aa.external_id = CASE
-        WHEN strpos(ca.asset_ref_external_id, ':') > 0 THEN substr(ca.asset_ref_external_id, strpos(ca.asset_ref_external_id, ':') + 1)
-        ELSE ca.asset_ref_external_id
-      END
-   AND (
-        strpos(ca.asset_ref_external_id, ':') = 0
-        OR aa.asset_kind = split_part(ca.asset_ref_external_id, ':', 1)
-      )
-  WHERE
-    ca.source_kind = sqlc.arg(source_kind)::text
-    AND ca.source_name = sqlc.arg(source_name)::text
-    AND ca.expired_at IS NULL
-    AND ca.last_observed_run_id IS NOT NULL
-    AND (
-      cardinality(sqlc.arg(credential_kinds)::text[]) = 0
-      OR ca.credential_kind = ANY(sqlc.arg(credential_kinds)::text[])
-    )
-    AND (
-      sqlc.arg(owner)::text = ''
-      OR ca.created_by_external_id ILIKE ('%' || sqlc.arg(owner)::text || '%')
-      OR ca.created_by_display_name ILIKE ('%' || sqlc.arg(owner)::text || '%')
-      OR ca.approved_by_external_id ILIKE ('%' || sqlc.arg(owner)::text || '%')
-      OR ca.approved_by_display_name ILIKE ('%' || sqlc.arg(owner)::text || '%')
-    )
-    AND (
-      sqlc.arg(asset)::text = ''
-      OR COALESCE(NULLIF(trim(aa.display_name), ''), '') ILIKE ('%' || sqlc.arg(asset)::text || '%')
-      OR ca.asset_ref_external_id ILIKE ('%' || sqlc.arg(asset)::text || '%')
-      OR ca.asset_ref_kind ILIKE ('%' || sqlc.arg(asset)::text || '%')
-    )
-    AND (
-      sqlc.arg(newer_days)::int <= 0
-      OR (
-        ca.created_at_source IS NOT NULL
-        AND ca.created_at_source >= sqlc.arg(evaluated_at)::timestamptz - make_interval(days => sqlc.arg(newer_days)::int)
-      )
-    )
-),
-matched AS (
-  SELECT *
-  FROM rated_credentials rc
-  WHERE
-    sqlc.arg(query)::text = ''
-    OR rc.display_name ILIKE ('%' || sqlc.arg(query)::text || '%')
-    OR rc.external_id ILIKE ('%' || sqlc.arg(query)::text || '%')
-    OR rc.asset_ref_external_id ILIKE ('%' || sqlc.arg(query)::text || '%')
-    OR rc.created_by_external_id ILIKE ('%' || sqlc.arg(query)::text || '%')
-    OR rc.approved_by_external_id ILIKE ('%' || sqlc.arg(query)::text || '%')
-    OR rc.asset_name ILIKE ('%' || sqlc.arg(query)::text || '%')
-)
-SELECT
-  count(*)::bigint AS total,
-  count(*) FILTER (
-    WHERE m.expires_at_source IS NOT NULL
-      AND m.expires_at_source < sqlc.arg(evaluated_at)::timestamptz
-  )::bigint AS expired,
-  count(*) FILTER (
-    WHERE m.expires_at_source IS NOT NULL
-      AND m.expires_at_source >= sqlc.arg(evaluated_at)::timestamptz
-      AND m.expires_at_source <= sqlc.arg(evaluated_at)::timestamptz + make_interval(days => 30)
-  )::bigint AS expiring_soon,
-  count(*) FILTER (WHERE m.risk_level = 'critical')::bigint AS critical,
-  count(*) FILTER (WHERE m.risk_level = 'high')::bigint AS high,
-  -- The "warning" tier mixes medium-risk credentials with non-critical/high
-  -- credentials inside the 30-day expiry window. If the expiry window
-  -- elsewhere (CredentialExpiryTextClass, expiryWordAndTone in helpers.go) is
-  -- ever retuned, update the interval below to keep the KPI consistent.
-  count(*) FILTER (
-    WHERE m.risk_level = 'medium'
-       OR (
-         m.expires_at_source IS NOT NULL
-         AND m.expires_at_source >= sqlc.arg(evaluated_at)::timestamptz
-         AND m.expires_at_source <= sqlc.arg(evaluated_at)::timestamptz + make_interval(days => 30)
-         AND m.risk_level NOT IN ('critical', 'high')
-       )
-  )::bigint AS warning,
-  count(*) FILTER (WHERE lower(m.status) IN ('pending_approval', 'pending'))::bigint AS pending_approval,
-  count(*) FILTER (WHERE lower(m.status) = 'revoked')::bigint AS revoked,
-  count(*) FILTER (
-    WHERE m.expires_at_source IS NULL
-       OR m.expires_at_source >= sqlc.arg(evaluated_at)::timestamptz
-  )::bigint AS active,
-  count(DISTINCT COALESCE(NULLIF(trim(m.asset_name), ''), m.asset_ref_kind || ':' || m.asset_ref_external_id))::bigint AS asset_count
-FROM matched m;
-
--- name: SummarizeCredentialAttentionForEnabledSources :one
--- Dashboard rollup matching the default /credentials population. Connector
--- state is joined directly so the card and its destination stay aligned even
--- when disabled connector configurations still exist.
-SELECT
-  count(*) FILTER (WHERE COALESCE(risk.risk_level, 'low') = 'critical')::bigint AS critical,
-  count(*) FILTER (WHERE COALESCE(risk.risk_level, 'low') = 'high')::bigint AS high
-FROM credential_artifacts ca
-JOIN connector_source_state css
-  ON lower(trim(css.source_kind)) = lower(trim(ca.source_kind))
- AND lower(trim(css.source_name)) = lower(trim(ca.source_name))
- AND css.configured
- AND css.enabled
-LEFT JOIN credential_artifact_risk_read_models risk
-  ON risk.credential_artifact_id = ca.id
-WHERE ca.expired_at IS NULL
-  AND ca.last_observed_run_id IS NOT NULL;
-
 -- name: SummarizeCredentialsBySourcesAndQuery :one
+-- Use the same representative per lineage as the list. Status is applied
+-- before ranking, so the pending segment needs its own representative.
 WITH configured_sources AS (
   SELECT
     k.kind AS source_kind,
@@ -927,9 +804,11 @@ WITH configured_sources AS (
 ),
 rated_credentials AS (
   SELECT
+    ca.id,
+    ca.lineage_key,
+    ca.created_at_source,
+    lower(ca.status) IN ('pending_approval', 'pending') AS pending,
     ca.expires_at_source,
-    ca.status,
-    ca.asset_ref_kind,
     ca.asset_ref_external_id,
     ca.display_name,
     ca.external_id,
@@ -959,7 +838,7 @@ rated_credentials AS (
     ca.expired_at IS NULL
     AND ca.last_observed_run_id IS NOT NULL
     AND (
-      cardinality(sqlc.arg(credential_kinds)::text[]) = 0
+      COALESCE(cardinality(sqlc.arg(credential_kinds)::text[]), 0) = 0
       OR ca.credential_kind = ANY(sqlc.arg(credential_kinds)::text[])
     )
     AND (
@@ -983,9 +862,41 @@ rated_credentials AS (
       )
     )
 ),
+ranked AS (
+  SELECT rc.*,
+    ROW_NUMBER() OVER (
+      PARTITION BY rc.lineage_key
+      ORDER BY
+        CASE rc.risk_level
+          WHEN 'critical' THEN 1
+          WHEN 'high' THEN 2
+          WHEN 'medium' THEN 3
+          WHEN 'low' THEN 4
+          ELSE 5
+        END ASC,
+        COALESCE(rc.expires_at_source, 'infinity'::timestamptz) DESC,
+        COALESCE(rc.created_at_source, '-infinity'::timestamptz) DESC,
+        rc.id DESC
+    ) AS lineage_rank,
+    ROW_NUMBER() OVER (
+      PARTITION BY rc.lineage_key, rc.pending
+      ORDER BY
+        CASE rc.risk_level
+          WHEN 'critical' THEN 1
+          WHEN 'high' THEN 2
+          WHEN 'medium' THEN 3
+          WHEN 'low' THEN 4
+          ELSE 5
+        END ASC,
+        COALESCE(rc.expires_at_source, 'infinity'::timestamptz) DESC,
+        COALESCE(rc.created_at_source, '-infinity'::timestamptz) DESC,
+        rc.id DESC
+    ) AS status_rank
+  FROM rated_credentials rc
+),
 matched AS (
   SELECT *
-  FROM rated_credentials rc
+  FROM ranked rc
   WHERE
     sqlc.arg(query)::text = ''
     OR rc.display_name ILIKE ('%' || sqlc.arg(query)::text || '%')
@@ -996,34 +907,14 @@ matched AS (
     OR rc.asset_name ILIKE ('%' || sqlc.arg(query)::text || '%')
 )
 SELECT
-  count(*)::bigint AS total,
+  count(*) FILTER (WHERE m.lineage_rank = 1)::bigint AS total,
+  count(*) FILTER (WHERE m.lineage_rank = 1 AND m.risk_level = 'critical')::bigint AS critical,
+  count(*) FILTER (WHERE m.lineage_rank = 1 AND m.risk_level = 'high')::bigint AS high,
+  count(*) FILTER (WHERE m.pending AND m.status_rank = 1)::bigint AS pending_approval,
   count(*) FILTER (
-    WHERE m.expires_at_source IS NOT NULL
-      AND m.expires_at_source < sqlc.arg(evaluated_at)::timestamptz
-  )::bigint AS expired,
-  count(*) FILTER (
-    WHERE m.expires_at_source IS NOT NULL
-      AND m.expires_at_source >= sqlc.arg(evaluated_at)::timestamptz
-      AND m.expires_at_source <= sqlc.arg(evaluated_at)::timestamptz + make_interval(days => 30)
-  )::bigint AS expiring_soon,
-  count(*) FILTER (WHERE m.risk_level = 'critical')::bigint AS critical,
-  count(*) FILTER (WHERE m.risk_level = 'high')::bigint AS high,
-  count(*) FILTER (
-    WHERE m.risk_level = 'medium'
-       OR (
-         m.expires_at_source IS NOT NULL
-         AND m.expires_at_source >= sqlc.arg(evaluated_at)::timestamptz
-         AND m.expires_at_source <= sqlc.arg(evaluated_at)::timestamptz + make_interval(days => 30)
-         AND m.risk_level NOT IN ('critical', 'high')
-       )
-  )::bigint AS warning,
-  count(*) FILTER (WHERE lower(m.status) IN ('pending_approval', 'pending'))::bigint AS pending_approval,
-  count(*) FILTER (WHERE lower(m.status) = 'revoked')::bigint AS revoked,
-  count(*) FILTER (
-    WHERE m.expires_at_source IS NULL
-       OR m.expires_at_source >= sqlc.arg(evaluated_at)::timestamptz
-  )::bigint AS active,
-  count(DISTINCT COALESCE(NULLIF(trim(m.asset_name), ''), m.asset_ref_kind || ':' || m.asset_ref_external_id))::bigint AS asset_count
+    WHERE m.lineage_rank = 1
+      AND (m.expires_at_source IS NULL OR m.expires_at_source >= sqlc.arg(evaluated_at)::timestamptz)
+  )::bigint AS active
 FROM matched m;
 
 -- name: ListCredentialArtifactsForAssetRef :many

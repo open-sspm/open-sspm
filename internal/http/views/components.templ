@@ -1,5 +1,22 @@
 package views
 
+import (
+	"github.com/open-sspm/open-sspm/internal/http/viewmodels"
+	"net/url"
+	"strings"
+)
+
+templ inventoryCoverage(layout viewmodels.LayoutData) {
+	if len(layout.UnreadableConnectors) > 0 {
+		@Alert("Incomplete coverage", true) {
+			<p>Can’t read configuration for { strings.Join(layout.UnreadableConnectors, ", ") }. Some totals may be incomplete or based on an earlier sync.</p>
+			if layout.IsAdmin {
+				<a class="underline" href="/settings/connectors">Check connectors</a>
+			}
+		}
+	}
+}
+
 templ PageHeader(description string) {
 	if description != "" {
 		<div class="flex flex-col gap-3 md:flex-row md:items-end md:justify-between">
@@ -33,9 +50,17 @@ templ Alert(title string, destructive bool) {
 	</div>
 }
 
+templ formAlert(alert *viewmodels.AlertViewData) {
+	if alert != nil {
+		@Alert(alert.Title, alert.Destructive) {
+			<p>{ alert.Message }</p>
+		}
+	}
+}
+
 templ EmptyState(title, description string) {
 	<div class="flex flex-col items-center justify-center gap-2 py-12 text-center">
-		<h2 class="text-lg font-semibold">{ title }</h2>
+		<h2 class="text-lg font-semibold" data-empty-title>{ title }</h2>
 		if description != "" {
 			<p class="max-w-md text-muted-foreground">{ description }</p>
 		}
@@ -58,16 +83,32 @@ templ DiscoveryManagedState(state string) {
 
 templ ConnectorConfigureLink(href string, class string) {
 	if dialogHref := ConnectorDialogHref(href); dialogHref != "" {
-		<a class={ class } href={ href } hx-get={ dialogHref } hx-target="body" hx-swap="beforeend" hx-push-url="false">{ children... }</a>
+		<a class={ class } href={ href } hx-get={ dialogHref } hx-target="body" hx-swap="beforeend" hx-push-url="false">
+			{ children... }
+		</a>
 	} else {
-		<a class={ class } href={ href }>{ children... }</a>
+		<a class={ class } href={ href }>
+			{ children... }
+		</a>
 	}
 }
 
-templ BusyInlineIndicator(label string, initiallyVisible bool) {
+templ resultCount(label string) {
+	<div class="inline-flex items-baseline gap-2 text-sm text-muted-foreground tabular-nums">
+		<span data-results-count>{ label }</span>
+		<span class="text-xs" aria-hidden="true" data-results-progress>Updating…</span>
+	</div>
+}
+
+templ listResultCount(page viewmodels.PaginatedListPageData) {
+	@resultCount(TableResultSummary(TableFrameConfig{
+		Total: page.TotalCount, ShowingFrom: page.ShowingFrom, ShowingTo: page.ShowingTo,
+	}))
+}
+
+templ BusyInlineIndicator(label string) {
 	<div
 		data-busy-inline-indicator
-		data-busy-inline-indicator-active?={ initiallyVisible }
 		role="status"
 		aria-live="polite"
 		aria-atomic="true"
@@ -220,7 +261,7 @@ templ FormDialog(id string, open bool, title string, description string, closeHr
 	</dialog>
 }
 
-templ HtmxFormDialog(id string, open bool, title string, description string, formAction string, submitLabel string, csrfToken string) {
+templ HtmxFormDialog(id string, open bool, title string, description string, formAction string, submitLabel string, csrfToken string, destructive bool) {
 	{{ mutationAttrs := MutationFormAttrs() }}
 	<dialog
 		id={ id }
@@ -238,7 +279,7 @@ templ HtmxFormDialog(id string, open bool, title string, description string, for
 				@IconX("size-4")
 			</button>
 			<header>
-				<h2 id={ id + "-title" }>{ title }</h2>
+				<h2 class="wrap-anywhere" id={ id + "-title" }>{ title }</h2>
 				if description != "" {
 					<p id={ id + "-description" }>{ description }</p>
 				}
@@ -248,8 +289,66 @@ templ HtmxFormDialog(id string, open bool, title string, description string, for
 			</section>
 			<footer>
 				<button type="button" class="btn-ghost" data-dialog-close>Cancel</button>
-				<button type="submit" class="btn-primary">{ submitLabel }</button>
+				<button type="submit" class={ templ.KV("btn-danger",destructive),templ.KV("btn-primary",!destructive) }>{ submitLabel }</button>
 			</footer>
 		</form>
 	</dialog>
+}
+
+templ providerContact(name, email, id, href string) {
+	<div class="min-w-0 wrap-anywhere">
+		<div class="flex flex-wrap items-center gap-x-2 gap-y-1">
+			if href != "" {
+				<a href={ href } class="min-w-0 font-medium no-underline hover:underline"><span hx-disable>{ name }</span></a>
+			} else {
+				<span class="min-w-0 font-medium" hx-disable>{ name }</span>
+			}
+			if id!="" && email!="" && id!=name && id!=email {
+				<details class="text-xs text-muted-foreground open:order-last open:w-full">
+					<summary class="osspm-disclosure" aria-label={ "Provider ID for " + name }>ID</summary>
+					@externalIdentifier(id, "Copy provider ID")
+				</details>
+			}
+			if name == email && email != "" {
+				@CopyTextButton(email, "Copy email")
+			}
+		</div>
+		if email != "" && name != email {
+			<div class="flex items-center gap-1 text-sm text-muted-foreground">
+				<span class="min-w-0 select-text" hx-disable>{ email }</span>
+				@CopyTextButton(email, "Copy email")
+			</div>
+		}
+		if id != "" && name != id && email == "" {
+			<div class="flex items-center gap-1 text-xs text-muted-foreground">
+				<span class="min-w-0 wrap-anywhere" hx-disable>{ id }</span>
+				@CopyTextButton(id, "Copy provider ID")
+			</div>
+		}
+	</div>
+}
+
+templ accountIdentity(identityID int64, queue, externalID string) {
+	if identityID > 0 {
+		<a class="no-underline hover:underline" href={ "/identities/" + FormatInt64(identityID) }>Identity #{ FormatInt64(identityID) }</a>
+	} else if queue != "" && externalID != "" {
+		<a class="text-muted-foreground underline underline-offset-4" href={ queue + "?q=" + url.QueryEscape(externalID) }>Unlinked<span class="sr-only">· Review { externalID }</span></a>
+	} else {
+		<span class="text-muted-foreground">Unknown</span>
+	}
+}
+
+templ providerEmpty(title, message, path string, filtered bool) {
+	@EmptyState(title, message) {
+		if filtered {
+			<a href={ path } class="btn-sm-outline">Clear search</a>
+		}
+	}
+}
+
+templ externalIdentifier(value, label string) {
+	<div class="flex min-w-0 items-center gap-1 text-xs text-muted-foreground">
+		<code class="min-w-0 whitespace-normal wrap-anywhere" hx-disable>{ value }</code>
+		@CopyTextButton(value, label)
+	</div>
 }

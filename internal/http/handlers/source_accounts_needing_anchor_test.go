@@ -3,6 +3,10 @@ package handlers
 import (
 	"context"
 	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -45,7 +49,7 @@ func TestHandleGitHubAccountsNeedingAnchorRendersAccounts(t *testing.T) {
 
 		body := rec.Body.String()
 		assertContains(t, body, "octocat")
-		assertContains(t, body, "Showing 1-1 of 1")
+		assertContains(t, body, "1 result")
 		assertNotContains(t, body, "All GitHub accounts are linked to an identity.")
 	})
 }
@@ -105,7 +109,7 @@ func TestHandleDatadogAccountsNeedingAnchorOnlyIncludesUsers(t *testing.T) {
 
 		body := rec.Body.String()
 		assertContains(t, body, "Alice")
-		assertContains(t, body, "Showing 1-1 of 1")
+		assertContains(t, body, "1 result")
 		assertNotContains(t, body, "Deploy Bot")
 		assertNotContains(t, body, "Datadog Admin")
 	})
@@ -169,6 +173,92 @@ func TestSourceAccountsNeedingAnchorValidatesRouteParams(t *testing.T) {
 					t.Fatalf("status = %d, want %d", rec.Code, http.StatusNotFound)
 				}
 			})
+		}
+	})
+}
+
+func TestManualAccountLinkRequiresCurrentSourceAndAuthoritativeTarget(t *testing.T) {
+	withCommandSearchTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, q *gen.Queries, h *Handlers) {
+		upsertCommandSearchConnectorConfig(t, ctx, pool, "github", true, configstore.GitHubConfig{Org: "sample", Token: "sample"})
+		upsertCommandSearchConnectorConfig(t, ctx, pool, "okta", true, configstore.OktaConfig{Domain: "sample.okta.com", Token: "sample"})
+		seed := func(kind, name, external string) int64 {
+			run := insertCommandSearchSyncRun(t, ctx, pool, kind, name)
+			return insertCommandSearchAccount(t, ctx, pool, run, commandSearchAccountSeed{
+				SourceKind: kind, SourceName: name, ExternalID: external, DisplayName: external,
+				Status: "active", AccountKind: "human", EntityCategory: registry.EntityCategoryUser, RawJSON: "{}",
+			})
+		}
+		source := seed("github", "sample", "octocat")
+		other := seed("github", "other", "wrong-tenant")
+		anchor := seed("okta", "sample.okta.com", "okta-1")
+		person := insertCommandSearchIdentity(t, ctx, pool, "human", "alex@example.com", "Alex Lee")
+		unconfirmed := insertCommandSearchIdentity(t, ctx, pool, "human", "alex2@example.com", "Alex Lee")
+		insertCommandSearchIdentitySourceSetting(t, ctx, pool, "okta", "sample.okta.com", true)
+		insertCommandSearchIdentityAccountLink(t, ctx, pool, person, anchor)
+		insertCommandSearchIdentityAccountLink(t, ctx, pool, unconfirmed, source)
+		otherPerson := insertCommandSearchIdentity(t, ctx, pool, "human", "other@example.com", "Other person")
+		pending, err := q.UpsertIdentityMatchCandidate(ctx, gen.UpsertIdentityMatchCandidateParams{
+			AccountID: source, CandidateIdentityID: otherPerson, ConfidenceBand: "conflict", Score: 40, MatchReason: "ambiguous_email", ResolverVersion: "test", ResolverFingerprint: "ambiguous-link",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		id := func(value int64) string { return strconv.FormatInt(value, 10) }
+		search := func(accountID int64) *httptest.ResponseRecorder {
+			c, rec := newTestContext(http.MethodGet, "http://example.com/links/targets?q=Alex&account_id="+id(accountID))
+			c.Request().Header.Set("HX-Request", "true")
+			c.Request().Header.Set("HX-Target", "link-matches-"+id(accountID))
+			if err := h.HandleLinkTargets(c); err != nil {
+				t.Fatal(err)
+			}
+			return rec
+		}
+		if got := search(other).Code; got != http.StatusNotFound {
+			t.Fatalf("other tenant status=%d", got)
+		}
+		body := search(source).Body.String()
+		assertContains(t, body, "alex@example.com")
+		assertContains(t, body, "Currently linked to")
+		assertContains(t, body, "Link octocat to #"+id(person))
+		assertNotContains(t, body, "alex2@example.com")
+		post := func(target, previous int64, back string) string {
+			form := url.Values{"account_id": {id(source)}, "identity_id": {id(target)}, "previous_identity_id": {id(previous)}, "back": {back}}
+			c, rec := newTestContext(http.MethodPost, "http://example.com/links")
+			req := httptest.NewRequest(http.MethodPost, "http://example.com/links", strings.NewReader(form.Encode()))
+			req.Header.Set(echo.HeaderContentType, echo.MIMEApplicationForm)
+			c.SetRequest(req)
+			if err := h.HandleCreateLink(c); err != nil {
+				t.Fatal(err)
+			}
+			if rec.Code != http.StatusSeeOther {
+				t.Fatalf("status=%d", rec.Code)
+			}
+			return rec.Header().Get(echo.HeaderLocation)
+		}
+		queue := "/accounts/needs-anchor/github/sample?page=2&q=octo"
+		post(person, 0, queue)
+		post(unconfirmed, unconfirmed, queue)
+		if got, err := q.GetIdentityAccountLinkByAccountID(ctx, source); err != nil || got.IdentityID != unconfirmed || got.LinkReason == "manual" {
+			t.Fatalf("stale or ineligible link changed: %+v %v", got, err)
+		}
+		if got, err := q.GetIdentityMatchCandidate(ctx, pending.ID); err != nil || got.Status != "pending" {
+			t.Fatalf("invalid link closed the pending suggestion: %q, %v", got.Status, err)
+		}
+		if got := post(person, unconfirmed, queue); got != queue {
+			t.Fatalf("return to filtered queue = %q", got)
+		}
+		if got, err := q.GetIdentityMatchCandidate(ctx, pending.ID); err != nil || got.Status != "superseded" {
+			t.Fatalf("candidate after link: %q, %v", got.Status, err)
+		}
+		stale, rec := newResolutionCandidateActionContext(pending.ID, "accept", "", true)
+		if err := h.HandleIdentityResolutionCandidateAccept(stale); err != nil || rec.Code != http.StatusConflict {
+			t.Fatalf("stale acceptance status %d, %v", rec.Code, err)
+		}
+		if got, err := q.GetIdentityAccountLinkByAccountID(ctx, source); err != nil || got.IdentityID != person || got.LinkReason != "manual" {
+			t.Fatalf("link = %+v %v", got, err)
+		}
+		if got := search(source).Code; got != http.StatusNotFound {
+			t.Fatalf("already linked status=%d", got)
 		}
 	})
 }

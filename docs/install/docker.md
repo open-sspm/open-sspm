@@ -1,12 +1,12 @@
-# Docker-Backed Local Setup
+# Local setup with Docker Postgres
 
-This repository uses Docker for the local PostgreSQL dependency. The checked-in `docker-compose.yml` does **not** start the Open-SSPM web server or workers; it starts Postgres only.
+`just dev-up` starts PostgreSQL only. Run the API and workers from the checkout, in separate terminals. For a containerized API and workers, use the [optional Compose example](#optional-fully-containerized-compose-example).
 
 ## Prerequisites
 
 - Docker 20.10+
 - Docker Compose 2.0+
-- Go 1.27.x
+- Go 1.27.4 and `just`
 - Node.js + npm
 
 ## Quick Start
@@ -24,10 +24,10 @@ cd open-sspm
 cp .env.example .env
 ```
 
-At minimum, make sure `.env` contains a working `DATABASE_URL`. Generate a stable connector key before saving any connector credentials:
+Check `DATABASE_URL` in `.env`. For a new installation, append the key **once** so the API and workers use the same value after a restart. Keep this file private.
 
 ```bash
-export CONNECTOR_SECRET_KEY="$(openssl rand -base64 32)"
+printf '\nCONNECTOR_SECRET_KEY=%s\n' "$(openssl rand -base64 32)" >> .env
 ```
 
 ### 3. Start PostgreSQL
@@ -41,7 +41,7 @@ The local Postgres service listens on `localhost:5432`.
 ### 4. Build UI Assets
 
 ```bash
-npm install
+npm ci
 just ui
 ```
 
@@ -54,16 +54,15 @@ just migrate
 ### 6. Create the First Admin User
 
 ```bash
-printf '%s\n' 'change-me-now' | go run ./cmd/open-sspm admin users bootstrap-admin \
-  --email admin@example.com \
-  --password-stdin
+go run ./cmd/open-sspm admin users bootstrap-admin \
+  --email admin@example.com
 ```
 
-`bootstrap-admin` is idempotent: if an admin already exists, it exits successfully without creating another one.
+Enter your password at the prompt. If an admin exists, the command exits without creating another account.
 
 ### 7. Start Open-SSPM
 
-Run each process in its own terminal:
+Start the API and full sync worker in separate terminals.
 
 ```bash
 just run
@@ -73,27 +72,15 @@ just run
 just worker
 ```
 
-```bash
-just worker discovery
-```
+The API should respond with `ok` and the worker should stay running.
 
 ```bash
-just worker event-inbox
+curl -fsS http://localhost:8080/healthz
 ```
 
-The discovery worker is optional, but it must be running if you want polling-based SaaS discovery syncs and `SYNC_DISCOVERY_ENABLED=1`. The event inbox worker is optional unless you enable the event inbox for sources such as Okta Event Hooks or EventBridge.
+Open `http://localhost:8080`, sign in and [configure a connector](/config/connectors/). Use **Connector health** to confirm the first successful sync.
 
-### 8. Access the Web UI
-
-Open `http://localhost:8080` in your browser and sign in with the admin user you created.
-
-## What `docker-compose.yml` Contains
-
-The repository compose file currently defines:
-
-- `db` - PostgreSQL with a persisted local data volume
-
-That is why repo-local commands use `just run`, `just worker`, `just worker discovery`, and `just worker event-inbox` instead of `docker compose exec web ...`.
+Run `just worker discovery` for scheduled discovery when `SYNC_DISCOVERY_ENABLED=1`. Run `just worker event-inbox` if you use push events. See [worker choices](/run/) for tail collection and evaluation.
 
 ## Optional: Fully Containerized Compose Example
 
@@ -158,9 +145,8 @@ For that sample file:
 
 ```bash
 docker compose run --rm api admin migrate
-printf '%s\n' 'change-me-now' | docker compose run --rm -T api admin users bootstrap-admin \
-  --email admin@example.com \
-  --password-stdin
+docker compose run --rm api admin users bootstrap-admin \
+  --email admin@example.com
 docker compose up -d
 ```
 

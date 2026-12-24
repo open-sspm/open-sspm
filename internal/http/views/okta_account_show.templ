@@ -22,24 +22,30 @@ templ oktaAccountShowHeader(data viewmodels.SourceAccountShowViewData) {
 			<a class="text-xs text-muted-foreground hover:text-foreground" href="/accounts/okta">← Okta accounts</a>
 		</div>
 		<div class="space-y-3">
-				<h1 class="text-3xl font-semibold leading-tight tracking-tight break-words md:text-4xl">
-					<span hx-disable>
-					if data.Account.Email != "" {
-						{ data.Account.Email }
-					} else {
-						{ data.Account.DisplayName }
-					}
-					</span>
-				</h1>
+			<h1 class="text-2xl font-semibold leading-tight tracking-tight wrap-anywhere" hx-disable>
+				if data.Account.DisplayName != "" {
+					{ data.Account.DisplayName }
+				} else if data.Account.Email != "" {
+					{ data.Account.Email }
+				} else {
+					{ data.Account.ExternalID }
+				}
+			</h1>
+			if data.Account.Email != "" && data.Account.DisplayName != "" && data.Account.DisplayName != data.Account.Email {
+				<div class="flex items-center gap-1">
+					<span class="min-w-0 select-text wrap-anywhere" hx-disable>{ data.Account.Email }</span>
+					@CopyTextButton(data.Account.Email, "Copy email")
+				</div>
+			}
 			<p class="text-sm text-muted-foreground break-words">
 				@oktaAccountShowMetaLine(data)
 			</p>
-				if data.Account.ExternalID != "" {
-					<div class="flex min-w-0 items-center gap-2">
-						<span class="font-mono text-xs text-muted-foreground/80 break-all" hx-disable>{ data.Account.ExternalID }</span>
-						@CopyTextButton(data.Account.ExternalID, "Copy external ID")
-					</div>
-				}
+			if data.Account.ExternalID != "" {
+				<div class="flex min-w-0 items-center gap-2">
+					<span class="font-mono text-xs text-muted-foreground/80 break-all" hx-disable>{ data.Account.ExternalID }</span>
+					@CopyTextButton(data.Account.ExternalID, "Copy external ID")
+				</div>
+			}
 		</div>
 	</header>
 }
@@ -50,10 +56,6 @@ templ oktaAccountShowMetaLine(data viewmodels.SourceAccountShowViewData) {
 	if source != "" {
 		<span class="px-1.5 text-muted-foreground/50">·</span>
 		<span hx-disable>{ source }</span>
-	}
-	if data.Account.DisplayName != "" && data.Account.DisplayName != data.Account.Email {
-		<span class="px-1.5 text-muted-foreground/50">·</span>
-		<span hx-disable>{ data.Account.DisplayName }</span>
 	}
 	if data.LastLoginAt.Relative != "" && data.LastLoginAt.Relative != "—" {
 		<span class="px-1.5 text-muted-foreground/50">·</span>
@@ -93,8 +95,33 @@ templ oktaAccountShowAssignments(section *viewmodels.OktaInspectorSection) {
 			}
 		</div>
 		if section.AssignmentCount > 0 {
-			@ColumnsTable("") {
-				<table class="table min-w-[52rem] osspm-table-fixed osspm-table-compact osspm-table-list">
+			<div class="divide-y border-y border-border lg:hidden">
+				for _, a := range section.Assignments {
+					<article class="space-y-1 py-3 text-sm wrap-anywhere">
+						if a.AppHref != "" {
+							<a href={ a.AppHref } class="font-medium underline-offset-4 hover:underline">{ a.AppLabel }</a>
+						} else {
+							<h3 class="font-medium">{ a.AppLabel }</h3>
+						}
+						<p class="text-muted-foreground">
+							{ a.AssignedVia }
+							for _, group := range a.Groups {
+								{ " · " }{ group }
+							}
+						</p>
+						if len(a.Attributes) > 0 {
+							<details>
+								<summary class="cursor-pointer">Attributes ({ FormatInt(len(a.Attributes)) })</summary>
+								for _, attribute := range a.Attributes {
+									<p class="text-muted-foreground">{ attribute.Text }</p>
+								}
+							</details>
+						}
+					</article>
+				}
+			</div>
+			@ColumnsTable("hidden lg:block") {
+				<table class="table osspm-table-fixed osspm-table-compact osspm-table-list">
 					<caption class="sr-only">Okta apps assigned to this account.</caption>
 					<colgroup>
 						<col class="w-[42%]"/>

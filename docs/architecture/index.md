@@ -1,17 +1,16 @@
 # Architecture
 
-This section explains the data and control structures that hold Open-SSPM
-together. The intent is to keep them small and stable so connectors, the
-evaluation engine, and the UI can evolve independently.
+The API serves the UI and accepts administrative changes. Workers collect provider data and update the Postgres records behind each page. An available API can still show stale data if a worker stops.
 
-## Sections
+## From provider to page
 
-- [Identity Graph](/architecture/identity-graph) — How source accounts roll up
-  into normalized identities, what link reasons mean, and which invariants
-  must not be relaxed.
+| Stage | What happens | Where to check |
+| --- | --- | --- |
+| Configure | The API saves source settings and encrypted credentials. Enabling sync is a separate action. | **Settings → Connectors** |
+| Collect | Full sync reconciles provider inventory. Discovery, push and tail workers collect additional evidence where supported. | **Settings → Connector health** |
+| Link | The [identity graph](/architecture/identity-graph) connects accounts to people or non-human identities while preserving provider access records. | **Identities** and **Identity resolution** |
+| Evaluate | Evaluation turns supported checks and event evidence into findings for review. | **Posture** and **Findings** |
 
-## Reading Order
+## Trace a missing result
 
-Start with the [Identity Graph](/architecture/identity-graph) page. Most other
-Open-SSPM behavior — access rollups, authoritative anchors, connector
-discovery, governance review — sits on top of that model.
+Check the configured source and last successful run first. If the account exists, check its identity link. For a missing event, check the provider’s [collection modes](/run/real-time-synchronization) and the [workers](/run/) running for that installation.

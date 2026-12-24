@@ -3,7 +3,7 @@ package views
 import "github.com/open-sspm/open-sspm/internal/http/viewmodels"
 
 templ Layout(data viewmodels.LayoutData) {
-	<!doctype html>
+	<!DOCTYPE html>
 	<html lang="en" class="light">
 		<head>
 			<meta charset="utf-8"/>
@@ -36,34 +36,33 @@ templ Layout(data viewmodels.LayoutData) {
 						<section class="scrollbar">
 							@Sidebar(data)
 						</section>
-					if data.UserEmail != "" {
-						<footer>
-							<div class="popover user-menu w-full" data-keep-mobile-sidebar-open>
-							<button type="button" id="user-menu-trigger" class="flex w-full items-center gap-2 overflow-hidden rounded-md p-2 text-left text-sm outline-hidden ring-sidebar-ring transition-[width,height,padding] hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-2 cursor-pointer select-none" aria-controls="user-menu-popover" aria-expanded="false">
-								<span class="flex min-w-0 flex-1 flex-col items-start gap-0.5 cursor-pointer">
-									<span class="truncate font-medium cursor-pointer">{ data.UserEmail }</span>
-									if data.IsAdmin {
-										<span class="text-xs text-muted-foreground cursor-pointer">Admin</span>
-									} else if data.UserRole != "" {
-										<span class="text-xs text-muted-foreground cursor-pointer">Viewer</span>
-									}
-								</span>
-								<span class="cursor-pointer text-muted-foreground transition-transform" data-chevron aria-hidden="true">
-									@IconChevronDown("size-4")
-								</span>
-							</button>
-								<div id="user-menu-popover" data-popover data-side="top" data-align="start" aria-hidden="true">
-									<form method="post" action="/logout">
-										@CSRFInput(data.CSRFToken)
-										<button type="submit" class="btn w-full">Sign out</button>
-									</form>
+						if data.UserEmail != "" {
+							<footer>
+								<div class="popover user-menu w-full" data-keep-mobile-sidebar-open>
+									<button type="button" id="user-menu-trigger" class="flex w-full items-center gap-2 overflow-hidden rounded-md p-2 text-left text-sm outline-hidden ring-sidebar-ring transition-[width,height,padding] hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-2 cursor-pointer select-none" aria-controls="user-menu-popover" aria-expanded="false">
+										<span class="flex min-w-0 flex-1 flex-col items-start gap-0.5 cursor-pointer">
+											<span class="truncate font-medium cursor-pointer">{ data.UserEmail }</span>
+											if data.IsAdmin {
+												<span class="text-xs text-muted-foreground cursor-pointer">Admin</span>
+											} else if data.UserRole != "" {
+												<span class="text-xs text-muted-foreground cursor-pointer">Viewer</span>
+											}
+										</span>
+										<span class="cursor-pointer text-muted-foreground transition-transform" data-chevron aria-hidden="true">
+											@IconChevronDown("size-4")
+										</span>
+									</button>
+									<div id="user-menu-popover" data-popover data-side="top" data-align="start" aria-hidden="true">
+										<form method="post" action="/logout">
+											@CSRFInput(data.CSRFToken)
+											<button type="submit" class="btn w-full">Sign out</button>
+										</form>
+									</div>
 								</div>
-							</div>
-						</footer>
-					}
+							</footer>
+						}
 					</nav>
 				</aside>
-
 				<div class="flex min-h-screen flex-col" data-sidebar-content>
 					<a
 						href="#main"
@@ -71,11 +70,11 @@ templ Layout(data viewmodels.LayoutData) {
 					>
 						Skip to main content
 					</a>
-					<header class="app-header sticky top-0 z-10 flex h-14 items-center gap-4 bg-background px-4 lg:px-8">
+					<header class="app-header sticky top-0 z-10 flex min-h-14 items-center gap-2 bg-background px-4 sm:gap-4 lg:px-8">
 						<button id="sidebar-toggle" type="button" class="btn-icon-ghost" aria-label="Open navigation" aria-controls="app-sidebar" aria-expanded="false">
 							@IconMenu("size-5")
 						</button>
-						<h1 id="page-title" class="min-w-0 truncate text-sm font-semibold tracking-tight">{ data.Title }</h1>
+						<h1 id="page-title" class="min-w-0 wrap-anywhere text-sm leading-tight font-semibold tracking-tight">{ data.Title }</h1>
 						<div class="flex-1"></div>
 						<div class="flex items-center gap-2">
 							@CommandPaletteTrigger()
@@ -127,6 +126,7 @@ templ Layout(data viewmodels.LayoutData) {
 				</svg>
 				<span>Updating...</span>
 			</div>
+			<div class="sr-only" role="status" aria-atomic="true" data-results-announcer></div>
 			@CommandPaletteDialog(data.CommandSearch)
 			@ConfirmDialogShell()
 			<section id="toaster" class="toaster" data-align="end"></section>

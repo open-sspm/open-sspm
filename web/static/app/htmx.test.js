@@ -80,6 +80,47 @@ describe("htmx integration wiring", () => {
     expect(indicator.getAttribute("aria-hidden")).toBe("true");
   });
 
+  it("uses one local progress slot and announces the updated result count", () => {
+    vi.useFakeTimers();
+    const { target, indicator } = renderBusyFixture({
+      targetHtml: '<div id="target"><span data-results-count>20 results</span><span data-results-progress>Updating…</span><p>Previous row</p></div>',
+    });
+    const announcer = document.createElement("div");
+    announcer.setAttribute("data-results-announcer", "");
+    document.body.append(announcer);
+    const xhr = mockXhr();
+    dispatchHtmx("htmx:beforeRequest", { xhr, target, elt: target, requestConfig: {} });
+    vi.advanceTimersByTime(180);
+    expect(indicator.hidden).toBe(true);
+    expect(target.querySelector("[data-active]").textContent).toBe("Updating…");
+    expect(target.textContent).toContain("Previous row");
+    target.querySelector("[data-results-count]").textContent = "3 results";
+    dispatchHtmx("htmx:afterSwap", { xhr, target }, { target, bubbles: true });
+    expect(announcer.textContent).toBe("3 results");
+    expect(target.querySelector("[data-active]")).toBeNull();
+  });
+
+  it("clears a completed local status while another table is still updating", () => {
+    vi.useFakeTimers();
+    const { target, indicator } = renderBusyFixture({
+      targetHtml: '<div id="target"><span data-results-progress>Updating…</span></div>',
+    });
+    const second = target.cloneNode(true);
+    second.id = "second";
+    target.after(second);
+    const firstRequest = mockXhr();
+    const secondRequest = mockXhr();
+    dispatchHtmx("htmx:beforeRequest", { xhr: firstRequest, target, elt: target });
+    dispatchHtmx("htmx:beforeRequest", { xhr: secondRequest, target: second, elt: second });
+    vi.advanceTimersByTime(180);
+    dispatchHtmx("htmx:sendAbort", { xhr: firstRequest });
+    expect(target.querySelector("[data-active]")).toBeNull();
+    expect(second.querySelector("[data-active]")?.textContent).toBe("Updating…");
+    expect(indicator.hidden).toBe(true);
+    dispatchHtmx("htmx:afterRequest", { xhr: secondRequest });
+    expect(second.querySelector("[data-active]")).toBeNull();
+  });
+
   it("does not flash the global indicator for fast requests", () => {
     vi.useFakeTimers();
     const { target, indicator } = renderBusyFixture();

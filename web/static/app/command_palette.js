@@ -22,9 +22,11 @@ const isTextEntryElement = (element) => {
   return ["INPUT", "TEXTAREA", "SELECT"].includes(element.tagName);
 };
 
+const otherDialogOpen = () => Boolean(document.querySelector(`dialog[open]:not(#${DIALOG_ID})`));
+
 const open = () => {
   const dialog = getDialog();
-  if (!dialog || dialog.open) return;
+  if (!dialog || dialog.open || otherDialogOpen()) return;
 
   try {
     dialog.showModal();
@@ -58,7 +60,7 @@ const handleShortcutKeydown = (e) => {
     (e.metaKey || e.ctrlKey) &&
     !e.altKey &&
     !e.shiftKey;
-  if (!isCommandShortcut) return;
+  if (!isCommandShortcut || e.defaultPrevented || otherDialogOpen()) return;
   if (
     isTextEntryElement(activeElement) &&
     activeElement instanceof HTMLElement &&

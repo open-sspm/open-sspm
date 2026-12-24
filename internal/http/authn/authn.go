@@ -91,7 +91,8 @@ func (c *authUserCache) set(userID int64, p auth.Principal, expectedGen uint64) 
 }
 
 const (
-	ContextKeyPrincipal = "auth_principal"
+	ContextKeyPrincipal    = "auth_principal"
+	ContextKeyRequiredRole = "auth_required_role"
 
 	SessionKeyUserID = "auth_user_id"
 )
@@ -177,6 +178,7 @@ func RequireRole(role string) echo.MiddlewareFunc {
 				return handleUnauth(c)
 			}
 			if strings.ToLower(strings.TrimSpace(p.Role)) != role {
+				c.Set(ContextKeyRequiredRole, role)
 				return echo.NewHTTPError(http.StatusForbidden, http.StatusText(http.StatusForbidden))
 			}
 			return next(c)

@@ -10,11 +10,91 @@ import (
 
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/labstack/echo/v5"
 	"github.com/open-sspm/open-sspm/internal/connectors/configstore"
 	"github.com/open-sspm/open-sspm/internal/db/gen"
 	"github.com/open-sspm/open-sspm/internal/findings"
 	"github.com/open-sspm/open-sspm/internal/http/viewmodels"
 )
+
+func TestUnreadableConfigurationDoesNotReportHealthyOrExposeSecrets(t *testing.T) {
+	withCommandSearchTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, _ *gen.Queries, h *Handlers) {
+		upsertCommandSearchConnectorConfig(t, ctx, pool, configstore.KindGitHub, true, configstore.GitHubConfig{
+			Org: "sample", Token: "synthetic-token",
+		})
+		if _, err := pool.Exec(ctx, "UPDATE connector_secrets SET ciphertext = decode('00', 'hex') WHERE kind='github'"); err != nil {
+			t.Fatal(err)
+		}
+		body := renderDashboardFragment(t, h, "http://example.com/")
+		assertContains(t, body, "Incomplete coverage")
+		assertContains(t, body, "GitHub")
+		assertNotContains(t, body, "all enabled connectors healthy")
+		assertNotContains(t, body, "/settings/connector-health")
+		assertNotContains(t, body, "synthetic-token")
+		assertNotContains(t, body, "resolve config")
+		c, rec := newTestContext(http.MethodGet, "http://example.com/settings/connectors?open=github")
+		if err := h.HandleConnectors(c); err != nil {
+			t.Fatal(err)
+		}
+		body = rec.Body.String()
+		assertContains(t, body, "Can’t read configuration")
+		assertNotContains(t, body, "synthetic-token")
+		assertNotContains(t, body, "/settings/connectors/github/toggle")
+		assertNotContains(t, body, "GitHub configuration")
+		for _, tc := range []struct {
+			path, target string
+			render       func(*echo.Context) error
+			affected     bool
+		}{
+			{"/credentials", "credentials-results", h.HandleCredentials, true},
+			{"/app-assets", "app-assets-results", h.HandleAppAssets, true},
+			{"/identities", "identities-results", h.HandleIdentities, true},
+			{"/non-human-identities", "non-human-identities-inventory", h.HandleNonHumanIdentities, true},
+			{"/discovery/apps", "discovery-apps-results", h.HandleDiscoveryApps, false},
+			{"/assigned-apps", "apps-results", h.HandleApps, false},
+			{"/app-assets?asset_kind=google_oauth_client&source_kind=google_workspace", "app-assets-results", h.HandleAppAssets, false},
+		} {
+			t.Run(tc.path, func(t *testing.T) {
+				for _, fragment := range []bool{false, true} {
+					c, rec := newTestContext(http.MethodGet, "http://example.com"+tc.path)
+					if fragment {
+						c.Request().Header.Set("HX-Request", "true")
+						c.Request().Header.Set("HX-Target", tc.target)
+					}
+					if err := tc.render(c); err != nil {
+						t.Fatal(err)
+					}
+					if rec.Code != http.StatusOK {
+						t.Fatalf("status %d", rec.Code)
+					}
+					output := rec.Body.String()
+					assertNotContains(t, output, "synthetic-token")
+					assertNotContains(t, output, "resolve config")
+					if tc.affected {
+						assertContains(t, output, "Can’t read configuration for GitHub")
+						assertNotContains(t, output, "Configure and enable")
+						assertNotContains(t, output, "Check connectors")
+						assertNotContains(t, output, "No matching")
+					} else {
+						assertNotContains(t, output, "Incomplete coverage")
+					}
+				}
+			})
+		}
+
+		// A disabled, unreadable configuration is outside the sync count.
+		// A healthy second connector must not erase the coverage warning.
+		if _, err := pool.Exec(ctx, "UPDATE connector_configs SET enabled=false WHERE kind='github'"); err != nil {
+			t.Fatal(err)
+		}
+		upsertCommandSearchConnectorConfig(t, ctx, pool, configstore.KindDatadog, true, configstore.DatadogConfig{Site: "datadoghq.com", APIKey: "test-api", AppKey: "test-app"})
+		insertCommandSearchSyncRun(t, ctx, pool, configstore.KindDatadog, "datadoghq.com")
+		body = renderDashboardFragment(t, h, "http://example.com/")
+		assertContains(t, body, "Can’t read configuration for GitHub")
+		assertContains(t, body, "sync issues · 1 unreadable configuration")
+		assertNotContains(t, body, "all enabled connectors healthy")
+	})
+}
 
 func TestHandleDashboardUsesGenericInventoryMetrics(t *testing.T) {
 	withCommandSearchTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, q *gen.Queries, h *Handlers) {
@@ -78,10 +158,10 @@ func TestHandleDashboardUsesGenericInventoryMetrics(t *testing.T) {
 		assertDashboardMetric(t, body, "Discovered SaaS apps", 1)
 		assertDashboardMetric(t, body, "App assets", 2)
 		assertContains(t, body, "Needs attention")
-		assertContains(t, body, "Credentials to rotate")
+		assertContains(t, body, "Critical or high credentials")
 		assertContains(t, body, "/discovery/apps?review_state=unreviewed")
 		assertContains(t, body, "/identities?identity_type=human&amp;status=suspended")
-		assertContains(t, body, "/settings/connector-health")
+		assertNotContains(t, body, "/settings/connector-health")
 
 		fragment := renderDashboardFragment(t, h, "http://example.com/")
 		assertContains(t, fragment, `id="dashboard-content"`)
@@ -164,7 +244,11 @@ func TestDashboardCredentialsAttentionMatchesEnabledSources(t *testing.T) {
 			}
 		}
 
-		got, err := h.dashboardCredentialsAttention(ctx)
+		state, err := h.LoadConnectorStateView(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := h.dashboardCredentialsAttention(ctx, state)
 		if err != nil {
 			t.Fatalf("dashboardCredentialsAttention(): %v", err)
 		}

@@ -7,8 +7,6 @@ import (
 
 	"github.com/open-sspm/open-sspm/internal/connectors/configstore"
 	"github.com/open-sspm/open-sspm/internal/connectors/registry"
-	"github.com/open-sspm/open-sspm/internal/http/viewmodels"
-	"github.com/open-sspm/open-sspm/internal/http/views"
 )
 
 type StatePresenter struct {
@@ -36,28 +34,15 @@ func (p StatePresenter) StatusClass() string {
 	return "text-xs text-muted-foreground"
 }
 
-func (p StatePresenter) MetricsKV() []viewmodels.GlobalViewKV {
-	if p.state.Metrics == nil {
-		return []viewmodels.GlobalViewKV{
-			{Label: "Status", Value: p.state.StatusLabel()},
-			{Label: "Accounts", Value: "—"},
-			{Label: "Unlinked", Value: "—"},
-		}
+func (p StatePresenter) Coverage() string {
+	metrics := p.state.Metrics
+	if metrics == nil {
+		return "Coverage unavailable"
 	}
-
-	if p.role() == registry.RoleIdP {
-		return []viewmodels.GlobalViewKV{
-			{Label: "Users", Value: views.FormatInt64(p.state.Metrics.Total)},
-			{Label: "Apps", Value: views.FormatInt64(p.state.Metrics.Extras["apps"])},
-			{Label: "Status", Value: p.state.StatusLabel()},
-		}
+	if p.kind() == configstore.KindOkta {
+		return fmt.Sprintf("%d users · %d apps", metrics.Total, metrics.Extras["apps"])
 	}
-
-	return []viewmodels.GlobalViewKV{
-		{Label: "Accounts", Value: views.FormatInt64(p.state.Metrics.Total)},
-		{Label: "Linked", Value: views.FormatInt64(p.state.Metrics.Anchored)},
-		{Label: "Unlinked", Value: views.FormatInt64(p.state.Metrics.NeedsAnchor)},
-	}
+	return fmt.Sprintf("%d of %d linked", metrics.Anchored, metrics.Total)
 }
 
 func (p StatePresenter) PrimaryHref() string {
@@ -71,6 +56,9 @@ func (p StatePresenter) PrimaryHref() string {
 
 func (p StatePresenter) PrimaryLabel() string {
 	if p.state.Configured && p.state.Enabled {
+		if p.kind() == configstore.KindVault {
+			return "Browse assets"
+		}
 		return "Browse users"
 	}
 	return "Configure"
@@ -78,13 +66,16 @@ func (p StatePresenter) PrimaryLabel() string {
 
 func (p StatePresenter) SecondaryHref() string {
 	if p.state.Configured && p.state.Enabled {
-		return connectorNeedsAnchorHref(p.kind(), p.state.SourceName)
+		return ConnectorNeedsAnchorHref(p.kind(), p.state.SourceName)
 	}
 	return ""
 }
 
 func (p StatePresenter) SecondaryLabel() string {
 	if p.state.Configured && p.state.Enabled {
+		if p.kind() != configstore.KindOkta && p.state.Metrics != nil {
+			return fmt.Sprintf("%d unlinked", p.state.Metrics.NeedsAnchor)
+		}
 		return connectorSecondaryLabel(p.kind())
 	}
 	return ""
@@ -95,13 +86,6 @@ func (p StatePresenter) kind() string {
 		return ""
 	}
 	return strings.TrimSpace(p.state.Definition.Kind())
-}
-
-func (p StatePresenter) role() registry.IntegrationRole {
-	if p.state.Definition == nil {
-		return ""
-	}
-	return p.state.Definition.Role()
 }
 
 func SettingsHrefForKind(kind string) string {
@@ -192,6 +176,8 @@ func defaultSubtitle(kind string) string {
 
 func connectorBrowseUsersHref(kind string) string {
 	switch strings.TrimSpace(kind) {
+	case "vault":
+		return "/app-assets?source_kind=vault"
 	case "okta":
 		return "/accounts/okta"
 	case "entra":
@@ -209,7 +195,7 @@ func connectorBrowseUsersHref(kind string) string {
 	}
 }
 
-func connectorNeedsAnchorHref(kind, sourceName string) string {
+func ConnectorNeedsAnchorHref(kind, sourceName string) string {
 	switch strings.TrimSpace(kind) {
 	case "okta":
 		return "/assigned-apps"
@@ -220,7 +206,7 @@ func connectorNeedsAnchorHref(kind, sourceName string) string {
 	case "github", "datadog":
 		sourceName = strings.TrimSpace(sourceName)
 		if sourceName != "" {
-			return fmt.Sprintf("/accounts/needs-anchor/%s/%s", kind, sourceName)
+			return fmt.Sprintf("/accounts/needs-anchor/%s/%s", kind, url.PathEscape(sourceName))
 		}
 	case "aws_identity_center":
 		return "/accounts/needs-anchor/aws"

@@ -1,515 +1,340 @@
 package views
 
-import "github.com/open-sspm/open-sspm/internal/http/viewmodels"
+import (
+	"github.com/open-sspm/open-sspm/internal/http/querystate"
+	"github.com/open-sspm/open-sspm/internal/http/viewmodels"
+)
 
 templ ConnectedAppsPageFilters(data viewmodels.ConnectedAppsViewData) {
-		<form
-			method="get"
-			action="/app-assets"
-			data-enter-only-query="q"
-			hx-get="/app-assets"
-			hx-trigger="change delay:150ms from:[data-table-query-trigger], submit"
-			hx-sync="this:replace"
-			hx-target="#app-assets-results"
-			hx-push-url="true"
-			class="osspm-list-form"
-		>
-				<div class="osspm-list-toolbar">
-					<div class="min-w-0 flex-1">
-						@AskBar(ConnectedAppsAskBar(data))
-					</div>
-				</div>
-				<button class="sr-only" type="submit">Apply filters</button>
-			</form>
+	<form
+		method="get"
+		action="/app-assets"
+		data-enter-only-query="q"
+		hx-get="/app-assets"
+		hx-trigger="change delay:150ms from:[data-table-query-trigger], submit"
+		hx-sync="this:replace"
+		hx-target="#app-assets-results"
+		hx-push-url="true"
+		class="osspm-list-form"
+	>
+		<div class="osspm-list-toolbar">
+			<div class="min-w-0 flex-1">
+				@AskBar(ConnectedAppsAskBar(data))
+			</div>
+		</div>
+		<button class="sr-only" type="submit">Apply filters</button>
+	</form>
 }
 
 templ ConnectedAppsPageResults(data viewmodels.ConnectedAppsViewData) {
-	<div id="app-assets-results" class="space-y-6">
-		@BusyInlineIndicator("Updating results...", false)
-			<section class="space-y-3">
-				<div class="osspm-list-section-header">
-				<div>
-					<h2 class="text-base font-semibold">OAuth apps</h2>
-				</div>
-			</div>
-			if data.HasItems {
-				<div class="osspm-mobile-list lg:hidden">
+	<section id="app-assets-results" class="space-y-3" data-table-results aria-busy="false">
+		@inventoryCoverage(data.Layout)
+		<div class="osspm-table-results-meta">
+			<h2 class="text-base font-semibold">OAuth apps</h2>
+			if !data.Unavailable {
+				@listResultCount(data.PaginatedListPageData)
+				if data.Query.HasFilters() {
+					<a class="text-xs underline" href={ (querystate.ConnectedAppsQuery{}).Href() }>Clear filters</a>
+				}
+			}
+		</div>
+		if data.HasItems {
+			<table class="osspm-records osspm-oauth-list w-full text-sm">
+				<thead class="text-left text-xs text-muted-foreground">
+					<tr class="border-b">
+						<th class="pb-2 font-medium" scope="col">App</th>
+						<th class="w-[16%] pb-2 font-medium" scope="col">Governance</th>
+						<th class="w-[22%] pb-2 font-medium" scope="col">Governance owner</th>
+						<th class="w-[10%] pb-2 font-medium" scope="col">Grants</th>
+						<th class="w-[20%] pb-2 font-medium" scope="col">Evidence</th>
+					</tr>
+				</thead>
+				<tbody class="divide-y">
 					for _, item := range data.Items {
-						<article class="osspm-mobile-list-row">
-							<div class="space-y-3">
-								<div class="flex min-w-0 items-start gap-3">
-									@ProductIcon(item.DisplayName, item.ExternalID, "", "size-8")
-									<div class="min-w-0 space-y-1">
-											<a class="text-base font-semibold hover:underline" href={ "/app-assets/" + FormatInt64(item.ID) }><span hx-disable>{ item.DisplayName }</span></a>
-											<div class="text-sm text-muted-foreground">{ humanizeToken(item.Status) }</div>
-											<div class="text-xs text-muted-foreground break-all" hx-disable>{ item.ExternalID }</div>
-									</div>
-								</div>
-								<div class="flex flex-wrap items-center gap-2">
-									<span class={ AppAssetGovernanceStateBadgeClass(item.GovernanceState) }>{ HumanizeAppAssetGovernanceState(item.GovernanceState) }</span>
-										if item.TicketRef != "" {
-											<span class="osspm-token text-muted-foreground" hx-disable>{ item.TicketRef }</span>
+						<tr data-row-href={ "/app-assets/" + FormatInt64(item.ID) } class="cursor-pointer align-top hover:bg-muted/40">
+							<td data-label="App" class="lg:py-3 lg:pr-4">
+								<div class="flex items-start gap-2">
+									@ProductIcon(item.DisplayName, item.ExternalID, "google_workspace", "size-7")
+									<div class="min-w-0">
+										<a class="font-medium no-underline hover:underline" href={ "/app-assets/" + FormatInt64(item.ID) }><span hx-disable>{ item.DisplayName }</span></a>
+										@CopyTextButton(item.ExternalID, "Copy client ID")
+										if item.Status != "active" && CopyableValue(item.Status) {
+											<div class="text-xs text-muted-foreground">{ humanizeToken(item.Status) }</div>
 										}
-									<span class={ AppAssetEvidenceConfidenceBadgeClass(item.EvidenceConfidence) }>{ HumanizeAppAssetEvidenceConfidence(item.EvidenceConfidence) }</span>
-									<span class={ AppAssetEvidenceFreshnessBadgeClass(item.EvidenceFreshness) }>{ HumanizeAppAssetEvidenceFreshness(item.EvidenceFreshness) }</span>
-								</div>
-								<div class="grid gap-3 sm:grid-cols-2">
-									<div>
-											<p class="text-xs text-muted-foreground">Owner</p>
-											<p class="mt-1 text-sm" hx-disable>{ item.GovernanceOwner }</p>
-											if item.GovernanceOwnerEmail != "" && item.GovernanceOwnerEmail != item.GovernanceOwner {
-												<p class="text-xs text-muted-foreground break-all" hx-disable>{ item.GovernanceOwnerEmail }</p>
-											}
-										<p class="text-xs text-muted-foreground">{ FormatInt(item.LikelyOwnerCount) }{ " likely owner(s)" }</p>
-									</div>
-									<div>
-										<p class="text-xs text-muted-foreground">Evidence</p>
-										<p class="mt-1 text-sm">{ FormatInt(item.GrantCount) }{ " grant(s)" }{ " • " }{ FormatInt64(item.ActorCount) }{ " actor(s)" }</p>
-										<p class="text-xs text-muted-foreground">{ FormatInt64(item.DiscoveryEventCount30d) }{ " events in 30d" }</p>
 									</div>
 								</div>
-								<div class="flex items-start justify-between gap-3 border-t border-border/60 pt-3">
-									<p class="text-xs text-muted-foreground">{ item.EvidenceConfidenceReason }</p>
-									<p class="shrink-0 text-xs text-muted-foreground">{ item.LastSeen.Label }</p>
-								</div>
-							</div>
-						</article>
-					}
-				</div>
-
-				<div class="hidden lg:block">
-					@ColumnsTable("") {
-						<table class="table osspm-table-fixed osspm-table-compact osspm-table-list">
-							<caption class="sr-only">OAuth apps with governance state, ownership, and evidence posture.</caption>
-							<thead>
-								<tr>
-									<th>OAuth app</th>
-									<th>Governance</th>
-									<th>Owner</th>
-									<th>Evidence</th>
-									<th>Confidence</th>
-									<th class="osspm-num">Last seen</th>
-								</tr>
-							</thead>
-							<tbody>
-								for _, item := range data.Items {
-									<tr data-row-href={ "/app-assets/" + FormatInt64(item.ID) } class="cursor-pointer transition-colors duration-150 hover:bg-muted/50">
-										<td class="whitespace-normal">
-											<div class="flex min-w-0 items-center gap-3">
-												@ProductIcon(item.DisplayName, item.ExternalID, "", "size-8")
-												<div class="min-w-0 flex-1">
-														<a class="btn-sm-link px-0 font-medium" href={ "/app-assets/" + FormatInt64(item.ID) } title={ item.DisplayName }><span hx-disable>{ item.DisplayName }</span></a>
-														<div class="text-sm text-muted-foreground">{ humanizeToken(item.Status) }</div>
-														<div class="text-xs text-muted-foreground break-all" hx-disable>{ item.ExternalID }</div>
-												</div>
-											</div>
-										</td>
-										<td>
-											<div class="flex flex-wrap items-center gap-2">
-												<span class={ AppAssetGovernanceStateBadgeClass(item.GovernanceState) }>{ HumanizeAppAssetGovernanceState(item.GovernanceState) }</span>
-													if item.TicketRef != "" {
-																<span class="osspm-token text-muted-foreground" hx-disable>{ item.TicketRef }</span>
-													}
-											</div>
-										</td>
-										<td>
-												<div class="text-sm" hx-disable>{ item.GovernanceOwner }</div>
-												if item.GovernanceOwnerEmail != "" && item.GovernanceOwnerEmail != item.GovernanceOwner {
-													<div class="text-xs text-muted-foreground break-all" hx-disable>{ item.GovernanceOwnerEmail }</div>
-												}
-											<div class="text-xs text-muted-foreground">{ FormatInt(item.LikelyOwnerCount) }{ " likely owner(s)" }</div>
-										</td>
-										<td class="whitespace-normal">
-											<div class="text-sm">{ FormatInt(item.GrantCount) }{ " grant(s)" }{ " • " }{ FormatInt64(item.ActorCount) }{ " actor(s)" }</div>
-											<div class="text-xs text-muted-foreground">{ FormatInt64(item.DiscoveryEventCount30d) }{ " events in 30d" }</div>
-										</td>
-										<td class="whitespace-normal">
-											<div class="flex flex-wrap items-center gap-2">
-												<span class={ AppAssetEvidenceConfidenceBadgeClass(item.EvidenceConfidence) }>{ HumanizeAppAssetEvidenceConfidence(item.EvidenceConfidence) }</span>
-												<span class={ AppAssetEvidenceFreshnessBadgeClass(item.EvidenceFreshness) }>{ HumanizeAppAssetEvidenceFreshness(item.EvidenceFreshness) }</span>
-											</div>
-											<div class="text-xs text-muted-foreground">{ item.EvidenceConfidenceReason }</div>
-										</td>
-										<td class="osspm-num text-muted-foreground">{ item.LastSeen.Label }</td>
-									</tr>
+							</td>
+							<td data-label="Governance" class="lg:py-3 lg:pr-3">
+								<div class={ AppAssetGovernanceStateTextClass(item.GovernanceState) }>{ HumanizeAppAssetGovernanceState(item.GovernanceState) }</div>
+								if item.TicketRef != "" {
+									<div class="text-xs text-muted-foreground" hx-disable>{ item.TicketRef }</div>
 								}
-							</tbody>
-						</table>
+							</td>
+							<td data-label="Assigned owner" class="lg:py-3 lg:pr-3">
+								@governanceOwner(item.GovernanceOwner, item.GovernanceOwnerEmail)
+								if item.LikelyOwnerCount > 0 {
+									<div class="text-xs text-muted-foreground">{ FormatInt(item.LikelyOwnerCount) }{ pluralizeSuffix(item.LikelyOwnerCount," likely owner"," likely owners") }</div>
+								}
+							</td>
+							<td data-label="Active grants" class="lg:py-3 tabular-nums">{ FormatInt(item.GrantCount) }</td>
+							<td data-label="Evidence" class="lg:py-3">
+								<details>
+									<summary class="osspm-disclosure text-muted-foreground hover:text-foreground">{ HumanizeAppAssetEvidenceConfidence(item.EvidenceConfidence) }</summary>
+									<p class="mt-1 text-xs">{ item.EvidenceConfidenceReason }</p>
+									<p class="mt-1 text-xs text-muted-foreground">Actors { FormatInt64(item.ActorCount) } · Events in 30d { FormatInt64(item.DiscoveryEventCount30d) }</p>
+								</details>
+								<div class="text-xs text-muted-foreground">{ HumanizeAppAssetEvidenceFreshness(item.EvidenceFreshness) } · { item.LastSeen.Label }</div>
+							</td>
+						</tr>
 					}
-				</div>
-			} else {
-				@EmptyState("No OAuth apps found", data.EmptyStateMsg) {
-					if data.Layout.IsAdmin {
-						@ConnectorConfigureLink("/settings/connectors?open=google_workspace", "btn-sm-outline") {
-							Configure Google Workspace
-						}
+				</tbody>
+			</table>
+			if data.TotalPages > 1 {
+				@ListPagination("app-assets-results", data.Page, data.TotalPages, func(page int) string { return data.Query.WithPage(page).Href() })
+			}
+		} else if data.Unavailable && len(data.Layout.UnreadableConnectors)==0 {
+			@EmptyState("Google Workspace unavailable", data.EmptyStateMsg) {
+				if data.Layout.IsAdmin {
+					@ConnectorConfigureLink("/settings/connectors?open=google_workspace", "btn-sm-outline") {
+						Configure Google Workspace
 					}
 				}
 			}
-			if data.TotalPages > 1 {
-					<div class="osspm-list-pagination">
-						<div class="text-sm text-muted-foreground">{ "Page " }{ FormatInt(data.Page) }{ " of " }{ FormatInt(data.TotalPages) }</div>
-						<div class="button-group ml-auto">
-							if data.Page > 1 {
-								<a class="btn-sm-outline" href={ data.Query.WithPage(data.Page-1).Href() } hx-get={ data.Query.WithPage(data.Page-1).Href() } hx-target="#app-assets-results" hx-swap="outerHTML show:top" hx-push-url="true">Previous</a>
-							} else {
-								<span class="btn-sm-outline opacity-50" aria-disabled="true">Previous</span>
-							}
-							if data.Page < data.TotalPages {
-								<a class="btn-sm-outline" href={ data.Query.WithPage(data.Page+1).Href() } hx-get={ data.Query.WithPage(data.Page+1).Href() } hx-target="#app-assets-results" hx-swap="outerHTML show:top" hx-push-url="true">Next</a>
-							} else {
-								<span class="btn-sm-outline opacity-50" aria-disabled="true">Next</span>
-							}
-					</div>
-				</div>
-			}
-		</section>
-	</div>
+		} else if !data.Unavailable {
+			@EmptyState("No OAuth apps", data.EmptyStateMsg)
+		}
+	</section>
+}
+
+templ governanceOwner(name, email string) {
+	if CopyableValue(name) {
+		<div hx-disable>{ name }</div>
+		if CopyableValue(email) && email != name {
+			<div class="text-xs text-muted-foreground" hx-disable>{ email }</div>
+		}
+	} else {
+		<span class="text-muted-foreground">Unassigned</span>
+	}
+}
+
+templ scopeValues(scopes []string) {
+	if len(scopes) == 0 {
+		<span class="text-muted-foreground">None recorded</span>
+	} else {
+		<details>
+			<summary class="osspm-disclosure">{ FormatInt(len(scopes)) }{ pluralizeSuffix(len(scopes)," scope"," scopes") }</summary>
+			<ul class="mt-2 space-y-1 text-xs text-muted-foreground wrap-anywhere" hx-disable>
+				for _, scope := range scopes {
+					<li>{ scope }</li>
+				}
+			</ul>
+		</details>
+	}
 }
 
 templ ConnectedAppShowBody(data viewmodels.ConnectedAppShowViewData) {
 	{{ mutationAttrs := MutationFormAttrs() }}
-	{{ revokeConfirmation := ConfirmAttrs(ConfirmConfig{
-		Title: "Revoke grant?",
-		Body: "Revoking removes this credential's access to the app. The credential record stays for audit history.",
-		AcceptLabel: "Revoke",
-		Tone: ConfirmToneDanger,
-	}) }}
+	{{
+		revokeConfirmation := ConfirmAttrs(ConfirmConfig{
+			Title:       "Revoke grant?",
+			Body:        "Revoking removes this credential's access to the app. The credential record stays for audit history.",
+			AcceptLabel: "Revoke",
+			Tone:        ConfirmToneDanger,
+		})
+	}}
 	<div id="connected-app-show-shell" class="space-y-6">
-		if data.Alert != nil {
-			@Alert(data.Alert.Title, data.Alert.Destructive) {
-				<p>{ data.Alert.Message }</p>
-			}
+		if !data.Layout.IsAdmin || !data.EditingGovernance {
+			@formAlert(data.Alert)
 		}
-
-		<div class="grid gap-6 xl:grid-cols-[minmax(0,1fr)_22rem]">
-			<div class="space-y-6">
-				<article class="osspm-detail-section">
-					<header>
-						<div class="flex min-w-0 items-center gap-3">
-							@ProductIcon(data.App.DisplayName, data.App.ExternalID, data.App.SourceKind, "size-10")
-								<h2 hx-disable>{ data.App.DisplayName }</h2>
+		{{ app := data.App }}
+		<div class="mx-auto max-w-6xl space-y-7 text-sm wrap-anywhere">
+			<header class="space-y-3 border-b pb-5">
+				<a class="text-xs text-muted-foreground hover:underline" href={ (querystate.ConnectedAppsQuery{}).Href() }>← OAuth apps</a>
+				<div class="flex min-w-0 items-start gap-3">
+					@ProductIcon(app.DisplayName, app.ExternalID, app.SourceKind, "size-10")
+					<div class="min-w-0 space-y-1">
+						<h1 class="text-2xl font-semibold leading-tight tracking-tight" hx-disable>{ app.DisplayName }</h1>
+						<div class="flex flex-wrap gap-x-3 gap-y-1">
+							<span class={ "font-medium",AppAssetGovernanceStateTextClass(app.GovernanceState) }>{ HumanizeAppAssetGovernanceState(app.GovernanceState) }</span>
+							<span class="text-muted-foreground">{ humanizeToken(app.Status) } · { HumanizeConnectorKind(app.SourceKind) } <span hx-disable>{ app.SourceName }</span></span>
 						</div>
-						<div data-slot="card-action" class="flex flex-wrap items-center gap-2">
-							<span class={ AppAssetGovernanceStateBadgeClass(data.App.GovernanceState) }>{ HumanizeAppAssetGovernanceState(data.App.GovernanceState) }</span>
-							<span class={ AppAssetEvidenceConfidenceBadgeClass(data.App.EvidenceConfidence) }>{ HumanizeAppAssetEvidenceConfidence(data.App.EvidenceConfidence) }</span>
-							<span class={ AppAssetEvidenceFreshnessBadgeClass(data.App.EvidenceFreshness) }>{ HumanizeAppAssetEvidenceFreshness(data.App.EvidenceFreshness) }</span>
-						</div>
-						<p class="text-sm text-muted-foreground">{ HumanizeConnectorKind(data.App.SourceKind) }<span hx-disable>{ " (" }{ data.App.SourceName }{ ")" }</span></p>
-					</header>
-					<section class="space-y-4">
-						<div class="grid gap-3 md:grid-cols-3">
-								<div>
-									<p class="text-xs text-muted-foreground">Client ID</p>
-									<p class="font-medium break-all" hx-disable>{ data.App.ExternalID }</p>
-								</div>
-								<div>
-									<p class="text-xs text-muted-foreground">Governance owner</p>
-									<p class="font-medium" hx-disable>{ data.App.GovernanceOwner }</p>
-									<p class="text-xs text-muted-foreground" hx-disable>{ data.App.GovernanceOwnerEmail }</p>
-								</div>
-							<div>
-									<p class="text-xs text-muted-foreground">Ticket</p>
-									if data.App.TicketRef != "" {
-										<p class="font-medium" hx-disable>{ data.App.TicketRef }</p>
+						@externalIdentifier(app.ExternalID, "Copy OAuth client ID")
+					</div>
+				</div>
+			</header>
+			<section aria-label="Governance" class="space-y-4">
+				<dl class="grid grid-cols-2 gap-4 md:grid-cols-4">
+					<div>
+						<dt class="text-xs text-muted-foreground">Governance owner</dt>
+						<dd>@governanceOwner(app.GovernanceOwner, app.GovernanceOwnerEmail)</dd>
+					</div>
+					<div>
+						<dt class="text-xs text-muted-foreground">Ticket</dt>
+						<dd hx-disable>
+							if app.TicketRef != "" {
+								{ app.TicketRef }
+							} else {
+								—
+							}
+						</dd>
+					</div>
+					<div>
+						<dt class="text-xs text-muted-foreground">Active grants</dt>
+						<dd class="tabular-nums">{ FormatInt(app.GrantCount) }</dd>
+					</div>
+					<div>
+						<dt class="text-xs text-muted-foreground">Last evidence</dt>
+						<dd>{ app.LastSeen.Label } · { HumanizeAppAssetEvidenceFreshness(app.EvidenceFreshness) }</dd>
+					</div>
+				</dl>
+				if app.Notes != "" {
+					<p class="whitespace-pre-wrap" hx-disable>{ app.Notes }</p>
+				}
+				if data.Layout.IsAdmin {
+					<details open?={ data.EditingGovernance } class="max-w-xl">
+						<summary class="osspm-disclosure font-medium hover:underline">Edit governance</summary>
+						<form
+							method="post"
+							action={ "/app-assets/" + FormatInt64(data.App.ID) + "/governance" }
+							hx-post={ "/app-assets/" + FormatInt64(data.App.ID) + "/governance" }
+							hx-target="#connected-app-show-shell"
+							{ mutationAttrs... }
+							class="mt-4 space-y-4"
+						>
+							if data.EditingGovernance {
+								@formAlert(data.Alert)
+							}
+							@CSRFInput(data.Layout.CSRFToken)
+							<label class="field">
+								<span class="label">Owner email</span>
+								<input class="input" type="email" name="owner_email" value={ data.OwnerEmailInput } placeholder="owner@example.com"/>
+								<span class="text-xs text-muted-foreground">Must match an existing linked identity email.</span>
+							</label>
+							<label class="field">
+								<span class="label">State</span>
+								<select class="select" name="governance_state">
+									<option value="unreviewed" selected?={ data.GovernanceStateInput == "unreviewed" }>Unreviewed</option>
+									<option value="in_review" selected?={ data.GovernanceStateInput == "in_review" }>In review</option>
+									<option value="approved" selected?={ data.GovernanceStateInput == "approved" }>Approved</option>
+									<option value="action_required" selected?={ data.GovernanceStateInput == "action_required" }>Action required</option>
+									<option value="ticketed" selected?={ data.GovernanceStateInput == "ticketed" }>Ticketed</option>
+								</select>
+							</label>
+							<label class="field">
+								<span class="label">Ticket reference</span>
+								<input class="input" type="text" name="ticket_ref" value={ data.TicketRefInput } placeholder="SEC-123"/>
+							</label>
+							<label class="field">
+								<span class="label">Notes</span>
+								<textarea class="textarea min-h-32" name="notes">{ data.NotesInput }</textarea>
+							</label>
+							<button type="submit" class="btn-primary transition-colors duration-150">Save governance</button>
+						</form>
+					</details>
+				}
+			</section>
+			<section class="space-y-3">
+				<h2 class="text-base font-semibold">Active grants</h2>
+				if data.HasGrants {
+					<ul class="divide-y border-y">
+						for _, grant := range data.Grants {
+							<li class="grid grid-cols-2 items-start gap-3 py-4 lg:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)_minmax(0,1fr)_auto]">
+								<div class="col-span-2 min-w-0 lg:col-span-1">
+									if grant.UserHref != "" {
+										<a class="font-medium hover:underline" href={ grant.UserHref }><span hx-disable>{ grant.UserLabel }</span></a>
 									} else {
-									<p class="font-medium">—</p>
-								}
-							</div>
-							<div>
-								<p class="text-xs text-muted-foreground">Likely owners</p>
-								<p class="font-medium">{ FormatInt(data.App.LikelyOwnerCount) }</p>
-							</div>
-							<div>
-								<p class="text-xs text-muted-foreground">Active grants</p>
-								<p class="font-medium">{ FormatInt(data.App.GrantCount) }</p>
-							</div>
-							<div>
-								<p class="text-xs text-muted-foreground">Actors seen</p>
-								<p class="font-medium">{ FormatInt64(data.App.ActorCount) }</p>
-							</div>
-							<div>
-								<p class="text-xs text-muted-foreground">Discovery sources</p>
-								<p class="font-medium">{ FormatInt64(data.App.DiscoverySourceCount) }</p>
-							</div>
-							<div>
-								<p class="text-xs text-muted-foreground">Discovery events (30d)</p>
-								<p class="font-medium">{ FormatInt64(data.App.DiscoveryEventCount30d) }</p>
-							</div>
-							<div>
-								<p class="text-xs text-muted-foreground">Last evidence</p>
-								<p class="font-medium">{ data.App.LastSeen.Label }</p>
-							</div>
-						</div>
-						if data.App.Notes != "" {
-							<div class="border-t border-border/60 pt-4">
-								<p class="text-xs text-muted-foreground">Governance notes</p>
-								<p class="mt-1 text-sm" hx-disable>{ data.App.Notes }</p>
-							</div>
-						}
-					</section>
-				</article>
-
-				<article class="osspm-detail-section">
-					<header>
-						<h2>Grants</h2>
-						<span data-slot="card-action" class="osspm-section-count">{ FormatInt(len(data.Grants)) }</span>
-					</header>
-					<section>
-						@ColumnsTable("") {
-							<table class="table osspm-table-fixed osspm-table-compact osspm-table-list">
-								<thead>
-									<tr>
-										<th>Granted to</th>
-										<th>Scopes</th>
-										<th>Status</th>
-										<th>Last seen</th>
-										if data.Layout.IsAdmin {
-											<th><span class="sr-only">Action</span></th>
-										}
-									</tr>
-								</thead>
-								<tbody>
-									if data.HasGrants {
-										for _, grant := range data.Grants {
-											<tr>
-												<td>
-															if grant.UserHref != "" {
-																<a class="btn-sm-link px-0 font-medium" href={ grant.UserHref }><span hx-disable>{ grant.UserLabel }</span></a>
-															} else {
-															<div class="font-medium" hx-disable>{ grant.UserLabel }</div>
-														}
-														<div class="text-xs text-muted-foreground" hx-disable>{ grant.UserEmail }</div>
-														<div class="text-xs text-muted-foreground" hx-disable>{ grant.UserExternalID }</div>
-													</td>
-													<td>
-														<div class="text-sm" hx-disable>{ grant.ScopeSummary }</div>
-														<div class="text-xs text-muted-foreground">{ FormatInt(grant.ScopeCount) }{ " scope(s)" }</div>
-													</td>
-												<td>
-													<div class="flex flex-wrap items-center gap-2">
-														<span class="text-sm text-muted-foreground">{ humanizeToken(grant.Status) }</span>
-														<span class={ CredentialRiskBadgeClass(grant.RiskLevel) }>{ HumanizeCredentialRisk(grant.RiskLevel) }</span>
-													</div>
-												</td>
-												<td class="text-muted-foreground">{ grant.LastUsedAt.Label }</td>
-												if data.Layout.IsAdmin {
-												<td>
-													if grant.CanRevoke {
-														<form
-															method="post"
-															action={ "/app-assets/" + FormatInt64(data.App.ID) + "/grants/" + FormatInt64(grant.CredentialID) + "/revoke" }
-													hx-post={ "/app-assets/" + FormatInt64(data.App.ID) + "/grants/" + FormatInt64(grant.CredentialID) + "/revoke" }
-														hx-target="#connected-app-show-shell"
-														{ mutationAttrs... }
-																{ revokeConfirmation... }
-																class="inline-flex"
-															>
-															@CSRFInput(data.Layout.CSRFToken)
-															<button type="submit" class="btn-sm-outline transition-colors duration-150">Revoke</button>
-														</form>
-													}
-												</td>
-												}
-											</tr>
-										}
-									} else {
-										<tr>
-											<td colspan={ tableColspan(data.Layout.IsAdmin, 5, 4) }>@EmptyState("No grants", "No active OAuth grants are linked to this app.")</td>
-										</tr>
+										<div class="font-medium" hx-disable>{ grant.UserLabel }</div>
 									}
-								</tbody>
-							</table>
-						}
-					</section>
-				</article>
-
-				<article class="osspm-detail-section">
-					<header>
-						<h2>Likely owners</h2>
-						<span data-slot="card-action" class="osspm-section-count">{ FormatInt(len(data.LikelyOwners)) }</span>
-					</header>
-					<section>
-						@ColumnsTable("") {
-							<table class="table osspm-table-fixed osspm-table-compact osspm-table-list">
-								<thead>
-									<tr>
-										<th>Owner</th>
-										<th>Email</th>
-										<th>Kind</th>
-									</tr>
-								</thead>
-								<tbody>
-									if data.HasLikelyOwners {
-										for _, owner := range data.LikelyOwners {
-											<tr>
-													<td>
-														if owner.OwnerIdentityHref != "" {
-															<a class="btn-sm-link px-0 font-medium" href={ owner.OwnerIdentityHref }><span hx-disable>{ owner.OwnerDisplayName }</span></a>
-														} else {
-															<span hx-disable>{ owner.OwnerDisplayName }</span>
-														}
-													</td>
-													<td hx-disable>{ owner.OwnerEmail }</td>
-												<td><span class="text-sm">{ humanizeToken(owner.OwnerKind) }</span></td>
-											</tr>
-										}
-									} else {
-										<tr>
-											<td colspan="3">@EmptyState("No likely owners", "The inventory has not inferred likely owners for this app yet.")</td>
-										</tr>
+									if CopyableValue(grant.UserEmail) && grant.UserLabel != grant.UserEmail {
+										<div class="text-xs text-muted-foreground" hx-disable>{ grant.UserEmail }</div>
 									}
-								</tbody>
-							</table>
-						}
-					</section>
-				</article>
-
-				<article class="osspm-detail-section">
-					<header>
-						<h2>Discovery evidence</h2>
-						<span data-slot="card-action" class="osspm-section-count">{ FormatInt(len(data.DiscoverySources)) }</span>
-					</header>
-					<section>
-						@ColumnsTable("") {
-							<table class="table osspm-table-fixed osspm-table-compact osspm-table-list">
-								<thead>
-									<tr>
-										<th>App</th>
-										<th>Domain</th>
-										<th>Managed</th>
-										<th>Risk</th>
-										<th>Last observed</th>
-									</tr>
-								</thead>
-								<tbody>
-									if data.HasEvidence {
-										for _, source := range data.DiscoverySources {
-											<tr>
-												<td>
-													<div class="font-medium" hx-disable>{ source.DiscoveryDisplayName }</div>
-													<div class="text-xs text-muted-foreground" hx-disable>{ source.CanonicalKey }</div>
-												</td>
-												<td>
-													<div hx-disable>{ source.Domain }</div>
-													<div class="text-xs text-muted-foreground" hx-disable>{ source.VendorName }</div>
-												</td>
-												<td>@DiscoveryManagedState(source.ManagedState)</td>
-												<td><span class={ CredentialRiskBadgeClass(source.RiskLevel) }>{ HumanizeCredentialRisk(source.RiskLevel) }</span></td>
-												<td class="text-muted-foreground">{ source.LastObservedAt.Label }</td>
-											</tr>
-										}
-									} else {
-										<tr>
-											<td colspan="5">@EmptyState("No discovery evidence", "No discovery sources are linked to this app.")</td>
-										</tr>
+									if CopyableValue(grant.UserExternalID) && grant.UserLabel != grant.UserExternalID {
+										@externalIdentifier(grant.UserExternalID, "Copy account ID")
 									}
-								</tbody>
-							</table>
-						}
-					</section>
-				</article>
-
-				<article class="osspm-detail-section">
-					<header>
-						<h2>Recent activity</h2>
-						<span data-slot="card-action" class="osspm-section-count">{ FormatInt(len(data.Events)) }</span>
-					</header>
-					<section>
-						@ColumnsTable("") {
-							<table class="table osspm-table-fixed osspm-table-compact osspm-table-list">
-								<thead>
-									<tr>
-										<th>Observed</th>
-										<th>Signal</th>
-										<th>Actor</th>
-										<th>Scopes</th>
-									</tr>
-								</thead>
-								<tbody>
-									if data.HasEvents {
-										for _, event := range data.Events {
-											<tr>
-												<td>{ event.ObservedAt.Label }</td>
-												<td><span class="text-sm font-medium">{ HumanizeDiscoverySignalKind(event.SignalKind) }</span></td>
-												<td>{ event.Actor }</td>
-												<td class="text-muted-foreground">{ event.ScopesSummary }</td>
-											</tr>
-										}
-									} else {
-										<tr>
-											<td colspan="4">@EmptyState("No recent activity", "No recent discovery events for this app.")</td>
-										</tr>
-									}
-								</tbody>
-							</table>
-						}
-					</section>
-				</article>
-			</div>
-
-			<aside class="self-start xl:sticky xl:top-6">
-				<article class="card">
-					<header>
-						<h2>Governance</h2>
-					</header>
-					<section class="space-y-4">
-						if data.Layout.IsAdmin {
-							<form
-								method="post"
-								action={ "/app-assets/" + FormatInt64(data.App.ID) + "/governance" }
-								hx-post={ "/app-assets/" + FormatInt64(data.App.ID) + "/governance" }
-								hx-target="#connected-app-show-shell"
-								{ mutationAttrs... }
-								class="space-y-4"
-							>
-								@CSRFInput(data.Layout.CSRFToken)
-								<label class="field">
-									<span class="label">Owner email</span>
-									<input class="input" type="email" name="owner_email" value={ data.OwnerEmailInput } placeholder="owner@example.com"/>
-									<span class="text-xs text-muted-foreground">Must match an existing linked identity email.</span>
-								</label>
-
-								<label class="field">
-									<span class="label">State</span>
-									<select class="select" name="governance_state">
-										<option value="unreviewed" selected?={ data.GovernanceStateInput == "unreviewed" }>Unreviewed</option>
-										<option value="in_review" selected?={ data.GovernanceStateInput == "in_review" }>In review</option>
-										<option value="approved" selected?={ data.GovernanceStateInput == "approved" }>Approved</option>
-										<option value="action_required" selected?={ data.GovernanceStateInput == "action_required" }>Action required</option>
-										<option value="ticketed" selected?={ data.GovernanceStateInput == "ticketed" }>Ticketed</option>
-									</select>
-								</label>
-
-								<label class="field">
-									<span class="label">Ticket reference</span>
-									<input class="input" type="text" name="ticket_ref" value={ data.TicketRefInput } placeholder="SEC-123"/>
-								</label>
-
-								<label class="field">
-									<span class="label">Notes</span>
-									<textarea class="textarea min-h-32" name="notes">{ data.NotesInput }</textarea>
-								</label>
-
-								<button type="submit" class="btn-primary w-full transition-colors duration-150">Save governance</button>
-							</form>
-						} else {
-							<dl class="grid gap-4 text-sm">
-								<div>
-									<dt class="text-xs text-muted-foreground">State</dt>
-									<dd class="mt-1 font-medium">{ HumanizeAppAssetGovernanceState(data.App.GovernanceState) }</dd>
 								</div>
+								@scopeValues(grant.Scopes)
 								<div>
-									<dt class="text-xs text-muted-foreground">Owner</dt>
-									<dd class="mt-1 font-medium" hx-disable>{ data.App.GovernanceOwner }</dd>
-									<dd class="text-xs text-muted-foreground" hx-disable>{ data.App.GovernanceOwnerEmail }</dd>
+									<span class={ CredentialRiskTextClass(grant.RiskLevel) }>{ HumanizeCredentialRisk(grant.RiskLevel) } risk</span> · { humanizeToken(grant.Status) }
+									<div class="text-xs text-muted-foreground">Last seen { grant.LastUsedAt.Label }</div>
 								</div>
-							</dl>
-							<p class="text-xs text-muted-foreground">Governance changes require an admin account.</p>
+								<div class="col-span-2 lg:col-span-1">
+									if grant.CanRevoke {
+										<form
+											method="post"
+											action={ "/app-assets/" + FormatInt64(data.App.ID) + "/grants/" + FormatInt64(grant.CredentialID) + "/revoke" }
+											hx-post={ "/app-assets/" + FormatInt64(data.App.ID) + "/grants/" + FormatInt64(grant.CredentialID) + "/revoke" }
+											hx-target="#connected-app-show-shell"
+											{ mutationAttrs... }
+											{ revokeConfirmation... }
+											class="inline-flex"
+										>
+											@CSRFInput(data.Layout.CSRFToken)
+											<button type="submit" class="btn-sm-outline" aria-label={ "Revoke grant for " + grant.UserLabel }>Revoke</button>
+										</form>
+									}
+								</div>
+							</li>
 						}
-					</section>
-				</article>
-			</aside>
+					</ul>
+				} else {
+					<p class="text-muted-foreground">No active grants recorded for this app.</p>
+				}
+			</section>
+			<section class="space-y-3">
+				<h2 class="text-base font-semibold">Likely owners</h2>
+				if data.HasLikelyOwners {
+					<p class="text-muted-foreground">Inferred from account activity. The governance owner is assigned separately.</p>
+					@assetOwnerList(data.LikelyOwners)
+				} else {
+					<p class="text-muted-foreground">No likely owners identified.</p>
+				}
+			</section>
+			<section class="space-y-3">
+				<h2 class="text-base font-semibold">Discovery evidence</h2>
+				<div class="flex flex-wrap items-baseline gap-x-5 gap-y-2">
+					<details class="max-w-md">
+						<summary class="osspm-disclosure">{ HumanizeAppAssetEvidenceConfidence(app.EvidenceConfidence) }</summary>
+						<p class="mt-1 text-muted-foreground">{ app.EvidenceConfidenceReason }</p>
+					</details>
+					<span>Actors { FormatInt64(app.ActorCount) }</span>
+					<span>Sources { FormatInt64(app.DiscoverySourceCount) }</span>
+					<span>Events in 30d { FormatInt64(app.DiscoveryEventCount30d) }</span>
+				</div>
+				if data.HasEvidence {
+					<ul class="divide-y border-y">
+						for _, source := range data.DiscoverySources {
+							<li class="grid items-baseline gap-2 py-3 md:grid-cols-[2fr_2fr_1fr_1fr_1fr]">
+								<div>
+									<span class="font-medium" hx-disable>{ source.DiscoveryDisplayName }</span>
+									<div class="text-xs text-muted-foreground" hx-disable>{ source.CanonicalKey }</div>
+								</div>
+								<div hx-disable>
+									{ source.Domain }
+									<div class="text-xs text-muted-foreground">{ source.VendorName }</div>
+								</div>
+								@DiscoveryManagedState(source.ManagedState)
+								<span class={ CredentialRiskTextClass(source.RiskLevel) }>{ HumanizeCredentialRisk(source.RiskLevel) } risk</span>
+								<div class="text-xs text-muted-foreground">Last observed { source.LastObservedAt.Label }</div>
+							</li>
+						}
+					</ul>
+				}
+			</section>
+			if data.HasEvents {
+				<section class="space-y-3">
+					<h2 class="text-base font-semibold">Recent events</h2>
+					<ul class="divide-y border-y">
+						for _, event := range data.Events {
+							<li class="grid items-baseline gap-2 py-3 md:grid-cols-[1fr_2fr_2fr_2fr]">
+								<span class="text-muted-foreground">{ event.ObservedAt.Label }</span>
+								<span>{ HumanizeDiscoverySignalKind(event.SignalKind) }</span>
+								<span hx-disable>{ event.Actor }</span>
+								@scopeValues(event.Scopes)
+							</li>
+						}
+					</ul>
+				</section>
+			}
 		</div>
 	</div>
 }

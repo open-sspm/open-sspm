@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -22,8 +23,9 @@ import (
 func TestHandleDiscoveryAppsFiltersManagedState(t *testing.T) {
 	withCommandSearchTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, q *gen.Queries, h *Handlers) {
 		upsertCommandSearchConnectorConfig(t, ctx, pool, configstore.KindOkta, true, configstore.OktaConfig{
-			Domain: "acme.okta.com",
-			Token:  "token-1",
+			DiscoveryEnabled: true,
+			Domain:           "acme.okta.com",
+			Token:            "token-1",
 		})
 		upsertCommandSearchConnectorConfig(t, ctx, pool, configstore.KindGitHub, true, configstore.GitHubConfig{
 			Org:   "acme",
@@ -73,8 +75,9 @@ func TestHandleDiscoveryAppsFiltersManagedState(t *testing.T) {
 func TestHandleDiscoveryAppsHTMXReturnsResultsShellOnly(t *testing.T) {
 	withCommandSearchTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, q *gen.Queries, h *Handlers) {
 		upsertCommandSearchConnectorConfig(t, ctx, pool, configstore.KindOkta, true, configstore.OktaConfig{
-			Domain: "acme.okta.com",
-			Token:  "token-1",
+			DiscoveryEnabled: true,
+			Domain:           "acme.okta.com",
+			Token:            "token-1",
 		})
 
 		oktaRunID := insertCommandSearchSyncRun(t, ctx, pool, configstore.KindOkta, "acme.okta.com")
@@ -106,7 +109,8 @@ func TestHandleDiscoveryAppsHTMXReturnsResultsShellOnly(t *testing.T) {
 
 		body := rec.Body.String()
 		assertContains(t, body, `id="discovery-apps-results"`)
-		assertContains(t, body, `data-busy-inline-indicator`)
+		assertContains(t, body, "1 result")
+		assertContains(t, body, "All configured discovery sources")
 		assertNotContains(t, body, `data-osspm-askbar`)
 		assertNotContains(t, body, `data-enter-only-query="q"`)
 		assertContains(t, body, `aria-label="View details for Managed GitHub App"`)
@@ -121,20 +125,25 @@ func TestHandleDiscoveryAppGovernanceUpdatePersistsDecisionHistory(t *testing.T)
 			Token: "github-token",
 		})
 
-		runID := insertCommandSearchSyncRun(t, ctx, pool, configstore.KindGitHub, "acme")
-		currentID := insertCommandSearchDiscoveryApp(t, ctx, pool, q, runID, configstore.KindGitHub, "acme", "shadow-app", "Shadow App", "shadow.example.com", "Example", "shadow-app")
-		replacementID := insertCommandSearchDiscoveryApp(t, ctx, pool, q, runID, configstore.KindGitHub, "acme", "approved-app", "Approved App", "approved.example.com", "Example", "approved-app")
+		upsertCommandSearchConnectorConfig(t, ctx, pool, configstore.KindOkta, true, configstore.OktaConfig{
+			Domain: "acme.okta.com", Token: "demo", DiscoveryEnabled: true,
+		})
+		_ = insertCommandSearchSyncRun(t, ctx, pool, configstore.KindGitHub, "acme")
+		runID := insertCommandSearchSyncRun(t, ctx, pool, configstore.KindOkta, "acme.okta.com")
+		currentID := insertCommandSearchDiscoveryApp(t, ctx, pool, q, runID, configstore.KindOkta, "acme.okta.com", "shadow-app", "Shadow App", "shadow.example.com", "Example", "shadow-app")
+		replacementID := insertCommandSearchDiscoveryApp(t, ctx, pool, q, runID, configstore.KindOkta, "acme.okta.com", "approved-app", "Approved App", "approved.example.com", "Example", "approved-app")
 		upsertDiscoveryPrimaryBinding(t, ctx, q, replacementID, configstore.KindGitHub, "acme")
 
 		adminUserID := insertDiscoveryAuthUser(t, ctx, pool, "admin@example.com", "admin")
 		insertCommandSearchIdentity(t, ctx, pool, "human", "owner@example.com", "Owner User")
 		insertCommandSearchIdentity(t, ctx, pool, "human", "reviewer@example.com", "Reviewer User")
 
+		dueDate := time.Now().UTC().AddDate(0, 0, 15).Format("2006-01-02")
 		form := url.Values{
 			"owner_email":             []string{"owner@example.com"},
 			"review_owner_email":      []string{"reviewer@example.com"},
 			"review_disposition":      []string{"replace"},
-			"follow_up_due_date":      []string{"2026-04-20"},
+			"follow_up_due_date":      []string{dueDate},
 			"ticket_ref":              []string{"SEC-123"},
 			"notes":                   []string{"Needs migration"},
 			"replacement_saas_app_id": []string{strconv.FormatInt(replacementID, 10)},
@@ -169,8 +178,8 @@ func TestHandleDiscoveryAppGovernanceUpdatePersistsDecisionHistory(t *testing.T)
 		if row.ReviewOwnerPrimaryEmail != "reviewer@example.com" {
 			t.Fatalf("review owner email = %q, want reviewer@example.com", row.ReviewOwnerPrimaryEmail)
 		}
-		if !row.FollowUpDueDate.Valid || row.FollowUpDueDate.Time.UTC().Format("2006-01-02") != "2026-04-20" {
-			t.Fatalf("follow-up date = %+v, want 2026-04-20", row.FollowUpDueDate)
+		if !row.FollowUpDueDate.Valid || row.FollowUpDueDate.Time.UTC().Format("2006-01-02") != dueDate {
+			t.Fatalf("follow-up date = %+v, want %s", row.FollowUpDueDate, dueDate)
 		}
 		if row.TicketRef != "SEC-123" || row.Notes != "Needs migration" {
 			t.Fatalf("ticket/notes = %q/%q, want SEC-123/Needs migration", row.TicketRef, row.Notes)
@@ -491,10 +500,14 @@ func TestHandleDiscoveryReplacementCandidatesOnlyReturnsManagedAlternatives(t *t
 			Token: "github-token",
 		})
 
-		runID := insertCommandSearchSyncRun(t, ctx, pool, configstore.KindGitHub, "acme")
-		currentID := insertCommandSearchDiscoveryApp(t, ctx, pool, q, runID, configstore.KindGitHub, "acme", "current-app", "Current App", "current.example.com", "Example", "current-app")
-		managedID := insertCommandSearchDiscoveryApp(t, ctx, pool, q, runID, configstore.KindGitHub, "acme", "approved-app", "Approved App", "approved.example.com", "Example", "approved-app")
-		_ = insertCommandSearchDiscoveryApp(t, ctx, pool, q, runID, configstore.KindGitHub, "acme", "reference-app", "Reference App", "reference.example.com", "Example", "reference-app")
+		upsertCommandSearchConnectorConfig(t, ctx, pool, configstore.KindOkta, true, configstore.OktaConfig{
+			Domain: "acme.okta.com", Token: "demo", DiscoveryEnabled: true,
+		})
+		_ = insertCommandSearchSyncRun(t, ctx, pool, configstore.KindGitHub, "acme")
+		runID := insertCommandSearchSyncRun(t, ctx, pool, configstore.KindOkta, "acme.okta.com")
+		currentID := insertCommandSearchDiscoveryApp(t, ctx, pool, q, runID, configstore.KindOkta, "acme.okta.com", "current-app", "Current App", "current.example.com", "Example", "current-app")
+		managedID := insertCommandSearchDiscoveryApp(t, ctx, pool, q, runID, configstore.KindOkta, "acme.okta.com", "approved-app", "Approved App", "approved.example.com", "Example", "approved-app")
+		_ = insertCommandSearchDiscoveryApp(t, ctx, pool, q, runID, configstore.KindOkta, "acme.okta.com", "reference-app", "Reference App", "reference.example.com", "Example", "reference-app")
 		upsertDiscoveryPrimaryBinding(t, ctx, q, managedID, configstore.KindGitHub, "acme")
 
 		target := "http://example.com/discovery/apps/replacement-candidates?q=app&exclude_id=" + strconv.FormatInt(currentID, 10)

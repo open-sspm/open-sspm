@@ -105,17 +105,14 @@ type CredentialArtifactListItem struct {
 	VersionCount   int64
 }
 
-// CredentialsSummary holds lineage-grouped operator counts for the stat strip
-// and segment chips on /credentials. Scoped by source/q/credential_kind so the
+// CredentialsSummary holds counts of credential lineages for the filters on /credentials. Scoped by source/q/credential_kind so the
 // numbers reflect the population the user is actually browsing.
 type CredentialsSummary struct {
 	Total           int64
 	Active          int64
 	Critical        int64
 	High            int64
-	Warning         int64
 	PendingApproval int64
-	AssetCount      int64
 }
 
 type CredentialsViewData struct {
@@ -147,6 +144,9 @@ type CredentialArtifactSummaryView struct {
 	ApprovedBy         string
 	ApprovedByHref     string
 	AssetHref          string
+	AssetName          string
+	AssetOwners        []string
+	LikelyOwners       bool
 }
 
 type CredentialRiskFinding struct {

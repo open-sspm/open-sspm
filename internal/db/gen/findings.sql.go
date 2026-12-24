@@ -543,6 +543,9 @@ WITH active_rulesets AS (
     rs.id,
     rs.key,
     rs.name,
+    rs.description,
+    rs.source,
+    rs.source_version,
     trim(rs.scope_kind)::text AS scope_kind,
     trim(COALESCE(rs.connector_kind, ''))::text AS connector_kind
   FROM rulesets rs
@@ -589,7 +592,7 @@ rule_states AS (
     rs.scope_kind,
     rs.connector_kind,
     cra.severity,
-    (cra.current_evaluated_at IS NOT NULL) AS evaluated,
+    cra.current_evaluated_at AS evaluated_at,
     CASE
       WHEN COALESCE(cra.source_count, 0) = 0 THEN 'unknown'
       WHEN COALESCE(cra.fail_count, 0) > 0 THEN 'fail'
@@ -608,7 +611,7 @@ rule_states AS (
     rs.scope_kind,
     rs.connector_kind,
     lower(trim(r.severity)) AS severity,
-    (f.last_seen_at IS NOT NULL) AS evaluated,
+    f.last_seen_at AS evaluated_at,
     COALESCE(NULLIF(f.output #>> '{rule_result,status}', ''), 'unknown') AS status
   FROM active_rulesets rs
   JOIN rules r ON r.ruleset_id = rs.id AND r.is_active = true
@@ -625,38 +628,46 @@ SELECT
   rs.name::text AS ruleset_name,
   rs.scope_kind::text AS scope_kind,
   rs.connector_kind::text AS connector_kind,
+  rs.description::text AS description,
+  rs.source::text AS source,
+  rs.source_version::text AS source_version,
+  max(st.evaluated_at)::timestamptz AS last_evaluated_at,
   count(st.status)::bigint AS total_rules,
-  count(st.status) FILTER (WHERE st.evaluated)::bigint AS evaluated_rules,
-  count(st.status) FILTER (WHERE st.evaluated AND st.status = 'pass')::bigint AS passed_rules,
-  count(st.status) FILTER (WHERE st.evaluated AND st.status = 'fail')::bigint AS open_fail,
-  count(st.status) FILTER (WHERE st.evaluated AND st.status = 'fail' AND st.severity IN ('critical', 'cat i', 'cat 1'))::bigint AS critical_fail,
-  count(st.status) FILTER (WHERE st.evaluated AND st.status = 'fail' AND st.severity IN ('high', 'cat ii', 'cat 2'))::bigint AS high_fail,
-  count(st.status) FILTER (WHERE st.evaluated AND st.status = 'fail' AND st.severity IN ('medium', 'cat iii', 'cat 3'))::bigint AS medium_fail,
-  count(st.status) FILTER (WHERE st.evaluated AND st.status = 'fail' AND st.severity = 'low')::bigint AS low_fail,
-  count(st.status) FILTER (WHERE st.evaluated AND st.status = 'fail' AND st.severity NOT IN ('critical', 'cat i', 'cat 1', 'high', 'cat ii', 'cat 2', 'medium', 'cat iii', 'cat 3', 'low'))::bigint AS info_fail
+  count(st.status) FILTER (WHERE st.evaluated_at IS NOT NULL)::bigint AS evaluated_rules,
+  count(st.status) FILTER (WHERE st.evaluated_at IS NOT NULL AND st.status = 'pass')::bigint AS passed_rules,
+  count(st.status) FILTER (WHERE st.evaluated_at IS NOT NULL AND st.status = 'fail')::bigint AS open_fail,
+  count(st.status) FILTER (WHERE st.evaluated_at IS NOT NULL AND st.status = 'fail' AND st.severity IN ('critical', 'cat i', 'cat 1'))::bigint AS critical_fail,
+  count(st.status) FILTER (WHERE st.evaluated_at IS NOT NULL AND st.status = 'fail' AND st.severity IN ('high', 'cat ii', 'cat 2'))::bigint AS high_fail,
+  count(st.status) FILTER (WHERE st.evaluated_at IS NOT NULL AND st.status = 'fail' AND st.severity IN ('medium', 'cat iii', 'cat 3'))::bigint AS medium_fail,
+  count(st.status) FILTER (WHERE st.evaluated_at IS NOT NULL AND st.status = 'fail' AND st.severity = 'low')::bigint AS low_fail,
+  count(st.status) FILTER (WHERE st.evaluated_at IS NOT NULL AND st.status = 'fail' AND st.severity NOT IN ('critical', 'cat i', 'cat 1', 'high', 'cat ii', 'cat 2', 'medium', 'cat iii', 'cat 3', 'low'))::bigint AS info_fail
 FROM active_rulesets rs
 LEFT JOIN rule_states st ON st.ruleset_key = rs.key
-GROUP BY rs.key, rs.name, rs.scope_kind, rs.connector_kind
+GROUP BY rs.key, rs.name, rs.scope_kind, rs.connector_kind, rs.description, rs.source, rs.source_version
 ORDER BY rs.key
 `
 
 type ListFindingRulesetSummariesRow struct {
-	RulesetKey     string `json:"ruleset_key"`
-	RulesetName    string `json:"ruleset_name"`
-	ScopeKind      string `json:"scope_kind"`
-	ConnectorKind  string `json:"connector_kind"`
-	TotalRules     int64  `json:"total_rules"`
-	EvaluatedRules int64  `json:"evaluated_rules"`
-	PassedRules    int64  `json:"passed_rules"`
-	OpenFail       int64  `json:"open_fail"`
-	CriticalFail   int64  `json:"critical_fail"`
-	HighFail       int64  `json:"high_fail"`
-	MediumFail     int64  `json:"medium_fail"`
-	LowFail        int64  `json:"low_fail"`
-	InfoFail       int64  `json:"info_fail"`
+	RulesetKey      string             `json:"ruleset_key"`
+	RulesetName     string             `json:"ruleset_name"`
+	ScopeKind       string             `json:"scope_kind"`
+	ConnectorKind   string             `json:"connector_kind"`
+	Description     string             `json:"description"`
+	Source          string             `json:"source"`
+	SourceVersion   string             `json:"source_version"`
+	LastEvaluatedAt pgtype.Timestamptz `json:"last_evaluated_at"`
+	TotalRules      int64              `json:"total_rules"`
+	EvaluatedRules  int64              `json:"evaluated_rules"`
+	PassedRules     int64              `json:"passed_rules"`
+	OpenFail        int64              `json:"open_fail"`
+	CriticalFail    int64              `json:"critical_fail"`
+	HighFail        int64              `json:"high_fail"`
+	MediumFail      int64              `json:"medium_fail"`
+	LowFail         int64              `json:"low_fail"`
+	InfoFail        int64              `json:"info_fail"`
 }
 
-// Single-query dashboard summary across all active rulesets, avoiding N+1
+// Single-query posture and findings summary across all active rulesets, avoiding N+1
 // per-ruleset queries and avoiding transferring rules.definition_json blobs.
 func (q *Queries) ListFindingRulesetSummaries(ctx context.Context) ([]ListFindingRulesetSummariesRow, error) {
 	rows, err := q.db.Query(ctx, listFindingRulesetSummaries)
@@ -672,6 +683,10 @@ func (q *Queries) ListFindingRulesetSummaries(ctx context.Context) ([]ListFindin
 			&i.RulesetName,
 			&i.ScopeKind,
 			&i.ConnectorKind,
+			&i.Description,
+			&i.Source,
+			&i.SourceVersion,
+			&i.LastEvaluatedAt,
 			&i.TotalRules,
 			&i.EvaluatedRules,
 			&i.PassedRules,

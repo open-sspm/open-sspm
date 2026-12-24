@@ -6,10 +6,7 @@ package views
 // The children slot is rendered as the right-hand action group.
 templ AskBar(cfg AskBarConfig) {
 	<div
-		class={ templ.Classes(
-			"osspm-askbar-container",
-			templ.KV("osspm-askbar-container-with-hints", len(cfg.GrammarHints) > 0),
-		) }
+		class="osspm-askbar-container"
 		data-osspm-askbar
 		data-osspm-askbar-config={ AskBarConfigJSON(cfg) }
 	>

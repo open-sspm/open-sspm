@@ -63,22 +63,9 @@ func (h *Handlers) HandleDiscoveryApps(c *echo.Context) error {
 
 	ctx := c.Request().Context()
 	isPartial := isHX(c) && isHXTarget(c, "discovery-apps-results")
-	var (
-		layout    viewmodels.LayoutData
-		stateView connectorStateView
-		err       error
-	)
-	if isPartial {
-		stateView, err = h.LoadConnectorStateView(ctx)
-		if err != nil {
-			return h.RenderError(c, err)
-		}
-		layout = h.PartialLayoutData(c, "Apps & Discovery")
-	} else {
-		layout, stateView, err = h.LayoutData(ctx, c, "Apps & Discovery")
-		if err != nil {
-			return h.RenderError(c, err)
-		}
+	layout, stateView, err := h.inventoryLayout(ctx, c, "Apps & Discovery", isPartial, configstore.KindOkta, configstore.KindEntra, configstore.KindGoogleWorkspace)
+	if err != nil {
+		return h.RenderError(c, err)
 	}
 
 	sourceOptions := discoverySourceOptions(stateView)
@@ -208,7 +195,7 @@ func (h *Handlers) HandleDiscoveryHotspots(c *echo.Context) error {
 	addVary(c, "HX-Request", "HX-Target")
 
 	ctx := c.Request().Context()
-	layout, stateView, err := h.LayoutData(ctx, c, "Discovery Hotspots")
+	layout, stateView, err := h.inventoryLayout(ctx, c, "Discovery Hotspots", isHX(c) && isHXTarget(c, "discovery-hotspots-results"), configstore.KindOkta, configstore.KindEntra, configstore.KindGoogleWorkspace)
 	if err != nil {
 		return h.RenderError(c, err)
 	}
@@ -225,17 +212,19 @@ func (h *Handlers) HandleDiscoveryHotspots(c *echo.Context) error {
 		return h.RenderError(c, err)
 	}
 
-	items := make([]viewmodels.DiscoveryHotspotItem, 0, len(rows))
+	items := make([]viewmodels.DiscoveryAppListItem, 0, len(rows))
 	for _, row := range rows {
 		displayName := strings.TrimSpace(row.DisplayName)
 		if displayName == "" {
 			displayName = strings.TrimSpace(row.CanonicalKey)
 		}
-		domainLabel, _ := discoveryAppSecondaryLabels(displayName, row.PrimaryDomain, row.VendorName)
-		items = append(items, viewmodels.DiscoveryHotspotItem{
+		domainLabel, vendorLabel := discoveryAppSecondaryLabels(displayName, row.PrimaryDomain, row.VendorName)
+		items = append(items, viewmodels.DiscoveryAppListItem{
 			ID:                     row.ID,
 			DisplayName:            displayName,
 			Domain:                 domainLabel,
+			VendorName:             vendorLabel,
+			LastSeen:               calendarDateDisplay(row.LastSeenAt),
 			ManagedState:           strings.TrimSpace(row.ManagedState),
 			RiskScore:              row.RiskScore,
 			RiskLevel:              strings.TrimSpace(row.RiskLevel),
@@ -256,7 +245,24 @@ func (h *Handlers) HandleDiscoveryHotspots(c *echo.Context) error {
 		Query:         queryState,
 		Items:         items,
 		HasItems:      len(items) > 0,
-		EmptyStateMsg: "No discovery hotspots are currently above the high-risk threshold.",
+		EmptyStateMsg: "No high or critical risk apps in this source selection.",
+		Limit:         discoveryHotspotsLimit,
+	}
+	if len(items) > 0 {
+		data.CommonRisk = items[0].RiskLevel
+		data.CommonManagement = items[0].ManagedState
+		data.CommonDecision = items[0].ReviewDisposition
+		for _, item := range items[1:] {
+			if item.RiskLevel != data.CommonRisk {
+				data.CommonRisk = ""
+			}
+			if item.ManagedState != data.CommonManagement {
+				data.CommonManagement = ""
+			}
+			if item.ReviewDisposition != data.CommonDecision {
+				data.CommonDecision = ""
+			}
+		}
 	}
 
 	if isHX(c) && isHXTarget(c, "discovery-hotspots-results") {
@@ -405,7 +411,7 @@ func (h *Handlers) validateDiscoveryGovernanceUpdate(ctx context.Context, summar
 	if discoveryDispositionRequiresOwner(form.reviewDispositionInput) && !identityRefs.ownerIdentityID.Valid {
 		return validated, &viewmodels.AlertViewData{
 			Title:       "Owner required",
-			Message:     "Assign an accountable owner before saving this disposition.",
+			Message:     "Enter the app owner’s email before saving this decision.",
 			Destructive: true,
 		}, nil
 	}
@@ -431,7 +437,7 @@ func (h *Handlers) validateDiscoveryGovernanceUpdate(ctx context.Context, summar
 		if form.replacementSaaSAppIDInput <= 0 {
 			return validated, &viewmodels.AlertViewData{
 				Title:       "Replacement required",
-				Message:     "Choose a managed replacement app before saving a replace decision.",
+				Message:     "Search for a managed app and select it as the replacement.",
 				Destructive: true,
 			}, nil
 		}
@@ -1018,12 +1024,16 @@ func discoveryReplacementCandidateItem(id int64, displayName, domain, vendorName
 	}
 }
 
-func summarizeDiscoveryScopes(raw []byte) string {
+func discoveryScopeValues(raw []byte) []string {
 	scopes := make([]string, 0, 8)
 	if len(raw) > 0 {
 		_ = json.Unmarshal(raw, &scopes)
 	}
-	scopes = discovery.NormalizeScopes(scopes)
+	return discovery.NormalizeScopes(scopes)
+}
+
+func summarizeDiscoveryScopes(raw []byte) string {
+	scopes := discoveryScopeValues(raw)
 	if len(scopes) == 0 {
 		return "—"
 	}

@@ -17,8 +17,22 @@ type PaginatedListPageData struct {
 }
 
 type SourceAccountsNeedingAnchorPageData struct {
+	ConnectorName string
+	SourceKind    string
+	SourceName    string
+	ResultsID     string
 	PaginatedListPageData
 	Users    []gen.Account
 	Query    querystate.BasicListQuery
 	HasUsers bool
+}
+
+type LinkTargetsViewData struct {
+	Layout       LayoutData
+	Account      gen.GetManualLinkAccountRow
+	AccountLabel string
+	QueueHref    string
+	Search       string
+	Targets      []gen.ListManualLinkTargetsRow
+	More         bool
 }

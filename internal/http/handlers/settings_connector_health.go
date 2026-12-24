@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -263,6 +264,22 @@ func (h *Handlers) HandleConnectorHealthErrorDetails(c *echo.Context) error {
 		HasRows:       len(viewRows) > 0,
 	}
 
+	if !data.HasRows {
+		rollups, err := h.Q.GetSyncRunRollupsForSources(c.Request().Context(), gen.GetSyncRunRollupsForSourcesParams{
+			SourceKinds: sourceKinds,
+			SourceNames: slices.Repeat([]string{sourceName}, len(sourceKinds)),
+			RunModes:    runModes,
+		})
+		if err != nil {
+			return h.RenderError(c, err)
+		}
+		for _, row := range rollups {
+			last := relativeWithTitleDisplay(time.Now(), row.LastSuccessAt, "Never", "")
+			data.LastSuccess = append(data.LastSuccess, viewmodels.ConnectorHealthItemLane{
+				Label: connectorHealthLaneLabel(row.RunMode), LastSuccess: last.Label,
+			})
+		}
+	}
 	return h.RenderComponent(c, views.ConnectorHealthErrorDetailsDialog(data))
 }
 
@@ -322,21 +339,27 @@ func buildConnectorHealthViewData(cfg config.Config, q *gen.Queries, ctx context
 	}
 
 	items := make([]viewmodels.ConnectorHealthItem, 0, len(states))
-	var (
-		enabledTotal        int
-		healthyCount        int
-		degradedCount       int
-		stuckCount          int
-		staleCount          int
-		neverSyncedCount    int
-		needsAttentionCount int
-	)
+	var healthyCount int
+	var warnings []string
 
 	for _, st := range states {
 		kind := strings.TrimSpace(st.Definition.Kind())
 		displayName := strings.TrimSpace(st.Definition.DisplayName())
 		if displayName == "" {
 			displayName = kind
+		}
+		if strings.TrimSpace(st.ConfigError) != "" {
+			data.UnreadableConnectors = append(data.UnreadableConnectors, displayName)
+			if st.Enabled {
+				data.EnabledCount++
+				data.NeedsAttentionCount++
+			}
+			items = append(items, viewmodels.ConnectorHealthItem{
+				Kind: kind, Name: displayName,
+				StatusLabel: "Can’t read configuration", StatusClass: badgeClassDanger(),
+				LastSuccessLabel: "Unavailable", LastRunLabel: "—", SuccessRate7d: "—", AvgDuration7d: "—",
+			})
+			continue
 		}
 		sourceName := strings.TrimSpace(st.SourceName)
 
@@ -403,50 +426,68 @@ func buildConnectorHealthViewData(cfg config.Config, q *gen.Queries, ctx context
 		items = append(items, item)
 
 		if res.countsAsEnabled {
-			enabledTotal++
-			switch res.status {
-			case connectorHealthHealthy:
+			data.EnabledCount++
+			if res.status == connectorHealthHealthy {
 				healthyCount++
-			case connectorHealthDegraded:
-				degradedCount++
-			case connectorHealthStuck:
-				stuckCount++
-			case connectorHealthStale:
-				staleCount++
-			case connectorHealthNeverSynced:
-				neverSyncedCount++
 			}
 			if res.needsAttention {
-				needsAttentionCount++
+				data.NeedsAttentionCount++
+				messages, destructive := connectorHealthWarnings(displayName, laneResults)
+				warnings = append(warnings, messages...)
+				data.WarningDestructive = data.WarningDestructive || destructive
 			}
 		}
 	}
 
 	data.Items = items
-	data.NeedsAttentionCount = needsAttentionCount
-
-	if enabledTotal == 0 {
-		data.SummaryLabel = "0 enabled"
-		return data, nil
-	}
-
-	data.SummaryLabel = fmt.Sprintf("%d enabled · %d healthy · %d need attention", enabledTotal, healthyCount, needsAttentionCount)
-
-	if stuckCount > 0 {
-		data.ShowWarning = true
+	data.SummaryLabel = fmt.Sprintf("%d enabled · %d healthy · %d requiring attention", data.EnabledCount, healthyCount, data.NeedsAttentionCount)
+	if n := len(data.UnreadableConnectors); n > 0 {
+		data.SummaryLabel += fmt.Sprintf(" · %d unreadable", n)
+		warnings = append(warnings, "Can’t read configuration for "+strings.Join(data.UnreadableConnectors, ", ")+". Check the connector settings and encryption key.")
 		data.WarningDestructive = true
-		data.WarningMessage = "Some enabled connectors have syncs stuck in a running state. Health and freshness indicators may be misleading until those runs are resolved."
-	} else if staleCount+neverSyncedCount > 0 {
-		data.ShowWarning = true
-		data.WarningDestructive = true
-		data.WarningMessage = "Some enabled connectors have not successfully synced within the expected window. Data from those connectors may be stale."
-	} else if degradedCount > 0 {
-		data.ShowWarning = true
-		data.WarningDestructive = false
-		data.WarningMessage = "Some enabled connectors are failing. Data may be incomplete until the next successful sync."
 	}
-
+	data.ShowWarning = len(warnings) > 0
+	data.WarningMessage = strings.Join(warnings, " ")
 	return data, nil
+}
+
+// Group lanes only when they have the same problem and displayed age.
+func connectorHealthWarnings(name string, lanes []connectorHealthLaneResult) ([]string, bool) {
+	var problems []string
+	affected := make(map[string][]string)
+	destructive := false
+	for _, lane := range lanes {
+		r := lane.result
+		if !r.needsAttention {
+			continue
+		}
+		var problem string
+		switch r.status {
+		case connectorHealthStale:
+			problem = " last synced " + r.lastSuccessLabel
+		case connectorHealthNeverSynced:
+			problem = " has never synced"
+		case connectorHealthStuck:
+			problem = " has a stuck sync"
+		case connectorHealthDegraded:
+			problem = " failed its latest sync"
+		default:
+			continue
+		}
+		if _, ok := affected[problem]; !ok {
+			problems = append(problems, problem)
+		}
+		affected[problem] = append(affected[problem], strings.ToLower(lane.lane.label))
+		destructive = destructive || r.status != connectorHealthDegraded
+	}
+	for i, problem := range problems {
+		message := name + problem
+		if len(lanes) > 1 {
+			message += " (" + strings.Join(affected[problem], " and ") + ")"
+		}
+		problems[i] = message + "."
+	}
+	return problems, destructive
 }
 
 func connectorSyncKind(connectorKind string) string {

@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"strings"
+	"time"
 
 	"github.com/labstack/echo/v5"
 	"github.com/open-sspm/open-sspm/internal/connectors/registry"
@@ -22,9 +23,30 @@ func (h *Handlers) HandleGlobalView(c *echo.Context) error {
 		return h.RenderError(c, err)
 	}
 
+	runs, err := h.Q.ListLatestSuccessfulSyncRunsBySource(ctx)
+	if err != nil {
+		return h.RenderError(c, err)
+	}
+	now := time.Now()
+	latest := make(map[string]viewmodels.TimeDisplay, len(runs))
+	for _, run := range runs {
+		latest[sourceKey(run.SourceKind, run.SourceName)] = relativeWithTitleDisplay(now, run.LastSuccessAt, "Never", "")
+	}
 	cards := make([]viewmodels.GlobalViewAppCard, 0, len(states))
 	for _, state := range states {
-		cards = append(cards, h.buildGlobalViewCard(state))
+		card := h.buildGlobalViewCard(state)
+		if card.IsActive {
+			card.LastSync = latest[sourceKey(querySourceKind(card.Kind), state.SourceName)]
+			if card.LastSync.Label == "" {
+				card.LastSync.Label = "Never"
+			}
+		} else if !layout.IsAdmin {
+			card.PrimaryHref = ""
+		} else if state.ConfigError != "" {
+			card.PrimaryHref = "/settings/connectors"
+			card.PrimaryLabel = "Check settings"
+		}
+		cards = append(cards, card)
 	}
 
 	data := viewmodels.GlobalViewData{
@@ -44,45 +66,14 @@ func (h *Handlers) buildGlobalViewCard(state registry.ConnectorState) viewmodels
 	return viewmodels.GlobalViewAppCard{
 		Kind:           def.Kind(),
 		Name:           def.DisplayName(),
-		CategoryLabel:  globalViewCategoryLabel(def.Role()),
 		Subtitle:       presenter.Subtitle(),
 		StatusLabel:    state.StatusLabel(),
 		StatusClass:    presenter.StatusClass(),
 		IsActive:       active,
-		ShowScore:      active,
-		ScoreLabel:     state.ScoreLabel(),
-		ScoreValue:     state.CoverageScore(),
-		Metrics:        filterStatusKV(presenter.MetricsKV()),
+		Coverage:       presenter.Coverage(),
 		PrimaryHref:    presenter.PrimaryHref(),
 		PrimaryLabel:   presenter.PrimaryLabel(),
 		SecondaryHref:  presenter.SecondaryHref(),
 		SecondaryLabel: presenter.SecondaryLabel(),
 	}
-}
-
-func globalViewCategoryLabel(role registry.IntegrationRole) string {
-	switch role {
-	case registry.RoleIdP:
-		return "Identity provider"
-	default:
-		return "Application connector"
-	}
-}
-
-// filterStatusKV removes rows that duplicate the section-level state framing,
-// and drops entries with empty/placeholder values.
-func filterStatusKV(items []viewmodels.GlobalViewKV) []viewmodels.GlobalViewKV {
-	out := make([]viewmodels.GlobalViewKV, 0, len(items))
-	for _, kv := range items {
-		label := strings.ToLower(strings.TrimSpace(kv.Label))
-		value := strings.TrimSpace(kv.Value)
-		if label == "status" {
-			continue
-		}
-		if value == "" || value == "—" || value == "-" {
-			continue
-		}
-		out = append(out, kv)
-	}
-	return out
 }

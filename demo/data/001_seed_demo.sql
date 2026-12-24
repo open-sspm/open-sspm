@@ -445,7 +445,7 @@ WITH
       AND expired_at IS NULL
   ),
   g AS (
-    SELECT id, external_id
+    SELECT id, external_id, name
     FROM okta_groups
     WHERE external_id LIKE '00g_demo_%'
       AND source_kind = 'okta'

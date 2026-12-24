@@ -11,17 +11,29 @@ func DashboardAttentionCards(data viewmodels.DashboardViewData) []KPICard {
 	credentials := data.CredentialsAttention
 	connectors := data.ConnectorsNeedingAttention
 
-	connectorCaption := "all enabled connectors healthy"
-	if connectors > 0 {
-		connectorCaption = "enabled connectors need attention"
+	connectorCaption := "enabled connectors need attention"
+	if data.EnabledConnectorCount == 0 {
+		connectorCaption = "no enabled connectors"
+	} else if connectors == 1 {
+		connectorCaption = "enabled connector needs attention"
+	} else if n := int64(len(data.Layout.UnreadableConnectors)); connectors == 0 && n > 0 {
+		connectorCaption = "sync issues · " + FormatInt64(n) + " unreadable " + Pluralize(n, "configuration", "configurations")
+	} else if connectors == 0 {
+		connectorCaption = "all enabled connectors healthy"
+	}
+	health := KPICard{
+		Label: "Connector health", Metric: FormatInt64(connectors),
+		MetricTone: kpiToneFromCount(connectors, "danger"), Caption: connectorCaption,
+	}
+	if data.Layout.IsAdmin {
+		health.Href = "/settings/connector-health"
 	}
 
 	return []KPICard{
 		{
-			Label:      "Credentials to rotate",
-			Metric:     FormatInt64(credentials.Total),
+			Label:      "Critical or high credentials",
+			Metric:     dashboardCount(credentials.Total, data.ProgrammaticAvailable),
 			MetricTone: kpiToneFromCount(credentials.Total, "danger"),
-			Caption:    "need rotation or approval",
 			Breakdown: []KPIBreakdownSegment{
 				{Label: "critical", Count: credentials.Critical, Tone: "critical"},
 				{Label: "high", Count: credentials.High, Tone: "warn"},
@@ -29,91 +41,26 @@ func DashboardAttentionCards(data viewmodels.DashboardViewData) []KPICard {
 			Href: "/credentials?risk_level=critical%2Chigh",
 		},
 		{
-			Label:      "Apps to review",
-			Metric:     FormatInt64(data.UnreviewedDiscoveryApps),
+			Label:      "Unreviewed apps",
+			Metric:     dashboardCount(data.UnreviewedDiscoveryApps, data.DiscoveryAvailable),
 			MetricTone: kpiToneFromCount(data.UnreviewedDiscoveryApps, "warn"),
-			Caption:    "discovered apps are unreviewed",
 			Href:       "/discovery/apps?review_state=unreviewed",
 		},
 		{
-			Label:      "Suspended identities",
-			Metric:     FormatInt64(data.SuspendedHumanIdentities),
+			Label:      "Suspended people",
+			Metric:     dashboardCount(data.SuspendedHumanIdentities, data.IdentityAvailable),
 			MetricTone: kpiToneFromCount(data.SuspendedHumanIdentities, "warn"),
-			Caption:    "human identities to review",
 			Href:       "/identities?identity_type=human&status=suspended",
 		},
-		{
-			Label:      "Connector health",
-			Metric:     FormatInt64(connectors),
-			MetricTone: kpiToneFromCount(connectors, "danger"),
-			Caption:    connectorCaption,
-			Href:       "/settings/connector-health",
-		},
+		health,
 	}
 }
 
-// CredentialsKPICards builds the three KPI cards above the credentials list.
-func CredentialsKPICards(data viewmodels.CredentialsViewData) []KPICard {
-	q := data.Query
-	s := data.Summary
-
-	inScopeActive := credentialsActiveSegmentSelected(q)
-	needsActionActive := q.RiskLevel == "critical,high"
-	pendingActive := q.Status == "pending_approval"
-	needsActionCount := s.Critical + s.High + s.Warning
-
-	return []KPICard{
-		{
-			Label:      "Needs action",
-			Metric:     FormatInt64(needsActionCount),
-			MetricTone: kpiToneFromCount(needsActionCount, "danger"),
-			Caption:    "credentials need a rotation or approval",
-			Breakdown: []KPIBreakdownSegment{
-				{Label: "critical", Count: s.Critical, Tone: "critical"},
-				{Label: "high", Count: s.High, Tone: "warn"},
-				{Label: "warning", Count: s.Warning, Tone: "neutral"},
-			},
-			Href:     q.SegmentCritical().Href(),
-			HxTarget: "#credentials-results",
-			Active:   needsActionActive,
-		},
-		{
-			Label:    "In scope",
-			Metric:   FormatInt64(s.Total),
-			Caption:  credentialsInScopeCaption(s.AssetCount),
-			Trend:    credentialsInScopeTrend(s.Total, s.Active),
-			Href:     q.SegmentActive().Href(),
-			HxTarget: "#credentials-results",
-			Active:   inScopeActive,
-		},
-		{
-			Label:      "Pending approval",
-			Metric:     FormatInt64(s.PendingApproval),
-			MetricTone: kpiToneFromCount(s.PendingApproval, "warn"),
-			Caption:    credentialsPendingCaption(s.PendingApproval),
-			Href:       q.SegmentPendingApproval().Href(),
-			HxTarget:   "#credentials-results",
-			Active:     pendingActive,
-		},
+func dashboardCount(count int64, available bool) string {
+	if !available {
+		return "Unavailable"
 	}
-}
-
-func credentialsInScopeCaption(assetCount int64) string {
-	if assetCount > 0 {
-		return "across " + FormatInt64(assetCount) + " assets"
-	}
-	return "across configured assets"
-}
-
-func credentialsInScopeTrend(total, active int64) string {
-	if total > active {
-		return FormatInt64(total-active) + " expired"
-	}
-	return ""
-}
-
-func credentialsPendingCaption(_ int64) string {
-	return "awaiting review"
+	return FormatInt64(count)
 }
 
 func kpiToneFromCount(count int64, tone string) string {

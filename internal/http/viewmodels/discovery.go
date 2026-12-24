@@ -36,30 +36,17 @@ type DiscoveryAppsViewData struct {
 	HasItems      bool
 }
 
-type DiscoveryHotspotItem struct {
-	ID                     int64
-	DisplayName            string
-	Domain                 string
-	ManagedState           string
-	RiskScore              int32
-	RiskLevel              string
-	Owner                  string
-	ReviewOwner            string
-	ReviewDisposition      string
-	FollowUpDueDate        TimeDisplay
-	IsFollowUpOverdue      bool
-	ReplacementDisplayName string
-	TicketRef              string
-	Actors30d              int64
-}
-
 type DiscoveryHotspotsViewData struct {
-	Layout        LayoutData
-	SourceOptions []DiscoverySourceOption
-	Query         querystate.DiscoveryHotspotsQuery
-	Items         []DiscoveryHotspotItem
-	HasItems      bool
-	EmptyStateMsg string
+	Layout           LayoutData
+	SourceOptions    []DiscoverySourceOption
+	Query            querystate.DiscoveryHotspotsQuery
+	Items            []DiscoveryAppListItem
+	Limit            int
+	CommonRisk       string
+	CommonManagement string
+	CommonDecision   string
+	HasItems         bool
+	EmptyStateMsg    string
 }
 
 type DiscoverySourceEvidenceItem struct {

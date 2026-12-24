@@ -15,295 +15,226 @@ templ FindingsRuleMutationResponse(data viewmodels.FindingsRuleViewData) {
 
 templ FindingsRuleShell(data viewmodels.FindingsRuleViewData) {
 	{{ mutationAttrs := MutationFormAttrs() }}
-	{{ disableConfirmation := ConfirmAttrs(ConfirmConfig{
-		Title: "Disable ruleset?",
-		Body: "Disabling forces every rule in this ruleset to report not-applicable.",
-		AcceptLabel: "Disable",
-		Tone: ConfirmToneWarning,
-	}) }}
-	<div id="findings-rule-shell" class="min-w-0 space-y-6">
-		if data.Alert != nil {
-			@Alert(data.Alert.Title, data.Alert.Destructive) {
-				<p>{ data.Alert.Message }</p>
-			}
+	<div id="findings-rule-shell" class="mx-auto max-w-5xl space-y-7 wrap-anywhere">
+		if !data.Layout.IsAdmin || (!data.EditingAttestation && !data.EditingOverride) {
+			@formAlert(data.Alert)
 		}
-
-		<div class="grid gap-6 lg:grid-cols-3">
-			<article class="osspm-detail-section lg:col-span-1">
-				<header>
-					<h2>Rule</h2>
-					<p class="text-muted-foreground">{ data.RuleKey }</p>
-				</header>
-				<section class="space-y-3">
-					<div class="space-y-1">
-						<div class="font-medium">{ data.RuleTitle }</div>
-						if data.RuleSummary != "" {
-							<div class="text-sm text-muted-foreground">{ data.RuleSummary }</div>
-						}
-					</div>
-
-					<div class="flex flex-wrap gap-x-4 gap-y-1 text-sm">
-						<span class={ templ.Classes("font-medium", RuleSeverityTextClass(data.RuleSeverity)) }>{ humanizeToken(data.RuleSeverity) }</span>
-						<span class={ templ.Classes("font-medium", RuleMonitoringTextClass(data.MonitoringStatus)) }>{ humanizeToken(data.MonitoringStatus) }</span>
-					</div>
-
-					if data.MonitoringReason != "" {
-						<p class="text-sm text-muted-foreground">{ data.MonitoringReason }</p>
+		<header class="space-y-3 border-b pb-5">
+			<a href={ data.Ruleset.Href } class="text-sm text-muted-foreground hover:underline">← { data.Ruleset.Name }</a>
+			<div class="flex flex-wrap items-baseline gap-3">
+				<h1 class="min-w-0 flex-1 basis-72 text-2xl font-semibold leading-tight tracking-tight">
+					if data.RuleTitle!="" && data.RuleTitle!=data.RuleKey {
+						{ data.RuleTitle }
+					} else if data.RuleSummary!="" && data.RuleSummary!=data.RuleKey {
+						{ data.RuleSummary }
+					} else {
+						{ data.RuleKey }
 					}
-
-						if data.SourceName != "" {
-							<div class="text-sm text-muted-foreground">
-								<span class="font-medium text-foreground">Source:</span> <span hx-disable>{ data.SourceName }</span>
-							</div>
+				</h1>
+				<span class={ "text-lg font-semibold",RuleStatusTextClass(data.CurrentStatus) }>{ HumanizeRuleStatus(data.CurrentStatus) }</span>
+			</div>
+			if data.RuleSummary!="" && data.RuleTitle!="" && data.RuleTitle!=data.RuleKey && data.RuleSummary!=data.RuleTitle && data.RuleSummary!=data.RuleKey {
+				<p class="text-sm">{ data.RuleSummary }</p>
+			}
+			<div class="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm text-muted-foreground">
+				if (data.RuleTitle!="" && data.RuleTitle!=data.RuleKey) || (data.RuleSummary!="" && data.RuleSummary!=data.RuleKey) {
+					@externalIdentifier(data.RuleKey, "Copy rule ID")
+				} else {
+					@CopyTextButton(data.RuleKey, "Copy rule ID")
+				}
+				<span>{ humanizeToken(data.RuleSeverity) } severity</span>
+				<span class={ RuleMonitoringTextClass(data.MonitoringStatus) }>{ humanizeToken(data.MonitoringStatus) }</span>
+				if data.SourceName != "" {
+					<span hx-disable>{ data.SourceName }</span>
+				}
+				if data.CurrentEvaluatedAt.Label != "" {
+					<span>Evaluated { data.CurrentEvaluatedAt.Label }</span>
+				} else {
+					<span>No evaluation recorded</span>
+				}
+			</div>
+			if !data.RulesetOverrideEnabled {
+				<p class="text-sm font-medium">This ruleset is disabled.</p>
+			}
+			if !data.RuleOverride.Enabled {
+				<p class="text-sm font-medium">This rule is disabled.</p>
+			}
+			if data.MonitoringReason != "" {
+				<p class="text-sm text-muted-foreground">{ data.MonitoringReason }</p>
+			}
+		</header>
+		<section class="space-y-3 text-sm" aria-label="Current result">
+			if data.CurrentErrorKind != "" {
+				<p class="font-medium">{ humanizeToken(data.CurrentErrorKind) }</p>
+			}
+			if data.EvidenceSummary != "" {
+				<p>{ data.EvidenceSummary }</p>
+			}
+			if data.Evidence.IsEnvelopeV1 {
+				if len(data.Evidence.Violations)>0 {
+					<h2 class="text-base font-semibold">Violations</h2>
+					<ul class="divide-y border-y">
+						for _, violation := range data.Evidence.Violations {
+							<li class="flex flex-wrap items-baseline justify-between gap-2 py-3">
+								if violation.Display!="" && violation.Display!=violation.ResourceID {
+									<span hx-disable>{ violation.Display }</span>
+								}
+								if violation.ResourceID!="" {
+									@externalIdentifier(violation.ResourceID, "Copy resource ID")
+								}
+							</li>
 						}
-				</section>
-			</article>
-
-			<article class="osspm-detail-section lg:col-span-2">
-				<header>
-					<h2>Current result</h2>
-				</header>
-				<section class="space-y-4">
-					<div class="flex flex-wrap items-center gap-2">
-						<span class={ RuleStatusBadgeClass(data.CurrentStatus) }>{ HumanizeRuleStatus(data.CurrentStatus) }</span>
-						if data.CurrentErrorKind != "" {
-							<span class="text-sm font-medium text-muted-foreground">{ humanizeToken(data.CurrentErrorKind) }</span>
+					</ul>
+				}
+				if data.Evidence.ViolationsTruncated {
+					<p class="text-muted-foreground">Only some violations are included in this result.</p>
+				}
+				<div class="flex flex-wrap gap-x-4 gap-y-1 text-muted-foreground tabular-nums">
+					if data.Evidence.SelectionTotal!=nil {
+						<span>Total { FormatInt(*data.Evidence.SelectionTotal) }</span>
+					}
+					if data.Evidence.SelectionSelected!=nil {
+						<span>Selected { FormatInt(*data.Evidence.SelectionSelected) }</span>
+					}
+					if data.Evidence.SelectionPassed!=nil {
+						<span>Passed { FormatInt(*data.Evidence.SelectionPassed) }</span>
+					}
+				</div>
+				<details>
+					<summary class="osspm-disclosure font-medium">Check details</summary>
+					<div class="mt-3 space-y-2">
+						<p>{ humanizeToken(data.Evidence.CheckType) }</p>
+						if data.Evidence.Dataset != "" {
+							<p>Dataset · { data.Evidence.Dataset }</p>
 						}
-						if data.CurrentEvaluatedAt.Label != "" {
-							<span class="text-sm text-muted-foreground">Evaluated { data.CurrentEvaluatedAt.Label }</span>
+						if data.Evidence.ParamsPretty!="" {
+							<p class="text-muted-foreground">Parameters</p>
+							<pre class="whitespace-pre-wrap bg-muted p-3 text-xs">{ data.Evidence.ParamsPretty }</pre>
 						}
 					</div>
-
-					if data.EvidenceSummary != "" {
-						<div class="text-sm text-muted-foreground">{ data.EvidenceSummary }</div>
+				</details>
+			} else if data.Evidence.RawPretty!="" && data.Evidence.RawPretty!="{}" && data.Evidence.RawPretty!="null" {
+				<details>
+					<summary class="osspm-disclosure font-medium">Evidence JSON</summary>
+					<pre class="mt-2 whitespace-pre-wrap bg-muted p-3 text-xs">{ data.Evidence.RawPretty }</pre>
+				</details>
+			}
+		</section>
+		<section class="space-y-3 border-t pt-5 text-sm">
+			<h2 class="text-base font-semibold">Attestation</h2>
+			if data.Attestation.Status!="" {
+				<div class="space-y-1">
+					<div class="flex flex-wrap gap-x-3">
+						<span>Recorded · <strong>{ HumanizeRuleStatus(data.Attestation.Status) }</strong></span>
+						if data.Attestation.ExpiresAt.Label!="" {
+							<span class="text-muted-foreground">Expiry · { data.Attestation.ExpiresAt.Label }</span>
+						}
+					</div>
+					if data.Attestation.Notes!="" {
+						<p class="whitespace-pre-wrap" hx-disable>{ data.Attestation.Notes }</p>
 					}
-
-					if data.Evidence.IsEnvelopeV1 {
-						<div class="grid gap-4 md:grid-cols-2">
-							<div class="space-y-2">
-								<div class="text-sm font-medium">Check</div>
-								<div class="text-sm text-muted-foreground">{ humanizeToken(data.Evidence.CheckType) }</div>
-								if data.Evidence.Dataset != "" {
-									<div class="text-sm text-muted-foreground">Dataset: { data.Evidence.Dataset }</div>
-								}
-								if data.Evidence.SelectionTotal > 0 || data.Evidence.SelectionSelected > 0 {
-									<div class="text-sm text-muted-foreground">Selection: { FormatInt(data.Evidence.SelectionSelected) } / { FormatInt(data.Evidence.SelectionTotal) }</div>
-								}
+				</div>
+			} else {
+				<p class="text-muted-foreground">No attestation recorded.</p>
+			}
+			if data.Layout.IsAdmin {
+				<details class="max-w-xl" open?={ data.EditingAttestation }>
+					<summary class="osspm-disclosure font-medium">
+						if data.Attestation.Status!="" {
+							Replace attestation
+						} else {
+							Add attestation
+						}
+					</summary>
+					<form
+						method="post"
+						action={ data.Ruleset.Href + "/rules/" + data.RuleKey + "/attestation" }
+						hx-post={ data.Ruleset.Href + "/rules/" + data.RuleKey + "/attestation" }
+						hx-target="#findings-rule-shell"
+						{ mutationAttrs... }
+						class="mt-4 space-y-4"
+					>
+						if data.EditingAttestation {
+							@formAlert(data.Alert)
+						}
+						@CSRFInput(data.Layout.CSRFToken)
+						<label class="field">
+							<span class="label">Attestation status</span>
+							<select class="select" name="status" required>
+								<option value="" disabled selected?={ data.AttestationForm.Status=="" }>Choose a status</option>
+								<option value="pass" selected?={ data.AttestationForm.Status=="pass" }>Pass</option>
+								<option value="fail" selected?={ data.AttestationForm.Status=="fail" }>Fail</option>
+								<option value="not_applicable" selected?={ data.AttestationForm.Status=="not_applicable" }>Not applicable</option>
+							</select>
+						</label>
+						<label class="field">
+							<span class="label">Expires at (UTC, optional)</span>
+							<input class="input" type="datetime-local" name="expires_at" value={ data.AttestationForm.ExpiresAtInput }/>
+						</label>
+						<label class="field">
+							<span class="label">Notes</span>
+							<textarea class="textarea" name="notes" rows="3">{ data.AttestationForm.Notes }</textarea>
+						</label>
+						<button class="btn-primary" type="submit">Save attestation</button>
+					</form>
+				</details>
+			}
+		</section>
+		<details class="border-t pt-5 text-sm" open?={ data.EditingOverride }>
+			<summary class="osspm-disclosure font-medium">Rule override</summary>
+			<div class="mt-4 max-w-xl">
+				if data.Layout.IsAdmin {
+					<form
+						method="post"
+						action={ "/findings/rulesets/" + data.Ruleset.Key + "/rules/" + data.RuleKey + "/override" }
+						hx-post={ "/findings/rulesets/" + data.Ruleset.Key + "/rules/" + data.RuleKey + "/override" }
+						hx-target="#findings-rule-shell"
+						{ mutationAttrs... }
+						class="space-y-4"
+					>
+						if data.EditingOverride {
+							@formAlert(data.Alert)
+						}
+						@CSRFInput(data.Layout.CSRFToken)
+						<div class="flex items-center justify-between gap-3">
+							<div>
+								<div class="text-sm font-medium">Rule override enabled</div>
+								<div class="text-xs text-muted-foreground">Turn off to mark this rule as not applicable.</div>
 							</div>
-							<div class="space-y-2">
+							<label class="inline-flex items-center gap-2">
+								<input type="checkbox" class="checkbox" name="enabled" value="true" checked?={ data.RuleOverride.Enabled }/>
+								<span class="text-sm">Enabled</span>
+							</label>
+						</div>
+						if data.RuleOverride.HasParameters {
+							<div class="space-y-3">
 								<div class="text-sm font-medium">Parameters</div>
-								if data.Evidence.ParamsPretty != "" {
-									<pre class="text-xs whitespace-pre-wrap rounded-md border border-border bg-muted p-3">{ data.Evidence.ParamsPretty }</pre>
-								} else {
-									<div class="text-sm text-muted-foreground">No parameters.</div>
-								}
-							</div>
-						</div>
-
-						if len(data.Evidence.Violations) > 0 {
-							<div class="space-y-2">
-								<div class="text-sm font-medium">Violations</div>
-								@ColumnsTable("") {
-								<table class="table osspm-table-fixed osspm-table-compact osspm-table-list">
-									<thead>
-										<tr>
-											<th>Resource</th>
-											<th>Display</th>
-										</tr>
-									</thead>
-										<tbody>
-											for _, v := range data.Evidence.Violations {
-												<tr>
-													<td class="text-muted-foreground">{ v.ResourceID }</td>
-													<td class="text-muted-foreground">{ v.Display }</td>
-												</tr>
+								<div class="space-y-3">
+									for _, f := range data.RuleOverride.Fields {
+										<div class="grid gap-2">
+											<label class="text-sm font-medium" for={ "param_" + f.Key }>{ humanizeToken(f.Key) }</label>
+											if f.Type == "boolean" {
+												<select id={ "param_" + f.Key } name={ "param_" + f.Key } class="select">
+													<option value="" selected?={ f.OverrideValue == "" }>Inherit</option>
+													<option value="true" selected?={ f.OverrideValue == "true" }>True</option>
+													<option value="false" selected?={ f.OverrideValue == "false" }>False</option>
+												</select>
+											} else {
+												<input id={ "param_" + f.Key } name={ "param_" + f.Key } class="input" value={ f.OverrideValue } placeholder={ f.DefaultValue }/>
 											}
-										</tbody>
-									</table>
-								}
-								if data.Evidence.ViolationsTruncated {
-									<div class="text-xs text-muted-foreground">Violations truncated.</div>
-								}
+										</div>
+									}
+								</div>
 							</div>
 						}
-					} else if data.Evidence.RawPretty != "" {
-						<div class="space-y-2">
-							<div class="text-sm font-medium">Evidence JSON</div>
-							<pre class="text-xs whitespace-pre-wrap rounded-md border border-border bg-muted p-3">{ data.Evidence.RawPretty }</pre>
-						</div>
-					}
-				</section>
-			</article>
-		</div>
-
-		<div class="grid gap-6 lg:grid-cols-2">
-			<article class="osspm-detail-section">
-				<header>
-					<h2>Overrides</h2>
-				</header>
-				<section class="space-y-6">
-					if data.Layout.IsAdmin {
-						<form
-							method="post"
-							action={ "/findings/rulesets/" + data.Ruleset.Key + "/override" }
-							hx-post={ "/findings/rulesets/" + data.Ruleset.Key + "/override" }
-							hx-target="#findings-rule-shell"
-							{ mutationAttrs... }
-							class="flex items-center justify-between gap-3"
-						>
-							@CSRFInput(data.Layout.CSRFToken)
-							<input type="hidden" name="return_rule_key" value={ data.RuleKey }/>
-							<div>
-								<div class="text-sm font-medium">Ruleset enabled</div>
-								<div class="text-xs text-muted-foreground">A disabled ruleset marks every rule as not applicable.</div>
-							</div>
-								if data.RulesetOverrideEnabled {
-									<input type="hidden" name="enabled" value="false"/>
-									<button
-											type="submit"
-											class="btn-outline"
-											{ disableConfirmation... }
-									>Disable</button>
-								} else {
-								<input type="hidden" name="enabled" value="true"/>
-								<button type="submit" class="btn-primary">Enable</button>
-							}
-						</form>
-
-						<form
-							method="post"
-							action={ "/findings/rulesets/" + data.Ruleset.Key + "/rules/" + data.RuleKey + "/override" }
-							hx-post={ "/findings/rulesets/" + data.Ruleset.Key + "/rules/" + data.RuleKey + "/override" }
-							hx-target="#findings-rule-shell"
-							{ mutationAttrs... }
-							class="space-y-4"
-						>
-							@CSRFInput(data.Layout.CSRFToken)
-							<div class="flex items-center justify-between gap-3">
-								<div>
-									<div class="text-sm font-medium">Rule override enabled</div>
-									<div class="text-xs text-muted-foreground">Turn off to mark this rule as not applicable.</div>
-								</div>
-								<label class="inline-flex items-center gap-2">
-									<input type="checkbox" class="checkbox" name="enabled" value="true" checked?={ data.RuleOverride.Enabled }/>
-									<span class="text-sm">Enabled</span>
-								</label>
-							</div>
-
-							if data.RuleOverride.HasParameters {
-								<div class="space-y-3">
-									<div class="text-sm font-medium">Parameters</div>
-									<div class="space-y-3">
-										for _, f := range data.RuleOverride.Fields {
-											<div class="grid gap-2">
-												<label class="text-sm font-medium" for={ "param_" + f.Key }>{ humanizeToken(f.Key) }</label>
-												if f.Type == "boolean" {
-													<select id={ "param_" + f.Key } name={ "param_" + f.Key } class="select">
-														<option value="" selected?={ f.OverrideValue == "" }>Inherit</option>
-														<option value="true" selected?={ f.OverrideValue == "true" }>True</option>
-														<option value="false" selected?={ f.OverrideValue == "false" }>False</option>
-													</select>
-												} else {
-													<input id={ "param_" + f.Key } name={ "param_" + f.Key } class="input" value={ f.OverrideValue } placeholder={ f.DefaultValue }/>
-												}
-											</div>
-										}
-									</div>
-								</div>
-							}
-
-							<button type="submit" class="btn-primary">Save override</button>
-						</form>
-					} else {
-						<div class="space-y-2 text-sm text-muted-foreground">
-							<div>Overrides can only be changed by an admin.</div>
-							<div>
-								<span class="font-medium text-foreground">Ruleset enabled:</span>
-								if data.RulesetOverrideEnabled {
-									{ " yes" }
-								} else {
-									{ " no" }
-								}
-							</div>
-							<div>
-								<span class="font-medium text-foreground">Rule override enabled:</span>
-								if data.RuleOverride.Enabled {
-									{ " yes" }
-								} else {
-									{ " no" }
-								}
-							</div>
-							if data.RuleOverride.CurrentParamsPretty != "" {
-								<div class="font-medium text-foreground">Parameter overrides</div>
-								<pre class="text-xs whitespace-pre-wrap rounded-md border border-border bg-muted p-3">{ data.RuleOverride.CurrentParamsPretty }</pre>
-							}
-						</div>
-					}
-				</section>
-			</article>
-
-			<article class="osspm-detail-section">
-				<header>
-					<h2>Attestation</h2>
-				</header>
-				<section class="space-y-4">
-					if data.Layout.IsAdmin {
-						<form
-							method="post"
-							action={ "/findings/rulesets/" + data.Ruleset.Key + "/rules/" + data.RuleKey + "/attestation" }
-							hx-post={ "/findings/rulesets/" + data.Ruleset.Key + "/rules/" + data.RuleKey + "/attestation" }
-							hx-target="#findings-rule-shell"
-							{ mutationAttrs... }
-							class="space-y-4"
-						>
-							@CSRFInput(data.Layout.CSRFToken)
-
-							<label class="space-y-1 block">
-								<div class="text-sm font-medium">Status</div>
-								<select class="select" name="status">
-									<option value="pass" selected?={ data.Attestation.Status == "pass" }>Pass</option>
-									<option value="fail" selected?={ data.Attestation.Status == "fail" }>Fail</option>
-									<option value="not_applicable" selected?={ data.Attestation.Status == "not_applicable" }>Not applicable</option>
-								</select>
-							</label>
-
-							<label class="space-y-1 block">
-								<div class="text-sm font-medium">Expires at</div>
-								<input class="input" type="datetime-local" name="expires_at" value={ data.Attestation.ExpiresAtInput }/>
-							</label>
-
-							<label class="space-y-1 block">
-								<div class="text-sm font-medium">Notes</div>
-								<textarea class="textarea" name="notes" rows="4">{ data.Attestation.Notes }</textarea>
-							</label>
-
-							<button type="submit" class="btn-primary">Save attestation</button>
-						</form>
-					} else {
-						<div class="space-y-2 text-sm text-muted-foreground">
-							<div>Attestations can only be changed by an admin.</div>
-							if data.Attestation.Status != "" {
-								<div>
-									<span class="font-medium text-foreground">Status:</span> { HumanizeRuleStatus(data.Attestation.Status) }
-								</div>
-									if data.Attestation.ExpiresAt.Label != "" {
-										<div>
-											<span class="font-medium text-foreground">Expires at:</span> { data.Attestation.ExpiresAt.Label }
-										</div>
-									}
-									if data.Attestation.Notes != "" {
-										<div>
-											<span class="font-medium text-foreground">Notes:</span> <span hx-disable>{ data.Attestation.Notes }</span>
-										</div>
-									}
-							} else {
-								<div>No attestation recorded.</div>
-							}
-						</div>
-					}
-				</section>
-			</article>
-		</div>
-
+						<button type="submit" class="btn-outline">Save override</button>
+					</form>
+				} else if data.RuleOverride.CurrentParamsPretty!="" {
+					<pre class="whitespace-pre-wrap bg-muted p-3 text-xs">{ data.RuleOverride.CurrentParamsPretty }</pre>
+				} else {
+					<p class="text-muted-foreground">No parameter overrides.</p>
+				}
+			</div>
+		</details>
 	</div>
 }

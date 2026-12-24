@@ -747,13 +747,16 @@ WHERE rs.key = sqlc.arg(ruleset_key)::text
   AND r.is_active = true;
 
 -- name: ListFindingRulesetSummaries :many
--- Single-query dashboard summary across all active rulesets, avoiding N+1
+-- Single-query posture and findings summary across all active rulesets, avoiding N+1
 -- per-ruleset queries and avoiding transferring rules.definition_json blobs.
 WITH active_rulesets AS (
   SELECT
     rs.id,
     rs.key,
     rs.name,
+    rs.description,
+    rs.source,
+    rs.source_version,
     trim(rs.scope_kind)::text AS scope_kind,
     trim(COALESCE(rs.connector_kind, ''))::text AS connector_kind
   FROM rulesets rs
@@ -800,7 +803,7 @@ rule_states AS (
     rs.scope_kind,
     rs.connector_kind,
     cra.severity,
-    (cra.current_evaluated_at IS NOT NULL) AS evaluated,
+    cra.current_evaluated_at AS evaluated_at,
     CASE
       WHEN COALESCE(cra.source_count, 0) = 0 THEN 'unknown'
       WHEN COALESCE(cra.fail_count, 0) > 0 THEN 'fail'
@@ -819,7 +822,7 @@ rule_states AS (
     rs.scope_kind,
     rs.connector_kind,
     lower(trim(r.severity)) AS severity,
-    (f.last_seen_at IS NOT NULL) AS evaluated,
+    f.last_seen_at AS evaluated_at,
     COALESCE(NULLIF(f.output #>> '{rule_result,status}', ''), 'unknown') AS status
   FROM active_rulesets rs
   JOIN rules r ON r.ruleset_id = rs.id AND r.is_active = true
@@ -836,16 +839,20 @@ SELECT
   rs.name::text AS ruleset_name,
   rs.scope_kind::text AS scope_kind,
   rs.connector_kind::text AS connector_kind,
+  rs.description::text AS description,
+  rs.source::text AS source,
+  rs.source_version::text AS source_version,
+  max(st.evaluated_at)::timestamptz AS last_evaluated_at,
   count(st.status)::bigint AS total_rules,
-  count(st.status) FILTER (WHERE st.evaluated)::bigint AS evaluated_rules,
-  count(st.status) FILTER (WHERE st.evaluated AND st.status = 'pass')::bigint AS passed_rules,
-  count(st.status) FILTER (WHERE st.evaluated AND st.status = 'fail')::bigint AS open_fail,
-  count(st.status) FILTER (WHERE st.evaluated AND st.status = 'fail' AND st.severity IN ('critical', 'cat i', 'cat 1'))::bigint AS critical_fail,
-  count(st.status) FILTER (WHERE st.evaluated AND st.status = 'fail' AND st.severity IN ('high', 'cat ii', 'cat 2'))::bigint AS high_fail,
-  count(st.status) FILTER (WHERE st.evaluated AND st.status = 'fail' AND st.severity IN ('medium', 'cat iii', 'cat 3'))::bigint AS medium_fail,
-  count(st.status) FILTER (WHERE st.evaluated AND st.status = 'fail' AND st.severity = 'low')::bigint AS low_fail,
-  count(st.status) FILTER (WHERE st.evaluated AND st.status = 'fail' AND st.severity NOT IN ('critical', 'cat i', 'cat 1', 'high', 'cat ii', 'cat 2', 'medium', 'cat iii', 'cat 3', 'low'))::bigint AS info_fail
+  count(st.status) FILTER (WHERE st.evaluated_at IS NOT NULL)::bigint AS evaluated_rules,
+  count(st.status) FILTER (WHERE st.evaluated_at IS NOT NULL AND st.status = 'pass')::bigint AS passed_rules,
+  count(st.status) FILTER (WHERE st.evaluated_at IS NOT NULL AND st.status = 'fail')::bigint AS open_fail,
+  count(st.status) FILTER (WHERE st.evaluated_at IS NOT NULL AND st.status = 'fail' AND st.severity IN ('critical', 'cat i', 'cat 1'))::bigint AS critical_fail,
+  count(st.status) FILTER (WHERE st.evaluated_at IS NOT NULL AND st.status = 'fail' AND st.severity IN ('high', 'cat ii', 'cat 2'))::bigint AS high_fail,
+  count(st.status) FILTER (WHERE st.evaluated_at IS NOT NULL AND st.status = 'fail' AND st.severity IN ('medium', 'cat iii', 'cat 3'))::bigint AS medium_fail,
+  count(st.status) FILTER (WHERE st.evaluated_at IS NOT NULL AND st.status = 'fail' AND st.severity = 'low')::bigint AS low_fail,
+  count(st.status) FILTER (WHERE st.evaluated_at IS NOT NULL AND st.status = 'fail' AND st.severity NOT IN ('critical', 'cat i', 'cat 1', 'high', 'cat ii', 'cat 2', 'medium', 'cat iii', 'cat 3', 'low'))::bigint AS info_fail
 FROM active_rulesets rs
 LEFT JOIN rule_states st ON st.ruleset_key = rs.key
-GROUP BY rs.key, rs.name, rs.scope_kind, rs.connector_kind
+GROUP BY rs.key, rs.name, rs.scope_kind, rs.connector_kind, rs.description, rs.source, rs.source_version
 ORDER BY rs.key;

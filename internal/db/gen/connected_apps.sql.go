@@ -62,12 +62,9 @@ SELECT
   pr.created_at_source::timestamptz AS created_at_source,
   pr.updated_at_source::timestamptz AS updated_at_source,
   pr.raw_json::jsonb AS raw_json,
-  pr.seen_in_run_id::bigint AS seen_in_run_id,
   pr.seen_at::timestamptz AS seen_at,
-  pr.last_observed_run_id::bigint AS last_observed_run_id,
   pr.last_observed_at::timestamptz AS last_observed_at,
   pr.expired_at::timestamptz AS expired_at,
-  pr.expired_run_id::bigint AS expired_run_id,
   pr.created_at::timestamptz AS created_at,
   pr.updated_at::timestamptz AS updated_at,
   pr.governance_state::text AS governance_state,
@@ -106,12 +103,9 @@ type GetAppAssetPostureByIDRow struct {
 	CreatedAtSource              pgtype.Timestamptz `json:"created_at_source"`
 	UpdatedAtSource              pgtype.Timestamptz `json:"updated_at_source"`
 	RawJson                      []byte             `json:"raw_json"`
-	SeenInRunID                  int64              `json:"seen_in_run_id"`
 	SeenAt                       pgtype.Timestamptz `json:"seen_at"`
-	LastObservedRunID            int64              `json:"last_observed_run_id"`
 	LastObservedAt               pgtype.Timestamptz `json:"last_observed_at"`
 	ExpiredAt                    pgtype.Timestamptz `json:"expired_at"`
-	ExpiredRunID                 int64              `json:"expired_run_id"`
 	CreatedAt                    pgtype.Timestamptz `json:"created_at"`
 	UpdatedAt                    pgtype.Timestamptz `json:"updated_at"`
 	GovernanceState              string             `json:"governance_state"`
@@ -151,12 +145,9 @@ func (q *Queries) GetAppAssetPostureByID(ctx context.Context, id int64) (GetAppA
 		&i.CreatedAtSource,
 		&i.UpdatedAtSource,
 		&i.RawJson,
-		&i.SeenInRunID,
 		&i.SeenAt,
-		&i.LastObservedRunID,
 		&i.LastObservedAt,
 		&i.ExpiredAt,
-		&i.ExpiredRunID,
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.GovernanceState,
@@ -361,12 +352,9 @@ SELECT
   pr.created_at_source::timestamptz AS created_at_source,
   pr.updated_at_source::timestamptz AS updated_at_source,
   pr.raw_json::jsonb AS raw_json,
-  pr.seen_in_run_id::bigint AS seen_in_run_id,
   pr.seen_at::timestamptz AS seen_at,
-  pr.last_observed_run_id::bigint AS last_observed_run_id,
   pr.last_observed_at::timestamptz AS last_observed_at,
   pr.expired_at::timestamptz AS expired_at,
-  pr.expired_run_id::bigint AS expired_run_id,
   pr.created_at::timestamptz AS created_at,
   pr.updated_at::timestamptz AS updated_at,
   pr.governance_state::text AS governance_state,
@@ -441,12 +429,9 @@ type ListAppAssetGovernancePageBySourceAndQueryAndStateRow struct {
 	CreatedAtSource              pgtype.Timestamptz `json:"created_at_source"`
 	UpdatedAtSource              pgtype.Timestamptz `json:"updated_at_source"`
 	RawJson                      []byte             `json:"raw_json"`
-	SeenInRunID                  int64              `json:"seen_in_run_id"`
 	SeenAt                       pgtype.Timestamptz `json:"seen_at"`
-	LastObservedRunID            int64              `json:"last_observed_run_id"`
 	LastObservedAt               pgtype.Timestamptz `json:"last_observed_at"`
 	ExpiredAt                    pgtype.Timestamptz `json:"expired_at"`
-	ExpiredRunID                 int64              `json:"expired_run_id"`
 	CreatedAt                    pgtype.Timestamptz `json:"created_at"`
 	UpdatedAt                    pgtype.Timestamptz `json:"updated_at"`
 	GovernanceState              string             `json:"governance_state"`
@@ -500,12 +485,9 @@ func (q *Queries) ListAppAssetGovernancePageBySourceAndQueryAndState(ctx context
 			&i.CreatedAtSource,
 			&i.UpdatedAtSource,
 			&i.RawJson,
-			&i.SeenInRunID,
 			&i.SeenAt,
-			&i.LastObservedRunID,
 			&i.LastObservedAt,
 			&i.ExpiredAt,
-			&i.ExpiredRunID,
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.GovernanceState,

@@ -1,8 +1,12 @@
 # Identity Graph
 
-Open-SSPM normalizes source accounts into an identity graph without losing the
-source-account boundary. This model is intentionally small and stable so access
-questions can be answered consistently across connectors.
+Suppose Alex signs in through Okta and belongs to a GitHub team. Open-SSPM can show both accounts under Alex while keeping the team permission attached to GitHub.
+
+- An **account** is one provider record, such as Alex’s GitHub membership.
+- An **identity** groups the accounts that belong to one person or non-human principal.
+- An **authoritative anchor** is an account from a source trusted to establish a managed identity. If Okta is an identity source, Alex’s Okta account can anchor the identity.
+
+If the GitHub account has no reliable link, review the evidence before linking it. In Unlinked GitHub Accounts, choose **Find identity** and check the email and identity source. Linking to Alex closes pending matches for this account. The permission and provider identifiers stay intact.
 
 ## Core Tables
 

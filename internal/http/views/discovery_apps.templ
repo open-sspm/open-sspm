@@ -9,194 +9,218 @@ templ DiscoveryAppsPage(data viewmodels.DiscoveryAppsViewData) {
 	}
 }
 
-templ DiscoveryAppMobileRow(item viewmodels.DiscoveryAppListItem) {
-	<a href={ templ.SafeURL("/discovery/apps/" + FormatInt64(item.ID)) } class="osspm-identity-card">
-		<div class="flex items-start justify-between gap-3">
-			<div class="flex min-w-0 items-start gap-3">
-				@ProductIcon(item.DisplayName, item.VendorName, item.Domain, "size-8")
-				<div class="min-w-0">
-						<div class="font-medium truncate" hx-disable>{ item.DisplayName }</div>
-						if item.Domain != "" {
-							<div class="osspm-token text-sm text-muted-foreground break-all" hx-disable>{ item.Domain }</div>
-					}
-					<div class="mt-1 flex flex-wrap items-center gap-2 text-xs">
-						@DiscoveryManagedState(item.ManagedState)
-						<span class={ templ.Classes("font-medium", DiscoveryReviewDispositionTextClass(item.ReviewDisposition)) }>{ HumanizeDiscoveryReviewDisposition(item.ReviewDisposition) }</span>
-					</div>
-				</div>
+templ DiscoveryAppsPageFilters(data viewmodels.DiscoveryAppsViewData) {
+	<form
+		method="get"
+		action="/discovery/apps"
+		data-enter-only-query="q"
+		hx-get="/discovery/apps"
+		hx-trigger="change delay:150ms from:[data-table-query-trigger], submit"
+		hx-sync="this:replace"
+		hx-target="#discovery-apps-results"
+		hx-push-url="true"
+		class="osspm-list-form"
+	>
+		<div class="osspm-list-toolbar">
+			<div class="min-w-0 flex-1">
+				@AskBar(DiscoveryAppsAskBar(data))
 			</div>
-			<span
-				class={ templ.Classes(CredentialRiskBadgeClass(item.RiskLevel), "cursor-help") }
-				data-tooltip={ "Score " + FormatInt(int(item.RiskScore)) }
-				data-side="top"
-				data-align="end"
-				title={ "Score " + FormatInt(int(item.RiskScore)) }
-			>{ HumanizeCredentialRisk(item.RiskLevel) }</span>
 		</div>
-		<dl class="mt-3 grid grid-cols-3 gap-x-3 gap-y-2 text-sm">
-			<div>
-				<dt class="osspm-stat-label">Owner</dt>
-					<dd class="truncate">
-						if item.Owner != "" {
-							<span hx-disable>{ item.Owner }</span>
-					} else {
-						<span class="text-muted-foreground">—</span>
-					}
-				</dd>
+		<button class="sr-only" type="submit">Apply filters</button>
+	</form>
+}
+
+templ discoveryAppName(item viewmodels.DiscoveryAppListItem) {
+	<div class="flex min-w-0 items-center gap-3">
+		@ProductIcon(item.DisplayName, item.VendorName, item.Domain, "size-8")
+		<div class="min-w-0 text-sm wrap-anywhere">
+			<a class="font-medium no-underline hover:underline" aria-label={ "View details for " + item.DisplayName } href={ "/discovery/apps/" + FormatInt64(item.ID) }>
+				<span hx-disable>{ item.DisplayName }</span>
+			</a>
+			if item.Domain != "" {
+				<div class="text-xs text-muted-foreground" hx-disable>{ item.Domain }</div>
+			} else if item.VendorName != "" {
+				<div class="text-xs text-muted-foreground" hx-disable>{ item.VendorName }</div>
+			}
+		</div>
+	</div>
+}
+
+templ discoveryRisk(item viewmodels.DiscoveryAppListItem) {
+	<span class={ "font-medium", CredentialRiskTextClass(item.RiskLevel) }>{ HumanizeCredentialRisk(item.RiskLevel) }</span>
+	<span class="text-xs tabular-nums text-muted-foreground"><span class="sr-only">Risk score </span>{ FormatInt(int(item.RiskScore)) }</span>
+}
+
+templ discoveryFollowUp(item viewmodels.DiscoveryAppListItem) {
+	if item.FollowUpDueDate.Label != "" {
+		<div class={ "text-xs",templ.KV("font-medium text-destructive",item.IsFollowUpOverdue) }>{ DiscoveryFollowUpLabel(item.FollowUpDueDate.Label, item.IsFollowUpOverdue) }</div>
+	}
+	if item.TicketRef != "" {
+		<div class="text-xs text-muted-foreground" hx-disable>{ item.TicketRef }</div>
+	}
+	if item.ReplacementDisplayName != "" {
+		<div class="text-xs text-muted-foreground" hx-disable>Replace with { item.ReplacementDisplayName }</div>
+	} else if CopyableValue(item.ReviewOwner) {
+		<div class="text-xs text-muted-foreground" hx-disable>Reviewer · { item.ReviewOwner }</div>
+	}
+}
+
+templ discoveryDecision(item viewmodels.DiscoveryAppListItem) {
+	<span class={ DiscoveryReviewDispositionTextClass(item.ReviewDisposition) }>{ HumanizeDiscoveryReviewDisposition(item.ReviewDisposition) }</span>
+}
+
+templ discoveryAppMobileRow(item viewmodels.DiscoveryAppListItem, hotspots *viewmodels.DiscoveryHotspotsViewData) {
+	<article class="osspm-mobile-list-row space-y-3 text-sm wrap-anywhere">
+		<div class="flex items-start justify-between gap-2">
+			@discoveryAppName(item)
+			<div class="shrink-0">
+				if hotspots == nil || hotspots.CommonRisk=="" {
+					@discoveryRisk(item)
+				} else {
+					<span class="text-xs text-muted-foreground">Score { FormatInt(int(item.RiskScore)) }</span>
+				}
 			</div>
+		</div>
+		if hotspots == nil || hotspots.CommonManagement=="" || hotspots.CommonDecision=="" {
+			<div class="flex flex-wrap gap-x-3 gap-y-1">
+				if hotspots == nil || hotspots.CommonManagement=="" {
+					<span class="text-muted-foreground">{ HumanizeDiscoveryManagedState(item.ManagedState) }</span>
+				}
+				if hotspots == nil || hotspots.CommonDecision=="" {
+					@discoveryDecision(item)
+				}
+			</div>
+		}
+		<dl class="grid grid-cols-[auto_1fr_auto] gap-3">
 			<div>
-				<dt class="osspm-stat-label">Actors 30d</dt>
+				<dt class="text-xs text-muted-foreground">Actors · 30d</dt>
 				<dd class="tabular-nums">{ FormatInt64(item.Actors30d) }</dd>
 			</div>
 			<div>
-				<dt class="osspm-stat-label">Last seen</dt>
-				<dd class="truncate">{ item.LastSeen.Label }</dd>
+				<dt class="text-xs text-muted-foreground">App owner</dt>
+				<dd hx-disable>{ item.Owner }</dd>
+			</div>
+			<div>
+				<dt class="text-xs text-muted-foreground">Last seen</dt>
+				<dd>{ item.LastSeen.Label }</dd>
 			</div>
 		</dl>
-	</a>
+		@discoveryFollowUp(item)
+	</article>
 }
 
-templ DiscoveryAppsPageFilters(data viewmodels.DiscoveryAppsViewData) {
-		<form
-			method="get"
-			action="/discovery/apps"
-			data-enter-only-query="q"
-			hx-get="/discovery/apps"
-			hx-trigger="change delay:150ms from:[data-table-query-trigger], submit"
-			hx-sync="this:replace"
-			hx-target="#discovery-apps-results"
-			hx-push-url="true"
-				class="osspm-list-form"
-			>
-					<div class="osspm-list-toolbar">
-						<div class="min-w-0 flex-1">
-							@AskBar(DiscoveryAppsAskBar(data))
-						</div>
-					</div>
-				<button class="sr-only" type="submit">Apply filters</button>
-			</form>
+func discoveryHasFollowUp(items ...viewmodels.DiscoveryAppListItem) bool {
+	for _, item := range items {
+		if item.FollowUpDueDate.Label != "" || item.TicketRef != "" || item.ReplacementDisplayName != "" || CopyableValue(item.ReviewOwner) {
+			return true
+		}
+	}
+	return false
+}
+
+templ discoveryAppRows(items []viewmodels.DiscoveryAppListItem, hotspots *viewmodels.DiscoveryHotspotsViewData) {
+	{{ showReview := hotspots == nil || hotspots.CommonDecision == "" || discoveryHasFollowUp(items...) }}
+	@TableMobile() {
+		for _, item := range items {
+			@discoveryAppMobileRow(item, hotspots)
+		}
+	}
+	@ColumnsTable("hidden lg:block") {
+		<table class="table osspm-table-fixed osspm-table-compact osspm-table-list">
+			<caption class="sr-only">Discovered apps with risk scores and actors over the last 30 days.</caption>
+			<colgroup>
+				<col/>
+				<col class="w-[12%]"/>
+				<col class="w-[10%]"/>
+				<col class="w-[17%]"/>
+				if hotspots == nil || hotspots.CommonManagement=="" {
+					<col class="w-[12%]"/>
+				}
+				if showReview {
+					<col class="w-[14%]"/>
+				}
+				<col class="w-[13%]"/>
+			</colgroup>
+			<thead>
+				<tr>
+					<th scope="col">App</th>
+					<th scope="col">
+						if hotspots != nil && hotspots.CommonRisk!="" {
+							Score
+						} else {
+							Risk
+						}
+					</th>
+					<th scope="col" class="osspm-num">Actors · 30d</th>
+					<th scope="col">App owner</th>
+					if hotspots == nil || hotspots.CommonManagement=="" {
+						<th scope="col">Managed</th>
+					}
+					if showReview {
+						<th scope="col">Review</th>
+					}
+					<th scope="col">Last seen</th>
+				</tr>
+			</thead>
+			<tbody>
+				for _,item := range items {
+					<tr data-row-href={ "/discovery/apps/" + FormatInt64(item.ID) }>
+						<td>@discoveryAppName(item)</td>
+						<td>
+							if hotspots != nil && hotspots.CommonRisk!="" {
+								{ FormatInt(int(item.RiskScore)) }
+							} else {
+								@discoveryRisk(item)
+							}
+						</td>
+						<td class="osspm-num">{ FormatInt64(item.Actors30d) }</td>
+						<td hx-disable>{ item.Owner }</td>
+						if hotspots == nil || hotspots.CommonManagement=="" {
+							<td class="text-muted-foreground">{ HumanizeDiscoveryManagedState(item.ManagedState) }</td>
+						}
+						if showReview {
+							<td>
+								if hotspots == nil || hotspots.CommonDecision=="" {
+									@discoveryDecision(item)
+								} else if !discoveryHasFollowUp(item) {
+									<span class="text-muted-foreground">—</span>
+								}
+								@discoveryFollowUp(item)
+							</td>
+						}
+						<td class="text-muted-foreground">{ item.LastSeen.Label }</td>
+					</tr>
+				}
+			</tbody>
+		</table>
+	}
 }
 
 templ DiscoveryAppsPageResults(data viewmodels.DiscoveryAppsViewData) {
-	<div id="discovery-apps-results" class="space-y-6">
-		@BusyInlineIndicator("Updating results...", false)
-			<section class="space-y-3">
-				if data.HasItems {
-					<div class="osspm-mobile-list lg:hidden">
-						for _, item := range data.Items {
-							@DiscoveryAppMobileRow(item)
-						}
-					</div>
-				} else {
-					<div class="lg:hidden">
-						@EmptyState("No discovery apps found", data.EmptyStateMsg)
-					</div>
+	<div id="discovery-apps-results" class="space-y-4" data-table-results aria-busy="false">
+		@inventoryCoverage(data.Layout)
+		<div class="osspm-table-results-meta">
+			@listResultCount(data.PaginatedListPageData)
+			if data.Query.Source.Kind=="" {
+				<span>All configured discovery sources</span>
+			} else {
+				<span>{ HumanizeConnectorKind(data.Query.Source.Kind) }</span>
+			}
+			if len(data.Query.WithPage(1).Values())>0 {
+				<a class="underline" href="/discovery/apps">Clear filters</a>
+			}
+		</div>
+		if data.HasItems {
+			@discoveryAppRows(data.Items, nil)
+			if data.TotalPages > 1 {
+				@ListPagination("discovery-apps-results", data.Page, data.TotalPages, func(page int) string { return data.Query.WithPage(page).Href() })
+			}
+		} else if len(data.SourceOptions)>0 || len(data.Layout.UnreadableConnectors)==0 {
+			@EmptyState("No discovered apps", data.EmptyStateMsg) {
+				if len(data.SourceOptions)==0 && data.Layout.IsAdmin {
+					<a href="/settings/connectors" class="btn-sm-outline">Configure discovery</a>
 				}
-				@ColumnsTable("hidden lg:block") {
-					<table class="table osspm-table-fixed osspm-table-compact osspm-table-list">
-						<caption class="sr-only">Discovered SaaS applications with managed state and risk posture.</caption>
-						<thead>
-							<tr>
-								<th>App</th>
-								<th>Managed</th>
-								<th>Risk</th>
-								<th>Owner</th>
-								<th>Review</th>
-								<th class="osspm-num">Actors 30d</th>
-								<th>Last seen</th>
-							</tr>
-						</thead>
-						<tbody>
-							if data.HasItems {
-								for _, item := range data.Items {
-									<tr data-row-href={ "/discovery/apps/" + FormatInt64(item.ID) }>
-										<td>
-											<a class="osspm-identity-link" href={ templ.SafeURL("/discovery/apps/" + FormatInt64(item.ID)) }>
-												<span class="flex min-w-0 items-center gap-3">
-													@ProductIcon(item.DisplayName, item.VendorName, item.Domain, "size-8")
-													<span class="min-w-0 flex-1">
-															<span class="osspm-identity-name" hx-disable>{ item.DisplayName }</span>
-															<span class="osspm-identity-meta">
-																if item.Domain != "" {
-																	<span class="osspm-token truncate" hx-disable>{ item.Domain }</span>
-																} else if item.VendorName != "" {
-																	<span class="truncate" hx-disable>{ item.VendorName }</span>
-																}
-														</span>
-													</span>
-												</span>
-											</a>
-										</td>
-										<td>
-											@DiscoveryManagedState(item.ManagedState)
-										</td>
-										<td>
-											<span
-												class={ templ.Classes(CredentialRiskBadgeClass(item.RiskLevel), "cursor-help") }
-												data-tooltip={ "Score " + FormatInt(int(item.RiskScore)) }
-												data-side="top"
-												data-align="start"
-												title={ "Score " + FormatInt(int(item.RiskScore)) }
-											>{ HumanizeCredentialRisk(item.RiskLevel) }</span>
-										</td>
-											<td>
-												if item.Owner != "" {
-													<span class="osspm-cell-primary font-normal truncate" title={ item.Owner } hx-disable>{ item.Owner }</span>
-												} else {
-													<span class="text-muted-foreground">—</span>
-												}
-											</td>
-										<td class="whitespace-normal">
-											<span class={ templ.Classes("text-sm font-medium", DiscoveryReviewDispositionTextClass(item.ReviewDisposition)) }>{ HumanizeDiscoveryReviewDisposition(item.ReviewDisposition) }</span>
-											if item.FollowUpDueDate.Label != "" || item.TicketRef != "" || (item.ReviewOwner != "" && item.ReviewOwner != "—") || item.ReplacementDisplayName != "" {
-													<span class="osspm-cell-secondary" hx-disable>
-														if item.FollowUpDueDate.Label != "" {
-														if item.IsFollowUpOverdue {
-															<span class="text-rose-700 dark:text-rose-400">{ "Due " }{ item.FollowUpDueDate.Label }</span>
-														} else {
-															{ "Due " }{ item.FollowUpDueDate.Label }
-														}
-													} else if item.TicketRef != "" {
-														{ item.TicketRef }
-													} else if item.ReviewOwner != "" && item.ReviewOwner != "—" {
-														{ item.ReviewOwner }
-													} else if item.ReplacementDisplayName != "" {
-														{ "Replace: " }{ item.ReplacementDisplayName }
-													}
-												</span>
-											}
-										</td>
-										<td class="osspm-num tabular-nums">{ FormatInt64(item.Actors30d) }</td>
-										<td class="text-muted-foreground">{ item.LastSeen.Label }</td>
-									</tr>
-								}
-							} else {
-								<tr>
-									<td colspan="7">
-										@EmptyState("No discovery apps found", data.EmptyStateMsg)
-									</td>
-								</tr>
-							}
-						</tbody>
-					</table>
-				}
-				if data.TotalPages > 1 {
-						<div class="osspm-list-pagination">
-						<div class="text-sm text-muted-foreground">{ "Page " }{ FormatInt(data.Page) }{ " of " }{ FormatInt(data.TotalPages) }</div>
-						<div class="button-group ml-auto">
-							if data.Page > 1 {
-								<a class="btn-sm-outline" href={ data.Query.WithPage(data.Page-1).Href() } hx-get={ data.Query.WithPage(data.Page-1).Href() } hx-target="#discovery-apps-results" hx-swap="outerHTML show:top" hx-push-url="true">Previous</a>
-							} else {
-								<span class="btn-sm-outline opacity-50" aria-disabled="true">Previous</span>
-							}
-							if data.Page < data.TotalPages {
-								<a class="btn-sm-outline" href={ data.Query.WithPage(data.Page+1).Href() } hx-get={ data.Query.WithPage(data.Page+1).Href() } hx-target="#discovery-apps-results" hx-swap="outerHTML show:top" hx-push-url="true">Next</a>
-							} else {
-								<span class="btn-sm-outline opacity-50" aria-disabled="true">Next</span>
-							}
-						</div>
-					</div>
-				}
-		</section>
+			}
+		}
 	</div>
 }

@@ -1,55 +1,31 @@
 ---
 layout: home
-
-hero:
-  name: Open-SSPM
-  text: IAM and SaaS Governance
-  tagline: Know who has access to what across your identity providers and SaaS applications.
-  actions:
-    - theme: brand
-      text: Get Started
-      link: /install/
-    - theme: alt
-      text: View on GitHub
-      link: https://github.com/open-sspm/open-sspm
-
-features:
-  - title: Identity Provider Sync
-    details: Sync users, groups, and app assignments from Okta and Microsoft Entra ID.
-  - title: SaaS Application Discovery
-    details: Discover OAuth apps, token grants, and SSO activity across your IdPs.
-  - title: Connected Apps
-    details: Sync permissions from GitHub, Google Workspace, Datadog, and AWS Identity Center.
-  - title: Account Linking
-    details: Automatically link accounts by email or manually connect identities without matching addresses.
-  - title: Security Findings
-    details: Evaluate your Okta configuration against CIS benchmarks and security rules.
-  - title: Self-Hosted
-    details: Run locally with Docker-backed Postgres or deploy the container image to Kubernetes.
+title: Open-SSPM guides
+description: Install Open-SSPM, connect your providers and review who has access to apps and credentials.
 ---
 
-## Quick Start
+<script setup>
+import { withBase } from 'vitepress'
+</script>
 
-```bash
-git clone https://github.com/open-sspm/open-sspm.git
-cd open-sspm
-cp .env.example .env
-npm install
-just dev-up
-just ui
-just migrate
-printf '%s\n' 'change-me-now' | go run ./cmd/open-sspm admin users bootstrap-admin \
-  --email admin@example.com \
-  --password-stdin
-just run
-# In a second terminal: just worker
-# Open http://localhost:8080
-```
+# Open-SSPM guides
 
-Run `just worker discovery` in a third terminal if you want discovery syncs and `SYNC_DISCOVERY_ENABLED=1`. Run `just worker event-inbox` as well if you enable the event inbox for sources such as Okta Event Hooks or EventBridge.
+Find who can access an app, which credentials need attention and when each provider last synced.
 
-See the [Installation Guide](/install/) for production deployment options and the full Docker-backed local setup.
+<a class="guide-action" :href="withBase('/install/')">Install Open-SSPM</a>
 
-## Live Demo
+## Quick start
+
+- [Local setup with Docker Postgres](/install/docker) starts the database in Docker. Run the API and worker on your machine.
+- [Kubernetes with Helm](/install/kubernetes) deploys the API and workers to a cluster with an existing Postgres database.
+
+## Live demo
 
 Try Open-SSPM without installing at [demo.opensspm.com](https://demo.opensspm.com) using `admin@admin.com` / `admin`. The demo resets daily.
+
+## After installation
+
+- [Connect a provider](/config/connectors/) and run the first sync.
+- [Trace access across accounts](/architecture/identity-graph) with the identity graph.
+- [Check sync coverage](/run/real-time-synchronization) and choose which workers to run.
+- [Look up a setting](/config/environment-variables) or [troubleshoot a sync](/run/#troubleshooting).

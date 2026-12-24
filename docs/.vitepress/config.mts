@@ -7,6 +7,17 @@ const base = docsBase == null
   ? (process.env.GITHUB_ACTIONS === "true" ? ciBase : "/")
   : (docsBase === "" || docsBase === "/" ? "/" : (docsBase.endsWith("/") ? docsBase : `${docsBase}/`));
 
+const connectors = [
+  {text: "Overview", link: "/config/connectors/"},
+  {text: "Okta", link: "/config/connectors/okta"},
+  {text: "Google Workspace", link: "/config/connectors/google-workspace"},
+  {text: "Microsoft Entra ID", link: "/config/connectors/entra"},
+  {text: "GitHub", link: "/config/connectors/github"},
+  {text: "Datadog", link: "/config/connectors/datadog"},
+  {text: "AWS Identity Center", link: "/config/connectors/aws"},
+  {text: "Vault", link: "/config/connectors/vault"},
+];
+
 export default defineConfig({
   title: "Open-SSPM",
   description: "Documentation for deploying, configuring, and operating Open-SSPM - the open-source IAM and SaaS governance platform.",
@@ -47,7 +58,7 @@ export default defineConfig({
           text: "Installation",
           items: [
             {text: "Overview", link: "/install/"},
-            {text: "Docker Compose", link: "/install/docker"},
+            {text: "Local setup with Docker Postgres", link: "/install/docker"},
             {text: "Kubernetes (Helm)", link: "/install/kubernetes"},
           ],
         },
@@ -69,42 +80,10 @@ export default defineConfig({
             {text: "Authentication", link: "/config/authentication"},
           ],
         },
-        {
-          text: "Connectors",
-          items: [
-            {text: "Connectors Overview", link: "/config/connectors/"},
-            {text: "Okta", link: "/config/connectors/okta"},
-            {text: "Microsoft Entra ID", link: "/config/connectors/entra"},
-            {text: "Google Workspace", link: "/config/connectors/google-workspace"},
-            {text: "GitHub", link: "/config/connectors/github"},
-            {text: "Datadog", link: "/config/connectors/datadog"},
-            {text: "AWS Identity Center", link: "/config/connectors/aws"},
-          ],
-        },
+        {text: "Connectors", items: connectors},
       ],
       "/config/connectors/": [
-        {
-          text: "Connectors",
-          items: [
-            {text: "Overview", link: "/config/connectors/"},
-          ],
-        },
-        {
-          text: "Identity Providers",
-          items: [
-            {text: "Okta", link: "/config/connectors/okta"},
-            {text: "Microsoft Entra ID", link: "/config/connectors/entra"},
-          ],
-        },
-        {
-          text: "Connected Apps",
-          items: [
-            {text: "Google Workspace", link: "/config/connectors/google-workspace"},
-            {text: "GitHub", link: "/config/connectors/github"},
-            {text: "Datadog", link: "/config/connectors/datadog"},
-            {text: "AWS Identity Center", link: "/config/connectors/aws"},
-          ],
-        },
+        {text: "Connectors", items: connectors},
       ],
       "/architecture/": [
         {
@@ -120,6 +99,7 @@ export default defineConfig({
           text: "Running & Operations",
           items: [
             {text: "Overview", link: "/run/"},
+            {text: "Real-time synchronization", link: "/run/real-time-synchronization"},
             {text: "Starting Components", link: "/run/#starting-the-application"},
             {text: "Viewing Logs", link: "/run/#viewing-logs"},
             {text: "Manual Sync", link: "/run/#manual-sync-operations"},

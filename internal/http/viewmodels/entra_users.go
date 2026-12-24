@@ -15,7 +15,3 @@ type EntraUsersViewData struct {
 	Users    []EntraUserListItem
 	HasUsers bool
 }
-
-type EntraAccountsNeedingAnchorViewData struct {
-	SourceAccountsNeedingAnchorPageData
-}

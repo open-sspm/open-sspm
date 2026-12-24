@@ -57,7 +57,7 @@ func (h *Handlers) HandleEntraUsers(c *echo.Context) error {
 }
 
 func (h *Handlers) HandleEntraAccountsNeedingAnchor(c *echo.Context) error {
-	needsAnchor, err := h.buildSourceAccountsNeedingAnchorPage(c, sourceAccountsNeedingAnchorOptions{
+	return h.renderSourceAccountsNeedingAnchor(c, sourceAccountsNeedingAnchorOptions{
 		Title:              "Unlinked Microsoft Entra ID Users",
 		BasePath:           "/accounts/needs-anchor/entra",
 		ConnectorName:      "Microsoft Entra ID",
@@ -77,13 +77,4 @@ func (h *Handlers) HandleEntraAccountsNeedingAnchor(c *echo.Context) error {
 			return configuredSourceName, nil
 		},
 	})
-	if err != nil {
-		return h.renderSourceAccountsNeedingAnchorError(c, err)
-	}
-
-	data := viewmodels.EntraAccountsNeedingAnchorViewData{
-		SourceAccountsNeedingAnchorPageData: needsAnchor.PageData,
-	}
-
-	return h.renderListWithHX(c, "entra-needs-anchor-results", views.EntraAccountsNeedingAnchorPageResults(data), views.EntraAccountsNeedingAnchorPage(data))
 }

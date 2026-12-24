@@ -1,15 +1,14 @@
 # Okta Connector
 
-The Okta connector syncs users, groups, applications, and assignments from your Okta organization. When discovery is enabled, it also ingests Okta System Log evidence for SaaS discovery.
+Sync users, groups, apps and assignments. Enable **SaaS discovery** to collect sign-in and OAuth evidence from the System Log.
 
-## What Gets Synced
+## Start with polling
 
-- Users
-- Groups
-- Applications
-- App assignments
-- Discovery evidence from SSO, OAuth consent, and app-assignment events
-- State refresh triggers from user, group, application, and membership change events
+1. [Create an API token](#_2-create-an-api-token) with access to the data you want to sync.
+2. In **Settings → Connectors → Okta → Configure**, enter your domain and token. Select **Polling**.
+3. Save, enable sync and use **Trigger sync** in **Connector health**.
+
+For faster updates, add an [Event Hook](#event-hook-push) or [EventBridge](#eventbridge-push) receiver. Hybrid keeps polling for backfill.
 
 ## Ingest Modes
 
@@ -49,15 +48,9 @@ Use the Okta host without the `https://` prefix, for example:
 
 The API token is required for normal identity syncs and for polling-based discovery. Keep it configured even when push is enabled so Open-SSPM can backfill gaps.
 
-### 3. Configure Open-SSPM
+### 3. Enable push if needed
 
-1. Go to **Settings → Connectors**.
-2. Open the Okta connector.
-3. Enter the Okta domain and API token.
-4. Enable **SaaS discovery** if you want discovery evidence.
-5. Choose the event inbox mode.
-6. Configure Event Hook or EventBridge secrets if a push mode is enabled.
-7. Save the configuration and trigger a sync.
+Choose a push or hybrid mode to reveal the relevant receiver. Enable the receiver, supply its shared secret and run the event inbox worker. Leave the API token configured for full syncs and backfill.
 
 ## Event Hook Push
 

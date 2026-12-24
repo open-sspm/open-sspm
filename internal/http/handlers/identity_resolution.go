@@ -77,14 +77,12 @@ func (h *Handlers) HandleIdentityResolutionReview(c *echo.Context) error {
 		items = append(items, identityResolutionCandidateItem(now, row, evidence))
 	}
 
-	emptyTitle, emptyMessage := identityResolutionEmptyState(filters)
+	emptyMessage := identityResolutionEmptyState(filters)
 	data := viewmodels.IdentityResolutionViewData{
 		PaginatedListPageData: pagination.PageData(layout, len(items), emptyMessage, ""),
-		EmptyStateTitle:       emptyTitle,
 		Items:                 items,
 		HasItems:              len(items) > 0,
 		Status:                filters.Status,
-		StatusLabel:           identityResolutionStatusLabel(filters.Status),
 		Group:                 filters.Group,
 		StatusTabs:            identityResolutionStatusTabs(filters),
 		GroupFilters:          identityResolutionGroupFilters(filters),
@@ -551,9 +549,9 @@ func identityResolutionCandidateItem(now time.Time, row gen.ListIdentityMatchCan
 		MarkSharedHref:              "/identity-resolution/candidates/" + strconv.FormatInt(row.ID, 10) + "/mark-shared",
 		CanAccept:                   strings.TrimSpace(row.Status) == "pending",
 		CanReject:                   strings.TrimSpace(row.Status) == "pending",
-		CanMarkService:              strings.TrimSpace(row.Status) == "pending",
-		CanMarkServiceCustodian:     strings.TrimSpace(row.Status) == "pending",
-		CanMarkShared:               strings.TrimSpace(row.Status) == "pending",
+		CanMarkService:              strings.TrimSpace(row.Status) == "pending" && row.CurrentIdentityID.Valid,
+		CanMarkServiceCustodian:     strings.TrimSpace(row.Status) == "pending" && row.CurrentIdentityID.Valid,
+		CanMarkShared:               strings.TrimSpace(row.Status) == "pending" && row.CurrentIdentityID.Valid,
 		CanMergeProvisional:         strings.TrimSpace(row.Status) == "pending" && row.ProvisionalIdentityID.Valid && row.ProvisionalIdentityID.Int64 != row.CandidateIdentityID && canMergeResolutionState(row.ProvisionalResolutionState.String),
 		RelationshipCount:           row.RelationshipCount,
 		CurrentIdentityDisplayName:  fallbackNonEmpty(row.CurrentIdentityDisplayName.String, row.CurrentIdentityPrimaryEmail.String),
@@ -642,10 +640,6 @@ func identityResolutionStatusTabs(filters identityResolutionCandidateFilters) []
 	}
 }
 
-func identityResolutionStatusLabel(status string) string {
-	return identityResolutionStatusName(status) + " candidates"
-}
-
 func identityResolutionStatusName(status string) string {
 	switch strings.ToLower(strings.TrimSpace(status)) {
 	case "accepted":
@@ -664,13 +658,12 @@ func identityResolutionStatusName(status string) string {
 // identityResolutionEmptyState names the empty state after the active status
 // tab, so an empty "Accepted" tab does not claim there are no pending
 // candidates.
-func identityResolutionEmptyState(filters identityResolutionCandidateFilters) (string, string) {
+func identityResolutionEmptyState(filters identityResolutionCandidateFilters) string {
 	name := strings.ToLower(identityResolutionStatusName(filters.Status))
-	title := "No " + name + " candidates"
 	if filters.Group != "" {
-		return title, "No " + name + " candidates match this filter."
+		return "No " + name + " candidates match this filter."
 	}
-	return title, "There are no " + name + " identity resolution candidates."
+	return "No " + name + " candidates."
 }
 
 func identityResolutionGroupFilters(filters identityResolutionCandidateFilters) []viewmodels.IdentityResolutionFilterOption {

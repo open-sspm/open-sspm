@@ -1,24 +1,11 @@
 # AWS Identity Center Connector
 
-The AWS Identity Center connector syncs users, groups, permission sets, and account assignments.
+To sync users, groups, permission sets and account assignments, choose **Credentials** for the worker running the sync.
 
-When `open-sspm worker --lane tail` is running and CloudTrail access is configured, Open-SSPM tails IAM Identity Center, Identity Store, and SSO Admin CloudTrail events with conservative time-window overlap. Customer-managed EventBridge/Lambda relays are not enabled by default.
-
-## What Gets Synced
-
-- Users
-- Groups and group memberships
-- Permission sets
-- Account assignments
-
-## Authentication
-
-The connector supports:
-
-- **Runtime credentials (`default_chain`)** - Recommended. Uses the AWS SDK default credentials chain.
-- **Access keys (`access_key`)** - Stored in the connector configuration.
-
-On Kubernetes, runtime credentials usually means IRSA or another workload identity mechanism.
+| Mode | Use when | What to provide |
+| --- | --- | --- |
+| Runtime credentials | The worker already has an AWS role or environment credentials | The AWS SDK uses its default credential chain. Saving this mode clears stored keys and the session token. |
+| Access keys | The worker needs credentials saved for this source | Access key ID, secret access key and an optional session token. Leave saved values blank to retain them. |
 
 ## Required IAM Permissions
 
@@ -36,7 +23,6 @@ Open-SSPM calls the AWS SDK operations below. A working policy therefore needs t
         "ssoadmin:DescribePermissionSet",
         "ssoadmin:ListAccountsForProvisionedPermissionSet",
         "ssoadmin:ListAccountAssignments",
-        "cloudtrail:LookupEvents",
         "identitystore:ListUsers",
         "identitystore:ListGroups",
         "identitystore:ListGroupMemberships"
@@ -62,22 +48,7 @@ If you have multiple instances, or you want to pin the configuration explicitly,
 - **Instance ARN**
 - **Identity Store ID**
 
-### 3. Configure Authentication
-
-**Recommended: runtime credentials**
-
-- EC2 instance profile
-- ECS task role
-- EKS IRSA / workload identity
-- Standard AWS SDK environment or shared config credentials
-
-**Alternative: access keys**
-
-- Access key ID
-- Secret access key
-- Optional session token
-
-### 4. Configure in Open-SSPM
+### 3. Configure in Open-SSPM
 
 1. Go to **Settings → Connectors**
 2. Open the AWS Identity Center connector
@@ -88,7 +59,7 @@ If you have multiple instances, or you want to pin the configuration explicitly,
    - **Instance ARN** (recommended in multi-instance environments)
    - **Identity store ID** (recommended in multi-instance environments)
 4. Save the configuration
-5. Trigger a sync
+5. Enable sync and choose **Trigger sync** in **Connector health**.
 
 ## Settings
 
@@ -102,6 +73,10 @@ If you have multiple instances, or you want to pin the configuration explicitly,
 | Session token | No | Optional for temporary credentials |
 | Instance ARN | Recommended | Required when multiple instances exist |
 | Identity store ID | Recommended | Required when multiple instances exist |
+
+## Optional CloudTrail events
+
+With `cloudtrail:LookupEvents` access, `just worker tail` reads overlapping windows of IAM Identity Center, Identity Store and SSO Admin activity. Keep full sync running for current inventory. The connector does not consume customer EventBridge or Lambda relays.
 
 ## Sync Tuning
 

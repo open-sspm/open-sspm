@@ -50,9 +50,16 @@ func TestStatePresenterActionsForConfiguredOkta(t *testing.T) {
 		t.Fatalf("Subtitle() = %q, want Domain example.okta.com", got)
 	}
 
-	metrics := p.MetricsKV()
-	if len(metrics) != 3 || metrics[0].Label != "Users" || metrics[0].Value != "42" || metrics[1].Label != "Apps" || metrics[1].Value != "7" {
-		t.Fatalf("MetricsKV() = %+v", metrics)
+	if got := p.Coverage(); got != "42 users · 7 apps" {
+		t.Fatalf("Coverage() = %q", got)
+	}
+	github := NewStatePresenter(registry.ConnectorState{
+		Definition: testDefinition{kind: "github", role: registry.RoleApp},
+		Configured: true, Enabled: true, SourceName: "org",
+		Metrics: &registry.ConnectorMetrics{Total: 220, Anchored: 20, NeedsAnchor: 200},
+	})
+	if github.Coverage() != "20 of 220 linked" || github.SecondaryLabel() != "200 unlinked" {
+		t.Fatalf("got %q and %q", github.Coverage(), github.SecondaryLabel())
 	}
 
 	unconfigured := NewStatePresenter(registry.ConnectorState{

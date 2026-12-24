@@ -107,6 +107,9 @@ func TestCredentialArtifactCountUsesSameLineageRepresentativeAsList(t *testing.T
 
 		lowID := insertCredentialArtifact(t, ctx, pool, runID, credentialArtifactSeed{SourceKind: "entra", SourceName: "tenant-1", AssetRefKind: "application", AssetRefExternalID: "app-1", CredentialKind: "entra_client_secret", ExternalID: "secret-2026", DisplayName: "Payroll Secret [2026]", Status: "active", ExpiresAtSource: now.Add(365 * 24 * time.Hour)})
 		insertCredentialRiskReadModel(t, ctx, pool, lowID, "low")
+		if _, err := pool.Exec(ctx, "UPDATE credential_artifacts SET status='pending' WHERE id=$1", lowID); err != nil {
+			t.Fatal(err)
+		}
 
 		if got, err := q.CountCredentialArtifactsBySourceAndQueryAndFilters(ctx, CountCredentialArtifactsBySourceAndQueryAndFiltersParams{
 			EvaluatedAt: evaluatedAt, SourceKind: "entra", SourceName: "tenant-1", RiskLevels: []string{"critical"},
@@ -125,6 +128,37 @@ func TestCredentialArtifactCountUsesSameLineageRepresentativeAsList(t *testing.T
 		}
 
 		kinds, names := []string{"entra"}, []string{"tenant-1"}
+		// The pending version is not the highest-risk version. Status applies before
+		// grouping, while text and risk filters apply to the selected representative.
+		for _, query := range []string{"", "2025", "2026"} {
+			summary, err := q.SummarizeCredentialsBySourcesAndQuery(ctx, SummarizeCredentialsBySourcesAndQueryParams{
+				EvaluatedAt: evaluatedAt, ConfiguredSourceKinds: kinds, ConfiguredSourceNames: names, Query: query,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, segment := range []struct {
+				status, expiry string
+				risks          []string
+				count          int64
+			}{
+				{"", "", nil, summary.Total},
+				{"", "active", nil, summary.Active},
+				{"", "", []string{"critical", "high"}, summary.Critical + summary.High},
+				{"pending_approval", "", nil, summary.PendingApproval},
+			} {
+				rows, err := q.ListCredentialArtifactsPageBySourcesAndQueryAndFilters(ctx, ListCredentialArtifactsPageBySourcesAndQueryAndFiltersParams{
+					EvaluatedAt: evaluatedAt, ConfiguredSourceKinds: kinds, ConfiguredSourceNames: names, Query: query,
+					Status: segment.status, ExpiryState: segment.expiry, RiskLevels: segment.risks, PageLimit: 10,
+				})
+				if err != nil || int64(len(rows)) != segment.count {
+					t.Fatalf("query %q segment %+v opened %d rows: %v", query, segment, len(rows), err)
+				}
+			}
+			if query == "" && (summary.PendingApproval != 1 || summary.Total != 1 || summary.Critical != 1) {
+				t.Fatalf("lineage totals = %+v", summary)
+			}
+		}
 		if got, err := q.CountCredentialArtifactsBySourcesAndQueryAndFilters(ctx, CountCredentialArtifactsBySourcesAndQueryAndFiltersParams{
 			EvaluatedAt: evaluatedAt, ConfiguredSourceKinds: kinds, ConfiguredSourceNames: names, RiskLevels: []string{"critical"},
 		}); err != nil || got != 1 {

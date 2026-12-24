@@ -41,14 +41,29 @@ WITH requested AS (
 )
 SELECT
   requested.group_external_id,
-  count(DISTINCT e.app_user_id)::bigint AS member_count,
-  count(DISTINCT e.app_user_id) FILTER (WHERE lower(trim(e.permission)) = 'owner')::bigint AS owner_count,
-  count(DISTINCT e.app_user_id) FILTER (WHERE lower(trim(e.permission)) = 'manager')::bigint AS manager_count
+  count(DISTINCT a.id)::bigint AS member_count,
+  count(DISTINCT a.id) FILTER (WHERE lower(trim(e.permission)) = 'owner')::bigint AS owner_count,
+  count(DISTINCT a.id) FILTER (WHERE lower(trim(e.permission)) = 'manager')::bigint AS manager_count
 FROM requested
 LEFT JOIN entitlements e
   ON e.kind = 'google_group_member'
  AND e.resource = ('google_group:' || requested.group_external_id)
  AND e.expired_at IS NULL
  AND e.last_observed_run_id IS NOT NULL
+LEFT JOIN accounts a
+  ON a.id = e.app_user_id
+ AND a.source_kind = 'google_workspace'
+ AND a.source_name = sqlc.arg(source_name)::text
+ AND a.expired_at IS NULL
+ AND a.last_observed_run_id IS NOT NULL
 GROUP BY requested.group_external_id
 ORDER BY requested.group_external_id;
+
+-- name: GetGoogleWorkspaceGroupLabel :one
+SELECT COALESCE(NULLIF(trim(a.display_name), ''), NULLIF(trim(a.email), ''), a.external_id)::text AS group_label
+FROM accounts a
+WHERE a.source_kind = 'google_workspace'
+  AND a.source_name = sqlc.arg(source_name)::text
+  AND a.entity_category = 'group'
+  AND a.external_id = sqlc.arg(external_id)::text
+  AND a.expired_at IS NULL AND a.last_observed_run_id IS NOT NULL;

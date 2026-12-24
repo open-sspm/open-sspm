@@ -20,30 +20,26 @@ templ DashboardContent(data viewmodels.DashboardViewData) {
 		hx-target="this"
 		hx-sync="this:replace"
 	>
+		@inventoryCoverage(data.Layout)
 		<section class="space-y-4" aria-labelledby="dashboard-attention-title">
 			<h2 id="dashboard-attention-title" class="text-lg font-semibold tracking-tight">Needs attention</h2>
 			<div class="dashboard-attention-grid">
 				for _, card := range DashboardAttentionCards(data) {
-					<a
-						class={ KPICardClass(card) }
-						href={ templ.SafeURL(card.Href) }
-					>
-						@kpiCardBody(card)
-					</a>
+					@kpiCard(card)
 				}
 			</div>
 		</section>
 		<section class="grid grid-cols-1 gap-x-8 gap-y-4 border-y border-border py-4 sm:grid-cols-3" aria-label="Inventory coverage">
 			<a href="/identities" class="group block space-y-0.5 no-underline">
-				<p class="text-2xl font-semibold tracking-tight tabular-nums">{ FormatInt64(data.IdentityCount) }</p>
+				<p class="text-2xl font-semibold tracking-tight tabular-nums">{ dashboardCount(data.IdentityCount, data.IdentityAvailable) }</p>
 				<p class="text-xs text-muted-foreground transition-colors group-hover:text-foreground">Identities in inventory</p>
 			</a>
 			<a href="/discovery/apps" class="group block space-y-0.5 no-underline">
-				<p class="text-2xl font-semibold tracking-tight tabular-nums">{ FormatInt64(data.DiscoveryAppCount) }</p>
+				<p class="text-2xl font-semibold tracking-tight tabular-nums">{ dashboardCount(data.DiscoveryAppCount, data.DiscoveryAvailable) }</p>
 				<p class="text-xs text-muted-foreground transition-colors group-hover:text-foreground">Discovered SaaS apps</p>
 			</a>
 			<a href="/app-assets" class="group block space-y-0.5 no-underline">
-				<p class="text-2xl font-semibold tracking-tight tabular-nums">{ FormatInt64(data.AppAssetCount) }</p>
+				<p class="text-2xl font-semibold tracking-tight tabular-nums">{ dashboardCount(data.AppAssetCount, data.ProgrammaticAvailable) }</p>
 				<p class="text-xs text-muted-foreground transition-colors group-hover:text-foreground">App assets in inventory</p>
 			</a>
 		</section>
@@ -53,9 +49,6 @@ templ DashboardContent(data viewmodels.DashboardViewData) {
 					<h2 class="text-lg font-semibold tracking-tight">Compliance posture</h2>
 					<p class="text-sm text-muted-foreground">Top frameworks by lowest pass rate</p>
 				</div>
-				if len(data.FrameworkPosture) > 0 {
-					<a href="/findings" class="shrink-0 text-sm text-muted-foreground no-underline transition-colors hover:text-foreground">All findings <span aria-hidden="true">→</span></a>
-				}
 			</div>
 			if data.FindingSeverity.Evaluated > 0 {
 				<a href="/findings" class="mt-5 block rounded-lg border border-border/70 bg-card px-4 py-3 no-underline transition-colors hover:border-border hover:bg-muted/30">

@@ -31,6 +31,7 @@ type IdentityListItem struct {
 type IdentitiesSummary struct {
 	Total          int64
 	ActionRequired int64
+	Review         int64
 	Privileged     int64
 	MissingAnchor  int64
 	Suspended      int64
@@ -38,10 +39,12 @@ type IdentitiesSummary struct {
 
 type IdentitiesViewData struct {
 	PaginatedListPageData
-	Items         []IdentityListItem
-	Query         querystate.IdentitiesQuery
-	Summary       IdentitiesSummary
-	HasIdentities bool
+	SourcesUnavailable bool
+	Items              []IdentityListItem
+	Query              querystate.IdentitiesQuery
+	Summary            IdentitiesSummary
+	HasIdentities      bool
+	HasFilters         bool
 }
 
 type IdentityLinkedAccountView struct {
@@ -102,9 +105,11 @@ type IdentityEntitlementGroup = identitydomain.EntitlementGroup[IdentityEntitlem
 // IdentityReviewSummary is the compact verdict shown in the identity header.
 // It should answer whether the reviewer needs to act before they inspect rows.
 type IdentityReviewSummary struct {
-	Label  string
-	Detail string
-	Tone   string
+	GrantsHref    string
+	MissingAnchor bool
+	Label         string
+	Detail        string
+	Tone          string
 }
 
 // IdentitySummaryTile is one card in the four-up summary row.

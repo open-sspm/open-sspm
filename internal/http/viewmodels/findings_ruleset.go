@@ -10,6 +10,8 @@ type FindingsRulesetViewData struct {
 	SourceName string
 
 	OverrideEnabled bool
+	Failed          int
+	Total           int
 
 	Query querystate.FindingsRulesQuery
 

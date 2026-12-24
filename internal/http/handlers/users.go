@@ -4,9 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"log/slog"
-	"net/http"
 	"path"
 	"sort"
 	"strconv"
@@ -499,7 +497,7 @@ func (h *Handlers) HandleDatadogUsers(c *echo.Context) error {
 
 // HandleGitHubAccountsNeedingAnchor renders the GitHub accounts that still need an authoritative identity anchor.
 func (h *Handlers) HandleGitHubAccountsNeedingAnchor(c *echo.Context) error {
-	needsAnchor, err := h.buildSourceAccountsNeedingAnchorPage(c, sourceAccountsNeedingAnchorOptions{
+	return h.renderSourceAccountsNeedingAnchor(c, sourceAccountsNeedingAnchorOptions{
 		Title:              "Unlinked GitHub Accounts",
 		BasePath:           "/accounts/needs-anchor/github/" + routeParamOrWildcard(c, "org"),
 		ConnectorName:      "GitHub",
@@ -520,20 +518,11 @@ func (h *Handlers) HandleGitHubAccountsNeedingAnchor(c *echo.Context) error {
 			return org, nil
 		},
 	})
-	if err != nil {
-		return h.renderSourceAccountsNeedingAnchorError(c, err)
-	}
-
-	data := viewmodels.GitHubAccountsNeedingAnchorViewData{
-		SourceAccountsNeedingAnchorPageData: needsAnchor.PageData,
-	}
-
-	return h.renderListWithHX(c, "github-needs-anchor-results", views.GitHubAccountsNeedingAnchorPageResults(data), views.GitHubAccountsNeedingAnchorPage(data))
 }
 
 // HandleDatadogAccountsNeedingAnchor renders the Datadog accounts that still need an authoritative identity anchor.
 func (h *Handlers) HandleDatadogAccountsNeedingAnchor(c *echo.Context) error {
-	needsAnchor, err := h.buildSourceAccountsNeedingAnchorPage(c, sourceAccountsNeedingAnchorOptions{
+	return h.renderSourceAccountsNeedingAnchor(c, sourceAccountsNeedingAnchorOptions{
 		Title:              "Unlinked Datadog Accounts",
 		BasePath:           "/accounts/needs-anchor/datadog/" + routeParamOrWildcard(c, "site"),
 		ConnectorName:      "Datadog",
@@ -554,15 +543,6 @@ func (h *Handlers) HandleDatadogAccountsNeedingAnchor(c *echo.Context) error {
 			return site, nil
 		},
 	})
-	if err != nil {
-		return h.renderSourceAccountsNeedingAnchorError(c, err)
-	}
-
-	data := viewmodels.DatadogAccountsNeedingAnchorViewData{
-		SourceAccountsNeedingAnchorPageData: needsAnchor.PageData,
-	}
-
-	return h.renderListWithHX(c, "datadog-needs-anchor-results", views.DatadogAccountsNeedingAnchorPageResults(data), views.DatadogAccountsNeedingAnchorPage(data))
 }
 
 func connectorUnavailableMessage(connectorName string, configured, enabled bool) string {
@@ -574,58 +554,6 @@ func connectorUnavailableMessage(connectorName string, configured, enabled bool)
 		return connectorName + " sync is disabled. Enable it in Connectors."
 	}
 	return connectorName + " is not configured yet. Add credentials in Connectors."
-}
-
-// HandleCreateLink creates an identity link between an identity and source account.
-func (h *Handlers) HandleCreateLink(c *echo.Context) error {
-	if c.Request().Method != http.MethodPost {
-		return c.NoContent(http.StatusMethodNotAllowed)
-	}
-	identityID, accountID, reason, err := parseCreateLinkForm(c)
-	if err != nil {
-		return c.String(http.StatusBadRequest, err.Error())
-	}
-	_, err = h.Q.UpsertIdentityAccountLink(c.Request().Context(), gen.UpsertIdentityAccountLinkParams{
-		IdentityID: identityID,
-		AccountID:  accountID,
-		LinkReason: reason,
-		Confidence: 1.0,
-	})
-	if err != nil {
-		return h.RenderError(c, err)
-	}
-
-	redirect := c.Request().Header.Get("Referer")
-	if redirect == "" {
-		stateView, err := h.LoadConnectorStateView(c.Request().Context())
-		if err == nil && stateView.SourceName("github") != "" {
-			redirect = fmt.Sprintf("/accounts/needs-anchor/github/%s", stateView.SourceName("github"))
-		} else {
-			redirect = "/settings/connectors?open=github"
-		}
-	}
-	return c.Redirect(http.StatusSeeOther, redirect)
-}
-
-func parseCreateLinkForm(c *echo.Context) (identityID int64, accountID int64, reason string, err error) {
-	identityRaw := strings.TrimSpace(c.FormValue("identity_id"))
-	identityID, err = strconv.ParseInt(identityRaw, 10, 64)
-	if err != nil {
-		return 0, 0, "", errors.New("invalid identity_id")
-	}
-
-	accountRaw := strings.TrimSpace(c.FormValue("account_id"))
-	accountID, err = strconv.ParseInt(accountRaw, 10, 64)
-	if err != nil {
-		return 0, 0, "", errors.New("invalid account_id")
-	}
-
-	reason = strings.TrimSpace(c.FormValue("reason"))
-	if reason == "" {
-		reason = "manual"
-	}
-
-	return identityID, accountID, reason, nil
 }
 
 func datadogUserStatus(accountID int64, externalID string, rawJSON []byte) string {

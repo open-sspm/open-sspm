@@ -87,6 +87,35 @@ describe("component registry", () => {
     expect(el.hasAttribute(`data-${name}-initialized`)).toBe(false);
   });
 
+  it("returns focus to Actions and leaves Escape for the dialog after a menu selection", () => {
+    document.body.innerHTML = `
+      <div class="dropdown-menu">
+        <button id="actions" aria-expanded="false">Actions</button>
+        <div data-popover aria-hidden="true">
+          <button role="menuitem"><span>Edit</span></button>
+        </div>
+      </div>
+      <dialog><button>Cancel</button></dialog>
+    `;
+    start();
+    const actions = document.getElementById("actions");
+    const edit = document.querySelector('[role="menuitem"]');
+    const onEdit = vi.fn();
+    edit.addEventListener("click", onEdit);
+    actions.click();
+    edit.focus();
+    edit.querySelector("span").click();
+    expect(onEdit).toHaveBeenCalledTimes(1);
+    expect(document.activeElement).toBe(actions);
+    expect(actions.getAttribute("aria-expanded")).toBe("false");
+
+    const dialog = document.querySelector("dialog");
+    dialog.setAttribute("open", "");
+    const escape = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+    dialog.querySelector("button").dispatchEvent(escape);
+    expect(escape.defaultPrevented).toBe(false);
+  });
+
   it("re-initializes registered components after restoring an HTMX history snapshot", async () => {
     document.body.innerHTML = `
       <div class="dropdown-menu">

@@ -9,94 +9,47 @@ templ DiscoveryHotspotsPage(data viewmodels.DiscoveryHotspotsViewData) {
 }
 
 templ DiscoveryHotspotsPageResults(data viewmodels.DiscoveryHotspotsViewData) {
-	<div id="discovery-hotspots-results" class="space-y-6">
-		@BusyInlineIndicator("Updating results...", false)
-		<form
-			method="get"
-			action="/discovery/hotspots"
-			hx-get="/discovery/hotspots"
-			hx-trigger="change delay:150ms from:select, submit"
-			hx-sync="this:replace"
-			hx-target="#discovery-hotspots-results"
-			hx-push-url="true"
-				class="osspm-list-form"
-			>
-					<div class="osspm-list-toolbar">
-						@FilterPopover("Filters", data.Query.FilterCount(), data.Query.FilterCount() > 0, "w-[min(92vw,22rem)] space-y-4") {
-							<label class="field">
-								<span class="label">Source</span>
-								<select class="select" name="source_kind">
-									<option value="" selected?={ data.Query.Source.Kind == "" }>All configured</option>
-									for _, source := range data.SourceOptions {
-										<option value={ source.SourceKind } selected?={ source.SourceKind == data.Query.Source.Kind } title={ source.Label }>{ source.Label }</option>
-									}
-								</select>
-							</label>
-							if data.Query.FilterCount() > 0 {
-								<div class="border-t border-border/60 pt-3">
-									<a class="text-xs text-muted-foreground no-underline hover:text-foreground" href={ data.Query.ClearFilters().Href() } hx-get={ data.Query.ClearFilters().Href() } hx-target="#discovery-hotspots-results" hx-swap="outerHTML show:top" hx-push-url="true">Clear all filters</a>
-								</div>
-							}
-						}
-					</div>
-				<button class="sr-only" type="submit">Apply filters</button>
-			</form>
-
-		<section class="space-y-3">
-			@ColumnsTable("") {
-				<table class="table osspm-table-compact osspm-table-list">
-					<caption class="sr-only">Top discovery hotspots ordered by risk score.</caption>
-					<thead>
-						<tr>
-							<th>App</th>
-							<th>Risk</th>
-							<th>Managed</th>
-							<th>Owner</th>
-							<th>Governance</th>
-							<th>Actors (30d)</th>
-						</tr>
-					</thead>
-						<tbody>
-							if data.HasItems {
-								for _, item := range data.Items {
-									<tr data-row-href={ "/discovery/apps/" + FormatInt64(item.ID) } class="cursor-pointer hover:bg-muted/50">
-										<td class="whitespace-normal">
-												<a class="btn-sm-link px-0 font-medium" href={ "/discovery/apps/" + FormatInt64(item.ID) }><span hx-disable>{ item.DisplayName }</span></a>
-												if item.Domain != "" {
-													<div class="text-sm text-muted-foreground" hx-disable>{ item.Domain }</div>
-												}
-										</td>
-										<td>
-											<span class={ CredentialRiskBadgeClass(item.RiskLevel) }>{ HumanizeCredentialRisk(item.RiskLevel) }</span>
-										</td>
-										<td>@DiscoveryManagedState(item.ManagedState)</td>
-											<td hx-disable>{ item.Owner }</td>
-										<td class="whitespace-normal">
-											<div class="flex flex-wrap items-center gap-2">
-												<span class={ DiscoveryReviewDispositionBadgeClass(item.ReviewDisposition) }>{ HumanizeDiscoveryReviewDisposition(item.ReviewDisposition) }</span>
-												if item.FollowUpDueDate.Label != "" {
-													<span class={ DiscoveryFollowUpBadgeClass(item.IsFollowUpOverdue) }>{ DiscoveryFollowUpLabel(item.FollowUpDueDate.Label, item.IsFollowUpOverdue) }</span>
-												}
-											</div>
-												if item.ReplacementDisplayName != "" {
-													<div class="text-xs text-muted-foreground" hx-disable>{ "Replace with " }{ item.ReplacementDisplayName }</div>
-												} else if item.ReviewOwner != "—" {
-													<div class="text-xs text-muted-foreground" hx-disable>{ "Review: " }{ item.ReviewOwner }</div>
-												}
-										</td>
-										<td><span class="osspm-plain-value">{ FormatInt64(item.Actors30d) }</span></td>
-									</tr>
-								}
-							} else {
-								<tr>
-									<td colspan="6">
-										@EmptyState("No hotspots found", data.EmptyStateMsg)
-									</td>
-								</tr>
-							}
-						</tbody>
-					</table>
+	<div id="discovery-hotspots-results" class="space-y-4" data-table-results aria-busy="false">
+		@inventoryCoverage(data.Layout)
+		<form method="get" action="/discovery/hotspots" hx-get="/discovery/hotspots" hx-trigger="change, submit" hx-sync="this:replace" hx-target="#discovery-hotspots-results" hx-swap="outerHTML" hx-push-url="true" class="flex flex-wrap items-center justify-between gap-3">
+			@resultCount(FormatInt(len(data.Items)) + pluralizeSuffix(len(data.Items), " hotspot", " hotspots"))
+			<label class="flex min-w-0 items-center gap-2 text-sm text-muted-foreground">
+				Source
+				<select class="select min-w-0" name="source_kind">
+					<option value="" selected?={ data.Query.Source.Kind == "" }>All configured</option>
+					for _, source := range data.SourceOptions {
+						<option value={ source.SourceKind } selected?={ source.SourceKind == data.Query.Source.Kind }>{ source.Label }</option>
+					}
+				</select>
+			</label>
+			<noscript><button class="btn-sm-outline">Apply filters</button></noscript>
+		</form>
+		<p class="text-sm text-muted-foreground">
+			High and critical risk apps, highest score first.
+			if len(data.Items) >= data.Limit {
+				Showing the first { FormatInt(data.Limit) }.
+			}
+			if data.HasItems && (data.CommonRisk!="" || data.CommonManagement!="" || data.CommonDecision!="") {
+				<span class="font-medium text-foreground">Across these apps</span>
+				if data.CommonRisk!="" {
+					· { HumanizeCredentialRisk(data.CommonRisk) } risk
 				}
-		</section>
+				if data.CommonManagement!="" {
+					· { HumanizeDiscoveryManagedState(data.CommonManagement) }
+				}
+				if data.CommonDecision!="" {
+					· { HumanizeDiscoveryReviewDisposition(data.CommonDecision) }
+				}
+			}
+		</p>
+		if data.HasItems {
+			@discoveryAppRows(data.Items, &data)
+		} else {
+			@EmptyState("No hotspots found", data.EmptyStateMsg) {
+				if data.Query.FilterCount()>0 {
+					<a href={ data.Query.ClearFilters().Href() } class="btn-sm-outline">Clear filters</a>
+				}
+			}
+		}
 	</div>
 }

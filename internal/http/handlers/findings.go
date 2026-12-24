@@ -31,34 +31,25 @@ func (h *Handlers) HandleFindings(c *echo.Context) error {
 		return h.RenderError(c, err)
 	}
 
-	rows, err := h.Q.ListRulesets(ctx)
+	rows, err := h.Q.ListFindingRulesetSummaries(ctx)
 	if err != nil {
 		return h.RenderError(c, err)
 	}
-
 	items := make([]viewmodels.FindingsRulesetItem, 0, len(rows))
 	for _, rs := range rows {
-		if strings.TrimSpace(rs.Status) != "active" {
-			continue
-		}
-
-		connectorKind := ""
-		if rs.ConnectorKind.Valid {
-			connectorKind = strings.TrimSpace(rs.ConnectorKind.String)
-		}
-
+		key := strings.TrimSpace(rs.RulesetKey)
+		href := "/findings/rulesets/" + key
+		failed := querystate.FindingsRulesQuery{BasePath: href, Status: "fail"}
 		items = append(items, viewmodels.FindingsRulesetItem{
-			Key:           strings.TrimSpace(rs.Key),
-			Name:          strings.TrimSpace(rs.Name),
-			Description:   strings.TrimSpace(rs.Description),
-			ScopeKind:     strings.TrimSpace(rs.ScopeKind),
-			ConnectorKind: connectorKind,
-			Status:        strings.TrimSpace(rs.Status),
-			Source:        strings.TrimSpace(rs.Source),
-			SourceVersion: strings.TrimSpace(rs.SourceVersion),
-			Href:          "/findings/rulesets/" + strings.TrimSpace(rs.Key),
+			Key: key, Name: fallbackNonEmpty(rs.RulesetName, key),
+			Description: strings.TrimSpace(rs.Description), ScopeKind: rs.ScopeKind,
+			ConnectorKind: rs.ConnectorKind, Source: strings.TrimSpace(rs.Source),
+			SourceVersion: strings.TrimSpace(rs.SourceVersion), Href: href,
+			Failed: rs.OpenFail, Evaluated: rs.EvaluatedRules, Total: rs.TotalRules,
+			FailuresHref: failed.Href(), LastEvaluation: formatTimeTable(rs.LastEvaluatedAt),
 		})
 	}
+	sort.SliceStable(items, func(i, j int) bool { return items[i].Failed > items[j].Failed })
 
 	data := viewmodels.FindingsRulesetsViewData{
 		Layout:      layout,
@@ -124,7 +115,7 @@ func (h *Handlers) HandleFindingsRuleset(c *echo.Context) error {
 }
 
 func (h *Handlers) buildFindingsRulesetViewData(ctx context.Context, c *echo.Context, rs gen.Ruleset, alert *viewmodels.AlertViewData) (viewmodels.FindingsRulesetViewData, error) {
-	layout, _, err := h.LayoutData(ctx, c, strings.TrimSpace(rs.Name))
+	layout, _, err := h.LayoutData(ctx, c, "Ruleset")
 	if err != nil {
 		return viewmodels.FindingsRulesetViewData{}, err
 	}
@@ -156,6 +147,7 @@ func (h *Handlers) buildFindingsRulesetViewData(ctx context.Context, c *echo.Con
 		return viewmodels.FindingsRulesetViewData{}, err
 	}
 
+	failed, total := 0, 0
 	items := make([]viewmodels.FindingsRuleItem, 0, len(ruleRows))
 	for _, row := range ruleRows {
 		evaluatedAt := formatTimeTable(row.CurrentEvaluatedAt)
@@ -173,9 +165,6 @@ func (h *Handlers) buildFindingsRulesetViewData(ctx context.Context, c *echo.Con
 			Href:             "/findings/rulesets/" + strings.TrimSpace(rs.Key) + "/rules/" + strings.TrimSpace(row.Key),
 		}
 
-		if rulesQuery.Status != "" && strings.ToLower(strings.TrimSpace(item.Status)) != rulesQuery.Status {
-			continue
-		}
 		if rulesQuery.Severity != "" && strings.ToLower(strings.TrimSpace(item.Severity)) != rulesQuery.Severity {
 			continue
 		}
@@ -189,10 +178,20 @@ func (h *Handlers) buildFindingsRulesetViewData(ctx context.Context, c *echo.Con
 			}
 		}
 
+		total++
+		if item.Status == "fail" {
+			failed++
+		}
+		if rulesQuery.Status != "" && strings.ToLower(strings.TrimSpace(item.Status)) != rulesQuery.Status {
+			continue
+		}
 		items = append(items, item)
 	}
 
 	sort.SliceStable(items, func(i, j int) bool {
+		if (items[i].Status == "fail") != (items[j].Status == "fail") {
+			return items[i].Status == "fail"
+		}
 		ri := ruleSeverityRank(items[i].Severity)
 		rj := ruleSeverityRank(items[j].Severity)
 		if ri != rj {
@@ -221,6 +220,8 @@ func (h *Handlers) buildFindingsRulesetViewData(ctx context.Context, c *echo.Con
 		},
 		SourceName:      scope.SourceName,
 		OverrideEnabled: overrideEnabled,
+		Failed:          failed,
+		Total:           total,
 		Query:           rulesQuery,
 		Rules:           items,
 		HasRules:        len(items) > 0,
@@ -621,7 +622,7 @@ func (h *Handlers) getRuleAttestation(ctx context.Context, ruleID int64, scope f
 	})
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return viewmodels.FindingsRuleAttestationViewData{Status: "pass"}, nil
+			return viewmodels.FindingsRuleAttestationViewData{}, nil
 		}
 		return viewmodels.FindingsRuleAttestationViewData{}, err
 	}
@@ -629,8 +630,8 @@ func (h *Handlers) getRuleAttestation(ctx context.Context, ruleID int64, scope f
 	expiresInput := ""
 	expiresDisplay := viewmodels.TimeDisplay{}
 	if row.ExpiresAt.Valid {
-		expiresInput = row.ExpiresAt.Time.Format("2006-01-02T15:04")
-		expiresDisplay = calendarDateDisplay(row.ExpiresAt)
+		expiresInput = row.ExpiresAt.Time.UTC().Format("2006-01-02T15:04")
+		expiresDisplay.Label = row.ExpiresAt.Time.UTC().Format("Jan 2, 2006 15:04 UTC")
 	}
 
 	return viewmodels.FindingsRuleAttestationViewData{
@@ -679,15 +680,19 @@ func parseEvidence(evidenceJSON []byte) viewmodels.FindingsEvidenceViewData {
 	}
 
 	if sel, ok := payload["selection"].(map[string]any); ok {
-		out.SelectionTotal = intFromAny(sel["total"])
-		if out.SelectionTotal == 0 {
-			out.SelectionTotal = intFromAny(sel["selected"])
+		// Evidence with zero passing resources must not fall back to the
+		// selected count. Older records can also contain a total instead.
+		count := func(key string) *int {
+			v, ok := sel[key].(float64)
+			if !ok || v < 0 || float64(int(v)) != v {
+				return nil
+			}
+			n := int(v)
+			return &n
 		}
-
-		out.SelectionSelected = intFromAny(sel["passed"])
-		if out.SelectionSelected == 0 {
-			out.SelectionSelected = intFromAny(sel["selected"])
-		}
+		out.SelectionTotal = count("total")
+		out.SelectionSelected = count("selected")
+		out.SelectionPassed = count("passed")
 	}
 
 	if v, ok := payload["violations"].([]any); ok {
@@ -867,7 +872,7 @@ func parseDatetimeLocal(v string) (pgtype.Timestamptz, error) {
 	if v == "" {
 		return pgtype.Timestamptz{}, nil
 	}
-	t, err := time.ParseInLocation("2006-01-02T15:04", v, time.Local)
+	t, err := time.ParseInLocation("2006-01-02T15:04", v, time.UTC)
 	if err != nil {
 		return pgtype.Timestamptz{}, err
 	}
@@ -875,7 +880,7 @@ func parseDatetimeLocal(v string) (pgtype.Timestamptz, error) {
 }
 
 func (h *Handlers) buildFindingsRuleViewData(ctx context.Context, c *echo.Context, rs gen.Ruleset, r gen.GetFindingRuleCurrentByRulesetKeyAndRuleKeyRow, scope findingsScope, alert *viewmodels.AlertViewData) (viewmodels.FindingsRuleViewData, error) {
-	layout, _, err := h.LayoutData(ctx, c, strings.TrimSpace(rs.Name))
+	layout, _, err := h.LayoutData(ctx, c, "Rule")
 	if err != nil {
 		return viewmodels.FindingsRuleViewData{}, err
 	}
@@ -941,6 +946,15 @@ func (h *Handlers) renderRuleWithAlert(c *echo.Context, rs gen.Ruleset, r gen.Ge
 	data, err := h.buildFindingsRuleViewData(ctx, c, rs, r, scope, &alert)
 	if err != nil {
 		return h.RenderError(c, err)
+	}
+	// Keep the attempted values separate from the recorded attestation.
+	if strings.HasSuffix(c.Request().URL.Path, "/attestation") {
+		data.EditingAttestation = true
+		data.AttestationForm = viewmodels.FindingsRuleAttestationViewData{
+			Status: c.FormValue("status"), Notes: c.FormValue("notes"), ExpiresAtInput: c.FormValue("expires_at"),
+		}
+	} else {
+		data.EditingOverride = true
 	}
 	if isHX(c) {
 		return h.RenderComponentStatus(c, http.StatusUnprocessableEntity, views.FindingsRuleMutationResponse(data))

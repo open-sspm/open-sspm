@@ -18,6 +18,7 @@ const reportedFailures = new WeakSet();
 const swappedErrorResponses = new WeakSet();
 const BUSY_INDICATOR_DELAY_MS = 150;
 let busyIndicatorTimer = null;
+let busyIndicatorsVisible = false;
 
 const isRequestHandle = (value) => value !== null && (typeof value === "object" || typeof value === "function");
 
@@ -68,11 +69,25 @@ const shouldSkipLazyRequest = (element) => {
   return isLazyHxLoaded(element) || isLazyHxPending(element);
 };
 
+// Keep the previous rows readable and reserve the progress slot beside the count.
+// Use the floating indicator only for requests without a local status slot.
 const setGlobalBusyIndicatorsVisible = (isVisible) => {
+  busyIndicatorsVisible = isVisible;
+  const local = new Set();
+  if (isVisible) {
+    for (const xhr of activeRequests) {
+      const progress = htmxRequestState.get(xhr)?.progress;
+      if (progress?.isConnected) local.add(progress);
+    }
+  }
+  document.querySelectorAll("[data-results-progress]").forEach((progress) => {
+    progress.toggleAttribute("data-active", local.has(progress));
+  });
+  const globalVisible = isVisible && local.size === 0;
   document.querySelectorAll("[data-htmx-busy-indicator]").forEach((indicator) => {
     if (!(indicator instanceof HTMLElement)) return;
-    indicator.hidden = !isVisible;
-    indicator.setAttribute("aria-hidden", isVisible ? "false" : "true");
+    indicator.hidden = !globalVisible;
+    indicator.setAttribute("aria-hidden", globalVisible ? "false" : "true");
   });
 };
 
@@ -89,6 +104,10 @@ const syncGlobalBusyIndicators = () => {
     return;
   }
 
+  if (busyIndicatorsVisible) {
+    setGlobalBusyIndicatorsVisible(true);
+    return;
+  }
   if (busyIndicatorTimer !== null) return;
   busyIndicatorTimer = window.setTimeout(() => {
     busyIndicatorTimer = null;
@@ -238,6 +257,7 @@ const createRequestState = (detail, lazyElement) => {
   const active = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   const state = {
     busyElements,
+    progress: target?.matches("main, body, html") ? null : target?.querySelector("[data-results-progress]"),
     focusStrategy: null,
     focusDescriptor: null,
     busyFinalized: false,
@@ -361,9 +381,9 @@ const handleBeforeRequest = (event) => {
   const lazyElement = prepareLazyRequest(event);
   if (event.defaultPrevented) return;
 
+  htmxRequestState.set(detail.xhr, createRequestState(detail, lazyElement));
   activeRequests.add(detail.xhr);
   syncGlobalBusyIndicators();
-  htmxRequestState.set(detail.xhr, createRequestState(detail, lazyElement));
 };
 
 const handleAfterRequest = (event) => {
@@ -396,6 +416,11 @@ const handleAfterSwap = (event, initGlobal) => {
     initializeSwapTarget(target, initGlobal);
     finalizeManagedLazySwap(target, requestState);
     restoreSwapFocus(target, requestState);
+    const count = target.querySelector("[data-results-count]") || target.querySelector("[data-empty-title]");
+    const announcer = document.querySelector("[data-results-announcer]");
+    if (count && announcer && !target.matches("main, body, html")) {
+      announcer.textContent = count.textContent.trim();
+    }
   } finally {
     clearStaleBusyState(target instanceof HTMLElement ? target : undefined);
     if (xhr) {

@@ -1,15 +1,164 @@
 package views
 
-templ sourceAccountNeedsAnchorLinkAction(isAdmin bool, csrfToken string, accountID int64, inputClass string) {
-	if isAdmin {
-		<form method="post" action="/links" class="flex flex-col gap-2 sm:flex-row sm:items-end">
-			@CSRFInput(csrfToken)
-			<input type="hidden" name="account_id" value={ FormatInt64(accountID) }/>
-			<label class="field w-full sm:w-32">
-				<span class="label sr-only">Identity ID</span>
-				<input type="text" name="identity_id" placeholder="Identity ID" required class={ inputClass }/>
-			</label>
-			<button type="submit" class="btn-sm-primary w-full sm:w-auto">Link</button>
-		</form>
+import (
+	"github.com/open-sspm/open-sspm/internal/http/viewmodels"
+	"net/url"
+)
+
+templ SourceAccountsNeedingAnchorPage(data viewmodels.SourceAccountsNeedingAnchorPageData) {
+	@Layout(data.Layout) {
+		if data.SourceName != "" {
+			<div class="flex flex-wrap items-center justify-between gap-2 text-sm text-muted-foreground">
+				<div class="flex min-w-0 items-center gap-1">
+					<span class="wrap-anywhere" title={ data.SourceName }>{ data.ConnectorName } · { ShortIdentifier(data.SourceName) }</span>
+					@CopyTextButton(data.SourceName, "Copy source name")
+				</div>
+				<a href="/identities" class="underline underline-offset-4">Browse identities</a>
+			</div>
+			if data.SourceKind == "github" {
+				<details class="text-sm text-muted-foreground">
+					<summary class="osspm-disclosure">Why email may be missing</summary>
+					<p class="mt-2">GitHub may hide an email address. Open-SSPM uses SAML and SCIM records when available.</p>
+				</details>
+			}
+			if !data.Layout.IsAdmin {
+				<p class="text-sm text-muted-foreground">Only admins can link accounts.</p>
+			}
+			<form method="get" action={ data.Query.BasePath } hx-get={ data.Query.BasePath } hx-target={ "#" + data.ResultsID } hx-push-url="true" hx-sync="this:replace" data-enter-only-query="q" class="osspm-list-form">
+				@AskBar(SearchOnlyAskBar(data.Query, "Find an account", "#"+data.ResultsID))
+				<button type="submit" class="sr-only">Search accounts</button>
+			</form>
+		}
+		@SourceAccountsNeedingAnchorResults(data)
 	}
+}
+
+templ SourceAccountsNeedingAnchorResults(data viewmodels.SourceAccountsNeedingAnchorPageData) {
+	<section id={ data.ResultsID } class="space-y-3">
+		if data.SourceName == "" {
+			@EmptyState("Accounts unavailable", data.EmptyStateMsg) {
+				if data.Layout.IsAdmin {
+					<a class="btn-sm-outline" href="/settings/connectors">Check connectors</a>
+				}
+			}
+		} else if !data.HasUsers {
+			if data.Query.Q != "" {
+				@EmptyState("No unlinked accounts found", data.EmptyStateMsg) {
+					<a class="btn-sm-outline" href={ data.Query.BasePath }>Clear search</a>
+				}
+			} else {
+				@EmptyState("No unlinked accounts", data.EmptyStateMsg)
+			}
+		} else {
+			@listResultCount(data.PaginatedListPageData)
+			<div class="divide-y border-y border-border">
+				for _, account := range data.Users {
+					<article class="grid min-w-0 items-center gap-x-6 gap-y-2 py-4 text-sm sm:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)_auto]">
+						<div class="min-w-0 wrap-anywhere">
+							<h2 class="font-medium" hx-disable>
+								if data.SourceKind == "github" || account.DisplayName == "" {
+									{ account.ExternalID }
+								} else {
+									{ account.DisplayName }
+								}
+							</h2>
+							if account.Email != "" && account.Email != account.DisplayName && account.Email != account.ExternalID {
+								<p hx-disable>{ account.Email }</p>
+							} else if account.Email == "" {
+								<p class="text-muted-foreground">Email unavailable</p>
+							}
+						</div>
+						<div class="min-w-0 text-muted-foreground wrap-anywhere">
+							if data.SourceKind == "github" {
+								if account.DisplayName != account.ExternalID {
+									<span hx-disable>{ account.DisplayName }</span>
+								}
+							} else if account.DisplayName != "" && account.ExternalID != account.DisplayName {
+								<div class="flex items-center gap-1">
+									<code class="min-w-0 text-xs" hx-disable>{ account.ExternalID }</code>
+									@CopyTextButton(account.ExternalID, "Copy provider ID")
+								</div>
+							}
+						</div>
+						if data.Layout.IsAdmin {
+							{{ id := "link-account-" + FormatInt64(account.ID) }}
+							{{ href := "/links/targets?account_id=" + FormatInt64(account.ID) + "&back=" + url.QueryEscape(data.Query.Href()) }}
+							<div id={ id } class="min-w-0 justify-self-start has-[[data-link-picker]]:col-span-full has-[[data-link-picker]]:w-full">
+								<a class="btn-sm-outline" href={ href } hx-get={ href } hx-target={ "#" + id } hx-swap="innerHTML" hx-push-url="false" aria-label={ "Find identity for " + account.ExternalID }>Find identity</a>
+							</div>
+						}
+					</article>
+				}
+			</div>
+			if data.TotalPages > 1 {
+				@ListPagination(data.ResultsID, data.Page, data.TotalPages, BasicListPageHref(data.Query))
+			}
+		}
+	</section>
+}
+
+templ LinkPickerPage(data viewmodels.LinkTargetsViewData) {
+	@Layout(data.Layout) {
+		@LinkPicker(data)
+	}
+}
+
+templ LinkPicker(data viewmodels.LinkTargetsViewData) {
+	{{ id := "link-matches-" + FormatInt64(data.Account.ID) }}
+	<div data-link-picker class="mt-2 max-w-3xl space-y-3 text-sm">
+		<h3 class="font-medium wrap-anywhere">Link { data.AccountLabel } · { data.Account.SourceName }</h3>
+		<form method="get" action="/links/targets" hx-get="/links/targets" hx-target={ "#" + id } hx-swap="outerHTML" hx-sync="this:replace" hx-push-url="false" data-enter-only-query="q" class="flex flex-wrap items-center gap-2">
+			<input type="hidden" name="account_id" value={ FormatInt64(data.Account.ID) }/>
+			<input type="hidden" name="back" value={ data.QueueHref }/>
+			<div class="min-w-0 flex-1 basis-56">
+				@AskBar(AskBarConfig{Placeholder: "Name, email or ID", AriaLabel: "Find an identity for " + data.AccountLabel, SearchValue: data.Search, HxTarget: "#" + id})
+			</div>
+			<button class="btn-sm-outline" type="submit">Search</button>
+			<a href={ data.QueueHref } class="btn-sm-ghost">Cancel</a>
+		</form>
+		@LinkMatches(data)
+	</div>
+}
+
+templ LinkMatches(data viewmodels.LinkTargetsViewData) {
+	<div class="space-y-2" id={ "link-matches-" + FormatInt64(data.Account.ID) }>
+		if data.Account.CurrentIdentityID>0 {
+			<p>Currently linked to <a class="underline wrap-anywhere" href={ "/identities/" + FormatInt64(data.Account.CurrentIdentityID) }>{ data.Account.CurrentIdentityLabel } #{ FormatInt64(data.Account.CurrentIdentityID) }</a>. Linking moves this account to the selected identity.</p>
+		}
+		if data.Search == "" {
+			<p class="text-muted-foreground">Search identities with an account from an enabled identity source.</p>
+		} else if len(data.Targets) == 0 {
+			<p role="status">No matching identity has an authoritative account. Check the name or email, or <a class="underline" href="/settings/connectors">check identity sources</a>.</p>
+		} else {
+			if data.More {
+				<p class="text-muted-foreground">Showing the first 10 matches. Narrow your search to see others.</p>
+			}
+			for _, target := range data.Targets {
+				<details name={ "choose-link-" + FormatInt64(data.Account.ID) } class="border-t py-2 wrap-anywhere">
+					<summary class="osspm-disclosure w-full py-1 text-left">
+						<span class="min-w-0 flex-1 space-y-1">
+							<span class="block">
+								<strong class="font-medium">{ target.DisplayName }</strong>
+								<span class="text-muted-foreground">#{ FormatInt64(target.ID) } · { HumanizeIdentityType(target.Kind) }</span>
+							</span>
+							if target.PrimaryEmail != "" && target.PrimaryEmail != target.DisplayName {
+								<span class="block">{ target.PrimaryEmail }</span>
+							}
+							<span class="block text-xs text-muted-foreground">{ HumanizeConnectorKind(target.SourceKind) } · { target.SourceName } · { target.ExternalID }</span>
+						</span>
+					</summary>
+					<form method="post" action="/links" hx-post="/links" hx-disabled-elt="find button" class="mt-3 space-y-2">
+						@CSRFInput(data.Layout.CSRFToken)
+						<input type="hidden" name="back" value={ data.QueueHref }/>
+						<input type="hidden" name="account_id" value={ FormatInt64(data.Account.ID) }/>
+						<input type="hidden" name="previous_identity_id" value={ FormatInt64(data.Account.CurrentIdentityID) }/>
+						<input type="hidden" name="identity_id" value={ FormatInt64(target.ID) }/>
+						<p>Link { HumanizeConnectorKind(data.Account.SourceKind) } account <strong>{ data.Account.ExternalID }</strong> from { data.Account.SourceName } to <strong>{ target.DisplayName } #{ FormatInt64(target.ID) }</strong>?</p>
+						<p class="text-sm text-muted-foreground">This closes any pending matches for this account.</p>
+						<button class="btn-sm-primary h-auto min-h-9 max-w-full py-2 whitespace-normal wrap-anywhere" type="submit">Link { data.AccountLabel } to #{ FormatInt64(target.ID) }</button>
+					</form>
+				</details>
+			}
+		}
+	</div>
 }

@@ -15,7 +15,3 @@ type AWSUsersViewData struct {
 	Users    []AWSUserListItem
 	HasUsers bool
 }
-
-type AWSAccountsNeedingAnchorViewData struct {
-	SourceAccountsNeedingAnchorPageData
-}

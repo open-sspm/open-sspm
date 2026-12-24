@@ -46,12 +46,13 @@ WITH rated_credentials AS (
     AND ca.expired_at IS NULL
     AND ca.last_observed_run_id IS NOT NULL
     AND (
-      cardinality($8::text[]) = 0
+      COALESCE(cardinality($8::text[]), 0) = 0
       OR ca.credential_kind = ANY($8::text[])
     )
     AND (
       $9::text = ''
       OR lower(ca.status) = lower($9::text)
+      OR (lower($9::text) = 'pending_approval' AND lower(ca.status) = 'pending')
     )
     AND (
       $10::text = ''
@@ -99,7 +100,7 @@ SELECT count(*)::bigint
 FROM latest rc
 WHERE
   (
-    cardinality($1::text[]) = 0
+    COALESCE(cardinality($1::text[]), 0) = 0
     OR rc.risk_level = ANY($1::text[])
   )
   AND (
@@ -211,12 +212,13 @@ rated_credentials AS (
     ca.expired_at IS NULL
     AND ca.last_observed_run_id IS NOT NULL
     AND (
-      cardinality($8::text[]) = 0
+      COALESCE(cardinality($8::text[]), 0) = 0
       OR ca.credential_kind = ANY($8::text[])
     )
     AND (
       $9::text = ''
       OR lower(ca.status) = lower($9::text)
+      OR (lower($9::text) = 'pending_approval' AND lower(ca.status) = 'pending')
     )
     AND (
       $10::text = ''
@@ -264,7 +266,7 @@ SELECT count(*)::bigint
 FROM latest rc
 WHERE
   (
-    cardinality($1::text[]) = 0
+    COALESCE(cardinality($1::text[]), 0) = 0
     OR rc.risk_level = ANY($1::text[])
   )
   AND (
@@ -704,12 +706,13 @@ rated_credentials AS (
     ca.expired_at IS NULL
     AND ca.last_observed_run_id IS NOT NULL
     AND (
-      cardinality($10::text[]) = 0
+      COALESCE(cardinality($10::text[]), 0) = 0
       OR ca.credential_kind = ANY($10::text[])
     )
     AND (
       $11::text = ''
       OR lower(ca.status) = lower($11::text)
+      OR (lower($11::text) = 'pending_approval' AND lower(ca.status) = 'pending')
     )
     AND (
       $12::text = ''
@@ -743,7 +746,7 @@ SELECT
 FROM versioned rc
 WHERE
   (
-    cardinality($1::text[]) = 0
+    COALESCE(cardinality($1::text[]), 0) = 0
     OR rc.risk_level = ANY($1::text[])
   )
   AND (
@@ -951,12 +954,13 @@ WITH rated_credentials AS (
     AND ca.expired_at IS NULL
     AND ca.last_observed_run_id IS NOT NULL
     AND (
-      cardinality($11::text[]) = 0
+      COALESCE(cardinality($11::text[]), 0) = 0
       OR ca.credential_kind = ANY($11::text[])
     )
     AND (
       $12::text = ''
       OR lower(ca.status) = lower($12::text)
+      OR (lower($12::text) = 'pending_approval' AND lower(ca.status) = 'pending')
     )
     AND (
       $13::text = ''
@@ -1008,7 +1012,7 @@ SELECT
 FROM latest rc
 WHERE
   (
-    cardinality($1::text[]) = 0
+    COALESCE(cardinality($1::text[]), 0) = 0
     OR rc.risk_level = ANY($1::text[])
   )
   AND (
@@ -1224,12 +1228,13 @@ rated_credentials AS (
     ca.expired_at IS NULL
     AND ca.last_observed_run_id IS NOT NULL
     AND (
-      cardinality($11::text[]) = 0
+      COALESCE(cardinality($11::text[]), 0) = 0
       OR ca.credential_kind = ANY($11::text[])
     )
     AND (
       $12::text = ''
       OR lower(ca.status) = lower($12::text)
+      OR (lower($12::text) = 'pending_approval' AND lower(ca.status) = 'pending')
     )
     AND (
       $13::text = ''
@@ -1281,7 +1286,7 @@ SELECT
 FROM latest rc
 WHERE
   (
-    cardinality($1::text[]) = 0
+    COALESCE(cardinality($1::text[]), 0) = 0
     OR rc.risk_level = ANY($1::text[])
   )
   AND (
@@ -1527,201 +1532,6 @@ func (q *Queries) RefreshCredentialArtifactLifecycleStatusesBySource(ctx context
 	return result.RowsAffected(), nil
 }
 
-const summarizeCredentialAttentionForEnabledSources = `-- name: SummarizeCredentialAttentionForEnabledSources :one
-SELECT
-  count(*) FILTER (WHERE COALESCE(risk.risk_level, 'low') = 'critical')::bigint AS critical,
-  count(*) FILTER (WHERE COALESCE(risk.risk_level, 'low') = 'high')::bigint AS high
-FROM credential_artifacts ca
-JOIN connector_source_state css
-  ON lower(trim(css.source_kind)) = lower(trim(ca.source_kind))
- AND lower(trim(css.source_name)) = lower(trim(ca.source_name))
- AND css.configured
- AND css.enabled
-LEFT JOIN credential_artifact_risk_read_models risk
-  ON risk.credential_artifact_id = ca.id
-WHERE ca.expired_at IS NULL
-  AND ca.last_observed_run_id IS NOT NULL
-`
-
-type SummarizeCredentialAttentionForEnabledSourcesRow struct {
-	Critical int64 `json:"critical"`
-	High     int64 `json:"high"`
-}
-
-// Dashboard rollup matching the default /credentials population. Connector
-// state is joined directly so the card and its destination stay aligned even
-// when disabled connector configurations still exist.
-func (q *Queries) SummarizeCredentialAttentionForEnabledSources(ctx context.Context) (SummarizeCredentialAttentionForEnabledSourcesRow, error) {
-	row := q.db.QueryRow(ctx, summarizeCredentialAttentionForEnabledSources)
-	var i SummarizeCredentialAttentionForEnabledSourcesRow
-	err := row.Scan(&i.Critical, &i.High)
-	return i, err
-}
-
-const summarizeCredentialsBySourceAndQuery = `-- name: SummarizeCredentialsBySourceAndQuery :one
-WITH rated_credentials AS (
-  SELECT
-    ca.expires_at_source,
-    ca.status,
-    ca.asset_ref_kind,
-    ca.asset_ref_external_id,
-    ca.display_name,
-    ca.external_id,
-    ca.created_by_external_id,
-    ca.approved_by_external_id,
-    COALESCE(risk.risk_level, 'low')::text AS risk_level,
-    COALESCE(NULLIF(trim(aa.display_name), ''), '')::text AS asset_name
-  FROM credential_artifacts ca
-  LEFT JOIN credential_artifact_risk_read_models risk
-    ON risk.credential_artifact_id = ca.id
-  LEFT JOIN app_assets aa
-    ON aa.source_kind = ca.source_kind
-   AND aa.source_name = ca.source_name
-   AND aa.expired_at IS NULL
-   AND aa.external_id = CASE
-        WHEN strpos(ca.asset_ref_external_id, ':') > 0 THEN substr(ca.asset_ref_external_id, strpos(ca.asset_ref_external_id, ':') + 1)
-        ELSE ca.asset_ref_external_id
-      END
-   AND (
-        strpos(ca.asset_ref_external_id, ':') = 0
-        OR aa.asset_kind = split_part(ca.asset_ref_external_id, ':', 1)
-      )
-  WHERE
-    ca.source_kind = $2::text
-    AND ca.source_name = $3::text
-    AND ca.expired_at IS NULL
-    AND ca.last_observed_run_id IS NOT NULL
-    AND (
-      cardinality($4::text[]) = 0
-      OR ca.credential_kind = ANY($4::text[])
-    )
-    AND (
-      $5::text = ''
-      OR ca.created_by_external_id ILIKE ('%' || $5::text || '%')
-      OR ca.created_by_display_name ILIKE ('%' || $5::text || '%')
-      OR ca.approved_by_external_id ILIKE ('%' || $5::text || '%')
-      OR ca.approved_by_display_name ILIKE ('%' || $5::text || '%')
-    )
-    AND (
-      $6::text = ''
-      OR COALESCE(NULLIF(trim(aa.display_name), ''), '') ILIKE ('%' || $6::text || '%')
-      OR ca.asset_ref_external_id ILIKE ('%' || $6::text || '%')
-      OR ca.asset_ref_kind ILIKE ('%' || $6::text || '%')
-    )
-    AND (
-      $7::int <= 0
-      OR (
-        ca.created_at_source IS NOT NULL
-        AND ca.created_at_source >= $1::timestamptz - make_interval(days => $7::int)
-      )
-    )
-),
-matched AS (
-  SELECT expires_at_source, status, asset_ref_kind, asset_ref_external_id, display_name, external_id, created_by_external_id, approved_by_external_id, risk_level, asset_name
-  FROM rated_credentials rc
-  WHERE
-    $8::text = ''
-    OR rc.display_name ILIKE ('%' || $8::text || '%')
-    OR rc.external_id ILIKE ('%' || $8::text || '%')
-    OR rc.asset_ref_external_id ILIKE ('%' || $8::text || '%')
-    OR rc.created_by_external_id ILIKE ('%' || $8::text || '%')
-    OR rc.approved_by_external_id ILIKE ('%' || $8::text || '%')
-    OR rc.asset_name ILIKE ('%' || $8::text || '%')
-)
-SELECT
-  count(*)::bigint AS total,
-  count(*) FILTER (
-    WHERE m.expires_at_source IS NOT NULL
-      AND m.expires_at_source < $1::timestamptz
-  )::bigint AS expired,
-  count(*) FILTER (
-    WHERE m.expires_at_source IS NOT NULL
-      AND m.expires_at_source >= $1::timestamptz
-      AND m.expires_at_source <= $1::timestamptz + make_interval(days => 30)
-  )::bigint AS expiring_soon,
-  count(*) FILTER (WHERE m.risk_level = 'critical')::bigint AS critical,
-  count(*) FILTER (WHERE m.risk_level = 'high')::bigint AS high,
-  -- The "warning" tier mixes medium-risk credentials with non-critical/high
-  -- credentials inside the 30-day expiry window. If the expiry window
-  -- elsewhere (CredentialExpiryTextClass, expiryWordAndTone in helpers.go) is
-  -- ever retuned, update the interval below to keep the KPI consistent.
-  count(*) FILTER (
-    WHERE m.risk_level = 'medium'
-       OR (
-         m.expires_at_source IS NOT NULL
-         AND m.expires_at_source >= $1::timestamptz
-         AND m.expires_at_source <= $1::timestamptz + make_interval(days => 30)
-         AND m.risk_level NOT IN ('critical', 'high')
-       )
-  )::bigint AS warning,
-  count(*) FILTER (WHERE lower(m.status) IN ('pending_approval', 'pending'))::bigint AS pending_approval,
-  count(*) FILTER (WHERE lower(m.status) = 'revoked')::bigint AS revoked,
-  count(*) FILTER (
-    WHERE m.expires_at_source IS NULL
-       OR m.expires_at_source >= $1::timestamptz
-  )::bigint AS active,
-  count(DISTINCT COALESCE(NULLIF(trim(m.asset_name), ''), m.asset_ref_kind || ':' || m.asset_ref_external_id))::bigint AS asset_count
-FROM matched m
-`
-
-type SummarizeCredentialsBySourceAndQueryParams struct {
-	EvaluatedAt     pgtype.Timestamptz `json:"evaluated_at"`
-	SourceKind      string             `json:"source_kind"`
-	SourceName      string             `json:"source_name"`
-	CredentialKinds []string           `json:"credential_kinds"`
-	Owner           string             `json:"owner"`
-	Asset           string             `json:"asset"`
-	NewerDays       int32              `json:"newer_days"`
-	Query           string             `json:"query"`
-}
-
-type SummarizeCredentialsBySourceAndQueryRow struct {
-	Total           int64 `json:"total"`
-	Expired         int64 `json:"expired"`
-	ExpiringSoon    int64 `json:"expiring_soon"`
-	Critical        int64 `json:"critical"`
-	High            int64 `json:"high"`
-	Warning         int64 `json:"warning"`
-	PendingApproval int64 `json:"pending_approval"`
-	Revoked         int64 `json:"revoked"`
-	Active          int64 `json:"active"`
-	AssetCount      int64 `json:"asset_count"`
-}
-
-// Returns counts of distinct active credentials for the credentials stat strip
-// and segment chips. Distinct rather than lineage-grouped so that two
-// same-named credentials with different external_id values both contribute to
-// the risk-level counts and are not hidden behind a single lineage row.
-// Respects source/q/credential_kind/owner/asset/newer scoping; segment-style
-// filters (status/risk/expiry) are intentionally excluded so cards can show
-// segment sizes while a segment is active.
-func (q *Queries) SummarizeCredentialsBySourceAndQuery(ctx context.Context, arg SummarizeCredentialsBySourceAndQueryParams) (SummarizeCredentialsBySourceAndQueryRow, error) {
-	row := q.db.QueryRow(ctx, summarizeCredentialsBySourceAndQuery,
-		arg.EvaluatedAt,
-		arg.SourceKind,
-		arg.SourceName,
-		arg.CredentialKinds,
-		arg.Owner,
-		arg.Asset,
-		arg.NewerDays,
-		arg.Query,
-	)
-	var i SummarizeCredentialsBySourceAndQueryRow
-	err := row.Scan(
-		&i.Total,
-		&i.Expired,
-		&i.ExpiringSoon,
-		&i.Critical,
-		&i.High,
-		&i.Warning,
-		&i.PendingApproval,
-		&i.Revoked,
-		&i.Active,
-		&i.AssetCount,
-	)
-	return i, err
-}
-
 const summarizeCredentialsBySourcesAndQuery = `-- name: SummarizeCredentialsBySourcesAndQuery :one
 WITH configured_sources AS (
   SELECT
@@ -1732,9 +1542,11 @@ WITH configured_sources AS (
 ),
 rated_credentials AS (
   SELECT
+    ca.id,
+    ca.lineage_key,
+    ca.created_at_source,
+    lower(ca.status) IN ('pending_approval', 'pending') AS pending,
     ca.expires_at_source,
-    ca.status,
-    ca.asset_ref_kind,
     ca.asset_ref_external_id,
     ca.display_name,
     ca.external_id,
@@ -1764,7 +1576,7 @@ rated_credentials AS (
     ca.expired_at IS NULL
     AND ca.last_observed_run_id IS NOT NULL
     AND (
-      cardinality($4::text[]) = 0
+      COALESCE(cardinality($4::text[]), 0) = 0
       OR ca.credential_kind = ANY($4::text[])
     )
     AND (
@@ -1788,9 +1600,41 @@ rated_credentials AS (
       )
     )
 ),
-matched AS (
-  SELECT expires_at_source, status, asset_ref_kind, asset_ref_external_id, display_name, external_id, created_by_external_id, approved_by_external_id, risk_level, asset_name
+ranked AS (
+  SELECT rc.id, rc.lineage_key, rc.created_at_source, rc.pending, rc.expires_at_source, rc.asset_ref_external_id, rc.display_name, rc.external_id, rc.created_by_external_id, rc.approved_by_external_id, rc.risk_level, rc.asset_name,
+    ROW_NUMBER() OVER (
+      PARTITION BY rc.lineage_key
+      ORDER BY
+        CASE rc.risk_level
+          WHEN 'critical' THEN 1
+          WHEN 'high' THEN 2
+          WHEN 'medium' THEN 3
+          WHEN 'low' THEN 4
+          ELSE 5
+        END ASC,
+        COALESCE(rc.expires_at_source, 'infinity'::timestamptz) DESC,
+        COALESCE(rc.created_at_source, '-infinity'::timestamptz) DESC,
+        rc.id DESC
+    ) AS lineage_rank,
+    ROW_NUMBER() OVER (
+      PARTITION BY rc.lineage_key, rc.pending
+      ORDER BY
+        CASE rc.risk_level
+          WHEN 'critical' THEN 1
+          WHEN 'high' THEN 2
+          WHEN 'medium' THEN 3
+          WHEN 'low' THEN 4
+          ELSE 5
+        END ASC,
+        COALESCE(rc.expires_at_source, 'infinity'::timestamptz) DESC,
+        COALESCE(rc.created_at_source, '-infinity'::timestamptz) DESC,
+        rc.id DESC
+    ) AS status_rank
   FROM rated_credentials rc
+),
+matched AS (
+  SELECT id, lineage_key, created_at_source, pending, expires_at_source, asset_ref_external_id, display_name, external_id, created_by_external_id, approved_by_external_id, risk_level, asset_name, lineage_rank, status_rank
+  FROM ranked rc
   WHERE
     $8::text = ''
     OR rc.display_name ILIKE ('%' || $8::text || '%')
@@ -1801,34 +1645,14 @@ matched AS (
     OR rc.asset_name ILIKE ('%' || $8::text || '%')
 )
 SELECT
-  count(*)::bigint AS total,
+  count(*) FILTER (WHERE m.lineage_rank = 1)::bigint AS total,
+  count(*) FILTER (WHERE m.lineage_rank = 1 AND m.risk_level = 'critical')::bigint AS critical,
+  count(*) FILTER (WHERE m.lineage_rank = 1 AND m.risk_level = 'high')::bigint AS high,
+  count(*) FILTER (WHERE m.pending AND m.status_rank = 1)::bigint AS pending_approval,
   count(*) FILTER (
-    WHERE m.expires_at_source IS NOT NULL
-      AND m.expires_at_source < $1::timestamptz
-  )::bigint AS expired,
-  count(*) FILTER (
-    WHERE m.expires_at_source IS NOT NULL
-      AND m.expires_at_source >= $1::timestamptz
-      AND m.expires_at_source <= $1::timestamptz + make_interval(days => 30)
-  )::bigint AS expiring_soon,
-  count(*) FILTER (WHERE m.risk_level = 'critical')::bigint AS critical,
-  count(*) FILTER (WHERE m.risk_level = 'high')::bigint AS high,
-  count(*) FILTER (
-    WHERE m.risk_level = 'medium'
-       OR (
-         m.expires_at_source IS NOT NULL
-         AND m.expires_at_source >= $1::timestamptz
-         AND m.expires_at_source <= $1::timestamptz + make_interval(days => 30)
-         AND m.risk_level NOT IN ('critical', 'high')
-       )
-  )::bigint AS warning,
-  count(*) FILTER (WHERE lower(m.status) IN ('pending_approval', 'pending'))::bigint AS pending_approval,
-  count(*) FILTER (WHERE lower(m.status) = 'revoked')::bigint AS revoked,
-  count(*) FILTER (
-    WHERE m.expires_at_source IS NULL
-       OR m.expires_at_source >= $1::timestamptz
-  )::bigint AS active,
-  count(DISTINCT COALESCE(NULLIF(trim(m.asset_name), ''), m.asset_ref_kind || ':' || m.asset_ref_external_id))::bigint AS asset_count
+    WHERE m.lineage_rank = 1
+      AND (m.expires_at_source IS NULL OR m.expires_at_source >= $1::timestamptz)
+  )::bigint AS active
 FROM matched m
 `
 
@@ -1845,17 +1669,14 @@ type SummarizeCredentialsBySourcesAndQueryParams struct {
 
 type SummarizeCredentialsBySourcesAndQueryRow struct {
 	Total           int64 `json:"total"`
-	Expired         int64 `json:"expired"`
-	ExpiringSoon    int64 `json:"expiring_soon"`
 	Critical        int64 `json:"critical"`
 	High            int64 `json:"high"`
-	Warning         int64 `json:"warning"`
 	PendingApproval int64 `json:"pending_approval"`
-	Revoked         int64 `json:"revoked"`
 	Active          int64 `json:"active"`
-	AssetCount      int64 `json:"asset_count"`
 }
 
+// Use the same representative per lineage as the list. Status is applied
+// before ranking, so the pending segment needs its own representative.
 func (q *Queries) SummarizeCredentialsBySourcesAndQuery(ctx context.Context, arg SummarizeCredentialsBySourcesAndQueryParams) (SummarizeCredentialsBySourcesAndQueryRow, error) {
 	row := q.db.QueryRow(ctx, summarizeCredentialsBySourcesAndQuery,
 		arg.EvaluatedAt,
@@ -1870,15 +1691,10 @@ func (q *Queries) SummarizeCredentialsBySourcesAndQuery(ctx context.Context, arg
 	var i SummarizeCredentialsBySourcesAndQueryRow
 	err := row.Scan(
 		&i.Total,
-		&i.Expired,
-		&i.ExpiringSoon,
 		&i.Critical,
 		&i.High,
-		&i.Warning,
 		&i.PendingApproval,
-		&i.Revoked,
 		&i.Active,
-		&i.AssetCount,
 	)
 	return i, err
 }

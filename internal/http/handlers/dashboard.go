@@ -4,6 +4,7 @@ import (
 	"context"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/labstack/echo/v5"
 	"github.com/open-sspm/open-sspm/internal/db/gen"
@@ -18,22 +19,9 @@ func (h *Handlers) HandleDashboard(c *echo.Context) error {
 
 	ctx := c.Request().Context()
 	isPartial := isHX(c) && isHXTarget(c, "dashboard-content")
-	var (
-		layout    viewmodels.LayoutData
-		stateView connectorStateView
-		err       error
-	)
-	if isPartial {
-		stateView, err = h.LoadConnectorStateView(ctx)
-		if err != nil {
-			return h.RenderError(c, err)
-		}
-		layout = h.PartialLayoutData(c, "Posture")
-	} else {
-		layout, stateView, err = h.LayoutData(ctx, c, "Posture")
-		if err != nil {
-			return h.RenderError(c, err)
-		}
+	layout, stateView, err := h.inventoryLayout(ctx, c, "Posture", isPartial)
+	if err != nil {
+		return h.RenderError(c, err)
 	}
 
 	var (
@@ -59,7 +47,7 @@ func (h *Handlers) HandleDashboard(c *echo.Context) error {
 		return nil
 	})
 	g.Go(func() error {
-		total, unreviewed, err := h.dashboardDiscoverySummary(gctx, stateView)
+		total, unreviewed, err := h.dashboardDiscoverySummary(gctx)
 		if err != nil {
 			return err
 		}
@@ -76,7 +64,7 @@ func (h *Handlers) HandleDashboard(c *echo.Context) error {
 		return nil
 	})
 	g.Go(func() error {
-		att, err := h.dashboardCredentialsAttention(gctx)
+		att, err := h.dashboardCredentialsAttention(gctx, stateView)
 		if err != nil {
 			return err
 		}
@@ -152,6 +140,10 @@ func (h *Handlers) HandleDashboard(c *echo.Context) error {
 	data := viewmodels.DashboardViewData{
 		Layout:                     layout,
 		IdentityCount:              identityCount,
+		IdentityAvailable:          len(availableIdentitySourcePairs(stateView)) > 0,
+		ProgrammaticAvailable:      len(availableProgrammaticSources(stateView)) > 0,
+		DiscoveryAvailable:         discoveryAppCount > 0 || len(discoverySourceOptions(stateView)) > 0,
+		EnabledConnectorCount:      connectorHealth.EnabledCount,
 		DiscoveryAppCount:          discoveryAppCount,
 		AppAssetCount:              appAssetCount,
 		CredentialsAttention:       credentialsAttention,
@@ -210,12 +202,8 @@ func (h *Handlers) dashboardIdentitySummary(ctx context.Context, stateView conne
 	return summary.TotalCount, summary.SuspendedHumanCount, nil
 }
 
-func (h *Handlers) dashboardDiscoverySummary(ctx context.Context, stateView connectorStateView) (int64, int64, error) {
-	sourceOptions := discoverySourceOptions(stateView)
-	if len(sourceOptions) == 0 {
-		return 0, 0, nil
-	}
-
+// Discovery and its dashboard link both use the persisted, configured source scope.
+func (h *Handlers) dashboardDiscoverySummary(ctx context.Context) (int64, int64, error) {
 	summary, err := h.Q.SummarizeDiscoveryAppsForDashboard(ctx)
 	if err != nil {
 		return 0, 0, err
@@ -223,8 +211,17 @@ func (h *Handlers) dashboardDiscoverySummary(ctx context.Context, stateView conn
 	return summary.TotalCount, summary.UnreviewedCount, nil
 }
 
-func (h *Handlers) dashboardCredentialsAttention(ctx context.Context) (viewmodels.DashboardCredentialsAttention, error) {
-	summary, err := h.Q.SummarizeCredentialAttentionForEnabledSources(ctx)
+func (h *Handlers) dashboardCredentialsAttention(ctx context.Context, stateView connectorStateView) (viewmodels.DashboardCredentialsAttention, error) {
+	sources := availableProgrammaticSources(stateView)
+	if len(sources) == 0 {
+		return viewmodels.DashboardCredentialsAttention{}, nil
+	}
+	kinds, names := programmaticConfiguredSourcePairs(sources)
+	summary, err := h.Q.SummarizeCredentialsBySourcesAndQuery(ctx, gen.SummarizeCredentialsBySourcesAndQueryParams{
+		ConfiguredSourceKinds: kinds,
+		ConfiguredSourceNames: names,
+		EvaluatedAt:           pgTimestamptz(time.Now().UTC()),
+	})
 	if err != nil {
 		return viewmodels.DashboardCredentialsAttention{}, err
 	}
@@ -237,7 +234,7 @@ func (h *Handlers) dashboardCredentialsAttention(ctx context.Context) (viewmodel
 }
 
 func (h *Handlers) dashboardAppAssetCount(ctx context.Context, stateView connectorStateView) (int64, error) {
-	sourcePairs := configuredProgrammaticSources(stateView)
+	sourcePairs := availableProgrammaticSources(stateView)
 	if len(sourcePairs) == 0 {
 		return 0, nil
 	}

@@ -1,5 +1,7 @@
 package views
 
+import "github.com/open-sspm/open-sspm/internal/http/viewmodels"
+
 templ TableFrame(cfg TableFrameConfig) {
 	<section id={ cfg.ID } class={ TableFrameClass(cfg) } data-table-frame>
 		if cfg.Title != "" || cfg.Description != "" {
@@ -32,9 +34,27 @@ templ TableToolbar() {
 
 templ TableResults(cfg TableFrameConfig) {
 	<div id={ cfg.ResultsID } class="osspm-table-results" data-table-results aria-busy="false">
-		@BusyInlineIndicator(cfg.LoadingLabel, false)
-		<div class="osspm-table-results-meta" aria-live="polite" aria-atomic="true">
-			<p>{ TableResultSummary(cfg) }</p>
+		@tableResultsBody(cfg) {
+			{ children... }
+		}
+	</div>
+}
+
+templ inventoryTableResults(cfg TableFrameConfig, layout viewmodels.LayoutData, sources int) {
+	<div id={ cfg.ResultsID } class="osspm-table-results" data-table-results aria-busy="false">
+		@inventoryCoverage(layout)
+		if sources > 0 || len(layout.UnreadableConnectors)==0 {
+			@tableResultsBody(cfg) {
+				{ children... }
+			}
+		}
+	</div>
+}
+
+templ tableResultsBody(cfg TableFrameConfig) {
+	if cfg.HasRows || cfg.HasFilters {
+		<div class="osspm-table-results-meta">
+			@resultCount(TableResultSummary(cfg))
 			if cfg.HasFilters && cfg.ClearHref != "" {
 				<a class="text-xs no-underline hover:text-foreground" href={ cfg.ClearHref } hx-get={ cfg.ClearHref } hx-target={ "#" + cfg.ClearTarget } hx-swap="outerHTML" hx-push-url="true">
 					if cfg.ClearLabel != "" {
@@ -45,21 +65,21 @@ templ TableResults(cfg TableFrameConfig) {
 				</a>
 			}
 		</div>
-		if cfg.HasRows {
-			{ children... }
-			if cfg.TotalPages > 1 && cfg.PageHref != nil {
-				@ListPagination(cfg.ResultsID, cfg.Page, cfg.TotalPages, cfg.PageHref)
-			}
-		} else {
-			<div data-table-empty-kind={ string(cfg.EmptyKind) }>
-				@EmptyState(cfg.EmptyTitle, cfg.EmptyDescription) {
-					if cfg.EmptyActionHref != "" && cfg.EmptyActionLabel != "" {
-						<a class="btn-sm-outline" href={ cfg.EmptyActionHref }>{ cfg.EmptyActionLabel }</a>
-					}
-				}
-			</div>
+	}
+	if cfg.HasRows {
+		{ children... }
+		if cfg.TotalPages > 1 && cfg.PageHref != nil {
+			@ListPagination(cfg.ResultsID, cfg.Page, cfg.TotalPages, cfg.PageHref)
 		}
-	</div>
+	} else {
+		<div data-table-empty-kind={ string(cfg.EmptyKind) }>
+			@EmptyState(cfg.EmptyTitle, cfg.EmptyDescription) {
+				if cfg.EmptyActionHref != "" && cfg.EmptyActionLabel != "" {
+					<a class="btn-sm-outline" href={ cfg.EmptyActionHref }>{ cfg.EmptyActionLabel }</a>
+				}
+			}
+		</div>
+	}
 }
 
 templ TableDesktop() {

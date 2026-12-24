@@ -92,7 +92,6 @@ type VaultConnectorViewData struct {
 	TokenMasked         string
 	HasToken            bool
 	AppRoleMountPath    string
-	AppRoleRoleID       string
 	HasAppRoleRoleID    bool
 	AppRoleSecretMasked string
 	HasAppRoleSecretID  bool
@@ -113,6 +112,8 @@ type EntraConnectorViewData struct {
 }
 
 type ConnectorsViewData struct {
+	// UnreadableEnabled records the saved enabled flag only for configurations that failed to load.
+	UnreadableEnabled map[string]bool
 	Layout            LayoutData
 	Alert             *ConnectorAlert
 	SavedName         string

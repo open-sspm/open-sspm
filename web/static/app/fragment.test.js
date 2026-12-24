@@ -9,6 +9,37 @@ describe("fragment", () => {
     delete window.htmx;
   });
 
+  it("only submits fields for the active connector mode and keeps unsaved edits when switching back", () => {
+    document.body.innerHTML = `
+      <form>
+        <select name="mode" data-connector-mode>
+          <option value="polling">Polling</option>
+          <option value="hook">Hook</option>
+          <option value="hybrid">Hybrid</option>
+        </select>
+        <p data-connector-modes="polling">Polling warning</p>
+        <fieldset data-connector-modes="hook hybrid"><input name="hook"></fieldset>
+        <fieldset data-connector-modes="hybrid"><input name="second"></fieldset>
+      </form>
+    `;
+    const form = document.querySelector("form");
+    const mode = form.querySelector("select");
+    const change = (newMode) => {
+      mode.value = newMode;
+      mode.dispatchEvent(new Event("change", { bubbles: true }));
+      return Object.fromEntries(new FormData(form));
+    };
+    initFragment(document);
+    expect(new FormData(form).has("hook")).toBe(false);
+    expect(form.querySelector("fieldset").hidden).toBe(true);
+    expect(change("hook")).toEqual({ mode: "hook", hook: "" });
+    form.querySelector("[name=hook]").value = "draft";
+    expect(form.querySelector("p").hidden).toBe(true);
+    expect(change("polling")).toEqual({ mode: "polling" });
+    expect(form.querySelector("p").hidden).toBe(false);
+    expect(change("hybrid")).toEqual({ mode: "hybrid", hook: "draft", second: "" });
+  });
+
   it("adds fallback keyboard semantics to anchorless rows", () => {
     document.body.innerHTML = `
       <table>
@@ -111,6 +142,7 @@ describe("fragment", () => {
           <option value="replace">Replace</option>
         </select>
         <div id="replacement-fields" data-discovery-replacement-fields hidden></div>
+        <details data-discovery-follow-up><summary>Follow-up</summary><input name="follow_up_due_date" value="2026-07-14" /></details>
       </form>
       <table><tbody><tr id="row" data-row-href="/credentials/42"><td>Credential 42</td></tr></tbody></table>
     `;
@@ -133,6 +165,13 @@ describe("fragment", () => {
     disposition.value = "replace";
     disposition.dispatchEvent(new Event("change", { bubbles: true }));
     expect(replacementFields.hidden).toBe(false);
+    const followUp = form.querySelector("details");
+    expect(followUp.open).toBe(true);
+    disposition.value = "under_review";
+    disposition.dispatchEvent(new Event("change", { bubbles: true }));
+    expect(replacementFields.hidden).toBe(true);
+    expect(followUp.open).toBe(true);
+    expect(form.elements.follow_up_due_date.value).toBe("2026-07-14");
 
     const openSpy = vi.spyOn(window, "open").mockImplementation(() => null);
     document.getElementById("row").dispatchEvent(new MouseEvent("click", { bubbles: true, button: 0, ctrlKey: true }));

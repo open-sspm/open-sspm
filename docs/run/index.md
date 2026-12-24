@@ -1,57 +1,29 @@
 # Running Open-SSPM
 
-This guide covers day-to-day operation of Open-SSPM.
-
-For the realtime architecture and provider matrix, see [Real-Time Synchronization](/run/real-time-synchronization).
+After [installation](/install/), run the API and a full sync worker. Add workers to match your [providers and collection modes](/run/real-time-synchronization).
 
 ## Components
 
-| Command | Purpose | Normally Running? |
-|---------|---------|-------------------|
-| `open-sspm api` | Web UI and API | Yes |
-| `open-sspm worker` | Background full sync loop | Yes |
-| `open-sspm worker --lane discovery` | Background discovery sync loop | Optional |
-| `open-sspm worker --lane event-inbox` | Background event inbox processing | Optional |
-| `open-sspm worker --lane tail` | Background incremental audit/delta tail loop | Yes for realtime sync |
-| `open-sspm worker --lane evaluator` | Background canonical-event evaluator loop | Yes for event evaluation |
+| Command | Purpose | When to run |
+| --- | --- | --- |
+| `open-sspm api` | Serve the web UI and API | Always |
+| `open-sspm worker` | Reconcile inventory | Scheduled full sync |
+| `open-sspm worker --lane discovery` | Find applications from usage evidence | Scheduled SaaS discovery |
+| `open-sspm worker --lane event-inbox` | Process received events | Push receivers enabled |
+| `open-sspm worker --lane tail` | Collect incremental audit activity | Providers with tail support |
+| `open-sspm worker --lane evaluator` | Evaluate stored events | Event-based findings |
 
 ## Starting the Application
 
-### Repo-Local Workflow
+### Local setup with Docker Postgres
 
-Start Postgres:
-
-```bash
-just dev-up
-```
-
-Run the app processes in separate terminals:
+Start Postgres with `just dev-up`. Run `just run` and `just worker` in separate terminals. After the API starts, check that it returns `ok`.
 
 ```bash
-just run
+curl -fsS http://localhost:8080/healthz
 ```
 
-```bash
-just worker
-```
-
-```bash
-just worker discovery
-```
-
-```bash
-just worker event-inbox
-```
-
-```bash
-just worker tail
-```
-
-```bash
-just worker evaluator
-```
-
-The discovery worker is only needed when `SYNC_DISCOVERY_ENABLED=1` and you want polling-based discovery data. The event inbox worker is needed when you enable the event inbox for sources such as Okta Event Hooks or EventBridge. The tail worker keeps cursor-based providers caught up, and the evaluator worker evaluates canonical events.
+This checks the API only. Confirm successful runs in **Settings → Connector health**. Start each optional worker in another terminal with `just worker` followed by its lane name, for example `just worker discovery`.
 
 ### Kubernetes
 
@@ -78,10 +50,10 @@ kubectl scale deployment open-sspm-worker-lane-evaluator --replicas=1
 ### Repo-Local Workflow
 
 - Stop `api` and worker processes with `Ctrl-C` in each terminal.
-- Stop the local Postgres dependency with:
+- Stop Postgres and keep the data volume.
 
 ```bash
-just dev-down
+docker compose stop db
 ```
 
 ### Kubernetes
@@ -124,7 +96,7 @@ kubectl logs -l app.kubernetes.io/component=worker,open-sspm.io/worker-lane=eval
 
 ### Trigger a Sync from the UI
 
-- **Settings → Resync data → Resync now** queues an immediate full sync, and also queues discovery when discovery is enabled globally.
+- **Settings → Resync now** queues an immediate full sync, and also queues discovery when discovery is enabled globally.
 - **Settings → Connector health → Trigger sync** queues a sync for a specific connector.
 
 ### Trigger a Sync from the CLI

@@ -9,6 +9,7 @@ import { wireCopyButtons } from "open-sspm-app/copy.js";
 
 const boundAutosubmit = new WeakSet();
 const boundDiscoveryDispositions = new WeakSet();
+const boundConnectorModes = new WeakSet();
 const boundRowLinks = new WeakSet();
 
 const INTERACTIVE_ROW_SELECTOR = [
@@ -103,9 +104,33 @@ export const wireDiscoveryGovernanceDisposition = (root = document) => {
 
     element.addEventListener("change", () => {
       syncDiscoveryReplacementFields(element);
+      const followUp = element.form?.querySelector("[data-discovery-follow-up]");
+      if (followUp instanceof HTMLDetailsElement && ["replace", "under_review"].includes(element.value)) {
+        followUp.open = true;
+      }
     });
     boundDiscoveryDispositions.add(element);
     syncDiscoveryReplacementFields(element);
+  });
+};
+
+// Only submit the active mode. Switching back before saving must keep the draft.
+const syncConnectorMode = (select) => {
+  select.form?.querySelectorAll("[data-connector-modes]").forEach((group) => {
+    const active = group.dataset.connectorModes.split(" ").includes(select.value);
+    group.hidden = !active;
+    if (group instanceof HTMLFieldSetElement) group.disabled = !active;
+  });
+};
+
+const wireConnectorModes = (root) => {
+  root.querySelectorAll("select[data-connector-mode]").forEach((select) => {
+    if (!(select instanceof HTMLSelectElement)) return;
+    if (!boundConnectorModes.has(select)) {
+      select.addEventListener("change", () => syncConnectorMode(select));
+      boundConnectorModes.add(select);
+    }
+    syncConnectorMode(select);
   });
 };
 
@@ -204,6 +229,7 @@ export const wireRowLinks = (root = document) => {
 };
 
 export const initFragment = (root = document) => {
+  wireConnectorModes(root);
   openServerDialogs(root);
   wireDialogOpenTriggers(root);
   wireDialogCloseNavigation(root);

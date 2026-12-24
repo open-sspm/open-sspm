@@ -41,6 +41,14 @@ func TestHandleOktaAppShowRedirectsIntegratedApps(t *testing.T) {
 		if location := rec.Header().Get(echo.HeaderLocation); location != "/accounts/github" {
 			t.Fatalf("location = %q, want %q", location, "/accounts/github")
 		}
+		c, rec = newTestContext(http.MethodGet, "http://example.com/assigned-apps/example.okta.com/github-sso/assignments?q=Alex")
+		c.SetPath("/assigned-apps/:sourceName/:externalID/assignments")
+		c.SetPathValues(echo.PathValues{{Name: "sourceName", Value: "example.okta.com"}, {Name: "externalID", Value: "github-sso"}})
+		if err := h.HandleOktaAppAssignments(c); err != nil || rec.Code != http.StatusOK {
+			t.Fatalf("explicit assignments status=%d err=%v", rec.Code, err)
+		}
+		assertContains(t, rec.Body.String(), "GitHub SSO")
+		assertContains(t, rec.Body.String(), "No assigned accounts found")
 	})
 }
 
