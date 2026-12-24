@@ -10,7 +10,7 @@ import (
 // active chips, parser vocabulary, hidden form bank, and grammar hints.
 func IdentitiesAskBar(q querystate.IdentitiesQuery) AskBarConfig {
 	return AskBarConfig{
-		Placeholder:     "Search identities by name, email, or ID",
+		Placeholder:     "Search identities",
 		AriaLabel:       "Filter identities",
 		SearchValue:     strings.TrimSpace(q.Q),
 		Chips:           identitiesAskBarChips(q),

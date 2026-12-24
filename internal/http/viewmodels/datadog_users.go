@@ -14,7 +14,3 @@ type DatadogUsersViewData struct {
 	Query    querystate.BasicListQuery
 	HasUsers bool
 }
-
-type DatadogAccountsNeedingAnchorViewData struct {
-	SourceAccountsNeedingAnchorPageData
-}

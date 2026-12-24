@@ -19,7 +19,7 @@ func TestOktaStateProjectorProjectsNamedOktaTargets(t *testing.T) {
 		q := gen.New(pool)
 		source := records.SourceRef{Kind: "okta", Name: "example.okta.com"}
 		dispatcher := newOktaTestDispatcher(t, ctx, q, source.Name)
-		observedAt := time.Date(2026, time.May, 20, 12, 0, 0, 0, time.UTC)
+		observedAt := time.Now().UTC().Add(-time.Hour)
 
 		upsertStates(t, ctx, dispatcher,
 			records.StateUpsert{

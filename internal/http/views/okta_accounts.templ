@@ -9,24 +9,24 @@ templ OktaAccountMobileRow(account gen.Account) {
 	<article class="osspm-mobile-list-row">
 		<div class="flex items-start justify-between gap-3">
 			<div class="min-w-0">
-					<a class="block font-medium no-underline hover:underline break-all" href={ "/accounts/okta/" + FormatInt64(account.ID) }>
-						<span hx-disable>
+				<a class="block font-medium no-underline hover:underline wrap-anywhere" href={ "/accounts/okta/" + FormatInt64(account.ID) }>
+					<span hx-disable>
 						if account.Email != "" {
-							{ account.Email }
+							@breakableText(account.Email)
 						} else if account.DisplayName != "" {
 							{ account.DisplayName }
 						} else {
 							{ "Account #" }{ FormatInt64(account.ID) }
 						}
-						</span>
-					</a>
-					if account.DisplayName != "" {
-						<div class="text-sm text-muted-foreground" title={ account.DisplayName }>
-							<span class="osspm-truncate" hx-disable>{ account.DisplayName }</span>
-						</div>
-					}
+					</span>
+				</a>
+				if account.Email != "" && account.DisplayName != "" && account.DisplayName != account.Email {
+					<div class="text-sm text-muted-foreground wrap-anywhere" hx-disable>{ account.DisplayName }</div>
+				} else if account.Email == "" && account.ExternalID != "" {
+					<div class="text-sm text-muted-foreground wrap-anywhere" hx-disable>{ account.ExternalID }</div>
+				}
 			</div>
-			<span class={ StatusBadgeClass(account.Status) }>{ account.Status }</span>
+			<span class={ StatusBadgeClass(account.Status) }>{ HumanizeAccountStatus(account.Status) }</span>
 		</div>
 	</article>
 }
@@ -35,84 +35,79 @@ templ OktaAccountsPage(data viewmodels.OktaAccountsViewData) {
 	@Layout(data.Layout) {
 		@PageHeader("") {
 		}
-
 		@OktaAccountsPageFilters(data)
 		@OktaAccountsPageResults(data)
 	}
 }
 
 templ OktaAccountsPageFilters(data viewmodels.OktaAccountsViewData) {
-		<form
-			method="get"
-			action="/accounts/okta"
-			data-enter-only-query="q"
-			hx-get="/accounts/okta"
-			hx-trigger="change delay:150ms from:[data-table-query-trigger], submit"
-			hx-sync="this:replace"
-			hx-target="#okta-accounts-results"
-			hx-push-url="true"
-			class="osspm-list-form"
-		>
-			<div class="osspm-list-toolbar">
-				<div class="min-w-0 flex-1">
-					@AskBar(StateAskBar(data.Query, "Search name, email, or Okta ID", "#okta-accounts-results"))
-				</div>
+	<form
+		method="get"
+		action="/accounts/okta"
+		data-enter-only-query="q"
+		hx-get="/accounts/okta"
+		hx-trigger="change delay:150ms from:[data-table-query-trigger], submit"
+		hx-sync="this:replace"
+		hx-target="#okta-accounts-results"
+		hx-push-url="true"
+		class="osspm-list-form"
+	>
+		<div class="osspm-list-toolbar">
+			<div class="min-w-0 flex-1">
+				@AskBar(StateAskBar(data.Query, "Find an account", "#okta-accounts-results"))
 			</div>
-			<button class="sr-only" type="submit">Apply filters</button>
-		</form>
+		</div>
+		<button class="sr-only" type="submit">Apply filters</button>
+	</form>
 }
 
 templ OktaAccountsPageResults(data viewmodels.OktaAccountsViewData) {
 	<div id="okta-accounts-results" class="space-y-5">
-		@BusyInlineIndicator("Updating results...", false)
-		<section class="space-y-3">
-			if data.HasUsers {
+		if !data.HasUsers {
+			@providerEmpty("No accounts found", data.EmptyStateMsg, data.Query.BasePath, data.Query.HasFilters())
+		} else {
+			@listResultCount(data.PaginatedListPageData)
+			<section class="space-y-3">
 				<div class="osspm-mobile-list lg:hidden">
 					for _, u := range data.Users {
 						@OktaAccountMobileRow(u)
 					}
 				</div>
-			} else {
-				<div class="lg:hidden">
-					@EmptyState("No accounts found", data.EmptyStateMsg)
-				</div>
-			}
-			@ColumnsTable("hidden lg:block") {
-				<table class="table osspm-table-fixed osspm-table-compact osspm-table-list">
-					<caption class="sr-only">Okta user accounts with email, name, and account status.</caption>
-					<thead>
-						<tr>
-							<th>Email</th>
-							<th>Name</th>
-							<th>Status</th>
-						</tr>
-					</thead>
-					<tbody>
-						if data.HasUsers {
+				@ColumnsTable("hidden lg:block") {
+					<table class="table osspm-table-fixed osspm-table-compact osspm-table-list">
+						<caption class="sr-only">Okta user accounts with email, name, and account status.</caption>
+						<thead>
+							<tr>
+								<th>Email</th>
+								<th>Name</th>
+								<th class="w-36">Status</th>
+							</tr>
+						</thead>
+						<tbody>
 							for _, u := range data.Users {
-								<tr>
+								<tr data-row-href={ "/accounts/okta/" + FormatInt64(u.ID) }>
 									<td class="font-medium">
-											<a class="btn-sm-link" href={ "/accounts/okta/" + FormatInt64(u.ID) }><span hx-disable>{ u.Email }</span></a>
-										</td>
-										<td class="text-muted-foreground" hx-disable>{ u.DisplayName }</td>
+										<a class="no-underline hover:underline wrap-anywhere" href={ "/accounts/okta/" + FormatInt64(u.ID) }>
+											if u.Email != "" {
+												<span hx-disable>@breakableText(u.Email)</span>
+											} else {
+												<span hx-disable>{ u.ExternalID }</span>
+											}
+										</a>
+									</td>
+									<td class="text-muted-foreground" hx-disable>{ u.DisplayName }</td>
 									<td>
-										<span class={ StatusBadgeClass(u.Status) }>{ u.Status }</span>
+										<span class={ StatusBadgeClass(u.Status) }>{ HumanizeAccountStatus(u.Status) }</span>
 									</td>
 								</tr>
 							}
-						} else {
-							<tr>
-								<td colspan="3">
-									@EmptyState("No accounts found", data.EmptyStateMsg)
-								</td>
-							</tr>
-						}
-					</tbody>
-				</table>
-			}
-			if data.TotalPages > 1 {
-				@ListPagination("okta-accounts-results", data.Page, data.TotalPages, BasicListPageHref(data.Query))
-			}
-		</section>
+						</tbody>
+					</table>
+				}
+				if data.TotalPages > 1 {
+					@ListPagination("okta-accounts-results", data.Page, data.TotalPages, BasicListPageHref(data.Query))
+				}
+			</section>
+		}
 	</div>
 }

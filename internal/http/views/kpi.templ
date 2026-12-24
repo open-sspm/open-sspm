@@ -18,9 +18,11 @@ templ kpiCard(card KPICard) {
 		<a
 			class={ KPICardClass(card) }
 			href={ templ.SafeURL(card.Href) }
-			hx-get={ card.Href }
-			hx-target={ card.HxTarget }
-			hx-push-url="true"
+			if card.HxTarget != "" {
+				hx-get={ card.Href }
+				hx-target={ card.HxTarget }
+				hx-push-url="true"
+			}
 			if card.Active {
 				aria-current="true"
 			}
@@ -39,7 +41,7 @@ templ kpiCardBody(card KPICard) {
 		<span class="osspm-kpi-label">{ card.Label }</span>
 	</div>
 	<div class="osspm-kpi-row">
-		<span class={ KPIMetricClass(card.MetricTone) }>{ card.Metric }</span>
+		<span class={ KPIMetricClass(card.MetricTone), templ.KV("osspm-kpi-metric-text", !kpiMetricIsNumber(card.Metric)) }>{ card.Metric }</span>
 		if card.Caption != "" {
 			<span class="osspm-kpi-caption">{ card.Caption }</span>
 		}

@@ -227,7 +227,7 @@ func TestOverrideLookupsFallbackToAggregateSourceName(t *testing.T) {
 			ScopeKind:  scopeKind,
 			SourceKind: sourceKind,
 			SourceName: "",
-			Status:     "accepted",
+			Status:     "pass",
 			Notes:      "aggregate",
 			ExpiresAt:  pgtype.Timestamptz{Time: time.Now().Add(time.Hour), Valid: true},
 		}); err != nil {
@@ -237,7 +237,7 @@ func TestOverrideLookupsFallbackToAggregateSourceName(t *testing.T) {
 		if err != nil {
 			t.Fatalf("getActiveAttestation(aggregate fallback) err = %v", err)
 		}
-		if attestation == nil || attestation.Notes != "aggregate" {
+		if attestation == nil || attestation.Status != "pass" || attestation.Notes != "aggregate" {
 			t.Fatalf("attestation did not fall back to aggregate source: %#v", attestation)
 		}
 
@@ -246,7 +246,7 @@ func TestOverrideLookupsFallbackToAggregateSourceName(t *testing.T) {
 			ScopeKind:  scopeKind,
 			SourceKind: sourceKind,
 			SourceName: sourceName,
-			Status:     "accepted",
+			Status:     "fail",
 			Notes:      "exact",
 			ExpiresAt:  pgtype.Timestamptz{Time: time.Now().Add(time.Hour), Valid: true},
 		}); err != nil {
@@ -256,7 +256,7 @@ func TestOverrideLookupsFallbackToAggregateSourceName(t *testing.T) {
 		if err != nil {
 			t.Fatalf("getActiveAttestation(exact) err = %v", err)
 		}
-		if attestation == nil || attestation.Notes != "exact" {
+		if attestation == nil || attestation.Status != "fail" || attestation.Notes != "exact" {
 			t.Fatalf("exact attestation did not win over aggregate fallback: %#v", attestation)
 		}
 	})
@@ -349,7 +349,7 @@ func seedEngineRule(t *testing.T, ctx context.Context, q *gen.Queries) (gen.Rule
 		Summary:          "Summary",
 		Category:         "identity",
 		Severity:         "high",
-		MonitoringStatus: "monitored",
+		MonitoringStatus: "manual",
 		IsActive:         true,
 		DefinitionJson:   []byte(`{"check":{"type":"manual"}}`),
 	})

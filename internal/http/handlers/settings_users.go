@@ -95,7 +95,7 @@ func (h *Handlers) HandleSettingsUsersCreate(c *echo.Context) error {
 		return h.renderSettingsUsersPage(c, settingsUsersPageOptions{
 			openAdd: true,
 			addForm: form,
-			alert:   destructiveAlert("Email required", "Provide an email address for the user."),
+			alert:   destructiveAlert("Email required", "Provide an email address for the team member."),
 		})
 	}
 
@@ -113,7 +113,7 @@ func (h *Handlers) HandleSettingsUsersCreate(c *echo.Context) error {
 		return h.renderSettingsUsersPage(c, settingsUsersPageOptions{
 			openAdd: true,
 			addForm: form,
-			alert:   destructiveAlert("Invalid group", "Group must be admin or viewer."),
+			alert:   destructiveAlert("Invalid role", "Role must be admin or viewer."),
 		})
 	}
 
@@ -121,7 +121,7 @@ func (h *Handlers) HandleSettingsUsersCreate(c *echo.Context) error {
 		return h.renderSettingsUsersPage(c, settingsUsersPageOptions{
 			openAdd: true,
 			addForm: form,
-			alert:   destructiveAlert("Password required", "Provide a password for the user."),
+			alert:   destructiveAlert("Password required", "Provide a password for the team member."),
 		})
 	}
 
@@ -175,7 +175,7 @@ func (h *Handlers) HandleSettingsUsersCreate(c *echo.Context) error {
 
 	return h.settingsUsersMutationSuccess(c, viewmodels.ToastViewData{
 		Category:    "success",
-		Title:       "User created",
+		Title:       "Team member added",
 		Description: form.Email,
 	})
 }
@@ -218,8 +218,8 @@ func (h *Handlers) HandleSettingsUserUpdate(c *echo.Context) error {
 				editUserID: userID,
 				editRole:   role,
 				alert: &viewmodels.AlertViewData{
-					Title:       "Invalid group",
-					Message:     "Group must be admin or viewer.",
+					Title:       "Invalid role",
+					Message:     "Role must be admin or viewer.",
 					Destructive: true,
 				},
 			})
@@ -298,8 +298,8 @@ func (h *Handlers) HandleSettingsUserUpdate(c *echo.Context) error {
 				editUserID: userID,
 				editRole:   role,
 				alert: &viewmodels.AlertViewData{
-					Title:       "Group change not allowed",
-					Message:     "You cannot change your own group.",
+					Title:       "Role change not allowed",
+					Message:     "You cannot change your own role.",
 					Destructive: true,
 				},
 			})
@@ -336,7 +336,7 @@ func (h *Handlers) HandleSettingsUserUpdate(c *echo.Context) error {
 				editUserID: userID,
 				editRole:   role,
 				alert: &viewmodels.AlertViewData{
-					Title:       "Group change not allowed",
+					Title:       "Role change not allowed",
 					Message:     "You cannot downgrade the last active admin.",
 					Destructive: true,
 				},
@@ -384,13 +384,13 @@ func (h *Handlers) HandleSettingsUserUpdate(c *echo.Context) error {
 func settingsUserUpdateSuccessTitle(changeRole, changePassword bool) string {
 	switch {
 	case changeRole && changePassword:
-		return "User updated"
+		return "Team member updated"
 	case changePassword:
 		return "Password updated"
 	case changeRole:
-		return "Group updated"
+		return "Role updated"
 	default:
-		return "User updated"
+		return "Team member updated"
 	}
 }
 
@@ -423,7 +423,7 @@ func (h *Handlers) HandleSettingsUserDelete(c *echo.Context) error {
 		toast := viewmodels.ToastViewData{
 			Category:    "error",
 			Title:       "Delete not allowed",
-			Description: "You cannot delete your own user.",
+			Description: "You cannot delete your own account.",
 		}
 		if isHX(c) {
 			setResponseToast(c, toast)
@@ -488,7 +488,7 @@ func (h *Handlers) HandleSettingsUserDelete(c *echo.Context) error {
 
 	return h.settingsUsersMutationSuccess(c, viewmodels.ToastViewData{
 		Category:    "success",
-		Title:       "User deleted",
+		Title:       "Account deleted",
 		Description: strings.TrimSpace(currentUser.Email),
 	})
 }
@@ -501,12 +501,17 @@ func (h *Handlers) renderSettingsUsersPage(c *echo.Context, opts settingsUsersPa
 	}
 	if isHX(c) {
 		switch {
-		case opts.openAdd:
+		case data.OpenAdd:
 			return h.RenderComponent(c, views.SettingsUsersAddDialog(data))
-		case opts.openEdit:
+		case data.OpenEdit:
 			return h.RenderComponent(c, views.SettingsUsersEditDialog(data))
-		case opts.openDelete:
+		case data.OpenDelete:
 			return h.RenderComponent(c, views.SettingsUsersDeleteDialog(data))
+		case opts.openDelete || opts.openEdit:
+			// A stale or forbidden action must never return a submit form.
+			c.Response().Header().Set("HX-Retarget", "#settings-users-panel")
+			c.Response().Header().Set("HX-Reswap", "outerHTML")
+			return h.RenderComponent(c, views.SettingsUsersPanel(data))
 		case isHXTarget(c, "settings-users-panel"):
 			return h.RenderComponent(c, views.SettingsUsersPanel(data))
 		}
@@ -528,7 +533,7 @@ func (h *Handlers) settingsUsersMutationSuccess(c *echo.Context, toast viewmodel
 }
 
 func (h *Handlers) buildSettingsUsersViewData(ctx context.Context, c *echo.Context, opts settingsUsersPageOptions) (viewmodels.SettingsUsersViewData, error) {
-	layout, _, err := h.LayoutData(ctx, c, "Users")
+	layout, _, err := h.LayoutData(ctx, c, "Team members")
 	if err != nil {
 		return viewmodels.SettingsUsersViewData{}, err
 	}
@@ -584,8 +589,8 @@ func (h *Handlers) buildSettingsUsersViewData(ctx context.Context, c *echo.Conte
 		if opts.editUserID <= 0 {
 			if data.Alert == nil {
 				data.Alert = &viewmodels.AlertViewData{
-					Title:       "Invalid user",
-					Message:     "Select a valid user to edit.",
+					Title:       "Invalid team member",
+					Message:     "Select a team member to edit.",
 					Destructive: true,
 				}
 			}
@@ -593,8 +598,8 @@ func (h *Handlers) buildSettingsUsersViewData(ctx context.Context, c *echo.Conte
 			if errors.Is(err, pgx.ErrNoRows) {
 				if data.Alert == nil {
 					data.Alert = &viewmodels.AlertViewData{
-						Title:       "User not found",
-						Message:     "That user no longer exists.",
+						Title:       "Team member not found",
+						Message:     "That account no longer exists.",
 						Destructive: true,
 					}
 				}
@@ -611,12 +616,15 @@ func (h *Handlers) buildSettingsUsersViewData(ctx context.Context, c *echo.Conte
 			roleDisabledReason := ""
 			if principal.UserID == user.ID {
 				roleDisabled = true
-				roleDisabledReason = "You cannot change your own group."
+				roleDisabledReason = "You cannot change your own role."
 			} else if user.IsActive && strings.ToLower(strings.TrimSpace(user.Role)) == auth.RoleAdmin && adminCount == 1 {
 				roleDisabled = true
-				roleDisabledReason = "You cannot change the group for the last active admin."
+				roleDisabledReason = "You cannot change the role for the last active admin."
 			}
 
+			if roleDisabled {
+				role = strings.ToLower(strings.TrimSpace(user.Role))
+			}
 			data.EditForm = viewmodels.SettingsUsersEditForm{
 				ID:                 user.ID,
 				Email:              strings.TrimSpace(user.Email),
@@ -633,8 +641,8 @@ func (h *Handlers) buildSettingsUsersViewData(ctx context.Context, c *echo.Conte
 		if userID <= 0 {
 			if data.Alert == nil {
 				data.Alert = &viewmodels.AlertViewData{
-					Title:       "Invalid user",
-					Message:     "Select a valid user to delete.",
+					Title:       "Invalid team member",
+					Message:     "Select a team member to delete.",
 					Destructive: true,
 				}
 			}
@@ -642,8 +650,8 @@ func (h *Handlers) buildSettingsUsersViewData(ctx context.Context, c *echo.Conte
 			if errors.Is(err, pgx.ErrNoRows) {
 				if data.Alert == nil {
 					data.Alert = &viewmodels.AlertViewData{
-						Title:       "User not found",
-						Message:     "That user no longer exists.",
+						Title:       "Team member not found",
+						Message:     "That account no longer exists.",
 						Destructive: true,
 					}
 				}
@@ -655,7 +663,7 @@ func (h *Handlers) buildSettingsUsersViewData(ctx context.Context, c *echo.Conte
 				if data.Alert == nil {
 					data.Alert = &viewmodels.AlertViewData{
 						Title:       "Delete not allowed",
-						Message:     "You cannot delete your own user.",
+						Message:     "You cannot delete your own account.",
 						Destructive: true,
 					}
 				}

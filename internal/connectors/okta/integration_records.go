@@ -62,13 +62,31 @@ func finalizeOktaRecordSnapshots(ctx context.Context, q *gen.Queries, pool *pgxp
 	}
 	defer tx.Rollback(ctx)
 
+	sourceName = strings.TrimSpace(sourceName)
 	qtx := q.WithTx(tx)
+	// Lock before projecting. The status check in MarkSyncRunSuccess alone
+	// cannot stop an old snapshot from expiring a newer run's records.
+	status, err := qtx.LockSyncRunForFinalization(ctx, gen.LockSyncRunForFinalizationParams{
+		ID:         runID,
+		SourceKind: "okta",
+		SourceName: sourceName,
+		RunMode:    string(registry.RunModeFull),
+	})
+	if err != nil {
+		return fmt.Errorf("lock Okta snapshot run %d: %w", runID, err)
+	}
+	if status == "success" {
+		return nil
+	}
+	if status != "running" {
+		return fmt.Errorf("cannot finalize Okta snapshot run %d with status %q", runID, status)
+	}
+
 	projector := recorddispatch.NewOktaStateProjector(qtx, runID)
 	emitter := recorddispatch.NewDispatcher(nil, projector)
 
 	// ResourceEntitlement finalizes Okta assignment tables and the canonical
-	// entitlements derived from them. Expiry queries only touch active rows, so
-	// a prior completion for this run is idempotent.
+	// entitlements derived from them.
 	for _, resource := range []records.ResourceName{
 		records.ResourceIdentity,
 		records.ResourceGroup,

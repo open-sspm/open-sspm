@@ -49,7 +49,7 @@ func TestRenderErrorVariants(t *testing.T) {
 			err:             errors.New("db password=secret"),
 			wantContentType: echo.MIMETextHTMLCharsetUTF8,
 			wantErrorPage:   "1",
-			wantContains:    []string{"Something went wrong", "Reference:", "req-123", "Go to dashboard"},
+			wantContains:    []string{"Something went wrong", "Copy request reference", "req-123", "Back to Posture", "Try again"},
 			wantNotContains: []string{"db password", "secret"},
 		},
 		{
@@ -155,7 +155,7 @@ func TestRenderNotFoundVariants(t *testing.T) {
 			},
 			wantContentType: echo.MIMETextHTMLCharsetUTF8,
 			wantErrorPage:   "1",
-			wantContains:    []string{"Page not found", "Go to dashboard"},
+			wantContains:    []string{"Page not found", "Back to Posture"},
 		},
 		{
 			name:    "targeted htmx page not found stays plain text",
@@ -251,4 +251,34 @@ func TestLogHTTPErrorSanitizesControlCharacters(t *testing.T) {
 	if got := entry["error"]; got != "boomsecond-line[0m" {
 		t.Fatalf("error=%q want %q", got, "boomsecond-line[0m")
 	}
+}
+
+func TestRecoveryListRestoresOnlyParentFilters(t *testing.T) {
+	for _, tc := range []struct{ path, previous, want string }{
+		{"/credentials/7", "https://example.test/credentials?q=build+bot&page=3&next=%2Fbad", "/credentials?page=3&q=build+bot"},
+		{"/identities/6", "https://other.test/identities?q=wrong", "/identities"},
+		{"/identities/6", "https://example.test/identities?privileged=1&identity_type=human", "/identities?identity_type=human&privileged=1"},
+		{"/credentials/7", "https://example.test/credentials?newer_days=45&expires_in_days=30&expiry_state=", "/credentials?expires_in_days=30&expiry_state=&newer_days=45"},
+		{"/resources/google_workspace/customer/google_group/eng", "https://example.test/accounts/google-workspace/groups?q=eng", "/accounts/google-workspace/groups?q=eng"},
+		{"/resources/google_workspace/customer/other/eng", "https://example.test/accounts/google-workspace/groups?q=eng", "/"},
+		{"/app-assets/21", "https://example.test/credentials?q=elsewhere", "/app-assets"},
+		{"/discovery/apps/6", "https://example.test/discovery/hotspots?source_kind=okta", "/discovery/hotspots?source_kind=okta"},
+		{"/findings/rulesets/key/rules/rule", "https://example.test/findings/rulesets/key?status=fail", "/findings/rulesets/key?status=fail"},
+		{"/missing", "https://example.test/missing", "/"},
+	} {
+		req := httptest.NewRequest(http.MethodGet, "https://example.test"+tc.path, nil)
+		req.Header.Set("HX-Current-URL", tc.previous)
+		if got, _ := recoveryList(req); got != tc.want {
+			t.Errorf("%s recovery = %q, want %q", tc.path, got, tc.want)
+		}
+	}
+}
+
+func TestPageErrorDoesNotOfferToReplayPost(t *testing.T) {
+	c, rec := newTestContext(http.MethodPost, "http://example.test/credentials/123")
+	if err := (&Handlers{}).renderInternalErrorPage(c, "example-id"); err != nil {
+		t.Fatal(err)
+	}
+	assertNotContains(t, rec.Body.String(), "Try again")
+	assertContains(t, rec.Body.String(), "Back to Credentials")
 }

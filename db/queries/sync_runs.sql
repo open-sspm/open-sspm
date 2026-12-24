@@ -177,6 +177,12 @@ SET status = $2, finished_at = now(), message = $3, error_kind = $4
 WHERE id = $1
   AND status = 'running';
 
+-- name: LockSyncRunForFinalization :one
+SELECT status
+FROM sync_runs
+WHERE id = $1 AND source_kind = $2 AND source_name = $3 AND run_mode = $4
+FOR UPDATE;
+
 -- name: MarkSyncRunSuccess :exec
 UPDATE sync_runs
 SET status = 'success', finished_at = now(), message = '', stats = $2, error_kind = ''

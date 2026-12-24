@@ -3,7 +3,7 @@ package views
 import "github.com/open-sspm/open-sspm/internal/http/viewmodels"
 
 templ CommandSearch(data viewmodels.CommandSearchViewData) {
-	<div class="w-full" data-command-root>
+	<div class="flex min-h-0 w-full flex-col" data-command-root>
 		<div class="command">
 			<header>
 				@IconSearch("")
@@ -25,7 +25,7 @@ templ CommandSearch(data viewmodels.CommandSearchViewData) {
 				/>
 			</header>
 			if len(data.Notices) > 0 || len(data.Sections) > 0 {
-				<div role="menu" aria-label="Command search results" data-empty="No matches.">
+				<div role="menu" id="command-search-results" aria-label="Command search results" data-command-query={ data.Query } data-empty="No matches.">
 					if len(data.Notices) > 0 {
 						<div role="group">
 							for _, item := range data.Notices {
@@ -93,19 +93,21 @@ templ CommandSearchItemBody(item viewmodels.CommandItemView) {
 			@IconLayoutGrid("size-4")
 		}
 	</div>
-	<div class="flex min-w-0 flex-1 flex-col">
-		<span class="truncate text-[13px] font-medium leading-snug">{ item.Primary }</span>
-		if item.Secondary != "" {
-			<span class="truncate text-xs leading-snug text-muted-foreground">{ item.Secondary }</span>
-		}
-	</div>
-	if len(item.Badges) > 0 {
-		<div class="flex shrink-0 items-center gap-1.5">
-			for _, badge := range item.Badges {
-				<span class={ badge.Class }>{ badge.Label }</span>
+	<div class="flex min-w-0 flex-1 flex-col gap-1 sm:flex-row sm:items-center sm:gap-2">
+		<div class="flex min-w-0 flex-col sm:flex-1">
+			<span class="whitespace-normal text-[13px] font-medium leading-snug wrap-anywhere">@breakableText(item.Primary)</span>
+			if item.Secondary != "" {
+				<span class="whitespace-normal text-xs leading-snug text-muted-foreground wrap-anywhere">@breakableText(item.Secondary)</span>
 			}
 		</div>
-	}
+		if len(item.Badges) > 0 {
+			<div class="flex flex-wrap items-center gap-1.5 sm:shrink-0 sm:flex-nowrap">
+				for _, badge := range item.Badges {
+					<span class={ badge.Class }>{ badge.Label }</span>
+				}
+			</div>
+		}
+	</div>
 }
 
 templ CommandPaletteTrigger() {

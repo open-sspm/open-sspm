@@ -3,6 +3,10 @@ package viewmodels
 type DashboardViewData struct {
 	Layout                     LayoutData
 	IdentityCount              int64
+	IdentityAvailable          bool
+	ProgrammaticAvailable      bool
+	DiscoveryAvailable         bool
+	EnabledConnectorCount      int
 	DiscoveryAppCount          int64
 	AppAssetCount              int64
 	CredentialsAttention       DashboardCredentialsAttention

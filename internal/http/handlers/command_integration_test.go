@@ -763,3 +763,16 @@ func insertCommandSearchOktaApp(t *testing.T, ctx context.Context, q *gen.Querie
 		t.Fatalf("PromoteOktaAppsSeenInRunBySource %s: %v", externalID, err)
 	}
 }
+
+func TestCommandIdentitySectionNamesSharedTypeOnce(t *testing.T) {
+	rows := []gen.SearchIdentitiesForCommandRow{{ID: 1, IdentityType: "human"}, {ID: 2, IdentityType: "human"}}
+	section := commandIdentitySection(rows)
+	if section.Title != "Identities · Human" || len(section.Items) != 2 || len(section.Items[0].Badges) != 0 || len(section.Items[1].Badges) != 0 {
+		t.Fatal(section)
+	}
+	rows[1].IdentityType = "service"
+	section = commandIdentitySection(rows)
+	if section.Title != "Identities" || len(section.Items[0].Badges) != 1 || len(section.Items[1].Badges) != 1 || section.Items[1].Badges[0].Label != "Service" {
+		t.Fatal(section)
+	}
+}

@@ -254,6 +254,25 @@ func (h *Handlers) LayoutData(ctx context.Context, c *echo.Context, title string
 	return layout, stateView, nil
 }
 
+// inventoryLayout keeps source warnings in sync with the results, including
+// filtered fragments that skip navigation data. Never pass raw errors to views.
+func (h *Handlers) inventoryLayout(ctx context.Context, c *echo.Context, title string, partial bool, kinds ...string) (viewmodels.LayoutData, connectorStateView, error) {
+	var layout viewmodels.LayoutData
+	var stateView connectorStateView
+	var err error
+	if partial {
+		stateView, err = h.LoadConnectorStateView(ctx)
+		layout = h.PartialLayoutData(c, title)
+	} else {
+		layout, stateView, err = h.LayoutData(ctx, c, title)
+	}
+	if err != nil {
+		return layout, stateView, err
+	}
+	layout.UnreadableConnectors = stateView.unreadableNames(kinds...)
+	return layout, stateView, nil
+}
+
 // RenderComponent renders a templ component as the response.
 func (h *Handlers) RenderComponent(c *echo.Context, component templ.Component) error {
 	c.Response().Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -304,7 +323,8 @@ func (h *Handlers) RenderRawError(c *echo.Context, err error) error {
 
 func (h *Handlers) renderInternalErrorPage(c *echo.Context, requestID string) error {
 	var body bytes.Buffer
-	if err := views.InternalErrorPage(requestID).Render(c.Request().Context(), &body); err != nil {
+	back, label := recoveryList(c.Request())
+	if err := views.InternalErrorPage(requestID, back, label, c.Request().Method == http.MethodGet).Render(c.Request().Context(), &body); err != nil {
 		if IsClientCanceled(c, err) {
 			return nil
 		}
@@ -446,7 +466,8 @@ func (h *Handlers) RenderNotFoundPage(c *echo.Context) error {
 
 func (h *Handlers) renderNotFoundPage(c *echo.Context, layout viewmodels.LayoutData) error {
 	var body bytes.Buffer
-	if err := views.NotFoundPage(layout).Render(c.Request().Context(), &body); err != nil {
+	back, label := recoveryList(c.Request())
+	if err := views.NotFoundPage(layout, back, label).Render(c.Request().Context(), &body); err != nil {
 		if IsClientCanceled(c, err) {
 			return nil
 		}

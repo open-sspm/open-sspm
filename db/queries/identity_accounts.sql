@@ -220,3 +220,74 @@ JOIN accounts a
 JOIN identity_accounts ia ON ia.account_id = a.id
 JOIN identities i ON i.id = ia.identity_id
 ORDER BY r.source_kind, r.source_name, r.external_id, i.id ASC;
+
+-- name: GetManualLinkAccount :one
+-- This is the same unanchored, observed user population as the provider queues.
+SELECT a.id, a.source_kind, a.source_name, a.display_name, a.email, a.external_id,
+       COALESCE(ia.identity_id, 0)::bigint AS current_identity_id,
+       COALESCE(NULLIF(trim(current_person.display_name), ''), current_person.primary_email, '')::text AS current_identity_label
+FROM accounts a
+LEFT JOIN identity_accounts ia ON ia.account_id = a.id
+LEFT JOIN identities current_person ON current_person.id = ia.identity_id
+WHERE a.id = sqlc.arg(account_id)::bigint
+  AND a.source_kind IN ('github', 'entra', 'google_workspace', 'aws', 'datadog')
+  AND a.expired_at IS NULL AND a.last_observed_run_id IS NOT NULL
+  AND a.entity_category IN ('user', 'unknown')
+  AND NOT EXISTS (
+    SELECT 1
+    FROM identity_accounts other
+    JOIN accounts anchor ON anchor.id = other.account_id
+    JOIN identity_source_settings iss
+      ON iss.source_kind = anchor.source_kind AND iss.source_name = anchor.source_name
+    WHERE other.identity_id = ia.identity_id AND iss.is_authoritative
+      AND anchor.expired_at IS NULL AND anchor.last_observed_run_id IS NOT NULL
+  );
+
+-- name: ListManualLinkTargets :many
+-- Only a person with a current authoritative account can resolve this queue.
+-- Pick one matching account per identity for disambiguation.
+WITH sources AS (
+  SELECT k.kind, n.name
+  FROM unnest(sqlc.arg(configured_source_kinds)::text[]) WITH ORDINALITY AS k(kind, ord)
+  JOIN unnest(sqlc.arg(configured_source_names)::text[]) WITH ORDINALITY AS n(name, ord) USING (ord)
+),
+candidates AS (
+  SELECT DISTINCT ON (i.id)
+    i.id, i.display_name, i.primary_email, i.kind, a.source_kind, a.source_name, a.external_id
+  FROM sources s
+  JOIN identity_source_settings iss
+    ON iss.source_kind = s.kind AND iss.source_name = s.name AND iss.is_authoritative
+  JOIN accounts a ON a.source_kind = s.kind AND a.source_name = s.name
+  JOIN identity_accounts ia ON ia.account_id = a.id
+  JOIN identities i ON i.id = ia.identity_id
+  WHERE a.expired_at IS NULL AND a.last_observed_run_id IS NOT NULL
+    AND i.resolution_state NOT IN ('merged', 'disabled')
+    AND (
+      (sqlc.arg(identity_id)::bigint > 0 AND i.id = sqlc.arg(identity_id)::bigint)
+      OR (
+        sqlc.arg(identity_id)::bigint = 0 AND sqlc.arg(query)::text <> ''
+        AND (
+          i.display_name ILIKE ('%' || sqlc.arg(query)::text || '%')
+          OR i.primary_email ILIKE ('%' || sqlc.arg(query)::text || '%')
+          OR i.id::text = sqlc.arg(query)::text
+          OR a.external_id ILIKE ('%' || sqlc.arg(query)::text || '%')
+        )
+      )
+    )
+  ORDER BY i.id, a.id
+)
+SELECT * FROM candidates
+ORDER BY lower(primary_email) = lower(sqlc.arg(query)::text) DESC, lower(display_name), id
+LIMIT 11;
+
+-- name: ConfirmManualAccountLink :execrows
+-- An intervening assignment must not be overwritten by a stale picker.
+INSERT INTO identity_accounts (identity_id, account_id, link_reason, confidence, link_state, updated_at)
+VALUES (sqlc.arg(identity_id)::bigint, sqlc.arg(account_id)::bigint, 'manual', 1, 'manual_confirmed', now())
+ON CONFLICT (account_id) DO UPDATE SET
+  identity_id = EXCLUDED.identity_id,
+  link_reason = EXCLUDED.link_reason,
+  confidence = EXCLUDED.confidence,
+  link_state = EXCLUDED.link_state,
+  updated_at = EXCLUDED.updated_at
+WHERE identity_accounts.identity_id = sqlc.arg(previous_identity_id)::bigint;

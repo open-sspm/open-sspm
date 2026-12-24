@@ -19,23 +19,31 @@ templ FindingsRulesetMutationResponse(data viewmodels.FindingsRulesetViewData) {
 
 templ FindingsRulesetShell(data viewmodels.FindingsRulesetViewData) {
 	{{ mutationAttrs := MutationFormAttrs() }}
-	{{ disableConfirmation := ConfirmAttrs(ConfirmConfig{
-		Title: "Disable ruleset?",
-		Body: "Disabling forces every rule in this ruleset to report not-applicable.",
-		AcceptLabel: "Disable",
-		Tone: ConfirmToneWarning,
-	}) }}
+	{{
+		disableConfirmation := ConfirmAttrs(ConfirmConfig{
+			Title:       "Disable ruleset?",
+			Body:        "Disabling forces every rule in this ruleset to report not-applicable.",
+			AcceptLabel: "Disable",
+			Tone:        ConfirmToneWarning,
+		})
+	}}
 	<div id="findings-ruleset-shell" class="min-w-0 space-y-6">
-		@PageHeader("") {
+		<div class="flex flex-wrap items-baseline justify-between gap-3">
+			<a class="text-sm text-muted-foreground hover:underline" href="/findings">← All rulesets</a>
 			if data.Layout.IsAdmin {
-				<form
-					method="post"
-					action={ "/findings/rulesets/" + data.Ruleset.Key + "/override" }
-					hx-post={ "/findings/rulesets/" + data.Ruleset.Key + "/override" }
-					hx-target="#findings-ruleset-shell"
-					{ mutationAttrs... }
-					class="flex items-center gap-2"
-				>
+				<details class="max-w-md text-sm open:w-full">
+					<summary class="osspm-disclosure font-medium">Manage ruleset</summary>
+					if data.OverrideEnabled {
+						<p class="my-3 text-muted-foreground">Disabling marks every rule in this ruleset as not applicable.</p>
+					}
+					<form
+						method="post"
+						action={ "/findings/rulesets/" + data.Ruleset.Key + "/override" }
+						hx-post={ "/findings/rulesets/" + data.Ruleset.Key + "/override" }
+						hx-target="#findings-ruleset-shell"
+						{ mutationAttrs... }
+						class="flex flex-wrap items-center gap-2"
+					>
 						@CSRFInput(data.Layout.CSRFToken)
 						if data.OverrideEnabled {
 							<input type="hidden" name="enabled" value="false"/>
@@ -45,23 +53,25 @@ templ FindingsRulesetShell(data viewmodels.FindingsRulesetViewData) {
 								{ disableConfirmation... }
 							>Disable ruleset</button>
 						} else {
-						<input type="hidden" name="enabled" value="true"/>
-						<button type="submit" class="btn-primary">Enable ruleset</button>
-					}
-				</form>
+							<input type="hidden" name="enabled" value="true"/>
+							<button type="submit" class="btn-primary">Enable ruleset</button>
+						}
+					</form>
+				</details>
 			}
+		</div>
+		<h2 class="text-xl font-semibold tracking-tight wrap-anywhere">{ data.Ruleset.Name }</h2>
+		if !data.OverrideEnabled {
+			<p class="text-sm font-medium">This ruleset is disabled.</p>
 		}
-
 		if data.Alert != nil {
 			@Alert(data.Alert.Title, data.Alert.Destructive) {
 				<p>{ data.Alert.Message }</p>
 			}
 		}
-
 		<div class="grid min-w-0 gap-6">
 			@FindingsRulesetRulesCard(data)
 		</div>
-
 	</div>
 }
 
@@ -69,68 +79,64 @@ templ FindingsRulesetRulesCard(data viewmodels.FindingsRulesetViewData) {
 	{{ cfg := FindingsRulesTableConfig(data) }}
 	@TableFrame(cfg) {
 		@TableFrameBody() {
-		<form method="get" action={ data.Query.BasePath } hx-get={ data.Query.BasePath } hx-trigger="change delay:150ms from:[data-table-query-trigger], submit" hx-sync="this:replace" hx-target="#rules-card" hx-swap="outerHTML" hx-push-url="true" class="min-w-0">
-			@TableToolbar() {
-				@AskBar(FindingsRulesAskBar(data))
-			}
-			<button class="sr-only" type="submit">Apply filters</button>
-		</form>
-		@TableResults(cfg) {
-			@TableDesktop() {
+			{{ all := data.Query.WithStatus("").Href() }}
+			{{ failing := data.Query.WithStatus("fail").Href() }}
+			<nav class="flex flex-wrap items-baseline gap-4 text-sm" aria-label="Rule results">
+				<a href={ all } class={ "hover:underline",templ.KV("font-semibold",data.Query.Status=="") } hx-get={ all } hx-target="#rules-card" hx-push-url="true" hx-swap="outerHTML">All rules { FormatInt(data.Total) }</a>
+				<a href={ failing } class={ "hover:underline",templ.KV("font-semibold",data.Query.Status=="fail"),templ.KV(RuleStatusTextClass("fail"),data.Failed>0) } hx-get={ failing } hx-target="#rules-card" hx-push-url="true" hx-swap="outerHTML">Failing { FormatInt(data.Failed) }</a>
+			</nav>
+			<form method="get" action={ data.Query.BasePath } data-enter-only-query="q" hx-get={ data.Query.BasePath } hx-trigger="change delay:150ms from:[data-table-query-trigger], submit" hx-sync="this:replace" hx-target="#rules-card" hx-swap="outerHTML" hx-push-url="true" class="min-w-0">
+				@TableToolbar() {
+					@AskBar(FindingsRulesAskBar(data))
+				}
+				<button class="sr-only" type="submit">Apply filters</button>
+			</form>
+			@TableResults(cfg) {
+				@TableDesktop() {
 					@ColumnsTable("") {
-					<table class="table osspm-table-compact osspm-table-list">
-						@TableCaption(cfg.Caption)
-						<thead>
-							<tr>
-								for _, column := range FindingsRulesColumns() {
-									@TableColumnHeader(column, TableSortConfig{})
-								}
-							</tr>
-						</thead>
-						<tbody>
-							for _, r := range data.Rules {
-								<tr data-row-href={ r.Href }>
-									<td class="whitespace-normal">
-										<a class="osspm-cell-primary no-underline hover:underline" href={ r.Href } title={ r.Key }>{ r.Key }</a>
-										if r.Title != "" && r.Title != r.Key {
-											<span class="osspm-cell-secondary">{ r.Title }</span>
-										} else if r.Summary != "" {
-											<span class="osspm-cell-secondary">{ r.Summary }</span>
-										}
-										if r.EvidenceSummary != "" && r.EvidenceSummary != "Manual check requires attestation" && !strings.HasPrefix(r.EvidenceSummary, "Demo seeded:") && r.EvidenceSummary != r.Summary && r.EvidenceSummary != r.Title {
-											<span class="osspm-cell-secondary">{ r.EvidenceSummary }</span>
-										}
-									</td>
-									<td><span class={ templ.Classes("text-sm font-medium", RuleSeverityTextClass(r.Severity)) }>{ humanizeToken(r.Severity) }</span></td>
-									<td><span class={ templ.Classes("text-sm font-medium", RuleMonitoringTextClass(r.MonitoringStatus)) }>{ humanizeToken(r.MonitoringStatus) }</span></td>
-									<td>
-										<div class="space-y-1.5 leading-5">
-											<div class={ templ.Classes("text-sm font-medium", RuleStatusTextClass(r.Status)) }>{ HumanizeRuleStatus(r.Status) }</div>
-										if r.ErrorKind != "" {
-											<span class="osspm-cell-secondary">{ humanizeToken(r.ErrorKind) }</span>
-										}
-										if r.EvaluatedAt.Label != "" {
-											<span class="osspm-cell-secondary">{ r.EvaluatedAt.Label }</span>
-										}
-										</div>
-									</td>
+						<table class="table osspm-table-compact osspm-table-list">
+							@TableCaption(cfg.Caption)
+							<thead>
+								<tr>
+									for _, column := range FindingsRulesColumns() {
+										@TableColumnHeader(column, TableSortConfig{})
+									}
 								</tr>
-							}
-						</tbody>
-					</table>
+							</thead>
+							<tbody>
+								for _, r := range data.Rules {
+									<tr data-row-href={ r.Href }>
+										<td class="whitespace-normal">
+											@findingsRuleLink(r)
+											if r.EvidenceSummary != "" && r.EvidenceSummary != "Manual check requires attestation" && !strings.HasPrefix(r.EvidenceSummary, "Demo seeded:") && r.EvidenceSummary != r.Summary && r.EvidenceSummary != r.Title {
+												<span class="osspm-cell-secondary">{ r.EvidenceSummary }</span>
+											}
+										</td>
+										<td><span class={ templ.Classes("text-sm font-medium", RuleSeverityTextClass(r.Severity)) }>{ humanizeToken(r.Severity) }</span></td>
+										<td><span class={ templ.Classes("text-sm font-medium", RuleMonitoringTextClass(r.MonitoringStatus)) }>{ humanizeToken(r.MonitoringStatus) }</span></td>
+										<td>
+											<div class="space-y-1.5 leading-5">
+												<div class={ templ.Classes("text-sm font-medium", RuleStatusTextClass(r.Status)) }>{ HumanizeRuleStatus(r.Status) }</div>
+												if r.ErrorKind != "" {
+													<span class="osspm-cell-secondary">{ humanizeToken(r.ErrorKind) }</span>
+												}
+												if r.EvaluatedAt.Label != "" {
+													<span class="osspm-cell-secondary">{ r.EvaluatedAt.Label }</span>
+												}
+											</div>
+										</td>
+									</tr>
+								}
+							</tbody>
+						</table>
 					}
-			}
-			@TableMobile() {
+				}
+				@TableMobile() {
 					for _, r := range data.Rules {
 						<article class="osspm-mobile-list-row">
 							<div class="flex items-start justify-between gap-3">
 								<div class="min-w-0">
-									<a class="font-medium no-underline hover:underline" href={ r.Href } title={ r.Key }>{ r.Key }</a>
-									if r.Title != "" && r.Title != r.Key {
-										<p class="mt-1 text-sm text-muted-foreground">{ r.Title }</p>
-									} else if r.Summary != "" {
-										<p class="mt-1 text-sm text-muted-foreground">{ r.Summary }</p>
-									}
+									@findingsRuleLink(r)
 								</div>
 								<div class={ templ.Classes("shrink-0 text-sm font-medium", RuleStatusTextClass(r.Status)) }>{ HumanizeRuleStatus(r.Status) }</div>
 							</div>
@@ -143,8 +149,25 @@ templ FindingsRulesetRulesCard(data viewmodels.FindingsRulesetViewData) {
 							</div>
 						</article>
 					}
+				}
 			}
 		}
+	}
+}
+
+templ findingsRuleLink(r viewmodels.FindingsRuleItem) {
+	<a class="font-medium wrap-anywhere no-underline hover:underline" href={ r.Href }>
+		if r.Title!="" && r.Title!=r.Key {
+			{ r.Title }
+		} else if r.Summary!="" && r.Summary!=r.Key {
+			{ r.Summary }
+		} else {
+			{ r.Key }
 		}
+	</a>
+	if (r.Title!="" && r.Title!=r.Key) || (r.Summary!="" && r.Summary!=r.Key) {
+		@externalIdentifier(r.Key, "Copy rule ID")
+	} else {
+		@CopyTextButton(r.Key, "Copy rule ID")
 	}
 }

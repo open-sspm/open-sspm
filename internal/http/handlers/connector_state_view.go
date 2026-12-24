@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"context"
+	"slices"
 	"strings"
 
 	"github.com/open-sspm/open-sspm/internal/connectors/configstore"
@@ -51,6 +52,25 @@ func newConnectorStateView(states []registry.ConnectorState) connectorStateView 
 	}
 
 	return view
+}
+
+func (v connectorStateView) unreadableNames(kinds ...string) []string {
+	var names []string
+	for _, state := range v.States() {
+		if strings.TrimSpace(state.ConfigError) == "" {
+			continue
+		}
+		kind := state.Definition.Kind()
+		if len(kinds) > 0 && !slices.Contains(kinds, kind) {
+			continue
+		}
+		name := strings.TrimSpace(state.Definition.DisplayName())
+		if name == "" {
+			name = kind
+		}
+		names = append(names, name)
+	}
+	return names
 }
 
 func (v connectorStateView) Raw(kind string) *registry.ConnectorState {

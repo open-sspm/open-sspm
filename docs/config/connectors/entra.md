@@ -1,30 +1,10 @@
-# Microsoft Entra ID Connector
+# Microsoft Entra ID
 
-The Microsoft Entra ID connector syncs users, groups, directory-role memberships, enterprise app access entitlements, app registrations, service principals, and optional discovery data from Microsoft Graph.
+Start with a tenant, an application registration and admin consent for Microsoft Graph. Collect directory users, groups, roles, enterprise app access, app registrations and service principals.
 
-## What Gets Synced
+## Graph permissions
 
-- Users
-- Groups
-- Active directory-role memberships
-- Effective enterprise app access entitlements
-- App registrations
-- Service principals
-- Discovery evidence when enabled
-
-The first sync bootstraps Microsoft Graph delta cursors for users, groups, app registrations, and service principals. Later syncs use those cursors to pull only changes and explicit deletes. Owners and app-role entitlements are reconciled from the current delta-backed inventory; Microsoft Graph does not expose the same delta shape for those relationships, so incremental runs still make per-asset owner and assignment calls. Credential audit events are pulled incrementally from the latest stored event time.
-
-Microsoft Graph change-notification push and a standalone tail run mode are not enabled yet. The existing Graph delta behavior remains inside the connector's full sync path until it can be split without changing full-run finalization semantics.
-
-## Prerequisites
-
-- A Microsoft Entra tenant
-- An application registration
-- Admin consent for the required Microsoft Graph application permissions
-
-## Known Working Graph Permissions
-
-The in-app connector form currently calls out this working permission set for full sync:
+For directory sync, grant these application permissions and confirm admin consent.
 
 - `User.Read.All`
 - `Group.Read.All`
@@ -63,9 +43,15 @@ Add the application permissions listed above and grant admin consent.
    - **Tenant ID**
    - **Client ID**
    - **Client secret**
-   - **Discovery enabled** if needed
+   - **SaaS discovery** if needed
 4. Save the configuration
-5. Trigger a sync
+5. Enable sync and choose **Trigger sync** in **Connector health**.
+
+## Sync behavior
+
+The first sync bootstraps Microsoft Graph delta cursors for users, groups, app registrations, and service principals. Later syncs use those cursors to pull only changes and explicit deletes. Owners and app-role entitlements are reconciled from the current delta-backed inventory. Microsoft Graph does not expose the same delta shape for those relationships, so incremental runs still make per-asset owner and assignment calls. Credential audit events are pulled incrementally from the latest stored event time.
+
+Graph changes run within full sync. The connector has no separate push receiver or tail worker.
 
 ## Sync Tuning
 

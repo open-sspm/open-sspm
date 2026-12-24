@@ -6,7 +6,6 @@
   --osspm-muted: oklch(97% 0 0);
   --osspm-muted-foreground: oklch(55.6% 0 0);
   --osspm-border: oklch(92.2% 0 0);
-  --osspm-blue-glow: oklch(54.6% 0.245 262.881);
 
   --vp-font-family-base: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --vp-font-family-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
@@ -92,28 +91,15 @@
 }
 
 /* ------------------------------------------------------------------ */
-/*  Animations                                                         */
-/* ------------------------------------------------------------------ */
-
-@keyframes hero-fade-up {
-  from { opacity: 0; transform: translateY(1.5rem); }
-  to   { opacity: 1; transform: translateY(0); }
-}
-
-@keyframes feature-fade-in {
-  from { opacity: 0; transform: translateY(0.75rem); }
-  to   { opacity: 1; transform: translateY(0); }
-}
-
-/* ------------------------------------------------------------------ */
 /*  Base                                                               */
 /* ------------------------------------------------------------------ */
 
-html {
-  scroll-behavior: smooth;
+@media (prefers-reduced-motion: no-preference) {
+  html { scroll-behavior: smooth; }
 }
 
 body {
+  min-width: 0;
   background: var(--vp-c-bg);
   color: var(--vp-c-text-1);
   -webkit-font-smoothing: antialiased;
@@ -151,6 +137,24 @@ body::selection {
   width: auto;
 }
 
+/* The guide sidebar reserves part of the header starting at 960px. */
+@media (min-width: 768px) and (max-width: 1151px) {
+  .VPNavBar .VPNavBarMenuLink {
+    padding-inline: 8px;
+  }
+
+  .VPNavBar .DocSearch-Button-Placeholder,
+  .VPNavBar .DocSearch-Button-Keys {
+    display: none;
+  }
+
+  .VPNavBar .DocSearch-Search-Icon {
+    margin: 0;
+    width: 16px;
+    height: 16px;
+  }
+}
+
 .VPNavBarMenuLink,
 .VPNavBarExtra a,
 .VPSocialLinks a {
@@ -169,226 +173,56 @@ body::selection {
 }
 
 /* ------------------------------------------------------------------ */
-/*  Home: layout                                                       */
+/*  Guide index and recovery                                            */
 /* ------------------------------------------------------------------ */
 
-.VPContent.is-home {
-  overflow: clip;
+.VPHome .vp-doc.container,
+.guide-not-found {
+  max-width: 56rem;
+  margin-inline: auto;
+  padding-top: clamp(5rem, 11vw, 8rem);
+  padding-bottom: 2rem;
 }
 
-.VPHome {
-  position: relative;
+.guide-not-found {
+  padding-inline: 1.5rem;
 }
 
-/* Ambient glow behind hero — stronger than before */
-.VPHome::before {
-  content: "";
-  position: absolute;
-  inset: 0 auto auto 50%;
-  width: min(80rem, 100vw);
-  height: 40rem;
-  transform: translateX(-50%);
-  border-radius: 999px;
-  background: radial-gradient(
-    ellipse 70% 55% at 50% 35%,
-    color-mix(in oklab, var(--osspm-blue-glow) 30%, transparent) 0%,
-    color-mix(in oklab, var(--osspm-primary) 12%, transparent) 40%,
-    transparent 75%
-  );
-  opacity: 0.85;
-  filter: blur(90px);
-  pointer-events: none;
-  z-index: 0;
-}
-
-/* ------------------------------------------------------------------ */
-/*  Hero: poster treatment                                             */
-/* ------------------------------------------------------------------ */
-
-.VPHero {
-  position: relative;
-  min-height: 100svh;
-  display: flex !important;
-  align-items: center;
-  padding-bottom: 3rem !important;
-}
-
-.VPHero .container {
-  display: flex;
-  justify-content: center;
-  position: relative;
-  z-index: 1;
-  width: 100%;
-}
-
-.VPHero .main {
-  max-width: 52rem;
-  margin: 0 auto;
-  text-align: center;
-  animation: hero-fade-up 0.7s cubic-bezier(0.16, 1, 0.3, 1) both;
-}
-
-.VPHero .main .heading {
-  align-items: center;
-}
-
-.VPHero .name,
-.VPHero .text {
-  width: auto !important;
-  max-width: none !important;
-  text-align: center;
-}
-
-.VPHero .name {
-  font-size: clamp(3.5rem, 8vw, 6rem);
-  line-height: 0.92;
-  letter-spacing: -0.045em;
-  font-weight: 800;
-}
-
-.VPHero .text {
-  margin-top: 1rem;
-  font-size: clamp(1.1rem, 2.2vw, 1.45rem);
-  line-height: 1.35;
-  font-weight: 600;
+.VPHome .vp-doc h1 + p {
+  max-width: 56ch;
+  font-size: 1.125rem;
+  line-height: 1.55;
   color: var(--vp-c-text-2);
 }
 
-.VPHero .tagline {
-  max-width: 38rem;
-  margin: 1.5rem auto 0;
-  font-size: 0.95rem;
-  line-height: 1.7;
-  letter-spacing: 0.005em;
-  color: var(--vp-c-text-3);
+.VPHome .vp-doc h2 {
+  margin-top: 2rem;
+  padding-top: 1.25rem;
+  font-size: 1.25rem;
 }
 
-.VPHero .actions {
-  justify-content: center;
-  margin-top: 2.5rem;
-}
-
-/* ------------------------------------------------------------------ */
-/*  Buttons                                                            */
-/* ------------------------------------------------------------------ */
-
-.VPButton {
-  min-height: 2.9rem;
-  padding: 0 1.35rem;
-  border-radius: 999px;
-  border: 1px solid transparent;
+.vp-doc .guide-action {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.5rem;
+  padding: 0.5rem 1rem;
+  margin-right: 1rem;
+  border-radius: 0.45rem;
+  color: var(--vp-button-brand-text);
+  background: var(--vp-button-brand-bg);
   font-weight: 600;
-  box-shadow: 0 1px 2px rgb(0 0 0 / 0.06);
+  font-size: 0.9375rem;
+  text-decoration: none;
 }
 
-.VPButton.brand {
-  border-color: var(--vp-button-brand-border);
+.vp-doc .guide-action:hover {
+  color: var(--vp-button-brand-text);
+  background: var(--vp-button-brand-hover-bg);
 }
 
-.VPButton.alt {
-  border-color: var(--vp-button-alt-border);
-}
-
-/* ------------------------------------------------------------------ */
-/*  Features: cardless flat grid                                       */
-/* ------------------------------------------------------------------ */
-
-.VPHomeFeatures {
-  margin-top: 0;
-  padding: 4.5rem 0 5rem !important;
-  border-top: 1px solid var(--vp-c-border);
-  background: none;
-}
-
-.VPFeatures.VPHomeFeatures .container {
-  max-width: 1080px;
-  padding-inline: 2rem;
-}
-
-.VPFeatures .items {
-  display: grid !important;
-  grid-template-columns: repeat(3, 1fr) !important;
-  gap: 2.5rem 3rem !important;
-  margin: 0 !important;
-}
-
-.VPFeatures .items > .item,
-.VPFeatures .items > .item[class*="grid-"] {
-  width: 100% !important;
-  flex-basis: auto !important;
-  padding: 0 !important;
-  margin: 0 !important;
-  max-width: none !important;
-  opacity: 0;
-  animation: feature-fade-in 0.5s cubic-bezier(0.16, 1, 0.3, 1) both;
-}
-
-.VPFeatures .items > .item:nth-child(1) { animation-delay: 0.15s; }
-.VPFeatures .items > .item:nth-child(2) { animation-delay: 0.2s; }
-.VPFeatures .items > .item:nth-child(3) { animation-delay: 0.25s; }
-.VPFeatures .items > .item:nth-child(4) { animation-delay: 0.3s; }
-.VPFeatures .items > .item:nth-child(5) { animation-delay: 0.35s; }
-.VPFeatures .items > .item:nth-child(6) { animation-delay: 0.4s; }
-
-@media (max-width: 1024px) {
-  .VPFeatures .items {
-    grid-template-columns: repeat(2, 1fr) !important;
-    gap: 2rem 2.5rem !important;
-  }
-}
-
-@media (max-width: 640px) {
-  .VPFeatures .items {
-    grid-template-columns: 1fr !important;
-    gap: 1.75rem !important;
-  }
-}
-
-.VPFeatures .items > .item .VPFeature {
-  height: 100%;
-}
-
-.VPFeature {
-  border: none;
-  border-radius: 0;
-  background: none;
-  box-shadow: none;
-  transition: none;
-  height: 100%;
-  display: flex;
-  flex-direction: column;
-}
-
-.VPFeature:hover {
-  transform: none;
-  box-shadow: none;
-  border-color: transparent;
-}
-
-.VPFeature .box {
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  height: 100%;
-}
-
-.VPFeature .title {
-  font-size: 0.95rem;
-  font-weight: 700;
-  letter-spacing: -0.025em;
-  line-height: 1.4;
-  padding-left: 0.85rem;
-  border-left: 2px solid var(--vp-c-brand-1);
-}
-
-.VPFeature .details {
-  margin-top: 0.5rem;
-  padding-left: 0.85rem;
-  line-height: 1.65;
-  font-size: 0.875rem;
-  color: var(--vp-c-text-3);
-  max-width: 28rem;
-  flex: 1;
+.guide-not-found a {
+  display: inline-block;
+  margin-block: 0.75rem;
 }
 
 /* ------------------------------------------------------------------ */
@@ -411,7 +245,8 @@ body::selection {
 }
 
 .vp-doc h1 {
-  font-size: clamp(2.25rem, 5vw, 3rem);
+  font-size: clamp(1.875rem, 3.5vw, 2.5rem);
+  line-height: 1.15;
 }
 
 .vp-doc a {
@@ -422,12 +257,13 @@ body::selection {
 
 .vp-doc .custom-block,
 .vp-doc div[class*="language-"] {
-  border-radius: 1rem;
+  border-radius: 0.5rem;
 }
 
 .vp-doc table {
-  border-radius: 1rem;
-  overflow: hidden;
+  border-radius: 0.5rem;
+  max-width: 100%;
+  overflow-x: auto;
 }
 
 .VPDocOutlineItem .outline-link:hover,
@@ -436,30 +272,53 @@ body::selection {
   color: var(--vp-c-brand-1);
 }
 
-/* ------------------------------------------------------------------ */
-/*  Responsive overrides                                               */
-/* ------------------------------------------------------------------ */
+.vp-doc :is(h1, h2, h3, p, li, td code) {
+  overflow-wrap: anywhere;
+}
 
-@media (max-width: 960px) {
-  .VPHero .tagline {
-    max-width: 30rem;
+@media (max-width: 639px) {
+  /* Keep the original headers available to assistive technology. */
+  .vp-doc table:has(td[data-label]) thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
   }
 
-  .VPHomeFeatures {
-    padding-top: 3.25rem !important;
+  .vp-doc table:has(td[data-label]) :is(tbody, tr, td) {
+    display: block;
+  }
+
+  .vp-doc tr:has(td[data-label]) {
+    padding-block: 0.75rem;
+    background: transparent;
+  }
+
+  .vp-doc td[data-label] {
+    border: 0;
+    padding: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .vp-doc td[data-label]:first-child {
+    font-weight: 600;
+  }
+
+  .vp-doc td[data-label] + td::before {
+    content: attr(data-label) / "";
+    color: var(--vp-c-text-2);
+    margin-inline-end: 0.5rem;
+    font-size: 0.8125rem;
   }
 }
 
-@media (max-width: 640px) {
-  .VPHero {
-    min-height: auto;
-  }
+.vp-doc div[class*="language-"] pre code {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 
-  .VPHero .name {
-    font-size: clamp(2.5rem, 12vw, 3.5rem);
-  }
-
-  .VPFeature .details {
-    max-width: none;
-  }
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  .VPHome *, .VPNav *, .VPSidebar * { transition: none; }
 }

@@ -40,6 +40,14 @@ func TestHandleFindingsRulesetAggregatesAllConfiguredSources(t *testing.T) {
 			t.Fatalf("Write(retired error) err = %v", err)
 		}
 
+		catalog, response := newTestContext(http.MethodGet, "http://example.com/findings")
+		if err := h.HandleFindings(catalog); err != nil {
+			t.Fatal(err)
+		}
+		catalogBody := response.Body.String()
+		for _, want := range []string{"1 failing", "1 of 1", "May 21, 2026", "/findings/rulesets/" + ruleset.Key + "?status=fail"} {
+			assertContains(t, catalogBody, want)
+		}
 		c, _ := newTestContext(http.MethodGet, "http://example.com/findings/rulesets/"+ruleset.Key)
 		data, err := h.buildFindingsRulesetViewData(ctx, c, ruleset, nil)
 		if err != nil {
@@ -48,11 +56,27 @@ func TestHandleFindingsRulesetAggregatesAllConfiguredSources(t *testing.T) {
 		if data.SourceName != "" {
 			t.Fatalf("SourceName = %q, want empty all-configured scope", data.SourceName)
 		}
-		if len(data.Rules) != 1 {
+		if len(data.Rules) != 1 || data.Failed != 1 || data.Total != 1 {
 			t.Fatalf("rules = %d, want 1", len(data.Rules))
 		}
 		if got := data.Rules[0].Status; got != "fail" {
 			t.Fatalf("rule status = %q, want fail", got)
+		}
+		filtered, _ := newTestContext(http.MethodGet, "http://example.com/findings/rulesets/"+ruleset.Key+"?q=001-aggregate&status=pass")
+		matches, err := h.buildFindingsRulesetViewData(ctx, filtered, ruleset, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if matches.Total != 1 || matches.Failed != 1 || len(matches.Rules) != 0 {
+			t.Fatal("status tabs must count matching rules before the status filter")
+		}
+		if got := matches.Query.WithStatus("fail").Href(); !strings.HasSuffix(got, "?q=001-aggregate&status=fail") {
+			t.Fatalf("switching tabs lost the search: %s", got)
+		}
+		unmatched, _ := newTestContext(http.MethodGet, "http://example.com/findings/rulesets/"+ruleset.Key+"?q=missing-rule")
+		matches, err = h.buildFindingsRulesetViewData(ctx, unmatched, ruleset, nil)
+		if err != nil || matches.Total != 0 || matches.Failed != 0 {
+			t.Fatalf("unmatched query returned counts: %d / %d (%v)", matches.Failed, matches.Total, err)
 		}
 		if got := data.Rules[0].EvidenceSummary; got != "1 fail, 0 error, 0 unknown, 0 not applicable, 1 pass" {
 			t.Fatalf("evidence summary = %q", got)
@@ -206,7 +230,7 @@ func seedRuleForFindingsHandler(t *testing.T, ctx context.Context, q *gen.Querie
 		Summary:          "Summary " + key,
 		Category:         "identity",
 		Severity:         "medium",
-		MonitoringStatus: "monitored",
+		MonitoringStatus: "automated",
 		IsActive:         true,
 		DefinitionJson:   []byte(`{"check":{"type":"manual"}}`),
 	})
@@ -267,5 +291,42 @@ func seedFindingsHandlerConnectorSource(t *testing.T, ctx context.Context, q *ge
 		DiscoveryEnabled: configured,
 	}); err != nil {
 		t.Fatalf("UpsertConnectorSourceState(%s) err = %v", sourceName, err)
+	}
+}
+
+func TestFindingsNeverInfersAnAttestation(t *testing.T) {
+	withCommandSearchTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, q *gen.Queries, h *Handlers) {
+		upsertCommandSearchConnectorConfig(t, ctx, pool, configstore.KindOkta, true, configstore.OktaConfig{Domain: "example.okta.com", Token: "demo"})
+		rs := seedRulesetForFindingsHandler(t, ctx, q)
+		rule := seedRuleForFindingsHandler(t, ctx, q, rs.ID, "explicit")
+		scope := findingsScope{ScopeKind: "connector_instance", SourceKind: "okta", SourceName: "example.okta.com"}
+		current := func() string {
+			t.Helper()
+			row, err := h.getRuleAttestation(ctx, rule.ID, scope)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return row.Status
+		}
+		if current() != "" {
+			t.Fatal("expected no attestation before review")
+		}
+		c, rec := newFormTestContext(http.MethodPost, "http://example.com/findings/rulesets/"+rs.Key+"/rules/"+rule.Key+"/attestation", url.Values{"notes": {"pending review"}})
+		(*c).SetPathValues(echo.PathValues{{Name: "rulesetKey", Value: rs.Key}, {Name: "ruleKey", Value: rule.Key}})
+		if err := h.HandleFindingsRuleAttestation(c); err != nil {
+			t.Fatal(err)
+		}
+		assertContains(t, rec.Body.String(), "Invalid attestation status")
+		assertContains(t, rec.Body.String(), "No attestation recorded.")
+		if current() != "" {
+			t.Fatal("empty status wrote an attestation")
+		}
+	})
+}
+
+func TestEvidencePreservesZeroPassed(t *testing.T) {
+	data := parseEvidence([]byte(`{"schema_version":1,"selection":{"selected":10,"passed":0}}`))
+	if data.SelectionTotal != nil || data.SelectionSelected == nil || *data.SelectionSelected != 10 || data.SelectionPassed == nil || *data.SelectionPassed != 0 {
+		t.Fatal("expected ten selected, zero passed and no total")
 	}
 }

@@ -1,12 +1,47 @@
 # Environment Variables Reference
 
-This page documents the main environment variables used by Open-SSPM.
+Use the Go defaults below unless your deployment overrides them. Select a variable for an example.
 
-## Required Variables
+| Variable | When to set it | Default |
+| --- | --- | --- |
+| [`DATABASE_URL`](#database-url) | Every process | None |
+| [`CONNECTOR_SECRET_KEY`](#connector-secret-key) | Stored credentials, unless using a file | None |
+| [`CONNECTOR_SECRET_KEY_FILE`](#connector-secret-key-file) | File instead of inline key | None |
+| [`HTTP_ADDR`](#http-addr) | Change the API listener | `:8080` |
+| [`METRICS_ADDR`](#metrics-addr) | Expose metrics | Disabled |
+| [`STATIC_DIR`](#static-dir) | Override asset lookup | Automatic |
+| [`STARTUP_READ_MODEL_REBUILD_MODE`](#startup-read-model-rebuild-mode) | Force a rebuild | `auto` |
+| [`LOG_FORMAT`](#log-format) | Change log output | `json` |
+| [`LOG_LEVEL`](#log-level) | Change verbosity | `info` |
+| [`AUTH_COOKIE_SECURE`](#auth-cookie-secure) | Use `1` for HTTPS | `0` |
+| [`TRUSTED_PROXY_CIDRS`](#trusted-proxy-cidrs) | Additional trusted proxies | Private, link-local, loopback |
+| [`DEV_SEED_ADMIN`](#dev-seed-admin) | Local test account only | `0` |
+| [`SYNC_FULL_ENABLED`](#sync-full-enabled) | Control inventory sync | `1` |
+| [`SYNC_INTERVAL`](#sync-interval) | Full sync cadence | `15m` |
+| [`SYNC_DISCOVERY_INTERVAL`](#sync-discovery-interval) | Discovery cadence | `15m` |
+| [`SYNC_TAIL_INTERVAL`](#sync-tail-interval) | Incremental collection | `5m` |
+| [`SYNC_DISCOVERY_ENABLED`](#sync-discovery-enabled) | Control discovery | `1` |
+| [`EVENT_INBOX_ENABLED`](#event-inbox-enabled) | Control push processing | `1` |
+| [`RESYNC_ENABLED`](#resync-enabled) | Allow manual resync | `1` |
+| [`RESYNC_MODE`](#resync-mode) | Choose queue or inline | `signal` |
+| [`GLOBAL_EVAL_MODE`](#global-eval-mode) | Evaluation behavior | `best_effort` |
+| [`SYNC_LOCK_MODE`](#sync-lock-mode) | Lock strategy | `lease` |
+| [`SYNC_LOCK_TTL`](#sync-lock-ttl) | Lease duration | `60s` |
+| [`SYNC_LOCK_HEARTBEAT_INTERVAL`](#sync-lock-heartbeat-interval) | Lease renewal cadence | `15s` |
+| [`SYNC_LOCK_HEARTBEAT_TIMEOUT`](#sync-lock-heartbeat-timeout) | Lease renewal timeout | `15s` |
+| [`SYNC_LOCK_INSTANCE_ID`](#sync-lock-instance-id) | Label the worker | Hostname |
+| [`SYNC_FAILURE_BACKOFF_MAX`](#sync-failure-backoff-max) | Cap retries | 10 × lane interval |
+| [`SYNC_OKTA_WORKERS`](#sync-okta-workers) | Okta concurrency | `3` |
+| [`SYNC_GITHUB_WORKERS`](#sync-github-workers) | GitHub concurrency | `6` |
+| [`SYNC_DATADOG_WORKERS`](#sync-datadog-workers) | Datadog concurrency | `3` |
+
+See also [provider intervals](#per-connector-intervals), [inbox processing](#event-inbox), [event evaluation](#event-evaluator-worker) and [event retention](#event-storage-maintenance).
+
+## Database and connector credentials
 
 ### DATABASE_URL
 
-**Required** - PostgreSQL connection URL.
+PostgreSQL connection URL for migrations, the API and every worker.
 
 ```bash
 DATABASE_URL=postgres://user:password@host:port/database?sslmode=require
@@ -19,18 +54,12 @@ Examples:
 
 ### CONNECTOR_SECRET_KEY
 
-Required if you want to store connector credentials in the database.
+The API and every worker use the same key to read stored connector credentials.
 
 Generate a new key:
 
 ```bash
 openssl rand -base64 32
-```
-
-Example:
-
-```bash
-CONNECTOR_SECRET_KEY=MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=
 ```
 
 ::: warning
@@ -76,6 +105,10 @@ Absolute path to static assets. If unset, Open-SSPM searches common `web/static`
 ```bash
 STATIC_DIR=/opt/open-sspm/web/static
 ```
+
+### STARTUP_READ_MODEL_REBUILD_MODE
+
+`auto` rebuilds missing projections at startup. Set `always` to rebuild on each restart.
 
 ## Logging
 
@@ -318,7 +351,7 @@ EVENT_EVALUATOR_WORKER_MAX_ATTEMPTS=10
 
 ## Event Storage Maintenance
 
-Worker processes maintain daily partitions for canonical `events` and `event_targets`. They create partitions ahead of time and drop expired daily partitions as the retention window advances.
+Worker processes maintain daily partitions for canonical `events` and `event_targets`. They create partitions ahead of time and drop expired days at UTC day boundaries. When a day expires, Open-SSPM removes its events, targets and associated evaluation jobs, including pending jobs. Findings and their history remain available without links to the expired events.
 
 ```bash
 EVENT_PARTITION_MAINTENANCE_INTERVAL=12h
@@ -356,7 +389,7 @@ SYNC_DATADOG_WORKERS=3
 
 ```bash
 DATABASE_URL=postgres://postgres:postgres@localhost:5432/opensspm?sslmode=disable
-CONNECTOR_SECRET_KEY=$(openssl rand -base64 32)
+CONNECTOR_SECRET_KEY_FILE=/path/to/connector-key
 
 HTTP_ADDR=:8080
 LOG_FORMAT=json

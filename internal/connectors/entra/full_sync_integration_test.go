@@ -209,6 +209,7 @@ func fullSyncFixtureClient(t *testing.T) fullSyncTestClient {
 
 func discoveryFixtureClient(t *testing.T) fullSyncTestClient {
 	t.Helper()
+	signedInAt := time.Now().UTC().Add(-time.Hour).Format(time.RFC3339)
 
 	return fullSyncTestClient{
 		applications: []Application{
@@ -218,7 +219,7 @@ func discoveryFixtureClient(t *testing.T) fullSyncTestClient {
 			mustParseServicePrincipal(t, `{"id":"`+discoveryGrantSPID+`","appId":"`+discoveryGrantAppID+`","displayName":"Confluence","verifiedPublisher":{"displayName":"Atlassian"}}`),
 		},
 		signIns: []SignInEvent{
-			mustParseSignIn(t, `{"id":"signin-1","createdDateTime":"2026-04-06T10:00:00Z","appId":"`+fullSyncApplicationClientID+`","appDisplayName":"Zendesk App","userId":"signin-user-1","userDisplayName":"Alice","userPrincipalName":"alice@example.com"}`),
+			mustParseSignIn(t, `{"id":"signin-1","createdDateTime":"`+signedInAt+`","appId":"`+fullSyncApplicationClientID+`","appDisplayName":"Zendesk App","userId":"signin-user-1","userDisplayName":"Alice","userPrincipalName":"alice@example.com"}`),
 		},
 		grants: []OAuth2PermissionGrant{
 			mustParseGrant(t, `{"id":"grant-1","clientId":"`+discoveryGrantSPID+`","consentType":"Principal","principalId":"`+discoveryGrantActorID+`","scope":"User.Read Mail.Read"}`),

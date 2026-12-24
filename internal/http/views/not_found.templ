@@ -2,10 +2,10 @@ package views
 
 import "github.com/open-sspm/open-sspm/internal/http/viewmodels"
 
-templ NotFoundPage(layout viewmodels.LayoutData) {
+templ NotFoundPage(layout viewmodels.LayoutData, back, label string) {
 	@Layout(layout) {
 		@EmptyState("Page not found", "The page you tried to open doesn't exist or has moved.") {
-			<a class="btn-outline" href="/">Go to dashboard</a>
+			<a class="btn-outline" href={ back }>Back to { label }</a>
 		}
 	}
 }

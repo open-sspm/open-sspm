@@ -24,17 +24,18 @@ type TableFrameConfig struct {
 	Description string
 	Variant     TableVariant
 
-	Caption      string
-	LoadingLabel string
-	ResultNoun   string
-	Total        int64
-	ShowingFrom  int
-	ShowingTo    int
-	HasRows      bool
-	HasFilters   bool
-	ClearHref    string
-	ClearLabel   string
-	ClearTarget  string
+	Caption       string
+	LoadingLabel  string
+	ResultNoun    string
+	ResultSummary string
+	Total         int64
+	ShowingFrom   int
+	ShowingTo     int
+	HasRows       bool
+	HasFilters    bool
+	ClearHref     string
+	ClearLabel    string
+	ClearTarget   string
 
 	EmptyKind        TableEmptyKind
 	EmptyTitle       string
@@ -96,17 +97,36 @@ func TableColumnClass(column TableColumnConfig) string {
 }
 
 func TableResultSummary(cfg TableFrameConfig) string {
+	if cfg.ResultSummary != "" {
+		return cfg.ResultSummary
+	}
 	noun := strings.TrimSpace(cfg.ResultNoun)
 	if noun == "" {
 		noun = "results"
 	}
 	if cfg.Total <= 0 {
-		return "No matching " + noun
+		if cfg.HasFilters {
+			return "No matching " + noun
+		}
+		return "No " + noun
+	}
+	if cfg.Total == 1 {
+		return "1 result"
+	}
+	if cfg.ShowingFrom > 0 && cfg.ShowingTo == cfg.ShowingFrom {
+		return "Result " + FormatInt(cfg.ShowingFrom) + " of " + FormatInt64(cfg.Total)
 	}
 	if cfg.ShowingFrom > 0 && cfg.ShowingTo >= cfg.ShowingFrom {
 		return "Showing " + FormatInt(cfg.ShowingFrom) + "–" + FormatInt(cfg.ShowingTo) + " of " + FormatInt64(cfg.Total)
 	}
 	return FormatInt64(cfg.Total) + " " + noun
+}
+
+func (cfg TableFrameConfig) emptyHeading() string {
+	if cfg.HasFilters && cfg.Total == 0 {
+		return TableResultSummary(cfg)
+	}
+	return cfg.EmptyTitle
 }
 
 func TableSortAria(column TableColumnConfig, sort TableSortConfig) string {

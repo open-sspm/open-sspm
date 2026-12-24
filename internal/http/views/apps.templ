@@ -10,29 +10,30 @@ templ AppsPage(data viewmodels.AppsViewData) {
 }
 
 templ AppsPageFilters(data viewmodels.AppsViewData) {
-		<form
-			method="get"
-			action="/assigned-apps"
-			data-enter-only-query="q"
-			hx-get="/assigned-apps"
-			hx-trigger="change delay:150ms from:[data-table-query-trigger], submit"
-			hx-sync="this:replace"
-			hx-target="#apps-results"
-			hx-push-url="true"
-			class="osspm-list-form"
-		>
-			<div class="osspm-list-toolbar">
-				<div class="min-w-0 flex-1">
-					@AskBar(AppsAskBar(data))
-				</div>
+	<form
+		method="get"
+		action="/assigned-apps"
+		data-enter-only-query="q"
+		hx-get="/assigned-apps"
+		hx-trigger="change delay:150ms from:[data-table-query-trigger], submit"
+		hx-sync="this:replace"
+		hx-target="#apps-results"
+		hx-push-url="true"
+		class="osspm-list-form"
+	>
+		<div class="osspm-list-toolbar">
+			<div class="min-w-0 flex-1">
+				@AskBar(AppsAskBar(data))
 			</div>
-			<button class="sr-only" type="submit">Apply filters</button>
-		</form>
+		</div>
+		<button class="sr-only" type="submit">Apply filters</button>
+	</form>
 }
 
 templ AppsPageResults(data viewmodels.AppsViewData) {
 	<div id="apps-results" class="space-y-5">
-		@BusyInlineIndicator("Updating results...", false)
+		@inventoryCoverage(data.Layout)
+		@listResultCount(data.PaginatedListPageData)
 		if data.HasApps {
 			{{ showStatus := appsHasStatusVariance(data.Apps) }}
 			{{ showIntegration := appsHasAnyIntegration(data.Apps) }}
@@ -53,11 +54,11 @@ templ AppsPageResults(data viewmodels.AppsViewData) {
 								if showStatus {
 									<th class="w-28 px-3 text-left">Status</th>
 								}
-								<th class="w-40 px-3 text-left">Sign-on</th>
+								<th class="w-28 px-3 text-left xl:w-40">Sign-on</th>
 								if showIntegration {
-									<th class="w-32 px-3 text-left">Integration</th>
+									<th class="w-40 px-3 text-left xl:w-48">Provider</th>
 								}
-								<th class="w-10 pl-3 text-right" aria-hidden="true"></th>
+								<th class="w-44 pl-3 text-right">Assignments</th>
 							</tr>
 						</thead>
 						<tbody>
@@ -69,27 +70,10 @@ templ AppsPageResults(data viewmodels.AppsViewData) {
 				</div>
 			</div>
 		} else {
-			@EmptyState("No apps found", data.EmptyStateMsg)
+			@providerEmpty("No apps found", data.EmptyStateMsg, "/assigned-apps", data.Query.HasFilters())
 		}
-
 		if data.TotalPages > 1 {
-			<div class="osspm-list-pagination-split">
-				<p class="text-sm tabular-nums text-muted-foreground">
-					{ FormatInt(data.ShowingFrom) }–{ FormatInt(data.ShowingTo) }{ " of " }{ FormatInt64(data.TotalCount) }
-				</p>
-				<div class="button-group">
-					if data.Page > 1 {
-						<a class="btn-sm-outline" href={ data.Query.WithPage(data.Page-1).Href() } hx-get={ data.Query.WithPage(data.Page-1).Href() } hx-target="#apps-results" hx-swap="outerHTML show:top" hx-push-url="true">Previous</a>
-					} else {
-						<span class="btn-sm-outline opacity-40" aria-disabled="true">Previous</span>
-					}
-					if data.Page < data.TotalPages {
-						<a class="btn-sm-outline" href={ data.Query.WithPage(data.Page+1).Href() } hx-get={ data.Query.WithPage(data.Page+1).Href() } hx-target="#apps-results" hx-swap="outerHTML show:top" hx-push-url="true">Next</a>
-					} else {
-						<span class="btn-sm-outline opacity-40" aria-disabled="true">Next</span>
-					}
-				</div>
-			</div>
+			@ListPagination("apps-results", data.Page, data.TotalPages, func(page int) string { return data.Query.WithPage(page).Href() })
 		}
 	</div>
 }
@@ -97,19 +81,16 @@ templ AppsPageResults(data viewmodels.AppsViewData) {
 templ AppRowDesktop(app viewmodels.AppListItem, isAdmin bool, csrfToken string, showStatus, showIntegration bool) {
 	<tr
 		class="group cursor-pointer"
-		data-row-href={ AppDetailURL(app.IntegratedHref, app.SourceName, app.ExternalID) }
+		data-row-href={ app.AssignmentsHref }
 	>
 		<!-- App -->
 		<td class="py-3 pr-3">
-			<a href={ AppDetailURL(app.IntegratedHref, app.SourceName, app.ExternalID) } class="flex min-w-0 items-center gap-3 no-underline">
+			<a href={ app.AssignmentsHref } class="flex min-w-0 items-center gap-3 no-underline">
 				@ProductIcon(app.Label, app.Name, "", "size-8")
 				<span class="min-w-0 flex-1">
-					<span class="osspm-truncate font-medium text-foreground">{ app.Label }</span>
-					if app.Name != "" {
-						<span class="osspm-truncate text-xs text-muted-foreground/70">{ app.Name }</span>
-					}
-					if app.SourceName != "" {
-						<span class="osspm-truncate text-xs text-muted-foreground/70">{ app.SourceName }</span>
+					<span class="font-medium text-foreground wrap-anywhere">{ app.Label }<span class="sr-only">· View assignments</span></span>
+					if app.ShowIdentifier {
+						<span class="block text-xs text-muted-foreground wrap-anywhere">{ app.SourceName } · { app.ExternalID }</span>
 					}
 				</span>
 			</a>
@@ -119,7 +100,7 @@ templ AppRowDesktop(app viewmodels.AppListItem, isAdmin bool, csrfToken string, 
 			<td class="py-3 px-3">
 				<span class="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
 					<span class={ "h-1.5 w-1.5 rounded-full", AppStatusDotClass(app.Status) }></span>
-					<span class={ StatusTextClass(app.Status) }>{ fallbackHumanized(app.Status) }</span>
+					<span class={ StatusTextClass(app.Status) }>{ HumanizeStatus(app.Status) }</span>
 				</span>
 			</td>
 		}
@@ -131,10 +112,7 @@ templ AppRowDesktop(app viewmodels.AppListItem, isAdmin bool, csrfToken string, 
 			<!-- Integration -->
 			<td class="py-3 px-3">
 				if app.IntegratedHref != "" {
-					<span class="inline-flex items-center gap-1.5 text-xs text-emerald-700 dark:text-emerald-400">
-						@IconCheck("h-3.5 w-3.5")
-						Connected
-					</span>
+					<a class="text-sm underline-offset-4 hover:underline" href={ app.IntegratedHref }>View { app.IntegrationName } users</a>
 				} else if isAdmin && app.SuggestedKind != "" {
 					@AppMappingAction(app, csrfToken, "inline-flex", "btn-sm-ghost h-7 px-2 text-xs")
 				} else {
@@ -142,9 +120,8 @@ templ AppRowDesktop(app viewmodels.AppListItem, isAdmin bool, csrfToken string, 
 				}
 			</td>
 		}
-		<!-- Chevron -->
-		<td class="py-3 pl-3 text-right align-middle">
-			@IconChevronRight("inline-block h-3.5 w-3.5 text-muted-foreground/30 transition-colors group-hover:text-muted-foreground")
+		<td class="py-3 pl-3 text-right text-sm whitespace-nowrap text-muted-foreground">
+			<span aria-hidden="true">View assignments →</span>
 		</td>
 	</tr>
 }
@@ -152,35 +129,34 @@ templ AppRowDesktop(app viewmodels.AppListItem, isAdmin bool, csrfToken string, 
 templ AppRowMobile(app viewmodels.AppListItem, isAdmin bool, csrfToken string, showStatus bool) {
 	<div class="py-3.5">
 		<a
-			href={ AppDetailURL(app.IntegratedHref, app.SourceName, app.ExternalID) }
+			href={ app.AssignmentsHref }
 			class="flex items-center gap-3 rounded-sm no-underline transition-colors hover:bg-muted/30"
 		>
 			@ProductIcon(app.Label, app.Name, "", "size-8")
 			<span class="min-w-0 flex-1">
-				<span class="flex items-center gap-2">
-					<span class="truncate text-sm font-medium text-foreground">{ app.Label }</span>
+				<span class="flex items-start gap-2">
+					<span class="min-w-0 text-sm wrap-anywhere font-medium text-foreground">{ app.Label }</span>
 					if showStatus {
 						<span class={ "ml-auto inline-flex shrink-0 items-center gap-1 text-xs", StatusTextClass(app.Status) }>
 							<span class={ "h-1.5 w-1.5 rounded-full", AppStatusDotClass(app.Status) }></span>
-							{ fallbackHumanized(app.Status) }
+							{ HumanizeStatus(app.Status) }
 						</span>
 					}
 				</span>
-				<span class="flex items-center gap-2 text-xs text-muted-foreground">
+				<span class="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
 					<span>{ HumanizeSignOnMode(app.SignOnMode) }</span>
-					if app.SourceName != "" {
-						<span class="text-border/60" aria-hidden="true">·</span>
-						<span>{ app.SourceName }</span>
-					}
-					if app.IntegratedHref != "" {
-						<span class="text-border/60" aria-hidden="true">·</span>
-						<span class="text-emerald-700 dark:text-emerald-400">Connected</span>
+					<span aria-hidden="true">·</span>
+					<span>View assignments</span>
+					if app.ShowIdentifier {
+						<span class="wrap-anywhere">{ app.SourceName } · { app.ExternalID }</span>
 					}
 				</span>
 			</span>
 			@IconChevronRight("h-4 w-4 shrink-0 text-muted-foreground/30")
 		</a>
-		if isAdmin && app.IntegratedHref == "" && app.SuggestedKind != "" {
+		if app.IntegratedHref != "" {
+			<a href={ app.IntegratedHref } class="ml-11 mt-2 inline-block text-sm underline underline-offset-4">View { app.IntegrationName } users</a>
+		} else if isAdmin && app.SuggestedKind != "" {
 			@AppMappingAction(app, csrfToken, "mt-2 block pl-11", "btn-sm-outline h-8 w-full text-xs")
 		}
 	</div>

@@ -1,20 +1,6 @@
 # GitHub Connector
 
-The GitHub connector syncs organization members, teams, and repository permissions from your GitHub organization.
-
-GitHub webhook push is not enabled yet. The connector currently advertises only the executable full reconciliation surface; webhook support will require a GitHub-specific secret, HMAC validation, generic inbox processor, and canonical event normalization before it is exposed.
-
-## What Gets Synced
-
-- **Organization Members** - Users with access to your organization
-- **Teams** - Team structure and memberships
-- **Repositories** - Repository metadata
-- **Permissions** - Team and individual access levels to repositories
-
-## Prerequisites
-
-- GitHub organization (personal accounts not supported)
-- Personal access token with appropriate scopes
+GitHub uses scheduled syncs to collect organization members, teams, repositories and permissions. You need an organization and a personal access token with access to it. Personal accounts and webhook delivery are unsupported.
 
 ## Required Permissions
 
@@ -61,34 +47,24 @@ Your organization name is in the URL: `https://github.com/ORG-NAME`
 
 ### Step 3: Configure in Open-SSPM
 
-1. Open Open-SSPM web UI
-2. Go to Settings → Connectors
-3. Click "Configure" on the GitHub card
-4. Enter:
-   - **Organization**: your org name (e.g., `acme-corp`)
-   - **Token**: the personal access token
-   - **Enable SCIM Lookup**: toggle on (optional, see below)
-5. Click "Save"
+1. Go to **Settings → Connectors** and choose **Configure** beside GitHub.
+2. Enter **Organization** and **Personal access token**.
+3. For an enterprise API, enterprise SAML SSO or SCIM, expand **Enterprise, API URL and SCIM**. Enter the API base URL or enterprise slug when appropriate.
+4. Save, enable sync and choose **Trigger sync** in **Connector health**.
 
-## SCIM Email Lookup
+## SCIM email lookup
 
-GitHub organization members may not have public email addresses. Enable SCIM lookup to:
-
-- Query your IdP (Okta/Azure AD) for user emails
-- Improve identity matching accuracy
-- Link more GitHub accounts to identities
-
-**Requirements:**
-- GitHub organization must have SCIM provisioning enabled
-- Your IdP must be configured for GitHub provisioning
+**SCIM provisioning** is optional. Enable it when your organization uses SCIM and members lack public email addresses. Open-SSPM uses GitHub SCIM email addresses to help match accounts. Check that the token has organization admin access and SSO authorization.
 
 ## Connector Settings
 
 | Setting | Required | Description |
 |---------|----------|-------------|
 | Organization | Yes | GitHub organization name |
-| Token | Yes | Personal access token |
-| Enable SCIM Lookup | No | Look up emails via SCIM API |
+| Personal access token | Yes | Access to the organization |
+| Enterprise slug | Conditional | Email matching for enterprise SAML SSO |
+| API base URL | No | Change for GitHub Enterprise Server |
+| SCIM provisioning | No | Look up emails via SCIM API |
 
 ## Environment Variables
 

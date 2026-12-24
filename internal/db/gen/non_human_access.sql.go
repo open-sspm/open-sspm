@@ -660,6 +660,7 @@ relationship_owner_candidates AS (
   SELECT
     'identity-' || ia.identity_id::text AS principal_ref,
     rel.identity_id::bigint AS owner_identity_id,
+    rel.relationship_type::text AS relationship_type,
     COALESCE(NULLIF(trim(owner.display_name), ''), NULLIF(trim(owner.primary_email), ''), '')::text AS owner_display_name,
     COALESCE(NULLIF(trim(owner.primary_email), ''), '')::text AS owner_primary_email,
     row_number() OVER (
@@ -693,6 +694,7 @@ relationship_owner_choice AS (
   SELECT
     principal_ref,
     owner_identity_id,
+    relationship_type,
     owner_display_name,
     owner_primary_email
   FROM relationship_owner_candidates
@@ -714,6 +716,10 @@ effective_principals AS (
     pr.activity_state,
     pr.freshness_state,
     pr.governance_state,
+    CASE
+      WHEN pr.owner_presence = 'owned' THEN ''
+      ELSE COALESCE(roc.relationship_type, '')
+    END::text AS relationship_role,
     CASE
       WHEN pr.owner_presence = 'owned' THEN pr.accountable_owner_identity_id
       ELSE COALESCE(roc.owner_identity_id, 0)
@@ -743,7 +749,7 @@ effective_principals AS (
     ON roc.principal_ref = pr.principal_ref
 ),
 base AS (
-  SELECT pr.principal_ref, pr.identity_id, pr.app_asset_id, pr.principal_type, pr.source_kind, pr.source_name, pr.display_name, pr.secondary_name, pr.linked_assets_count, pr.linked_credentials_count, pr.last_seen_at, pr.activity_state, pr.freshness_state, pr.governance_state, pr.accountable_owner_identity_id, pr.accountable_owner_display_name, pr.accountable_owner_primary_email, pr.owner_presence, pr.has_critical_credential, pr.has_high_risk_credential, pr.has_expired_credential, pr.has_expiring_credential, pr.has_unused_credential, pr.has_stale_evidence, pr.risk_reason_count, pr.risk_level
+  SELECT pr.principal_ref, pr.identity_id, pr.app_asset_id, pr.principal_type, pr.source_kind, pr.source_name, pr.display_name, pr.secondary_name, pr.linked_assets_count, pr.linked_credentials_count, pr.last_seen_at, pr.activity_state, pr.freshness_state, pr.governance_state, pr.relationship_role, pr.accountable_owner_identity_id, pr.accountable_owner_display_name, pr.accountable_owner_primary_email, pr.owner_presence, pr.has_critical_credential, pr.has_high_risk_credential, pr.has_expired_credential, pr.has_expiring_credential, pr.has_unused_credential, pr.has_stale_evidence, pr.risk_reason_count, pr.risk_level
   FROM effective_principals pr
   JOIN effective_configured_sources cs
     ON cs.source_kind = pr.source_kind
@@ -803,6 +809,7 @@ SELECT
   b.activity_state,
   b.freshness_state,
   b.governance_state,
+  b.relationship_role,
   b.accountable_owner_identity_id,
   b.accountable_owner_display_name,
   b.accountable_owner_primary_email,
@@ -1017,6 +1024,7 @@ type ListNonHumanPrincipalsPageByFiltersRow struct {
 	ActivityState                string             `json:"activity_state"`
 	FreshnessState               string             `json:"freshness_state"`
 	GovernanceState              string             `json:"governance_state"`
+	RelationshipRole             string             `json:"relationship_role"`
 	AccountableOwnerIdentityID   int64              `json:"accountable_owner_identity_id"`
 	AccountableOwnerDisplayName  string             `json:"accountable_owner_display_name"`
 	AccountableOwnerPrimaryEmail string             `json:"accountable_owner_primary_email"`
@@ -1071,6 +1079,7 @@ func (q *Queries) ListNonHumanPrincipalsPageByFilters(ctx context.Context, arg L
 			&i.ActivityState,
 			&i.FreshnessState,
 			&i.GovernanceState,
+			&i.RelationshipRole,
 			&i.AccountableOwnerIdentityID,
 			&i.AccountableOwnerDisplayName,
 			&i.AccountableOwnerPrimaryEmail,

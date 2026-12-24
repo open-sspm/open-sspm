@@ -42,6 +42,28 @@ func TestHandleConnectedAppShowUsesLiveDiscoveryPosture(t *testing.T) {
 		assertContains(t, body, "Orphaned Client")
 		assertContains(t, body, "Unmanaged")
 		assertContains(t, body, "High")
+
+		if _, err := pool.Exec(ctx, "UPDATE app_assets SET expired_at=now(), expired_run_id=$1 WHERE id=$2", runID, appID); err != nil {
+			t.Fatal(err)
+		}
+		refreshHandlerReadModels(t, h)
+		id := strconv.FormatInt(appID, 10)
+		for path, handler := range map[string]func(*echo.Context) error{
+			"/oauth-apps/": h.HandleConnectedAppShow,
+			"/app-assets/": h.HandleAppAssetShow,
+		} {
+			c, rec := newTestContext(http.MethodGet, "http://example.com"+path+id)
+			c.SetPath(path + ":id")
+			c.SetPathValues(echo.PathValues{{Name: "id", Value: id}})
+			if err := handler(c); err != nil || rec.Code != http.StatusNotFound {
+				t.Fatalf("expired %s status=%d err=%v", path, rec.Code, err)
+			}
+		}
+		c, rec := newTestContext(http.MethodGet, "http://example.com/app-assets?source_kind=google_workspace&asset_kind=google_oauth_client")
+		if err := h.HandleAppAssets(c); err != nil || rec.Code != http.StatusOK {
+			t.Fatalf("expired OAuth list status=%d err=%v", rec.Code, err)
+		}
+		assertNotContains(t, rec.Body.String(), "OAuth Approval Client")
 	})
 }
 

@@ -54,6 +54,12 @@ func KPIMetricClass(tone string) string {
 	}
 }
 
+// kpiMetricIsNumber reports whether a metric is a count. Words such as
+// "Unavailable" need a smaller size to fit in a card.
+func kpiMetricIsNumber(metric string) bool {
+	return metric != "" && metric[0] >= '0' && metric[0] <= '9'
+}
+
 // KPIBreakdownSegmentClass maps a segment tone to the bar-fill color class.
 func KPIBreakdownSegmentClass(tone string) string {
 	switch strings.TrimSpace(tone) {

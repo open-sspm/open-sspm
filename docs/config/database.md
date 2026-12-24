@@ -1,18 +1,10 @@
 # Database Configuration
 
-Open-SSPM requires PostgreSQL 14 or later.
-
-## Database Requirements
-
-- **Version:** PostgreSQL 14, 15, 16, or 17
-- **Extensions:** None required
-- **Storage:** Depends on your data volume
-
-## Connection URL Format
-
 ```text
 postgres://USERNAME:PASSWORD@HOST:PORT/DATABASE?sslmode=MODE
 ```
+
+Set `DATABASE_URL` for the API, workers and migration command. Use PostgreSQL 14 or later with space for your sync history.
 
 ### SSL Modes
 

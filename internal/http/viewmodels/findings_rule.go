@@ -23,8 +23,11 @@ type FindingsRuleViewData struct {
 
 	RulesetOverrideEnabled bool
 
-	RuleOverride FindingsRuleOverrideViewData
-	Attestation  FindingsRuleAttestationViewData
+	RuleOverride       FindingsRuleOverrideViewData
+	Attestation        FindingsRuleAttestationViewData
+	AttestationForm    FindingsRuleAttestationViewData
+	EditingAttestation bool
+	EditingOverride    bool
 
 	Alert *AlertViewData
 }
@@ -37,8 +40,9 @@ type FindingsEvidenceViewData struct {
 
 	ParamsPretty string
 
-	SelectionTotal    int
-	SelectionSelected int
+	SelectionTotal    *int
+	SelectionSelected *int
+	SelectionPassed   *int
 
 	Violations          []FindingsEvidenceViolation
 	ViolationsTruncated bool

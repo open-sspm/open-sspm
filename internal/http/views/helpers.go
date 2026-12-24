@@ -9,7 +9,6 @@ import (
 	"unicode"
 
 	"github.com/open-sspm/open-sspm/internal/connectordisplay"
-	"github.com/open-sspm/open-sspm/internal/http/querystate"
 	"github.com/open-sspm/open-sspm/internal/http/viewmodels"
 )
 
@@ -198,17 +197,6 @@ func CredentialsHasLastUsedVariance(items []viewmodels.CredentialArtifactListIte
 		}
 	}
 	return false
-}
-
-// credentialsActiveSegmentSelected reports whether the Active segment chip
-// should appear highlighted. The chip wins when expiry_state is active and no
-// other segment-style filter is applied — including the expires-in-days window
-// the "Expiring ≤30d" chip uses, which would otherwise visually claim both.
-func credentialsActiveSegmentSelected(q querystate.CredentialsQuery) bool {
-	return q.ExpiryState == "active" &&
-		q.ExpiresInDays == 0 &&
-		q.RiskLevel == "" &&
-		q.Status == ""
 }
 
 func FormatInt(v int) string {
@@ -1058,18 +1046,6 @@ func nonHumanShouldShowGovernance(state string) bool {
 // nonHumanShouldShowActivity hides the activity/freshness sub-line when both
 // are in their healthy default state ("recent" activity with "current"
 // evidence), so rows with nothing interesting stay calm.
-func nonHumanShouldShowActivity(activity, freshness string) bool {
-	activity = strings.ToLower(strings.TrimSpace(activity))
-	freshness = strings.ToLower(strings.TrimSpace(freshness))
-	if activity != "" && activity != "recent" {
-		return true
-	}
-	if freshness != "" && freshness != "current" {
-		return true
-	}
-	return false
-}
-
 func HumanizeCredentialKind(kind string) string {
 	switch strings.ToLower(strings.TrimSpace(kind)) {
 	case "entra_client_secret":
@@ -1083,7 +1059,7 @@ func HumanizeCredentialKind(kind string) string {
 	case "github_pat_fine_grained":
 		return "GitHub fine-grained PAT"
 	default:
-		return fallbackHumanized(kind)
+		return humanizeToken(kind)
 	}
 }
 
@@ -1144,7 +1120,7 @@ func RuleStatusTextClass(status string) string {
 func RuleMonitoringTextClass(status string) string {
 	switch strings.ToLower(strings.TrimSpace(status)) {
 	case "automated":
-		return "text-sky-700 dark:text-sky-400"
+		return "text-muted-foreground"
 	case "partial":
 		return "text-amber-700 dark:text-amber-400"
 	case "manual":
@@ -1471,65 +1447,6 @@ func OktaAppSummaryParts(summary viewmodels.OktaAppAssignmentSummary) []string {
 		parts = append(parts, "assigned "+strings.ToLower(summary.AssignedViaLabel))
 	}
 	return parts
-}
-
-func GlobalViewEnabledCount(cards []viewmodels.GlobalViewAppCard) int {
-	count := 0
-	for _, card := range cards {
-		if card.IsActive {
-			count++
-		}
-	}
-	return count
-}
-
-func GlobalViewAttentionCount(cards []viewmodels.GlobalViewAppCard) int {
-	count := 0
-	for _, card := range cards {
-		if !card.IsActive {
-			count++
-		}
-	}
-	return count
-}
-
-func GlobalViewAverageScore(cards []viewmodels.GlobalViewAppCard) int {
-	total := 0
-	count := 0
-	for _, card := range cards {
-		if !card.ShowScore {
-			continue
-		}
-		if card.ScoreValue < 0 {
-			continue
-		}
-		total += card.ScoreValue
-		count++
-	}
-	if count == 0 {
-		return 0
-	}
-	return (total + count/2) / count
-}
-
-func GlobalViewHasActiveScore(cards []viewmodels.GlobalViewAppCard) bool {
-	for _, card := range cards {
-		if card.ShowScore {
-			return true
-		}
-	}
-	return false
-}
-
-func GlobalViewScoreBarClass(score int) string {
-	switch {
-	case score >= 90:
-		return "bg-emerald-500"
-	case score >= 60:
-		return "bg-amber-500"
-	default:
-		return "bg-rose-500"
-	}
 }
 
 // GlobalViewActiveCards returns cards that are configured, enabled, and error-free.

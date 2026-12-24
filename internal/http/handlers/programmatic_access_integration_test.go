@@ -70,8 +70,8 @@ func TestHandleAppAssetsPaginatesAcrossConfiguredSources(t *testing.T) {
 		body := rec.Body.String()
 		assertContains(t, body, "Asset 21")
 		assertContains(t, body, "Page 2 of 2")
-		assertContains(t, body, "Showing 21-21 of 21")
-		assertContains(t, body, `hx-get="/app-assets?page=1"`)
+		assertContains(t, body, "Result 21 of 21")
+		assertContains(t, body, `href="/app-assets"`)
 		assertNotContains(t, body, "Asset 01")
 	})
 }
@@ -111,7 +111,7 @@ func TestHandleAppAssetsRendersGoogleOAuthSlice(t *testing.T) {
 		assertContains(t, body, "/app-assets/"+fmt.Sprint(needsReviewID))
 		assertNotContains(t, body, "/app-assets/"+fmt.Sprint(unreviewedID))
 		assertContains(t, body, "Action required")
-		assertContains(t, body, `hx-get="/app-assets?asset_kind=google_oauth_client&amp;governance_state=action_required&amp;source_kind=google_workspace&amp;page=1"`)
+		assertContains(t, body, "OAuth Approval Client")
 	})
 }
 

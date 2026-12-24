@@ -19,6 +19,7 @@ type GoogleWorkspaceUsersViewData struct {
 }
 
 type GoogleWorkspaceGroupListItem struct {
+	ResourceHref string
 	ID           int64
 	ExternalID   string
 	Email        string
@@ -33,8 +34,4 @@ type GoogleWorkspaceGroupsViewData struct {
 	Groups    []GoogleWorkspaceGroupListItem
 	Query     querystate.BasicListQuery
 	HasGroups bool
-}
-
-type GoogleWorkspaceAccountsNeedingAnchorViewData struct {
-	SourceAccountsNeedingAnchorPageData
 }

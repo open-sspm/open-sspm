@@ -1,20 +1,10 @@
 # Datadog Connector
 
-The Datadog connector syncs users and role assignments from your Datadog organization.
+To sync users, roles and role assignments, gather three inputs.
 
-When `open-sspm worker --lane tail` is running, Open-SSPM tails Datadog Audit Logs through the Audit Logs API. Datadog Audit Event Forwarding is not enabled as a push capability because it is treated as preview/optional; full sync remains the inventory repair path.
-
-## What Gets Synced
-
-- Users
-- Roles
-- Role assignments
-
-## Prerequisites
-
-- Datadog organization access
-- A Datadog API key
-- A Datadog application key tied to a principal that can read users and roles
+1. The **site** host for your Datadog organization.
+2. An **API key** for that organization.
+3. An **application key** tied to a principal that can read users and roles.
 
 ## Setup Instructions
 
@@ -31,7 +21,7 @@ When `open-sspm worker --lane tail` is running, Open-SSPM tails Datadog Audit Lo
 
 ### 3. Determine Your Site Value
 
-Enter the Datadog host, not the short site nickname.
+Use the site host from the second column.
 
 | Datadog URL | Value to Enter in Open-SSPM |
 |-------------|-----------------------------|
@@ -52,15 +42,11 @@ Open-SSPM normalizes full URLs and hostnames, but using the host directly is the
    - **API key**
    - **Application key**
 4. Save the configuration
-5. Trigger a sync
+5. Enable sync and choose **Trigger sync** in **Connector health**.
 
-## Settings
+## Optional audit events
 
-| Setting | Required | Description |
-|---------|----------|-------------|
-| Site | Yes | Datadog site host, such as `datadoghq.com` |
-| API Key | Yes | Datadog API key |
-| Application Key | Yes | Datadog application key |
+Run `just worker tail` to collect Datadog Audit Logs through the API. Audit Event Forwarding is a preview option at the provider and has no push receiver here. Keep full sync running to refresh users and role assignments.
 
 ## Sync Tuning
 

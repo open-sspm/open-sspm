@@ -177,3 +177,20 @@ func newConnectorHealthSyncFormContext(values url.Values) (*echo.Context, *httpt
 	c.SetPath("/settings/connector-health/sync")
 	return c, rec
 }
+
+func TestConnectorHealthWarningsKeepDifferentSyncTimesSeparate(t *testing.T) {
+	stale := connectorHealthResult{status: connectorHealthStale, needsAttention: true, lastSuccessLabel: "3d ago"}
+	lanes := []connectorHealthLaneResult{
+		{lane: connectorHealthLane{label: "Full"}, result: stale},
+		{lane: connectorHealthLane{label: "Discovery"}, result: stale},
+	}
+	warnings, destructive := connectorHealthWarnings("Entra", lanes)
+	if !destructive || len(warnings) != 1 || warnings[0] != "Entra last synced 3d ago (full and discovery)." {
+		t.Fatal(warnings)
+	}
+	lanes[1].result.lastSuccessLabel = "4d ago"
+	warnings, _ = connectorHealthWarnings("Entra", lanes)
+	if len(warnings) != 2 || warnings[1] != "Entra last synced 4d ago (discovery)." {
+		t.Fatal(warnings)
+	}
+}

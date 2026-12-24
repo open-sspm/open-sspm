@@ -1,14 +1,16 @@
 package viewmodels
 
 type ConnectorHealthViewData struct {
-	Layout              LayoutData
-	LookbackLabel       string
-	SummaryLabel        string
-	NeedsAttentionCount int
-	WarningMessage      string
-	WarningDestructive  bool
-	ShowWarning         bool
-	Items               []ConnectorHealthItem
+	Layout               LayoutData
+	LookbackLabel        string
+	SummaryLabel         string
+	NeedsAttentionCount  int
+	EnabledCount         int
+	UnreadableConnectors []string
+	WarningMessage       string
+	WarningDestructive   bool
+	ShowWarning          bool
+	Items                []ConnectorHealthItem
 }
 
 type ConnectorHealthItem struct {
@@ -44,6 +46,7 @@ type ConnectorHealthErrorDetailsDialogViewData struct {
 	SourceName    string
 	Rows          []ConnectorHealthErrorDetailsRow
 	HasRows       bool
+	LastSuccess   []ConnectorHealthItemLane
 }
 
 type ConnectorHealthErrorDetailsRow struct {

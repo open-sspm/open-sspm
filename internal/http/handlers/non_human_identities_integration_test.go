@@ -75,6 +75,7 @@ func TestHandleNonHumanIdentitiesRendersUnifiedInventoryAndHTMXFragment(t *testi
 			t.Fatalf("UpsertAppAssetGovernance(service): %v", err)
 		}
 
+		refreshCommandSearchSourceReadModels(t, ctx, q, configstore.KindEntra, "tenant-1")
 		githubRunID := insertCommandSearchSyncRun(t, ctx, pool, configstore.KindGitHub, "acme")
 		githubAssetID := insertCommandSearchAppAsset(t, ctx, q, githubRunID, configstore.KindGitHub, "acme", "github_app", "github-actions", "", "GitHub Actions", "active")
 		insertNonHumanCredentialArtifact(t, ctx, pool, githubRunID, nonHumanCredentialArtifactSeed{
@@ -108,7 +109,7 @@ func TestHandleNonHumanIdentitiesRendersUnifiedInventoryAndHTMXFragment(t *testi
 			assertContains(t, body, `id="non-human-identities-inventory"`)
 			assertContains(t, body, `data-enter-only-query="q"`)
 			assertContains(t, body, `hx-target="#non-human-identities-inventory"`)
-			assertContains(t, body, `hx-get="/non-human-identities?owner_presence=unknown&amp;page=1"`)
+			assertContains(t, body, "Clear filters")
 			assertContains(t, body, "/non-human-identities/app-asset-"+fmt.Sprint(githubAssetID))
 			assertContains(t, body, "GitHub Actions")
 			assertContains(t, body, "Unassigned")
@@ -128,7 +129,8 @@ func TestHandleNonHumanIdentitiesRendersUnifiedInventoryAndHTMXFragment(t *testi
 
 			body := rec.Body.String()
 			assertContains(t, body, `id="non-human-identities-inventory"`)
-			assertContains(t, body, `data-busy-inline-indicator`)
+			assertContains(t, body, "GitHub Actions")
+			assertContains(t, body, "1 credential")
 			assertNotContains(t, body, `id="non-human-identities-filters"`)
 			assertNotContains(t, body, `hx-swap-oob="outerHTML"`)
 			assertNotContains(t, body, `data-osspm-askbar`)
@@ -249,7 +251,7 @@ func TestHandleNonHumanIdentityShowRendersDetailLinksAndRiskReasons(t *testing.T
 			"owner@example.com",
 			"Linked credential is expired",
 			"Principal has stale or aging evidence",
-			"/identities/" + fmt.Sprint(entra.serviceIdentityID),
+			"Identity #" + fmt.Sprint(entra.serviceIdentityID),
 			"/app-assets/" + fmt.Sprint(entra.serviceAssetID),
 			"/credentials/" + fmt.Sprint(credentialID),
 			"Account relationships",

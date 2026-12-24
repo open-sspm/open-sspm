@@ -8,7 +8,7 @@ templ ResourceShowPage(data viewmodels.ResourceShowViewData) {
 			<div class="osspm-resource-heading">
 				<div class="min-w-0">
 					<p class="osspm-resource-context" hx-disable>{ data.SourceName }</p>
-					<h2 id="resource-title" class="osspm-resource-title" hx-disable>{ data.DisplayName }</h2>
+					<h2 id="resource-title" class="osspm-resource-title" hx-disable>@breakableText(data.DisplayName)</h2>
 				</div>
 				<div class="shrink-0">
 					if data.ExternalConsoleHref != "" {
@@ -29,10 +29,12 @@ templ ResourceShowPage(data viewmodels.ResourceShowViewData) {
 					<dt>Type</dt>
 					<dd>{ data.ResourceKindLabel }</dd>
 				</div>
-				<div>
-					<dt>External ID</dt>
-					<dd class="break-all" hx-disable>{ data.ExternalID }</dd>
-				</div>
+				if data.DisplayName != data.ExternalID {
+					<div>
+						<dt>External ID</dt>
+						<dd class="flex items-center gap-1 wrap-anywhere"><span hx-disable>@breakableText(data.ExternalID)</span> @CopyTextButton(data.ExternalID, "Copy external ID")</dd>
+					</div>
+				}
 				<div data-resource-metric>
 					<dt>Identities</dt>
 					<dd>{ FormatInt64(data.LinkedIdentityCount) }</dd>
@@ -99,19 +101,21 @@ templ ResourceAccessResults(data viewmodels.ResourceShowViewData) {
 							<tr class="align-top">
 								<td>
 									if row.IdentityHref != "" {
-										<a class="btn-sm-link px-0 font-medium" href={ row.IdentityHref }>
+										<a class="font-medium no-underline hover:underline" href={ row.IdentityHref }>
 											<span hx-disable>
 												if row.IdentityDisplayName != "" {
 													{ row.IdentityDisplayName }
 												} else if row.IdentityEmail != "" {
-													{ row.IdentityEmail }
+													@breakableText(row.IdentityEmail)
 												} else {
 													{ "Identity " }{ FormatInt64(row.IdentityID) }
 												}
 											</span>
 										</a>
 										if row.IdentityEmail != "" && row.IdentityDisplayName != "" {
-											<div class="text-xs text-muted-foreground break-all" hx-disable>{ row.IdentityEmail }</div>
+											<div class="text-xs text-muted-foreground wrap-anywhere" hx-disable>
+												@breakableText(row.IdentityEmail)
+											</div>
 										}
 									} else {
 										<span class="text-muted-foreground">Unlinked</span>
@@ -127,15 +131,19 @@ templ ResourceAccessResults(data viewmodels.ResourceShowViewData) {
 										if row.AccountDisplayName != "" {
 											{ row.AccountDisplayName }
 										} else if row.AccountEmail != "" {
-											{ row.AccountEmail }
+											@breakableText(row.AccountEmail)
 										} else {
-											{ row.AccountExternalID }
+											@breakableText(row.AccountExternalID)
 										}
 									</div>
 									if row.AccountEmail != "" {
-										<div class="text-xs text-muted-foreground break-all" hx-disable>{ row.AccountEmail }</div>
+										<div class="text-xs text-muted-foreground wrap-anywhere" hx-disable>
+											@breakableText(row.AccountEmail)
+										</div>
 									} else if row.AccountExternalID != "" {
-										<div class="text-xs text-muted-foreground break-all" hx-disable>{ row.AccountExternalID }</div>
+										<div class="text-xs text-muted-foreground wrap-anywhere" hx-disable>
+											@breakableText(row.AccountExternalID)
+										</div>
 									}
 								</td>
 								<td>
@@ -165,11 +173,11 @@ templ ResourceAccessResults(data viewmodels.ResourceShowViewData) {
 					<div class="flex items-start justify-between gap-3">
 						<div class="min-w-0">
 							if row.IdentityHref != "" {
-								<a class="font-medium no-underline hover:underline" href={ row.IdentityHref } hx-disable>
+								<a class="font-medium no-underline wrap-anywhere hover:underline" href={ row.IdentityHref } hx-disable>
 									if row.IdentityDisplayName != "" {
 										{ row.IdentityDisplayName }
 									} else if row.IdentityEmail != "" {
-										{ row.IdentityEmail }
+										@breakableText(row.IdentityEmail)
 									} else {
 										{ "Identity " }{ FormatInt64(row.IdentityID) }
 									}
@@ -177,13 +185,13 @@ templ ResourceAccessResults(data viewmodels.ResourceShowViewData) {
 							} else {
 								<span class="font-medium text-muted-foreground">Unlinked</span>
 							}
-							<p class="mt-1 break-all text-sm text-muted-foreground" hx-disable>
+							<p class="mt-1 text-sm wrap-anywhere text-muted-foreground" hx-disable>
 								if row.AccountDisplayName != "" {
 									{ row.AccountDisplayName }
 								} else if row.AccountEmail != "" {
-									{ row.AccountEmail }
+									@breakableText(row.AccountEmail)
 								} else {
-									{ row.AccountExternalID }
+									@breakableText(row.AccountExternalID)
 								}
 							</p>
 						</div>
@@ -204,7 +212,7 @@ templ ResourceAccessResults(data viewmodels.ResourceShowViewData) {
 						</div>
 						if label := viewmodels.HumanLinkReason(row.LinkReason); label != "" {
 							<div>
-								<dt>Link</dt>
+								<dt>Link reason</dt>
 								<dd>{ label }</dd>
 							</div>
 						}

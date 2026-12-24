@@ -63,8 +63,10 @@ func relativeDateLabelAt(now, t time.Time) string {
 	if now.IsZero() {
 		now = time.Now().UTC()
 	}
-	now = now.UTC()
-	t = t.UTC()
+	// These labels sit next to UTC calendar dates. Count day boundaries,
+	// so a credential expiring just after midnight is not shown as due today.
+	now = now.UTC().Truncate(24 * time.Hour)
+	t = t.UTC().Truncate(24 * time.Hour)
 
 	if t.After(now) {
 		days := int(t.Sub(now).Hours() / 24)

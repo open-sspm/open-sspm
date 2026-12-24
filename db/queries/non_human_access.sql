@@ -217,6 +217,7 @@ relationship_owner_candidates AS (
   SELECT
     'identity-' || ia.identity_id::text AS principal_ref,
     rel.identity_id::bigint AS owner_identity_id,
+    rel.relationship_type::text AS relationship_type,
     COALESCE(NULLIF(trim(owner.display_name), ''), NULLIF(trim(owner.primary_email), ''), '')::text AS owner_display_name,
     COALESCE(NULLIF(trim(owner.primary_email), ''), '')::text AS owner_primary_email,
     row_number() OVER (
@@ -250,6 +251,7 @@ relationship_owner_choice AS (
   SELECT
     principal_ref,
     owner_identity_id,
+    relationship_type,
     owner_display_name,
     owner_primary_email
   FROM relationship_owner_candidates
@@ -271,6 +273,10 @@ effective_principals AS (
     pr.activity_state,
     pr.freshness_state,
     pr.governance_state,
+    CASE
+      WHEN pr.owner_presence = 'owned' THEN ''
+      ELSE COALESCE(roc.relationship_type, '')
+    END::text AS relationship_role,
     CASE
       WHEN pr.owner_presence = 'owned' THEN pr.accountable_owner_identity_id
       ELSE COALESCE(roc.owner_identity_id, 0)
@@ -360,6 +366,7 @@ SELECT
   b.activity_state,
   b.freshness_state,
   b.governance_state,
+  b.relationship_role,
   b.accountable_owner_identity_id,
   b.accountable_owner_display_name,
   b.accountable_owner_primary_email,

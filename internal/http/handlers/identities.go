@@ -31,33 +31,24 @@ func (h *Handlers) HandleIdentities(c *echo.Context) error {
 
 	ctx := c.Request().Context()
 	isPartial := isHX(c) && isHXTarget(c, "identities-results")
-	var (
-		layout    viewmodels.LayoutData
-		stateView connectorStateView
-		err       error
-	)
-	if isPartial {
-		stateView, err = h.LoadConnectorStateView(ctx)
-		if err != nil {
-			return h.RenderError(c, err)
-		}
-		layout = h.PartialLayoutData(c, "Identities")
-	} else {
-		layout, stateView, err = h.LayoutData(ctx, c, "Identities")
-		if err != nil {
-			return h.RenderError(c, err)
-		}
+	layout, stateView, err := h.inventoryLayout(ctx, c, "Identities", isPartial)
+	if err != nil {
+		return h.RenderError(c, err)
 	}
 
 	const perPage = 20
 	sourcePairs := availableIdentitySourcePairs(stateView)
 	queryState := querystate.ParseIdentitiesQuery(c.Request().URL.Query(), programmaticQuerySources(sourcePairs))
+	// This page always scopes results to people. The fixed scope is not a user filter.
+	queryState.IdentityType = ""
+	hasFilters := queryState.HasFilters()
 	queryState.IdentityType = "human"
 	page := queryState.Page
 	pagination := newPaginatedListState(0, page, perPage)
 
 	data := viewmodels.IdentitiesViewData{
 		PaginatedListPageData: pagination.PageData(layout, 0, "No identities found yet.", ""),
+		HasFilters:            hasFilters,
 		Items:                 nil,
 		Query:                 queryState,
 	}
@@ -69,6 +60,7 @@ func (h *Handlers) HandleIdentities(c *echo.Context) error {
 	}
 
 	if len(sourcePairs) == 0 {
+		data.SourcesUnavailable = len(layout.UnreadableConnectors) > 0
 		data.PaginatedListPageData.EmptyStateMsg = "Configure and enable identity connectors to populate inventory."
 		return renderIdentities()
 	}
@@ -147,6 +139,7 @@ func (h *Handlers) HandleIdentities(c *echo.Context) error {
 	data.Summary = viewmodels.IdentitiesSummary{
 		Total:          summaryRow.TotalCount,
 		ActionRequired: summaryRow.ActionRequiredCount,
+		Review:         summaryRow.ReviewCount,
 		Privileged:     summaryRow.PrivilegedCount,
 		MissingAnchor:  summaryRow.MissingAnchorCount,
 		Suspended:      summaryRow.SuspendedCount,
@@ -194,7 +187,7 @@ func (h *Handlers) HandleIdentities(c *echo.Context) error {
 	data.Items = items
 	data.PaginatedListPageData = pagination.PageData(layout, len(items), "No identities found yet.", "")
 	data.HasIdentities = len(items) > 0
-	if queryState.HasFilters() {
+	if hasFilters {
 		data.PaginatedListPageData.EmptyStateMsg = "No identities match the current filters."
 	}
 
@@ -774,6 +767,11 @@ func (h *Handlers) HandleIdentityShow(c *echo.Context) error {
 			profileHints := identityProfileHints(accounts)
 			lastActive := relativeWithTitleDisplay(now, maxIdentityActivity(accounts), "—", "No activity observed")
 			reviewSummary := identityReviewSummary(summary.AnchorState, adminCount, dormantAccountCount)
+			if adminCount > 0 {
+				reviewSummary.GrantsHref = viewmodels.BuildIdentityShowHref(basePath, viewmodels.IdentityShowQuery{
+					AccountQuery: accountQuery, AccountSort: accountSortMode, EntitlementAdmin: true,
+				}) + "#identity-entitlements-section"
+			}
 			summaryTiles := identitydomain.BuildSummaryTiles(
 				len(accounts),
 				totalEntitlements,
@@ -1060,7 +1058,7 @@ func identityReviewSummary(anchorState string, adminCount, dormantAccountCount i
 	case dormantAccountCount > 0:
 		return viewmodels.IdentityReviewSummary{Label: "Review recommended", Detail: "Dormant accounts are still linked.", Tone: "warn"}
 	case strings.EqualFold(strings.TrimSpace(anchorState), "missing_anchor"):
-		return viewmodels.IdentityReviewSummary{Label: "Unlinked identity", Detail: "No account from an authoritative source is linked.", Tone: "warn"}
+		return viewmodels.IdentityReviewSummary{Label: "No authoritative account", Tone: "warn", MissingAnchor: true}
 	default:
 		return viewmodels.IdentityReviewSummary{Label: "No review needed", Tone: "ok"}
 	}

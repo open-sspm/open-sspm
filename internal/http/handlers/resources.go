@@ -1,6 +1,8 @@
 package handlers
 
 import (
+	"errors"
+	"github.com/jackc/pgx/v5"
 	"path"
 	"strconv"
 	"strings"
@@ -60,6 +62,17 @@ func (h *Handlers) HandleResourceShow(c *echo.Context) error {
 		}
 		if summary.EntitlementCount > 0 {
 			displayName = identitydomain.DisplayResourceLabel(resourceRef, summary.SampleEntitlementRawJson)
+			if sourceKind == "google_workspace" && resourceKind == "google_group" {
+				name, err := h.Q.GetGoogleWorkspaceGroupLabel(ctx, gen.GetGoogleWorkspaceGroupLabelParams{
+					SourceName: sourceName, ExternalID: externalID,
+				})
+				if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+					return h.RenderError(c, err)
+				}
+				if name != "" {
+					displayName = name
+				}
+			}
 		}
 	}
 
@@ -189,6 +202,8 @@ func (h *Handlers) HandleResourceShow(c *echo.Context) error {
 
 func humanizeResourceKind(resourceKind string) string {
 	switch strings.ToLower(strings.TrimSpace(resourceKind)) {
+	case "google_group":
+		return "Google group"
 	case identitydomain.ResourceKindGitHubOrg:
 		return "Organization"
 	case identitydomain.ResourceKindGitHubTeam:

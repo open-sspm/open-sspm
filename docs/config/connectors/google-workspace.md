@@ -1,22 +1,26 @@
-# Google Workspace Connector
+# Google Workspace
 
-The Google Workspace connector syncs users, groups, admin roles, and OAuth grants from your Google Workspace organization.
+Both modes require a Google Cloud project with the Admin SDK enabled, a service account with domain-wide delegation, your Workspace customer ID and a delegated admin email.
 
-When `open-sspm worker --lane tail` is running, Open-SSPM also tails Google Workspace Reports activities with a cursor-locked watermark overlap. This improves freshness for token/login audit evidence, but full reconciliation remains the repair path for current inventory.
+| Authentication mode | Choose it when | Supply |
+| --- | --- | --- |
+| Service account JSON | You manage a downloaded key | The service account JSON file contents |
+| ADC / Workload Identity | The worker can use Application Default Credentials | The service account email |
 
-## What Gets Synced
+Saving ADC removes the stored JSON. Switching back to JSON clears the ADC email.
 
-- **Users** - All users with profile information
-- **Groups** - Groups and their memberships
-- **Admin Roles** - Admin role assignments
-- **OAuth Grants** - Third-party app authorizations (with discovery enabled)
-- **Token Activity** - OAuth token audit events (with discovery enabled)
+## Required scopes
 
-## Prerequisites
+Authorize these scopes for the service account’s numeric client ID in **Google Admin Console → Security → API controls → Domain-wide delegation**.
 
-- Google Workspace Business Plus, Enterprise, or Education edition
-- Google Cloud project with Admin SDK enabled
-- Service account with domain-wide delegation
+```
+https://www.googleapis.com/auth/admin.directory.user.readonly
+https://www.googleapis.com/auth/admin.directory.group.readonly
+https://www.googleapis.com/auth/admin.directory.group.member.readonly
+https://www.googleapis.com/auth/admin.directory.rolemanagement.readonly
+https://www.googleapis.com/auth/admin.directory.user.security
+https://www.googleapis.com/auth/admin.reports.audit.readonly
+```
 
 ## Required Setup
 
@@ -26,7 +30,7 @@ When `open-sspm worker --lane tail` is running, Open-SSPM also tails Google Work
 2. Create a new project or select existing
 3. Enable the APIs:
    - Admin SDK API
-   - Reports API (for discovery)
+   - Reports API for token audit activity and discovery
 
 ### Step 2: Create a Service Account
 
@@ -37,7 +41,9 @@ When `open-sspm worker --lane tail` is running, Open-SSPM also tails Google Work
 5. Enable "Domain-wide delegation"
 6. Note the Client ID (numeric ID)
 
-### Step 3: Create and Download Keys
+### Step 3: Choose credentials
+
+For [ADC](#alternative-adc-authentication), skip key creation. For JSON credentials, download a key.
 
 1. Select your service account
 2. Go to Keys → Add Key → Create new key
@@ -51,18 +57,7 @@ When `open-sspm worker --lane tail` is running, Open-SSPM also tails Google Work
 3. Click "Manage Domain Wide Delegation"
 4. Click "Add new"
 5. Enter the Client ID from Step 2
-6. Add these OAuth scopes:
-
-```
-https://www.googleapis.com/auth/admin.directory.user.readonly
-https://www.googleapis.com/auth/admin.directory.group.readonly
-https://www.googleapis.com/auth/admin.directory.group.member.readonly
-https://www.googleapis.com/auth/admin.directory.rolemanagement.readonly
-https://www.googleapis.com/auth/admin.directory.user.security
-https://www.googleapis.com/auth/admin.reports.audit.readonly
-```
-
-7. Click "Authorize"
+6. Add the [required scopes](#required-scopes) and click **Authorize**.
 
 ### Step 5: Get Your Customer ID
 
@@ -72,17 +67,11 @@ https://www.googleapis.com/auth/admin.reports.audit.readonly
 
 ### Step 6: Configure in Open-SSPM
 
-1. Open Open-SSPM web UI
-2. Go to Settings → Connectors
-3. Click "Configure" on the Google Workspace card
-4. Enter:
-   - **Customer ID**: Your Google customer ID
-   - **Primary Domain**: Your domain (e.g., `example.com`)
-   - **Delegated Admin Email**: A super admin email address
-   - **Auth Type**: Service Account JSON
-   - **Service Account JSON**: Paste the contents of the downloaded JSON key file
-   - **Enable Discovery**: Toggle on (optional)
-5. Click "Save"
+1. In **Settings → Connectors**, choose **Configure** beside Google Workspace.
+2. Enter the customer ID, optional primary domain and delegated admin email.
+3. Select an authentication mode and provide the JSON or service account email.
+4. Enable **SaaS discovery** if needed, save and enable sync.
+5. In **Connector health**, choose **Trigger sync**.
 
 ## Alternative: ADC Authentication
 
@@ -105,7 +94,11 @@ Instead of uploading a JSON key, you can use Application Default Credentials (AD
 | Auth Type | Yes | Service Account JSON or ADC |
 | Service Account JSON | Conditional | JSON key file contents |
 | Service Account Email | Conditional | For ADC auth |
-| Enable Discovery | No | Sync OAuth grants and token activity |
+| SaaS discovery | No | Use login and token activity to discover apps |
+
+## Sync behavior
+
+Full sync collects users, group memberships, admin roles, OAuth grants and token audit activity even when SaaS discovery is off. Token and login audit events describe activity separately from current grants. The optional `just worker tail` process reads overlapping windows of Reports activity to catch delayed events. Keep full sync running to repair inventory.
 
 ## Environment Variables
 

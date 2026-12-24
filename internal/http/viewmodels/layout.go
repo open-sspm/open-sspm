@@ -1,6 +1,7 @@
 package viewmodels
 
 type LayoutData struct {
+	UnreadableConnectors        []string
 	Title                       string
 	CSRFToken                   string
 	UserEmail                   string

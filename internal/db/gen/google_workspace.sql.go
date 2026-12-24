@@ -39,26 +39,59 @@ func (q *Queries) CountGoogleWorkspaceGroupsBySourceAndQuery(ctx context.Context
 	return count, err
 }
 
+const getGoogleWorkspaceGroupLabel = `-- name: GetGoogleWorkspaceGroupLabel :one
+SELECT COALESCE(NULLIF(trim(a.display_name), ''), NULLIF(trim(a.email), ''), a.external_id)::text AS group_label
+FROM accounts a
+WHERE a.source_kind = 'google_workspace'
+  AND a.source_name = $1::text
+  AND a.entity_category = 'group'
+  AND a.external_id = $2::text
+  AND a.expired_at IS NULL AND a.last_observed_run_id IS NOT NULL
+`
+
+type GetGoogleWorkspaceGroupLabelParams struct {
+	SourceName string `json:"source_name"`
+	ExternalID string `json:"external_id"`
+}
+
+func (q *Queries) GetGoogleWorkspaceGroupLabel(ctx context.Context, arg GetGoogleWorkspaceGroupLabelParams) (string, error) {
+	row := q.db.QueryRow(ctx, getGoogleWorkspaceGroupLabel, arg.SourceName, arg.ExternalID)
+	var group_label string
+	err := row.Scan(&group_label)
+	return group_label, err
+}
+
 const listGoogleWorkspaceGroupMemberCountsByGroupExternalIDs = `-- name: ListGoogleWorkspaceGroupMemberCountsByGroupExternalIDs :many
 WITH requested AS (
   SELECT DISTINCT trim(group_external_id)::text AS group_external_id
-  FROM unnest($1::text[]) AS g(group_external_id)
+  FROM unnest($2::text[]) AS g(group_external_id)
   WHERE trim(group_external_id) <> ''
 )
 SELECT
   requested.group_external_id,
-  count(DISTINCT e.app_user_id)::bigint AS member_count,
-  count(DISTINCT e.app_user_id) FILTER (WHERE lower(trim(e.permission)) = 'owner')::bigint AS owner_count,
-  count(DISTINCT e.app_user_id) FILTER (WHERE lower(trim(e.permission)) = 'manager')::bigint AS manager_count
+  count(DISTINCT a.id)::bigint AS member_count,
+  count(DISTINCT a.id) FILTER (WHERE lower(trim(e.permission)) = 'owner')::bigint AS owner_count,
+  count(DISTINCT a.id) FILTER (WHERE lower(trim(e.permission)) = 'manager')::bigint AS manager_count
 FROM requested
 LEFT JOIN entitlements e
   ON e.kind = 'google_group_member'
  AND e.resource = ('google_group:' || requested.group_external_id)
  AND e.expired_at IS NULL
  AND e.last_observed_run_id IS NOT NULL
+LEFT JOIN accounts a
+  ON a.id = e.app_user_id
+ AND a.source_kind = 'google_workspace'
+ AND a.source_name = $1::text
+ AND a.expired_at IS NULL
+ AND a.last_observed_run_id IS NOT NULL
 GROUP BY requested.group_external_id
 ORDER BY requested.group_external_id
 `
+
+type ListGoogleWorkspaceGroupMemberCountsByGroupExternalIDsParams struct {
+	SourceName       string   `json:"source_name"`
+	GroupExternalIds []string `json:"group_external_ids"`
+}
 
 type ListGoogleWorkspaceGroupMemberCountsByGroupExternalIDsRow struct {
 	GroupExternalID string `json:"group_external_id"`
@@ -67,8 +100,8 @@ type ListGoogleWorkspaceGroupMemberCountsByGroupExternalIDsRow struct {
 	ManagerCount    int64  `json:"manager_count"`
 }
 
-func (q *Queries) ListGoogleWorkspaceGroupMemberCountsByGroupExternalIDs(ctx context.Context, groupExternalIds []string) ([]ListGoogleWorkspaceGroupMemberCountsByGroupExternalIDsRow, error) {
-	rows, err := q.db.Query(ctx, listGoogleWorkspaceGroupMemberCountsByGroupExternalIDs, groupExternalIds)
+func (q *Queries) ListGoogleWorkspaceGroupMemberCountsByGroupExternalIDs(ctx context.Context, arg ListGoogleWorkspaceGroupMemberCountsByGroupExternalIDsParams) ([]ListGoogleWorkspaceGroupMemberCountsByGroupExternalIDsRow, error) {
+	rows, err := q.db.Query(ctx, listGoogleWorkspaceGroupMemberCountsByGroupExternalIDs, arg.SourceName, arg.GroupExternalIds)
 	if err != nil {
 		return nil, err
 	}

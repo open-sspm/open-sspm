@@ -120,6 +120,27 @@ VALUES (
   sqlc.arg(envelope)::jsonb
 );
 
+-- name: ClearEventPartitionReferences :exec
+-- DETACH PARTITION checks foreign keys without firing ON DELETE actions.
+-- Apply the queue's CASCADE and the two SET NULL actions for this UTC day.
+WITH expired_jobs AS (
+  DELETE FROM event_evaluation_queue
+  WHERE event_received_at >= sqlc.arg(day_start)::timestamptz
+    AND event_received_at < sqlc.arg(day_end)::timestamptz
+),
+unlinked_findings AS (
+  UPDATE findings
+  SET event_received_at = NULL, event_id = NULL
+  WHERE event_received_at >= sqlc.arg(day_start)::timestamptz
+    AND event_received_at < sqlc.arg(day_end)::timestamptz
+    AND event_id IS NOT NULL
+)
+UPDATE finding_events
+SET source_event_received_at = NULL, source_event_id = NULL
+WHERE source_event_received_at >= sqlc.arg(day_start)::timestamptz
+  AND source_event_received_at < sqlc.arg(day_end)::timestamptz
+  AND source_event_id IS NOT NULL;
+
 -- name: DeleteEventDedupeKeysBefore :execrows
 DELETE FROM event_dedupe_keys
 WHERE event_received_at < sqlc.arg(cutoff)::timestamptz;

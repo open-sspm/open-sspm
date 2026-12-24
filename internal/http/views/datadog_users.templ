@@ -6,13 +6,15 @@ templ DatadogUserMobileRow(user viewmodels.DatadogUserListItem) {
 	<article class="osspm-mobile-list-row">
 		<div class="flex items-start justify-between gap-3">
 			<div class="min-w-0">
-				<div class="font-medium break-all">{ user.UserName }</div>
+				<div class="font-medium wrap-anywhere">
+					@breakableText(user.UserName)
+				</div>
 				if user.RolesDisplay != "" {
 					<div class="mt-1 text-sm text-muted-foreground">{ user.RolesDisplay }</div>
 				}
 			</div>
 			if user.Status != "" {
-				<span class={ StatusBadgeClass(user.Status) }>{ user.Status }</span>
+				<span class={ StatusBadgeClass(user.Status) }>{ HumanizeAccountStatus(user.Status) }</span>
 			} else {
 				<span class="text-sm text-muted-foreground">—</span>
 			}
@@ -22,85 +24,75 @@ templ DatadogUserMobileRow(user viewmodels.DatadogUserListItem) {
 
 templ DatadogUsersPage(data viewmodels.DatadogUsersViewData) {
 	@Layout(data.Layout) {
-			@PageHeader("") {
-				if data.Layout.DatadogConfigured && data.Layout.DatadogEnabled {
-					<a class="btn-sm-outline" href={ "/accounts/needs-anchor/datadog/" + data.Layout.DatadogSite }>Unlinked accounts</a>
-				} else {
-					@ConnectorConfigureLink("/settings/connectors?open=datadog", "btn-sm-outline") {
-						Configure
-					}
-				}
-		}
-
-		if !data.Layout.DatadogConfigured || !data.Layout.DatadogEnabled {
-			@Alert("Datadog sync disabled", true) {
-				<p>
-					{ data.EmptyStateMsg } @ConnectorConfigureLink(data.EmptyStateHref, "btn-sm-link px-1") {
-						Configure Datadog
-					}.
-				</p>
+		@PageHeader("") {
+			if data.Layout.DatadogConfigured && data.Layout.DatadogEnabled {
+				<a class="btn-sm-outline" href={ "/accounts/needs-anchor/datadog/" + data.Layout.DatadogSite }>Unlinked accounts</a>
 			}
 		}
-
-		@DatadogUsersPageFilters(data)
-		@DatadogUsersPageResults(data)
+		if !data.Layout.DatadogConfigured || !data.Layout.DatadogEnabled {
+			@Alert("Accounts unavailable", true) {
+				<p>{ data.EmptyStateMsg }</p>
+				if data.Layout.IsAdmin {
+					<a class="underline" href="/settings/connectors">Check connectors</a>
+				}
+			}
+		} else {
+			@DatadogUsersPageFilters(data)
+			@DatadogUsersPageResults(data)
+		}
 	}
 }
 
 templ DatadogUsersPageFilters(data viewmodels.DatadogUsersViewData) {
-		<form
-			method="get"
-			action="/accounts/datadog"
-			data-enter-only-query="q"
-			hx-get="/accounts/datadog"
-			hx-trigger="change delay:150ms from:[data-table-query-trigger], submit"
-			hx-sync="this:replace"
-			hx-target="#datadog-users-results"
-			hx-push-url="true"
-			class="osspm-list-form"
-		>
-			<div class="osspm-list-toolbar">
-				<div class="min-w-0 flex-1">
-					@AskBar(StateAskBar(data.Query, "Search name or email", "#datadog-users-results"))
-				</div>
+	<form
+		method="get"
+		action="/accounts/datadog"
+		data-enter-only-query="q"
+		hx-get="/accounts/datadog"
+		hx-trigger="change delay:150ms from:[data-table-query-trigger], submit"
+		hx-sync="this:replace"
+		hx-target="#datadog-users-results"
+		hx-push-url="true"
+		class="osspm-list-form"
+	>
+		<div class="osspm-list-toolbar">
+			<div class="min-w-0 flex-1">
+				@AskBar(StateAskBar(data.Query, "Find an account", "#datadog-users-results"))
 			</div>
-			<button class="sr-only" type="submit">Apply filters</button>
-		</form>
+		</div>
+		<button class="sr-only" type="submit">Apply filters</button>
+	</form>
 }
 
 templ DatadogUsersPageResults(data viewmodels.DatadogUsersViewData) {
 	<div id="datadog-users-results" class="space-y-5">
-		@BusyInlineIndicator("Updating results...", false)
-		<section class="space-y-3">
-			if data.HasUsers {
+		if !data.HasUsers {
+			@providerEmpty("No users found", connectorEmptyStateMsg(data.Layout.DatadogConfigured && data.Layout.DatadogEnabled, data.EmptyStateMsg), data.Query.BasePath, data.Query.HasFilters())
+		} else {
+			@listResultCount(data.PaginatedListPageData)
+			<section class="space-y-3">
 				<div class="osspm-mobile-list lg:hidden">
 					for _, u := range data.Users {
 						@DatadogUserMobileRow(u)
 					}
 				</div>
-			} else {
-				<div class="lg:hidden">
-					@EmptyState("No users found", connectorEmptyStateMsg(data.Layout.DatadogConfigured && data.Layout.DatadogEnabled, data.EmptyStateMsg))
-				</div>
-			}
-			@ColumnsTable("hidden lg:block") {
-				<table class="table osspm-table-fixed osspm-table-compact osspm-table-list">
-					<caption class="sr-only">Datadog users with status and assigned role summaries.</caption>
-					<thead>
-						<tr>
-							<th>User name</th>
-							<th>Status</th>
-							<th>Roles</th>
-						</tr>
-					</thead>
-					<tbody>
-						if data.HasUsers {
+				@ColumnsTable("hidden lg:block") {
+					<table class="table osspm-table-fixed osspm-table-compact osspm-table-list">
+						<caption class="sr-only">Datadog users with status and assigned role summaries.</caption>
+						<thead>
+							<tr>
+								<th>Account</th>
+								<th class="w-36">Status</th>
+								<th>Roles</th>
+							</tr>
+						</thead>
+						<tbody>
 							for _, u := range data.Users {
 								<tr>
 									<td class="font-medium">{ u.UserName }</td>
 									<td>
 										if u.Status != "" {
-											<span class={ StatusBadgeClass(u.Status) }>{ u.Status }</span>
+											<span class={ StatusBadgeClass(u.Status) }>{ HumanizeAccountStatus(u.Status) }</span>
 										} else {
 											<span class="text-muted-foreground">-</span>
 										}
@@ -114,19 +106,13 @@ templ DatadogUsersPageResults(data viewmodels.DatadogUsersViewData) {
 									</td>
 								</tr>
 							}
-						} else {
-							<tr>
-								<td colspan="3">
-									@EmptyState("No users found", connectorEmptyStateMsg(data.Layout.DatadogConfigured && data.Layout.DatadogEnabled, data.EmptyStateMsg))
-								</td>
-							</tr>
-						}
-					</tbody>
-				</table>
-			}
-			if data.TotalPages > 1 {
-				@ListPagination("datadog-users-results", data.Page, data.TotalPages, BasicListPageHref(data.Query))
-			}
-		</section>
+						</tbody>
+					</table>
+				}
+				if data.TotalPages > 1 {
+					@ListPagination("datadog-users-results", data.Page, data.TotalPages, BasicListPageHref(data.Query))
+				}
+			</section>
+		}
 	</div>
 }

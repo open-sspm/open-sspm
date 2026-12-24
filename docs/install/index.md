@@ -1,29 +1,15 @@
 # Installation
 
-This guide covers the repo-supported ways to run Open-SSPM.
+For a local evaluation, run the API and workers on your machine. For a cluster, use the Helm chart and supply a database.
 
-## Choose Your Installation Method
-
-| Method | Best For | Complexity |
-|--------|----------|------------|
-| [Docker-backed local setup](/install/docker) | Local development and evaluation | Low |
-| [Kubernetes (Helm)](/install/kubernetes) | Containerized deployments | Medium |
+| Method | What runs where | What you need |
+| --- | --- | --- |
+| [Local setup with Docker Postgres](/install/docker) | Postgres in Docker, Open-SSPM on the host | Docker Compose, Go 1.27.4, Node.js, npm and `just` |
+| [Kubernetes with Helm](/install/kubernetes) | API and workers in the cluster | Kubernetes, Helm, `kubectl` and a separate Postgres instance |
 
 ## Prerequisites
 
-All installation methods require:
-
-- **PostgreSQL 14+** - Open-SSPM stores application, sync, and auth data in Postgres
-
-Before you configure connectors, you also need:
-
-- **Connector Secret Key** - A base64-encoded 32-byte key for encrypting stored connector credentials
-
-For repo-local development you also need:
-
-- **Go 1.27.x**
-- **Node.js + npm** for building CSS assets
-- **Docker Compose** if you want to use the checked-in local Postgres service
+Both methods use [PostgreSQL 14 or later](/config/database). The local Compose service supplies it. Before saving connector credentials, configure the same encryption key for the API and all workers.
 
 ### Generate a Connector Secret Key
 
@@ -39,51 +25,8 @@ Save this value. You will need it for the `CONNECTOR_SECRET_KEY` environment var
 If you lose this key, you will need to re-enter all stored connector credentials. Store it securely.
 :::
 
-## Database Setup
+## After installation
 
-Open-SSPM requires a PostgreSQL database. You have several options:
-
-### Option 1: Repo-local Postgres with Docker
-
-The repository ships a `docker-compose.yml` for local development that starts PostgreSQL only:
-
-```bash
-just dev-up
-```
-
-This exposes Postgres on `localhost:5432`.
-
-### Option 2: Managed PostgreSQL
-
-Use a managed service such as:
-
-- AWS RDS
-- Google Cloud SQL
-- Azure Database for PostgreSQL
-- DigitalOcean Managed Databases
-
-### Database Connection URL
-
-Format your connection URL as:
-
-```text
-postgres://USER:PASSWORD@HOST:PORT/DATABASE?sslmode=require
-```
-
-Example local URL:
-
-```text
-postgres://postgres:postgres@localhost:5432/opensspm?sslmode=disable
-```
-
-## Next Steps
-
-After installation:
-
-1. Run migrations.
-2. Create the first admin user.
-3. Start `api` and the background worker processes.
-4. Configure connectors in the web UI.
-5. Run an initial sync.
-
-See the [Configuration Guide](/config/) for environment variables and connector setup.
+1. Run migrations and create the [first admin](/config/authentication).
+2. Start the [API and full sync worker](/run/).
+3. [Configure a connector](/config/connectors/), enable sync and check the first run in **Connector health**.

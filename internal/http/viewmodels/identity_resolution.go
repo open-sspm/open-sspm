@@ -2,14 +2,12 @@ package viewmodels
 
 type IdentityResolutionViewData struct {
 	PaginatedListPageData
-	EmptyStateTitle string
-	Items           []IdentityResolutionCandidateItem
-	HasItems        bool
-	Status          string
-	StatusLabel     string
-	Group           string
-	StatusTabs      []IdentityResolutionFilterOption
-	GroupFilters    []IdentityResolutionFilterOption
+	Items        []IdentityResolutionCandidateItem
+	HasItems     bool
+	Status       string
+	Group        string
+	StatusTabs   []IdentityResolutionFilterOption
+	GroupFilters []IdentityResolutionFilterOption
 }
 
 type IdentityResolutionFilterOption struct {

@@ -68,3 +68,37 @@ func TestHandleOktaAccountShowReadsAssignmentsFromGenericEntitlements(t *testing
 		assertNotContains(t, body, "No apps assigned to this account.")
 	})
 }
+
+func TestWorkspaceGroupCountsAndLabelAreScopedToLiveSource(t *testing.T) {
+	withCommandSearchTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, q *gen.Queries, _ *Handlers) {
+		for _, customer := range []string{"tenant-one", "tenant-two"} {
+			runID := insertCommandSearchSyncRun(t, ctx, pool, configstore.KindGoogleWorkspace, customer)
+			seed := func(externalID, category string) int64 {
+				return insertCommandSearchAccount(t, ctx, pool, runID, commandSearchAccountSeed{
+					SourceKind: configstore.KindGoogleWorkspace, SourceName: customer, ExternalID: externalID,
+					DisplayName: customer + " " + externalID, RawJSON: "{}", EntityCategory: category, Status: "active", AccountKind: "unknown",
+				})
+			}
+			seed("staff", "group")
+			for _, role := range []string{"owner", "manager", "member"} {
+				userID := seed(role, "user")
+				insertDashboardEntitlement(t, ctx, pool, runID, userID, "google_group_member", "google_group:staff", role, "{}")
+				if role == "manager" && customer == "tenant-one" {
+					if _, err := pool.Exec(ctx, "UPDATE accounts SET expired_at=now(),expired_run_id=$2 WHERE id=$1", userID, runID); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+		}
+		rows, err := q.ListGoogleWorkspaceGroupMemberCountsByGroupExternalIDs(ctx, gen.ListGoogleWorkspaceGroupMemberCountsByGroupExternalIDsParams{
+			SourceName: "tenant-one", GroupExternalIds: []string{"staff"},
+		})
+		if err != nil || len(rows) != 1 || rows[0].MemberCount != 2 || rows[0].ManagerCount != 0 || rows[0].OwnerCount != 1 {
+			t.Fatalf("expected only the two live members of tenant one, got %+v (%v)", rows, err)
+		}
+		label, err := q.GetGoogleWorkspaceGroupLabel(ctx, gen.GetGoogleWorkspaceGroupLabelParams{SourceName: "tenant-one", ExternalID: "staff"})
+		if err != nil || label != "tenant-one staff" {
+			t.Fatalf("group label = %q (%v)", label, err)
+		}
+	})
+}

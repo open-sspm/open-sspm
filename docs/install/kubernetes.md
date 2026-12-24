@@ -1,18 +1,14 @@
 # Kubernetes Installation (Helm)
 
-This guide covers deploying Open-SSPM to Kubernetes with the checked-in Helm chart at `./helm/open-sspm`.
+Deploy the API and workers with `./helm/open-sspm`. Connect them to a separately operated database.
 
 ## Prerequisites
 
 - Kubernetes 1.24+
 - Helm 3.12+
-- A PostgreSQL database
+- A separate [PostgreSQL 14+ database](/config/database) reachable from the cluster. The chart supplies no database.
 - `kubectl` configured for your cluster
 - An Open-SSPM container image, such as `ghcr.io/open-sspm/open-sspm`
-
-::: tip
-The chart does not deploy PostgreSQL. Use a managed or separately operated Postgres instance.
-:::
 
 ## What the Helm Chart Deploys
 
@@ -50,14 +46,21 @@ helm upgrade --install open-sspm ./helm/open-sspm \
   --set connectorSecret.existingSecret.name=open-sspm-app
 ```
 
+Verify that the API finishes rolling out and that the workers reach `Running`.
+
+```bash
+kubectl rollout status deployment/open-sspm-api
+kubectl get pods -l app.kubernetes.io/instance=open-sspm
+```
+
 ### 3. Bootstrap the First Admin User
 
-Create the credentials secret:
+Supply your email and a private file containing the initial password. Use a file without a trailing newline.
 
 ```bash
 kubectl create secret generic open-sspm-admin \
   --from-literal=ADMIN_EMAIL='admin@example.com' \
-  --from-literal=ADMIN_PASSWORD='change-me-now'
+  --from-file=ADMIN_PASSWORD=/path/to/admin-password
 ```
 
 Then enable the bootstrap hook:

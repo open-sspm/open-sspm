@@ -53,6 +53,26 @@ describe("command palette", () => {
     expect(dialog.hasAttribute("open")).toBe(false);
   });
 
+  it("leaves keyboard and pointer shortcuts to an open connector dialog", () => {
+    const palette = renderPalette();
+    wireCommandPalette();
+    const settings = document.createElement("dialog");
+    settings.setAttribute("open", "");
+    settings.innerHTML = "<button>Close</button>";
+    document.body.append(settings);
+    const close = settings.querySelector("button");
+    close.focus();
+    const key = new KeyboardEvent("keydown", { key: "k", ctrlKey: true, bubbles: true, cancelable: true });
+    close.dispatchEvent(key);
+    document.getElementById("trigger").click();
+    expect(key.defaultPrevented).toBe(false);
+    expect(document.activeElement).toBe(close);
+    expect(palette.open).toBe(false);
+    settings.remove();
+    document.getElementById("trigger").click();
+    expect(palette.open).toBe(true);
+  });
+
   it("does not hijack Ctrl+K while focused in unrelated text entry controls", () => {
     const dialog = renderPalette();
     const editor = document.getElementById("editor");

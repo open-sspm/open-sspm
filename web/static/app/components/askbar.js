@@ -511,9 +511,19 @@ export const initAskbar = (el) => {
     if (form instanceof HTMLFormElement) form.requestSubmit();
   };
 
-  const onSearchInput = () => syncSearchUI();
+  const showHints = () => {
+    delete el.dataset.hintsDismissed;
+  };
+  const dismissHints = () => {
+    el.dataset.hintsDismissed = "true";
+  };
+  const onSearchInput = () => {
+    dismissHints();
+    syncSearchUI();
+  };
 
   const onSearchKeydown = (event) => {
+    if (event.key === "Escape") dismissHints();
     if (event.key !== "Enter" || event.isComposing) return;
     event.preventDefault();
     submitSearch();
@@ -533,6 +543,7 @@ export const initAskbar = (el) => {
   };
 
   const onFormSubmit = () => {
+    dismissHints();
     searchInput.value = searchInput.value.trim();
     syncSearchUI();
   };
@@ -622,6 +633,7 @@ export const initAskbar = (el) => {
   };
 
   const onDocumentShortcut = (event) => {
+    if (doc.querySelector("dialog[open]") || el.closest("[data-link-picker]")) return;
     if (event.key !== "/" || event.metaKey || event.ctrlKey || event.altKey) return;
     const active = doc.activeElement;
     if (
@@ -642,6 +654,8 @@ export const initAskbar = (el) => {
   filterBack?.addEventListener("click", onFilterBack);
   filterClose?.addEventListener("click", onFilterClose);
   suggestions?.addEventListener("click", onSuggestionClick);
+  searchInput.addEventListener("focus", showHints);
+  searchInput.addEventListener("click", showHints);
   searchInput.addEventListener("input", onSearchInput);
   searchInput.addEventListener("keydown", onSearchKeydown);
   searchInput.addEventListener("search", onSearchEvent);
@@ -663,6 +677,8 @@ export const initAskbar = (el) => {
     filterBack?.removeEventListener("click", onFilterBack);
     filterClose?.removeEventListener("click", onFilterClose);
     suggestions?.removeEventListener("click", onSuggestionClick);
+    searchInput.removeEventListener("focus", showHints);
+    searchInput.removeEventListener("click", showHints);
     searchInput.removeEventListener("input", onSearchInput);
     searchInput.removeEventListener("keydown", onSearchKeydown);
     searchInput.removeEventListener("search", onSearchEvent);

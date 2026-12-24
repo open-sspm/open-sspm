@@ -62,10 +62,10 @@ templ Sidebar(data viewmodels.LayoutData) {
 						@IconFileWarning("sidebar-icon")
 						<span>Findings</span>
 					</summary>
-						<ul id="sidebar-findings-rulesets">
-							<li><a href="/findings" data-active-match="exact" aria-current={ AriaCurrentExact(data.ActivePath, "/findings") }><span>Overview</span></a></li>
-							for _, ruleset := range data.FindingsRulesets {
-								<li><a href={ ruleset.Href } aria-current={ AriaCurrent(data.ActivePath, ruleset.Href) }><span class="truncate" title={ ruleset.Name }>{ ruleset.Name }</span></a></li>
+					<ul id="sidebar-findings-rulesets">
+						<li><a href="/findings" data-active-match="exact" aria-current={ AriaCurrentExact(data.ActivePath, "/findings") }><span>Overview</span></a></li>
+						for _, ruleset := range data.FindingsRulesets {
+							<li><a href={ ruleset.Href } aria-current={ AriaCurrent(data.ActivePath, ruleset.Href) }><span class="truncate" title={ ruleset.Name }>{ ruleset.Name }</span></a></li>
 						}
 					</ul>
 				</details>
@@ -82,14 +82,14 @@ templ Sidebar(data viewmodels.LayoutData) {
 							<li><a href="/identity-resolution" aria-current={ AriaCurrent(data.ActivePath, "/identity-resolution") }><span>Identity Resolution</span></a></li>
 							<li><a href="/settings/connectors" aria-current={ AriaCurrent(data.ActivePath, "/settings/connectors") }><span>Connectors</span></a></li>
 							<li><a href="/settings/connector-health" aria-current={ AriaCurrent(data.ActivePath, "/settings/connector-health") }><span>Connector health</span></a></li>
-							<li><a href="/settings/users" aria-current={ AriaCurrent(data.ActivePath, "/settings/users") }><span>Team Management</span></a></li>
+							<li><a href="/settings/users" aria-current={ AriaCurrent(data.ActivePath, "/settings/users") }><span>Team members</span></a></li>
 						</ul>
 					</details>
 				</li>
 			}
 		</ul>
-		</div>
-	}
+	</div>
+}
 
 templ SidebarFindingsRulesetsOOB(data viewmodels.LayoutData) {
 	<ul id="sidebar-findings-rulesets" hx-swap-oob="morph:outerHTML">

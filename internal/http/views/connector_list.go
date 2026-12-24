@@ -15,6 +15,7 @@ type ConnectorListItem struct {
 	Description          string
 	InboxStatus          string
 	Configured           bool
+	Unreadable           bool
 	Enabled              bool
 	AuthoritativeCapable bool
 	Authoritative        bool
@@ -25,7 +26,7 @@ func ConnectorListItems(data viewmodels.ConnectorsViewData) []ConnectorListItem 
 	if data.Okta.EventInboxStatusVisible {
 		inboxStatus = data.Okta.EventInboxStatusLabel
 	}
-	return []ConnectorListItem{
+	items := []ConnectorListItem{
 		{Kind: configstore.KindOkta, Name: "Okta", Description: "Identity provider source for users and groups.", InboxStatus: inboxStatus, Configured: data.Okta.Configured, Enabled: data.Okta.Enabled, AuthoritativeCapable: true, Authoritative: data.Okta.Authoritative},
 		{Kind: configstore.KindGoogleWorkspace, Name: "Google Workspace", Description: "Users, groups, OAuth grants, and token audits.", Configured: data.GoogleWorkspace.Configured, Enabled: data.GoogleWorkspace.Enabled},
 		{Kind: configstore.KindEntra, Name: "Microsoft Entra ID", Description: "Users and access via Microsoft Graph.", Configured: data.Entra.Configured, Enabled: data.Entra.Enabled, AuthoritativeCapable: true, Authoritative: data.Entra.Authoritative},
@@ -34,6 +35,13 @@ func ConnectorListItems(data viewmodels.ConnectorsViewData) []ConnectorListItem 
 		{Kind: configstore.KindAWSIdentityCenter, Name: "AWS Identity Center", Description: "AWS SSO users and account assignments.", Configured: data.AWSIdentityCenter.Configured, Enabled: data.AWSIdentityCenter.Enabled},
 		{Kind: configstore.KindVault, Name: "Vault", Description: "Identity entities, policies, mounts, and auth roles.", Configured: data.Vault.Configured, Enabled: data.Vault.Enabled},
 	}
+	for i, item := range items {
+		if enabled, unreadable := data.UnreadableEnabled[item.Kind]; unreadable {
+			items[i].Unreadable = true
+			items[i].Enabled = enabled
+		}
+	}
+	return items
 }
 
 func ConnectorListItemForKind(data viewmodels.ConnectorsViewData, kind string) (ConnectorListItem, bool) {

@@ -17,8 +17,7 @@ import (
 const (
 	commandSearchMinQueryRunes = 2
 	commandSearchLimitRows     = 5
-	commandSearchPlaceholder   = "Search identities and apps… (⌘K / Ctrl+K)"
-	commandSearchAriaLabel     = "Search identities and apps"
+	commandSearchLabel         = "Search identities and apps"
 )
 
 func (h *Handlers) HandleCommandSearch(c *echo.Context) error {
@@ -128,11 +127,7 @@ func (h *Handlers) HandleCommandSearch(c *echo.Context) error {
 	}
 
 	if len(identityRows) > 0 {
-		data.Sections = append(data.Sections, viewmodels.CommandSectionView{
-			Key:   "identities",
-			Title: "Identities",
-			Items: commandIdentityItems(identityRows),
-		})
+		data.Sections = append(data.Sections, commandIdentitySection(identityRows))
 	}
 	if len(appAssetRows) > 0 {
 		data.Sections = append(data.Sections, viewmodels.CommandSectionView{
@@ -170,8 +165,8 @@ func commandSearchShellData(query string) viewmodels.CommandSearchViewData {
 	query = strings.TrimSpace(query)
 	return viewmodels.CommandSearchViewData{
 		Query:       query,
-		Placeholder: commandSearchPlaceholder,
-		AriaLabel:   commandSearchAriaLabel,
+		Placeholder: commandSearchLabel,
+		AriaLabel:   commandSearchLabel,
 	}
 }
 
@@ -200,15 +195,32 @@ func commandNoticeItem(id, message string) viewmodels.CommandItemView {
 	}
 }
 
-func commandIdentityItems(rows []gen.SearchIdentitiesForCommandRow) []viewmodels.CommandItemView {
-	items := make([]viewmodels.CommandItemView, 0, len(rows))
+func commandIdentitySection(rows []gen.SearchIdentitiesForCommandRow) viewmodels.CommandSectionView {
+	section := viewmodels.CommandSectionView{Key: "identities", Title: "Identities", Items: make([]viewmodels.CommandItemView, 0, len(rows))}
+	sharedType := ""
+	if len(rows) > 1 {
+		sharedType = views.HumanizeIdentityType(rows[0].IdentityType)
+		for _, row := range rows[1:] {
+			if views.HumanizeIdentityType(row.IdentityType) != sharedType {
+				sharedType = ""
+				break
+			}
+		}
+		if sharedType != "" {
+			section.Title += " · " + sharedType
+		}
+	}
 	for _, row := range rows {
 		name := identityNamePrimary(row.DisplayName, row.PrimaryEmail, row.ID)
 		secondary := identityNameSecondary(row.DisplayName, row.PrimaryEmail)
 		if secondary == "" {
 			secondary = sourcePrimaryLabel(row.SourceKind)
 		}
-		items = append(items, viewmodels.CommandItemView{
+		var badges []viewmodels.CommandBadgeView
+		if sharedType == "" {
+			badges = []viewmodels.CommandBadgeView{{Label: views.HumanizeIdentityType(row.IdentityType), Class: "badge-outline shrink-0"}}
+		}
+		section.Items = append(section.Items, viewmodels.CommandItemView{
 			ID:         "cmd-identity-" + strconv.FormatInt(row.ID, 10),
 			Kind:       "identity",
 			Href:       "/identities/" + strconv.FormatInt(row.ID, 10),
@@ -216,15 +228,10 @@ func commandIdentityItems(rows []gen.SearchIdentitiesForCommandRow) []viewmodels
 			Secondary:  secondary,
 			FilterText: strings.TrimSpace(name + " " + row.PrimaryEmail + " " + row.SourceKind + " " + row.SourceName),
 			Keywords:   row.PrimaryEmail + " " + row.SourceKind + " " + row.SourceName,
-			Badges: []viewmodels.CommandBadgeView{
-				{
-					Label: views.HumanizeIdentityType(row.IdentityType),
-					Class: "badge-outline shrink-0",
-				},
-			},
+			Badges:     badges,
 		})
 	}
-	return items
+	return section
 }
 
 func commandAppAssetItems(rows []gen.SearchAppAssetsForCommandRow) []viewmodels.CommandItemView {

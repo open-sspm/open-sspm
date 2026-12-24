@@ -1,6 +1,9 @@
 package views
 
-import "github.com/open-sspm/open-sspm/internal/http/viewmodels"
+import (
+	"github.com/open-sspm/open-sspm/internal/http/viewmodels"
+	"strings"
+)
 
 templ SettingsPage(data viewmodels.SettingsViewData) {
 	{{ mutationAttrs := MutationFormAttrs() }}
@@ -10,17 +13,12 @@ templ SettingsPage(data viewmodels.SettingsViewData) {
 				<p>{ data.ResyncBanner.Message }</p>
 			}
 		}
-
 		<section class="space-y-8">
 			<section class="space-y-3">
-				<div class="flex flex-col gap-3 md:flex-row md:items-end md:justify-between">
-					<h2 class="text-base font-semibold">System operations</h2>
-					<a class="btn-sm-outline" href="/settings/connector-health">Connector health</a>
-				</div>
-				<div class="flex flex-col gap-4 border-t border-border/70 pt-4 md:flex-row md:items-center md:justify-between">
+				<div class="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
 					<div class="min-w-0">
 						<div class="flex flex-wrap items-center gap-x-3 gap-y-1">
-							<h3 class="text-sm font-semibold">Sync</h3>
+							<h2 class="text-base font-semibold">Sync</h2>
 							if data.SyncDiscoveryEnabled {
 								<span class="text-xs text-muted-foreground">{ "Full " }{ data.SyncInterval }{ " · Discovery " }{ data.SyncDiscoveryInterval }</span>
 							} else {
@@ -33,15 +31,17 @@ templ SettingsPage(data viewmodels.SettingsViewData) {
 							<p class="mt-1 text-sm text-muted-foreground">Refresh identities and app access.</p>
 						}
 					</div>
+					<div class="flex flex-wrap items-center gap-3">
+						<a class="text-sm underline underline-offset-4" href="/settings/connector-health">Connector health</a>
 						<div id="settings-sync-status" class="shrink-0">
 							<form method="post" action="/settings/resync" hx-post="/settings/resync" hx-target="#settings-sync-status" { mutationAttrs... }>
 								@CSRFInput(data.Layout.CSRFToken)
 								<button type="submit" class="btn-sm-primary" disabled?={ !data.ResyncEnabled }>Resync now</button>
 							</form>
+						</div>
 					</div>
 				</div>
 			</section>
-
 			<section class="space-y-3">
 				<div class="flex flex-col gap-2 md:flex-row md:items-end md:justify-between">
 					<h2 class="text-base font-semibold">Policy packs</h2>
@@ -50,32 +50,24 @@ templ SettingsPage(data viewmodels.SettingsViewData) {
 					</div>
 				</div>
 				if len(data.PolicyPacks) > 0 {
-					@ColumnsTable("") {
-						<table class="table osspm-table-fixed osspm-table-compact osspm-table-list align-top">
-							<caption class="sr-only">Active evaluator policy packs loaded by this server.</caption>
-							<thead>
-								<tr>
-									<th>Domain</th>
-									<th>Policy pack</th>
-									<th>Version</th>
-								</tr>
-							</thead>
-							<tbody>
-								for _, pack := range data.PolicyPacks {
-									<tr>
-										<td class="text-muted-foreground whitespace-nowrap" hx-disable>{ pack.Domain }</td>
-										<td class="font-medium">{ pack.ID }</td>
-										<td class="text-muted-foreground whitespace-nowrap">{ pack.Version }</td>
-									</tr>
-								}
-							</tbody>
-						</table>
-					}
+					<ul class="divide-y border-y text-sm">
+						for _,pack:=range data.PolicyPacks {
+							<li class="flex items-start justify-between gap-4 py-3">
+								<div class="min-w-0">
+									<p class="font-medium">{ humanizeToken(strings.TrimPrefix(pack.ID,"builtin.")) }</p>
+									@externalIdentifier(pack.ID, "Copy policy pack ID")
+									if !strings.HasPrefix(pack.ID,"builtin."+pack.Domain+".") {
+										<p class="text-xs text-muted-foreground">Domain · { pack.Domain }</p>
+									}
+								</div>
+								<span class="max-w-[50%] shrink-0 text-right text-xs text-muted-foreground wrap-anywhere tabular-nums">Version { pack.Version }</span>
+							</li>
+						}
+					</ul>
 				} else {
 					<p class="text-sm text-muted-foreground">No policy packs loaded.</p>
 				}
 			</section>
-
 		</section>
 	}
 }

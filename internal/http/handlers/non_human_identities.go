@@ -77,22 +77,9 @@ func (h *Handlers) HandleNonHumanIdentities(c *echo.Context) error {
 
 	ctx := c.Request().Context()
 	isPartial := isNonHumanIdentitiesInventoryTarget(c) || isNonHumanIdentitiesResultsTarget(c)
-	var (
-		layout    viewmodels.LayoutData
-		stateView connectorStateView
-		err       error
-	)
-	if isPartial {
-		stateView, err = h.LoadConnectorStateView(ctx)
-		if err != nil {
-			return h.RenderError(c, err)
-		}
-		layout = h.PartialLayoutData(c, "Non-Human Identities")
-	} else {
-		layout, stateView, err = h.LayoutData(ctx, c, "Non-Human Identities")
-		if err != nil {
-			return h.RenderError(c, err)
-		}
+	layout, stateView, err := h.inventoryLayout(ctx, c, "Non-Human Identities", isPartial)
+	if err != nil {
+		return h.RenderError(c, err)
 	}
 
 	sourcePairs := availableIdentitySourcePairs(stateView)
@@ -112,7 +99,7 @@ func (h *Handlers) HandleNonHumanIdentities(c *echo.Context) error {
 	pagination := newPaginatedListState(0, queryState.Page, nonHumanIdentitiesPerPage)
 
 	data := viewmodels.NonHumanIdentitiesViewData{
-		PaginatedListPageData: pagination.PageData(layout, 0, "No non-human identities match the current filters.", ""),
+		PaginatedListPageData: pagination.PageData(layout, 0, "", ""),
 		Sources:               sourceKindOptions,
 		Query:                 queryState,
 	}
@@ -184,11 +171,8 @@ func (h *Handlers) HandleNonHumanIdentities(c *echo.Context) error {
 	}
 
 	data.Items = items
-	data.PaginatedListPageData = pagination.PageData(layout, len(items), "No non-human identities found yet.", "")
+	data.PaginatedListPageData = pagination.PageData(layout, len(items), "", "")
 	data.HasItems = len(items) > 0
-	if queryState.HasFilters() {
-		data.PaginatedListPageData.EmptyStateMsg = "No non-human identities match the current filters."
-	}
 
 	h.trackNonHumanIdentitiesListEvents(c, queryState)
 
@@ -285,6 +269,7 @@ func (h *Handlers) HandleNonHumanIdentityShow(c *echo.Context) error {
 	}
 	if owner := preferredNonHumanRelationshipOwner(relationships); owner != nil && summary.OwnerPresence == "unknown" {
 		summary.OwnerPresence = "owned"
+		summary.RelationshipRole = owner.RelationshipType
 		summary.AccountableOwner = nonHumanRelationshipIdentityLabel(*owner)
 		summary.AccountableOwnerHref = owner.IdentityHref
 	}
@@ -432,6 +417,7 @@ func nonHumanIdentitiesListItemFromRow(linkResolver *identityLinkResolver, row g
 	ownerPresence := strings.TrimSpace(row.OwnerPresence)
 
 	return viewmodels.NonHumanIdentitiesListItem{
+		RelationshipRole:       row.RelationshipRole,
 		PrincipalRef:           row.PrincipalRef,
 		IdentityID:             row.IdentityID,
 		AppAssetID:             row.AppAssetID,

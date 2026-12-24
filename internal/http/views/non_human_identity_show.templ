@@ -5,11 +5,11 @@ import "github.com/open-sspm/open-sspm/internal/http/viewmodels"
 templ NonHumanIdentityShowPage(data viewmodels.NonHumanIdentitiesShowViewData) {
 	@Layout(data.Layout) {
 		@PageHeader("")
-		<div class="mx-auto w-full min-w-0 max-w-6xl space-y-10 py-2">
+		<div class="mx-auto w-full min-w-0 max-w-6xl wrap-anywhere space-y-7 py-2">
 			@nonHumanIdentityShowHeader(data.Principal)
 			@nonHumanIdentityShowMetadata(data.Principal)
-			@nonHumanIdentityShowRelationships(data)
 			@nonHumanIdentityShowSignals(data)
+			@nonHumanIdentityShowRelationships(data)
 			@nonHumanIdentityShowRelatedAssets(data)
 			@nonHumanIdentityShowCredentials(data)
 		</div>
@@ -26,17 +26,19 @@ templ nonHumanIdentityShowHeader(p viewmodels.NonHumanIdentitiesSummaryView) {
 				<p class="text-sm text-muted-foreground">
 					<span>{ HumanizeNonHumanPrincipalType(p.PrincipalType) }</span>
 					<span class="px-1.5 text-muted-foreground/50">·</span>
-						<span>{ HumanizeConnectorKind(p.SourceKind) }</span>
-						if p.SourceName != "" {
-							<span class="text-muted-foreground/70" hx-disable>{ " (" }{ p.SourceName }{ ")" }</span>
-						}
-					</p>
-					<h1 class="text-2xl font-semibold leading-tight tracking-tight break-words md:text-3xl" hx-disable>{ p.DisplayName }</h1>
-					if p.SecondaryName != "" {
-						<p class="text-sm text-muted-foreground break-all" hx-disable>{ p.SecondaryName }</p>
+					<span>{ HumanizeConnectorKind(p.SourceKind) }</span>
+					if p.SourceName != "" {
+						<span class="text-muted-foreground/70" hx-disable>{ " (" }{ p.SourceName }{ ")" }</span>
 					}
-					<div class="flex min-w-0 items-center gap-2">
-						<p class="font-mono text-xs text-muted-foreground break-all" hx-disable>{ p.PrincipalRef }</p>
+				</p>
+				<h1 class="text-2xl font-semibold leading-tight tracking-tight break-words md:text-3xl" hx-disable>{ p.DisplayName }</h1>
+				if p.SecondaryName != "" {
+					<p class="text-sm text-muted-foreground wrap-anywhere" hx-disable>
+						@breakableText(p.SecondaryName)
+					</p>
+				}
+				<div class="flex min-w-0 items-center gap-2">
+					<p class="font-mono text-xs text-muted-foreground wrap-anywhere" hx-disable>{ p.PrincipalRef }</p>
 					@CopyTextButton(p.PrincipalRef, "Copy principal reference")
 				</div>
 			</div>
@@ -44,9 +46,6 @@ templ nonHumanIdentityShowHeader(p viewmodels.NonHumanIdentitiesSummaryView) {
 				<span class={ CredentialRiskBadgeClass(p.RiskLevel) }>{ HumanizeCredentialRisk(p.RiskLevel) }{ " risk" }</span>
 				if p.GovernanceState != "" {
 					<span class={ AppAssetGovernanceStateBadgeClass(p.GovernanceState) }>{ HumanizeAppAssetGovernanceState(p.GovernanceState) }</span>
-				}
-				if p.IdentityHref != "" {
-					<a class="btn-sm-outline" href={ p.IdentityHref }>Open identity</a>
 				}
 			</div>
 		</div>
@@ -57,49 +56,42 @@ templ nonHumanIdentityShowMetadata(p viewmodels.NonHumanIdentitiesSummaryView) {
 	<section aria-label="Principal details" class="space-y-6">
 		<dl class="grid grid-cols-2 gap-x-6 gap-y-6 md:grid-cols-4">
 			@nonHumanIdentityShowOwnerField(p)
-			@nonHumanIdentityShowDateField("Last seen", p.LastSeen)
-			@nonHumanIdentityShowFreshnessField(p)
-			@nonHumanIdentityShowActivityField(p)
-			@nonHumanIdentityShowIdentityField(p)
-			@nonHumanIdentityShowAssetCountField(p)
-			@nonHumanIdentityShowCredentialCountField(p)
 			if p.BestAvailableAttribution != "" {
 				@nonHumanIdentityShowAttributionField(p)
 			}
+			@nonHumanIdentityShowActivityField(p)
+			@nonHumanIdentityShowFreshnessField(p)
+			if p.IdentityID>0 {
+				@nonHumanIdentityShowIdentityField(p)
+			}
+			@nonHumanIdentityShowAssetCountField(p)
+			@nonHumanIdentityShowCredentialCountField(p)
 		</dl>
 	</section>
 }
 
 templ nonHumanIdentityShowOwnerField(p viewmodels.NonHumanIdentitiesSummaryView) {
 	<div class="min-w-0 space-y-1">
-		<dt class="text-xs text-muted-foreground">Accountable owner</dt>
-	if p.AccountableOwnerHref != "" {
-		<dd class="min-w-0"><a class="btn-sm-link px-0 text-sm font-medium break-words" href={ p.AccountableOwnerHref }><span hx-disable>{ p.AccountableOwner }</span></a></dd>
+		<dt class="text-xs text-muted-foreground">
+			if p.RelationshipRole!="" {
+				{ fallbackHumanized(p.RelationshipRole) }
+			} else {
+				Accountable owner
+			}
+		</dt>
+		if p.AccountableOwnerHref != "" {
+			<dd class="min-w-0"><a class="wrap-anywhere hover:underline text-sm font-medium break-words" href={ p.AccountableOwnerHref }><span hx-disable>{ p.AccountableOwner }</span></a></dd>
 		} else if p.OwnerPresence == "unknown" {
 			<dd class={ "text-sm font-medium", CredentialRiskTextClass("high") }>Unassigned</dd>
 		} else {
-		<dd class="text-sm font-medium break-words" hx-disable>{ p.AccountableOwner }</dd>
-		}
-	</div>
-}
-
-templ nonHumanIdentityShowDateField(label string, value viewmodels.TimeDisplay) {
-	<div class="min-w-0 space-y-1">
-		<dt class="text-xs text-muted-foreground">{ label }</dt>
-		if value.Label == "" || value.Label == "—" {
-			<dd class="text-sm text-muted-foreground/60">—</dd>
-		} else {
-			<dd class="text-sm font-medium tabular-nums">{ value.Label }</dd>
-			if value.Relative != "" && value.Relative != "—" {
-				<dd class="text-xs text-muted-foreground">{ value.Relative }</dd>
-			}
+			<dd class="text-sm font-medium break-words" hx-disable>{ p.AccountableOwner }</dd>
 		}
 	</div>
 }
 
 templ nonHumanIdentityShowFreshnessField(p viewmodels.NonHumanIdentitiesSummaryView) {
 	<div class="min-w-0 space-y-1">
-		<dt class="text-xs text-muted-foreground">Freshness</dt>
+		<dt class="text-xs text-muted-foreground">Evidence freshness</dt>
 		<dd class={ "text-sm font-medium", NonHumanFreshnessStateTextClass(p.FreshnessState) }>{ HumanizeNonHumanFreshnessState(p.FreshnessState) }</dd>
 		if p.HasStaleEvidence {
 			<dd class="text-xs text-muted-foreground">Connector or supporting evidence needs refresh.</dd>
@@ -109,7 +101,8 @@ templ nonHumanIdentityShowFreshnessField(p viewmodels.NonHumanIdentitiesSummaryV
 
 templ nonHumanIdentityShowActivityField(p viewmodels.NonHumanIdentitiesSummaryView) {
 	<div class="min-w-0 space-y-1">
-		<dt class="text-xs text-muted-foreground">Activity</dt>
+		<dt class="text-xs text-muted-foreground">Last seen</dt>
+		<dd class="text-sm font-medium tabular-nums">{ p.LastSeen.Label }</dd>
 		<dd class="text-sm font-medium">{ HumanizeNonHumanActivityState(p.ActivityState) }</dd>
 	</div>
 }
@@ -118,9 +111,9 @@ templ nonHumanIdentityShowIdentityField(p viewmodels.NonHumanIdentitiesSummaryVi
 	<div class="min-w-0 space-y-1">
 		<dt class="text-xs text-muted-foreground">Identity record</dt>
 		if p.IdentityHref != "" {
-			<dd class="min-w-0"><a class="btn-sm-link px-0 text-sm font-medium" href={ p.IdentityHref }>{ "Identity #" }{ FormatInt64(p.IdentityID) }</a></dd>
+			<dd class="min-w-0"><a class="wrap-anywhere hover:underline text-sm font-medium" href={ p.IdentityHref }>{ "Identity #" }{ FormatInt64(p.IdentityID) }</a></dd>
 		} else {
-			<dd class="text-sm text-muted-foreground/60">—</dd>
+			<dd class="flex items-center gap-1 text-sm"><span>Identity #{ FormatInt64(p.IdentityID) }</span>@CopyTextButton(FormatInt64(p.IdentityID), "Copy identity ID")</dd>
 		}
 	</div>
 }
@@ -141,13 +134,13 @@ templ nonHumanIdentityShowCredentialCountField(p viewmodels.NonHumanIdentitiesSu
 
 templ nonHumanIdentityShowAttributionField(p viewmodels.NonHumanIdentitiesSummaryView) {
 	<div class="min-w-0 space-y-1">
-		<dt class="text-xs text-muted-foreground">Likely user</dt>
+		<dt class="text-xs text-muted-foreground">Likely user · inferred</dt>
 		if p.BestAvailableAttributionHref != "" {
-			<dd class="min-w-0"><a class="btn-sm-link px-0 text-sm font-medium break-words" href={ p.BestAvailableAttributionHref }>{ p.BestAvailableAttribution }</a></dd>
+			<dd class="min-w-0"><a class="wrap-anywhere hover:underline text-sm font-medium break-words" href={ p.BestAvailableAttributionHref }>{ p.BestAvailableAttribution }</a></dd>
 		} else {
 			<dd class="text-sm font-medium break-words">{ p.BestAvailableAttribution }</dd>
 		}
-		<dd class="text-xs text-muted-foreground">Not the accountable owner.</dd>
+		<dd class="text-xs text-muted-foreground">Based on credential creation or approval.</dd>
 	</div>
 }
 
@@ -161,62 +154,68 @@ templ nonHumanIdentityShowRelationships(data viewmodels.NonHumanIdentitiesShowVi
 				}
 			</div>
 			if data.Layout.IsAdmin && data.CanAssignRelationships && data.RelationshipAction != "" {
-				<form method="post" action={ data.RelationshipAction } class="flex w-full flex-col gap-2 sm:w-auto sm:min-w-[420px] sm:flex-row sm:items-end">
-					@CSRFInput(data.Layout.CSRFToken)
-					<label class="min-w-0 flex-1 space-y-1">
-						<span class="label">Identity email</span>
-						<input class="input w-full" type="email" name="identity_email" value={ data.RelationshipIdentityEmail } placeholder="owner@example.com" autocomplete="email"/>
-					</label>
-					<label class="space-y-1 sm:w-40">
-						<span class="label">Relationship</span>
-						<select class="input w-full" name="relationship_type">
-							<option value="custodian" selected?={ data.RelationshipTypeInput == "" || data.RelationshipTypeInput == "custodian" }>Custodian</option>
-							<option value="owner" selected?={ data.RelationshipTypeInput == "owner" }>Owner</option>
-							<option value="approver" selected?={ data.RelationshipTypeInput == "approver" }>Approver</option>
-							<option value="attributed_user" selected?={ data.RelationshipTypeInput == "attributed_user" }>Attributed user</option>
-							<option value="last_observed_user" selected?={ data.RelationshipTypeInput == "last_observed_user" }>Last observed user</option>
-						</select>
-					</label>
-					<button type="submit" class="btn-sm-primary sm:mb-0.5">Save</button>
-				</form>
+				<details class="max-w-full">
+					<summary class="osspm-disclosure text-sm font-medium">Add relationship</summary>
+					<p class="my-2 text-xs text-muted-foreground">Applies to the linked source accounts.</p>
+					<form method="post" action={ data.RelationshipAction } class="flex w-full flex-col gap-2 sm:w-[28rem] sm:max-w-full sm:flex-row sm:items-end">
+						@CSRFInput(data.Layout.CSRFToken)
+						<label class="min-w-0 flex-1 space-y-1">
+							<span class="label">Identity email</span>
+							<input class="input w-full" type="email" name="identity_email" value={ data.RelationshipIdentityEmail } placeholder="owner@example.com" autocomplete="email"/>
+						</label>
+						<label class="space-y-1 sm:w-40">
+							<span class="label">Relationship</span>
+							<select class="input w-full" name="relationship_type">
+								<option value="custodian" selected?={ data.RelationshipTypeInput == "" || data.RelationshipTypeInput == "custodian" }>Custodian</option>
+								<option value="owner" selected?={ data.RelationshipTypeInput == "owner" }>Owner</option>
+								<option value="approver" selected?={ data.RelationshipTypeInput == "approver" }>Approver</option>
+								<option value="attributed_user" selected?={ data.RelationshipTypeInput == "attributed_user" }>Attributed user</option>
+								<option value="last_observed_user" selected?={ data.RelationshipTypeInput == "last_observed_user" }>Last observed user</option>
+							</select>
+						</label>
+						<button type="submit" class="btn-sm-primary sm:mb-0.5">Save relationship</button>
+					</form>
+				</details>
 			}
 		</div>
 		if data.HasRelationships {
 			<div class="overflow-x-auto border-t border-border/60">
-				<table class="w-full text-sm">
+				<table class="osspm-records w-full text-sm">
 					<thead>
 						<tr class="border-b border-border/60 text-left">
-							<th class="py-2 pr-4 text-xs font-medium text-muted-foreground">Identity</th>
-							<th class="py-2 pr-4 text-xs font-medium text-muted-foreground">Relationship</th>
-							<th class="py-2 pr-4 text-xs font-medium text-muted-foreground">Source account</th>
-							<th class="py-2 pr-4 text-xs font-medium text-muted-foreground">Seen</th>
+							<th scope="col" class="py-2 pr-4 text-xs font-medium text-muted-foreground">Identity</th>
+							<th scope="col" class="py-2 pr-4 text-xs font-medium text-muted-foreground">Relationship</th>
+							<th scope="col" class="py-2 pr-4 text-xs font-medium text-muted-foreground">Source account</th>
+							<th scope="col" class="py-2 pr-4 text-xs font-medium text-muted-foreground">Seen</th>
 						</tr>
 					</thead>
 					<tbody>
 						for _, item := range data.Relationships {
 							<tr class="border-b border-border/40 last:border-0 align-top">
-									<td class="py-3 pr-4">
-										if item.IdentityHref != "" {
-											<a class="btn-sm-link px-0 font-medium break-words" href={ item.IdentityHref }><span hx-disable>{ item.IdentityDisplayName }</span></a>
-										} else {
-											<span class="font-medium break-words" hx-disable>{ item.IdentityDisplayName }</span>
-										}
-										if item.IdentityPrimaryEmail != "" {
-											<div class="text-xs text-muted-foreground break-all" hx-disable>{ item.IdentityPrimaryEmail }</div>
-										}
+								<td data-label="Identity">
+									if item.IdentityHref != "" {
+										<a class="wrap-anywhere hover:underline font-medium break-words" href={ item.IdentityHref }><span hx-disable>{ item.IdentityDisplayName }</span></a>
+									} else {
+										<span class="font-medium break-words" hx-disable>{ item.IdentityDisplayName }</span>
+									}
+									if item.IdentityPrimaryEmail != "" {
+										<div class="text-xs text-muted-foreground wrap-anywhere" hx-disable>
+											@breakableText(item.IdentityPrimaryEmail)
+										</div>
+									}
 									<div class="text-xs text-muted-foreground">{ fallbackHumanized(item.RelationshipIdentityKind) }</div>
 								</td>
-								<td class="py-3 pr-4">
+								<td data-label="Relationship">
 									<span class="text-sm font-medium">{ fallbackHumanized(item.RelationshipType) }</span>
 								</td>
-								<td class="py-3 pr-4">
-										<div class="font-medium break-words" hx-disable>{ item.AccountDisplayName }</div>
+								<td data-label="Account">
+									<div class="font-medium break-words" hx-disable>{ item.AccountDisplayName }</div>
 									<div class="text-xs text-muted-foreground">{ HumanizeConnectorKind(item.AccountSourceKind) }</div>
-										if item.AccountExternalID != "" {
-											<div class="font-mono text-[11px] text-muted-foreground break-all" hx-disable>{ item.AccountExternalID }</div>
-										}
+									if item.AccountExternalID != "" {
+										<div class="font-mono text-[11px] text-muted-foreground wrap-anywhere" hx-disable>{ item.AccountExternalID }</div>
+									}
 								</td>
-								<td class="py-3 pr-4 tabular-nums text-muted-foreground">{ item.LastSeen.Label }</td>
+								<td data-label="Last seen" class="tabular-nums text-muted-foreground">{ item.LastSeen.Label }</td>
 							</tr>
 						}
 					</tbody>
@@ -224,7 +223,7 @@ templ nonHumanIdentityShowRelationships(data viewmodels.NonHumanIdentitiesShowVi
 			</div>
 		} else {
 			<div class="border-t border-border/60">
-				@EmptyState("No account relationships", "No owners or custodians are recorded for the linked source accounts.")
+				<p class="pt-3 text-sm text-muted-foreground">No source-account custodians or other relationships recorded.</p>
 			</div>
 		}
 	</section>
@@ -271,46 +270,48 @@ templ nonHumanIdentityShowRelatedAssets(data viewmodels.NonHumanIdentitiesShowVi
 		</div>
 		if data.HasAssets {
 			<div class="overflow-x-auto border-t border-border/60">
-				<table class="w-full text-sm">
+				<table class="osspm-records w-full text-sm">
 					<thead>
 						<tr class="border-b border-border/60 text-left">
-							<th class="py-2 pr-4 text-xs font-medium text-muted-foreground">Asset</th>
-							<th class="py-2 pr-4 text-xs font-medium text-muted-foreground">Governance</th>
-							<th class="py-2 pr-4 text-xs font-medium text-muted-foreground">Owner</th>
-							<th class="py-2 pr-4 text-xs font-medium text-muted-foreground">Credentials</th>
-							<th class="py-2 pr-4 text-xs font-medium text-muted-foreground">Evidence</th>
-							<th class="py-2 pr-4 text-xs font-medium text-muted-foreground">Last seen</th>
+							<th scope="col" class="w-[28%] py-2 pr-4 text-xs font-medium text-muted-foreground">Asset</th>
+							<th scope="col" class="py-2 pr-4 text-xs font-medium text-muted-foreground">Governance</th>
+							<th scope="col" class="py-2 pr-4 text-xs font-medium text-muted-foreground">Owner</th>
+							<th scope="col" class="py-2 pr-4 text-xs font-medium text-muted-foreground">Credentials</th>
+							<th scope="col" class="py-2 pr-4 text-xs font-medium text-muted-foreground">Evidence</th>
+							<th scope="col" class="py-2 pr-4 text-xs font-medium text-muted-foreground">Last seen</th>
 						</tr>
 					</thead>
 					<tbody>
 						for _, item := range data.RelatedAssets {
 							<tr class="border-b border-border/40 last:border-0 align-top">
-								<td class="py-3 pr-4">
-										<a class="btn-sm-link px-0 font-medium break-words" href={ item.Href }><span hx-disable>{ item.DisplayName }</span></a>
+								<td data-label="Asset">
+									<a class="wrap-anywhere hover:underline font-medium break-words" href={ item.Href }><span hx-disable>{ item.DisplayName }</span></a>
 									<div class="text-xs text-muted-foreground">{ HumanizeProgrammaticKind(item.AssetKind) }{ " · " }{ HumanizeConnectorKind(item.SourceKind) }</div>
-										if item.ExternalID != "" {
-											<div class="font-mono text-[11px] text-muted-foreground break-all" hx-disable>{ item.ExternalID }</div>
-										}
+									if item.ExternalID != "" {
+										<div class="font-mono text-[11px] text-muted-foreground wrap-anywhere" hx-disable>{ item.ExternalID }</div>
+									}
 								</td>
-								<td class="py-3 pr-4">
+								<td data-label="Governance">
 									<div class={ "text-sm font-medium", AppAssetGovernanceStateTextClass(item.GovernanceState) }>{ HumanizeAppAssetGovernanceState(item.GovernanceState) }</div>
-									<div class="text-xs text-muted-foreground">{ fallbackHumanized(item.Status) }</div>
+									if CopyableValue(item.Status) {
+										<div class="text-xs text-muted-foreground">{ fallbackHumanized(item.Status) }</div>
+									}
 								</td>
-								<td class="py-3 pr-4">
-										if item.GovernanceOwnerHref != "" {
-											<a class="btn-sm-link px-0" href={ item.GovernanceOwnerHref }><span hx-disable>{ item.GovernanceOwner }</span></a>
-										} else {
-											<span class="text-sm" hx-disable>{ item.GovernanceOwner }</span>
-										}
+								<td data-label="Owner">
+									if item.GovernanceOwnerHref != "" {
+										<a class="wrap-anywhere hover:underline" href={ item.GovernanceOwnerHref }><span hx-disable>{ item.GovernanceOwner }</span></a>
+									} else {
+										<span class="text-sm" hx-disable>{ item.GovernanceOwner }</span>
+									}
 								</td>
-								<td class="py-3 pr-4 tabular-nums">{ FormatInt64(item.LinkedCredentials) }</td>
-								<td class="py-3 pr-4">
+								<td data-label="Credentials" class="tabular-nums">{ FormatInt64(item.LinkedCredentials) }</td>
+								<td data-label="Evidence">
 									<div class="flex flex-wrap items-center gap-2">
 										<span class={ AppAssetEvidenceFreshnessBadgeClass(item.EvidenceFreshness) }>{ HumanizeAppAssetEvidenceFreshness(item.EvidenceFreshness) }</span>
 										<span class="text-xs text-muted-foreground">{ HumanizeAppAssetEvidenceConfidence(item.EvidenceConfidence) }</span>
 									</div>
 								</td>
-								<td class="py-3 pr-4 tabular-nums text-muted-foreground">{ item.EvidenceSeen.Label }</td>
+								<td data-label="Last seen" class="tabular-nums text-muted-foreground">{ item.EvidenceSeen.Label }</td>
 							</tr>
 						}
 					</tbody>
@@ -339,60 +340,60 @@ templ nonHumanIdentityShowCredentials(data viewmodels.NonHumanIdentitiesShowView
 				}
 			</div>
 			if data.HasCredentials {
-				<span class="text-xs text-muted-foreground">{ FormatInt(len(data.Credentials)) }{ pluralizeSuffix(len(data.Credentials), " credential", " credentials") }</span>
+				<span class="shrink-0 whitespace-nowrap text-xs text-muted-foreground">{ FormatInt(len(data.Credentials)) }{ pluralizeSuffix(len(data.Credentials), " credential", " credentials") }</span>
 			}
 		</div>
 		if data.HasCredentials {
 			<div class="overflow-x-auto border-t border-border/60">
-				<table class="w-full text-sm">
+				<table class="osspm-records w-full text-sm">
 					<thead>
 						<tr class="border-b border-border/60 text-left">
-							<th class="py-2 pr-4 text-xs font-medium text-muted-foreground">Credential</th>
-							<th class="py-2 pr-4 text-xs font-medium text-muted-foreground">Risk</th>
-							<th class="py-2 pr-4 text-xs font-medium text-muted-foreground">Expires</th>
-							<th class="py-2 pr-4 text-xs font-medium text-muted-foreground">Last used</th>
-							<th class="py-2 pr-4 text-xs font-medium text-muted-foreground">Created by</th>
-							<th class="py-2 pr-4 text-xs font-medium text-muted-foreground">Approved by</th>
-							<th class="py-2 pr-4 text-xs font-medium text-muted-foreground">Asset</th>
+							<th scope="col" class="w-[22%] py-2 pr-4 text-xs font-medium text-muted-foreground">Credential</th>
+							<th scope="col" class="py-2 pr-4 text-xs font-medium text-muted-foreground">Risk</th>
+							<th scope="col" class="py-2 pr-4 text-xs font-medium text-muted-foreground">Expires</th>
+							<th scope="col" class="py-2 pr-4 text-xs font-medium text-muted-foreground">Last used</th>
+							<th scope="col" class="py-2 pr-4 text-xs font-medium text-muted-foreground">Created by</th>
+							<th scope="col" class="py-2 pr-4 text-xs font-medium text-muted-foreground">Approved by</th>
+							<th scope="col" class="py-2 pr-4 text-xs font-medium text-muted-foreground">Asset</th>
 						</tr>
 					</thead>
 					<tbody>
 						for _, item := range data.Credentials {
 							<tr class="border-b border-border/40 last:border-0 align-top">
-								<td class="py-3 pr-4">
-									<a class="btn-sm-link px-0 font-medium break-words" href={ item.Href }>{ item.DisplayName }</a>
+								<td data-label="Credential">
+									<a class="wrap-anywhere hover:underline font-medium break-words" href={ item.Href }>{ item.DisplayName }</a>
 									<div class="text-xs text-muted-foreground">
 										{ HumanizeCredentialKind(item.CredentialKind) }{ " · " }{ HumanizeConnectorKind(item.SourceKind) }
 										if item.Status != "—" && item.Status != "" {
 											{ " · " }{ fallbackHumanized(item.Status) }
 										}
 									</div>
-										if item.ExternalID != "" {
-											<div class="font-mono text-[11px] text-muted-foreground break-all" hx-disable>{ item.ExternalID }</div>
-										}
+									if item.ExternalID != "" {
+										<div class="font-mono text-[11px] text-muted-foreground wrap-anywhere" hx-disable>{ item.ExternalID }</div>
+									}
 								</td>
-								<td class="py-3 pr-4">
+								<td data-label="Risk">
 									<span class={ CredentialRiskBadgeClass(item.RiskLevel) }>{ HumanizeCredentialRisk(item.RiskLevel) }</span>
 								</td>
-								<td class="py-3 pr-4 tabular-nums">{ item.ExpiresAt.Label }</td>
-								<td class="py-3 pr-4 tabular-nums">{ item.LastUsedAt.Label }</td>
-								<td class="py-3 pr-4">
+								<td data-label="Expires" class="tabular-nums">{ item.ExpiresAt.Label }</td>
+								<td data-label="Last used" class="tabular-nums">{ item.LastUsedAt.Label }</td>
+								<td data-label="Created by">
 									if item.CreatedByHref != "" {
-										<a class="btn-sm-link px-0 break-words" href={ item.CreatedByHref }>{ item.CreatedBy }</a>
+										<a class="wrap-anywhere hover:underline break-words" href={ item.CreatedByHref }>{ item.CreatedBy }</a>
 									} else {
 										<span class="break-words">{ item.CreatedBy }</span>
 									}
 								</td>
-								<td class="py-3 pr-4">
+								<td data-label="Approved by">
 									if item.ApprovedByHref != "" {
-										<a class="btn-sm-link px-0 break-words" href={ item.ApprovedByHref }>{ item.ApprovedBy }</a>
+										<a class="wrap-anywhere hover:underline break-words" href={ item.ApprovedByHref }>{ item.ApprovedBy }</a>
 									} else {
 										<span class="break-words">{ item.ApprovedBy }</span>
 									}
 								</td>
-								<td class="py-3 pr-4">
+								<td data-label="Asset">
 									if item.AppAssetHref != "" {
-										<a class="btn-sm-link px-0 break-words" href={ item.AppAssetHref }>{ item.AppAssetDisplay }</a>
+										<a class="wrap-anywhere hover:underline break-words" href={ item.AppAssetHref }>{ item.AppAssetDisplay }</a>
 									} else {
 										<span class="break-words">{ item.AppAssetDisplay }</span>
 									}

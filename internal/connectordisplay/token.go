@@ -11,6 +11,7 @@ import (
 var tokenWordCasing = map[string]string{
 	"api":       "API",
 	"aws":       "AWS",
+	"saas":      "SaaS",
 	"azure":     "Azure",
 	"datadog":   "Datadog",
 	"entra":     "Entra",

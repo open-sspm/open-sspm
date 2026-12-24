@@ -50,9 +50,7 @@ func TestHandleGitHubUsersIncludesCurrentUnknownUserRows(t *testing.T) {
 		if !strings.Contains(body, "github-member-reference") {
 			t.Fatalf("body missing current github user: %s", body)
 		}
-		if strings.Contains(body, "team:platform") {
-			t.Fatalf("body unexpectedly included github team row: %s", body)
-		}
+		assertNotContains(t, body, "team:platform")
 		if strings.Contains(body, "No GitHub users synced yet.") {
 			t.Fatalf("body unexpectedly rendered empty state: %s", body)
 		}

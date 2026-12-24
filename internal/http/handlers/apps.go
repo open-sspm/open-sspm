@@ -80,15 +80,9 @@ func (h *Handlers) HandleApps(c *echo.Context) error {
 
 	ctx := c.Request().Context()
 	isPartial := isHX(c) && isHXTarget(c, "apps-results")
-	var layout viewmodels.LayoutData
-	if isPartial {
-		layout = h.PartialLayoutData(c, "Okta Assigned Apps")
-	} else {
-		var err error
-		layout, _, err = h.LayoutData(ctx, c, "Okta Assigned Apps")
-		if err != nil {
-			return h.RenderError(c, err)
-		}
+	layout, _, layoutErr := h.inventoryLayout(ctx, c, "Okta Assigned Apps", isPartial, configstore.KindOkta)
+	if layoutErr != nil {
+		return h.RenderError(c, layoutErr)
 	}
 
 	const perPage = 20
@@ -179,8 +173,13 @@ func (h *Handlers) HandleApps(c *echo.Context) error {
 	}
 
 	items := make([]viewmodels.AppListItem, 0, len(apps))
+	labels := make(map[string]int, len(apps))
+	for _, app := range apps {
+		labels[strings.ToLower(strings.TrimSpace(app.Label))]++
+	}
 	for _, app := range apps {
 		items = append(items, oktaAppListItem(app.SourceName, app.ExternalID, app.Label, app.Name, app.Status, app.SignOnMode, app.IntegrationKind))
+		items[len(items)-1].ShowIdentifier = labels[strings.ToLower(strings.TrimSpace(app.Label))] > 1
 	}
 
 	data := viewmodels.AppsViewData{
@@ -204,6 +203,15 @@ func (h *Handlers) HandleApps(c *echo.Context) error {
 
 // HandleOktaAppShow renders the Okta app detail page.
 func (h *Handlers) HandleOktaAppShow(c *echo.Context) error {
+	return h.renderOktaApp(c, false)
+}
+
+// The explicit assignments route stays on Okta even for a mapped app.
+func (h *Handlers) HandleOktaAppAssignments(c *echo.Context) error {
+	return h.renderOktaApp(c, true)
+}
+
+func (h *Handlers) renderOktaApp(c *echo.Context, showAssignments bool) error {
 	sourceName := strings.TrimSpace(c.Param("sourceName"))
 	if sourceName == "" {
 		return h.RenderPageNotFound(c)
@@ -234,7 +242,7 @@ func (h *Handlers) HandleOktaAppShow(c *echo.Context) error {
 	}
 
 	integratedHref := IntegratedAppHref(app.IntegrationKind)
-	if integratedHref != "" {
+	if integratedHref != "" && !showAssignments {
 		return c.Redirect(http.StatusSeeOther, integratedHref)
 	}
 
@@ -244,7 +252,11 @@ func (h *Handlers) HandleOktaAppShow(c *echo.Context) error {
 	}
 
 	const perPage = 20
-	queryState := querystate.ParseBasicListQuery(oktaAppDetailPath(app.SourceName, app.ExternalID), c.Request().URL.Query(), querystate.BasicListOptions{
+	basePath := oktaAppDetailPath(app.SourceName, app.ExternalID)
+	if showAssignments {
+		basePath += "/assignments"
+	}
+	queryState := querystate.ParseBasicListQuery(basePath, c.Request().URL.Query(), querystate.BasicListOptions{
 		NormalizeState: normalizeActiveInactiveState,
 	})
 	page := queryState.Page
@@ -329,14 +341,16 @@ func oktaAppListItem(sourceName, externalID, label, name, status, signOnMode, in
 
 	integratedHref := IntegratedAppHref(integrationKind)
 	return viewmodels.AppListItem{
-		SourceName:     strings.TrimSpace(sourceName),
-		ExternalID:     strings.TrimSpace(externalID),
-		Label:          label,
-		Name:           strings.TrimSpace(name),
-		Status:         fallbackDisplayValue(status),
-		SignOnMode:     fallbackDisplayValue(signOnMode),
-		IntegratedHref: integratedHref,
-		SuggestedKind:  oktaAppSuggestedIntegrationKind(label, name, integratedHref),
+		SourceName:      strings.TrimSpace(sourceName),
+		ExternalID:      strings.TrimSpace(externalID),
+		Label:           label,
+		Name:            strings.TrimSpace(name),
+		Status:          fallbackDisplayValue(status),
+		SignOnMode:      fallbackDisplayValue(signOnMode),
+		IntegratedHref:  integratedHref,
+		IntegrationName: ConnectorDisplayName(integrationKind),
+		AssignmentsHref: oktaAppDetailPath(sourceName, externalID) + "/assignments",
+		SuggestedKind:   oktaAppSuggestedIntegrationKind(label, name, integratedHref),
 	}
 }
 

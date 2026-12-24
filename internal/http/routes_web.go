@@ -34,6 +34,7 @@ func (es *EchoServer) registerOverviewRoutes(authed *echo.Group) {
 func (es *EchoServer) registerAccessRoutes(authed *echo.Group) {
 	authed.GET("/assigned-apps", es.h.HandleApps)
 	authed.GET("/assigned-apps/:sourceName/:externalID", es.h.HandleOktaAppShow)
+	authed.GET("/assigned-apps/:sourceName/:externalID/assignments", es.h.HandleOktaAppAssignments)
 	authed.GET("/oauth-apps", es.h.HandleConnectedApps)
 	authed.GET("/oauth-apps/:id", es.h.HandleConnectedAppShow)
 	authed.GET("/oauth-apps/:id/export", es.h.HandleConnectedAppExport)
@@ -94,6 +95,7 @@ func (es *EchoServer) registerAdminRoutes(admin *echo.Group) {
 	admin.POST("/identity-resolution/candidates/:id/mark-shared", es.h.HandleIdentityResolutionCandidateMarkShared)
 	admin.POST("/app-assets/:id/grants/:credentialID/revoke", es.h.HandleAppAssetGrantRevoke)
 	admin.POST("/oauth-apps/:id/grants/:credentialID/revoke", es.h.HandleConnectedAppGrantRevoke)
+	admin.GET("/links/targets", es.h.HandleLinkTargets)
 	admin.POST("/links", es.h.HandleCreateLink)
 	admin.POST("/findings/rulesets/:rulesetKey/override", es.h.HandleFindingsRulesetOverride)
 	admin.POST("/findings/rulesets/:rulesetKey/rules/:ruleKey/override", es.h.HandleFindingsRuleOverride)

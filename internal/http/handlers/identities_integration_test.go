@@ -87,7 +87,7 @@ func TestHandleIdentitiesClampsOutOfRangePage(t *testing.T) {
 				if !strings.Contains(body, "Example Person") {
 					t.Fatalf("body missing identity row: %s", body)
 				}
-				if !strings.Contains(body, "Showing 1-1 of 1") {
+				if !strings.Contains(body, "1 result") {
 					t.Fatalf("body missing showing summary: %s", body)
 				}
 				if strings.Contains(body, "No identities found") {
@@ -130,9 +130,7 @@ func TestHandleIdentityShowRendersEntitlementDetails(t *testing.T) {
 			"Enabled",
 			"Paris",
 		} {
-			if !strings.Contains(body, want) {
-				t.Fatalf("identity show missing %q: %s", want, body)
-			}
+			assertContains(t, body, want)
 		}
 		assertContains(t, body, "github-user-1")
 		assertContains(t, body, "GitHub team repo permission")
@@ -155,7 +153,8 @@ func TestHandleIdentityShowRendersEntitlementDetails(t *testing.T) {
 		linkedAccounts := renderIdentityShow(t, h, identityID, map[string]string{"HX-Request": "true", "HX-Target": "identity-linked-accounts-section"})
 		assertContains(t, linkedAccounts, `id="identity-linked-accounts-section"`)
 		assertContains(t, linkedAccounts, "github-user-1")
-		assertContains(t, linkedAccounts, "1</td>")
+		assertContains(t, linkedAccounts, "Grants")
+		assertContains(t, body, "?admin=1#identity-entitlements-section")
 		assertNotContains(t, linkedAccounts, "<!doctype html>")
 	})
 }

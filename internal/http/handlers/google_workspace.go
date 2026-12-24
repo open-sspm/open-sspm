@@ -10,6 +10,7 @@ import (
 	"github.com/open-sspm/open-sspm/internal/http/querystate"
 	"github.com/open-sspm/open-sspm/internal/http/viewmodels"
 	"github.com/open-sspm/open-sspm/internal/http/views"
+	identitydomain "github.com/open-sspm/open-sspm/internal/identity"
 )
 
 func (h *Handlers) HandleGoogleWorkspaceUsers(c *echo.Context) error {
@@ -112,7 +113,9 @@ func (h *Handlers) HandleGoogleWorkspaceGroups(c *echo.Context) error {
 	}
 	countsByGroupExternalID := map[string]membershipCounts{}
 	if len(externalIDs) > 0 {
-		rows, err := h.Q.ListGoogleWorkspaceGroupMemberCountsByGroupExternalIDs(ctx, externalIDs)
+		rows, err := h.Q.ListGoogleWorkspaceGroupMemberCountsByGroupExternalIDs(ctx, gen.ListGoogleWorkspaceGroupMemberCountsByGroupExternalIDsParams{
+			GroupExternalIds: externalIDs, SourceName: sourceName,
+		})
 		if err != nil {
 			return h.RenderError(c, err)
 		}
@@ -137,7 +140,12 @@ func (h *Handlers) HandleGoogleWorkspaceGroups(c *echo.Context) error {
 			displayName = externalID
 		}
 		counts := countsByGroupExternalID[externalID]
+		var href string
+		if counts.members > 0 {
+			href = identitydomain.BuildResourceHref(configstore.KindGoogleWorkspace, sourceName, "google_group", externalID)
+		}
 		items = append(items, viewmodels.GoogleWorkspaceGroupListItem{
+			ResourceHref: href,
 			ID:           group.ID,
 			ExternalID:   externalID,
 			Email:        strings.TrimSpace(group.Email),
@@ -163,7 +171,7 @@ func (h *Handlers) HandleGoogleWorkspaceGroups(c *echo.Context) error {
 }
 
 func (h *Handlers) HandleGoogleWorkspaceAccountsNeedingAnchor(c *echo.Context) error {
-	needsAnchor, err := h.buildSourceAccountsNeedingAnchorPage(c, sourceAccountsNeedingAnchorOptions{
+	return h.renderSourceAccountsNeedingAnchor(c, sourceAccountsNeedingAnchorOptions{
 		Title:              "Unlinked Google Workspace Users",
 		BasePath:           "/accounts/needs-anchor/google-workspace",
 		ConnectorName:      "Google Workspace",
@@ -177,13 +185,4 @@ func (h *Handlers) HandleGoogleWorkspaceAccountsNeedingAnchor(c *echo.Context) e
 			return configuredSourceName, nil
 		},
 	})
-	if err != nil {
-		return h.renderSourceAccountsNeedingAnchorError(c, err)
-	}
-
-	data := viewmodels.GoogleWorkspaceAccountsNeedingAnchorViewData{
-		SourceAccountsNeedingAnchorPageData: needsAnchor.PageData,
-	}
-
-	return h.renderListWithHX(c, "google-workspace-needs-anchor-results", views.GoogleWorkspaceAccountsNeedingAnchorPageResults(data), views.GoogleWorkspaceAccountsNeedingAnchorPage(data))
 }

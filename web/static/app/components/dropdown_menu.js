@@ -62,8 +62,20 @@ const init = (el) => {
   };
   trigger.addEventListener("click", onTriggerClick);
 
+  // Return focus before an action opens a dialog. Otherwise the hidden menu
+  // can consume the dialog's Escape key and leave focus on a hidden item.
+  const onItemClick = (event) => {
+    if (!(event.target instanceof Element)) return;
+    const item = event.target.closest('[role="menuitem"]');
+    if (!item || item.matches('[aria-disabled="true"], [disabled]')) return;
+    trigger.focus({ preventScroll: true });
+    close();
+  };
+  popover.addEventListener("click", onItemClick);
+
   const onKeydown = (e) => {
-    if (!isOpen()) return;
+    if (!isOpen() || e.defaultPrevented) return;
+    if (e.target instanceof Element && e.target.closest("dialog[open]") && !el.contains(e.target)) return;
 
     const items = getItems();
     if (items.length === 0) return;
@@ -146,6 +158,7 @@ const init = (el) => {
     doc.removeEventListener("keydown", onKeydown);
     doc.removeEventListener("click", onDocumentClick);
     doc.removeEventListener("osspm:popover", onPopover);
+    popover.removeEventListener("click", onItemClick);
     popover.removeEventListener("mousemove", onMouseMove);
     popover.removeEventListener("mouseleave", onMouseLeave);
   };

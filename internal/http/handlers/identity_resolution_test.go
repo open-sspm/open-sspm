@@ -197,7 +197,10 @@ func TestHandleIdentityResolutionReviewRendersPendingCandidateEvidenceAndActions
 		idStr := strconv.FormatInt(seeded.candidate.ID, 10)
 		body := rec.Body.String()
 		for _, want := range []string{
-			"Pending candidates",
+			"Current identity",
+			"Proposed identity",
+			"Accept and link",
+			"Classify account",
 			"Ambiguous User",
 			"Candidate User",
 			"Provisional User",

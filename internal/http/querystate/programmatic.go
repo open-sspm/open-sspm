@@ -86,7 +86,7 @@ func ParseCredentialsQuery(values url.Values, sources []SourceSelection) Credent
 	}
 	// When the operator lands on /credentials with no scoping at all, default to
 	// non-expired credentials so the page reads as triage of what's still alive.
-	// Expired credentials remain reachable via the "Expired" segment chip.
+	// The All segment and the Expired filter also include expired credentials.
 	// Important: any explicit filter (including expiry_state itself, even when
 	// set to the empty "All" segment value) must opt out of this default to
 	// avoid silently re-scoping user-driven searches and chip clicks.
@@ -204,6 +204,11 @@ func (q CredentialsQuery) Values() url.Values {
 		setIfNotEmpty(values, "sort_by", q.SortBy)
 	}
 	setIfPage(values, q.Page)
+	// An unqualified visit defaults to active. Keep an explicit all-expiry
+	// scope in segment, first-page, and download links.
+	if len(values) == 0 {
+		values.Set("expiry_state", "")
+	}
 	return values
 }
 

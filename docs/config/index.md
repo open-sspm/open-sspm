@@ -1,32 +1,16 @@
 # Configuration
 
-This section covers the main configuration surfaces for Open-SSPM.
+The API and every worker need the same [PostgreSQL database](/config/database). Add a stable key before saving any connector credentials.
 
-## Configuration Methods
+| Setting | When to set it |
+| --- | --- |
+| `DATABASE_URL` | Every process, including migrations. |
+| `CONNECTOR_SECRET_KEY` or `CONNECTOR_SECRET_KEY_FILE` | [Generate a key once](/install/#generate-a-connector-secret-key) and share it across the API and workers. |
+| `AUTH_COOKIE_SECURE` | Use `1` for HTTPS and `0` for local HTTP. See [authentication](/config/authentication). |
 
-Open-SSPM is configured with environment variables. Common ways to provide them are:
+## Supply the settings
 
-1. A local `.env` file for repo-local development
-2. Kubernetes Secrets plus Helm values
-3. Environment variables injected by your container runtime or process supervisor
-
-## Core Configuration
-
-These values matter first:
-
-| Variable | Description | Example |
-|----------|-------------|---------|
-| `DATABASE_URL` | PostgreSQL connection URL | `postgres://user:pass@host:5432/opensspm?sslmode=require` |
-| `CONNECTOR_SECRET_KEY` or `CONNECTOR_SECRET_KEY_FILE` | Base64-encoded 32-byte key used to encrypt stored connector secrets; required before saving connector credentials | `MDEyMzQ1Njc4OWFiY2RlZj...` |
-
-## Configuration Sections
-
-- [Environment Variables Reference](/config/environment-variables) - Process-level settings and defaults
-- [Database Configuration](/config/database) - PostgreSQL setup and migrations
-- [Authentication](/config/authentication) - Login, sessions, cookies, and admin bootstrap
-- [Connectors](/config/connectors/) - IdP and SaaS connector setup
-
-## Quick Configuration Example
+Use a local file, Kubernetes Secrets or variables injected by your runtime. Keep database and connector secrets out of version control.
 
 ### Local `.env`
 
@@ -35,7 +19,7 @@ These values matter first:
 DATABASE_URL=postgres://postgres:postgres@localhost:5432/opensspm?sslmode=disable
 
 # Security
-CONNECTOR_SECRET_KEY=$(openssl rand -base64 32)
+CONNECTOR_SECRET_KEY_FILE=/path/to/connector-key
 
 # Server
 HTTP_ADDR=:8080
@@ -75,8 +59,6 @@ connectorSecret:
 ```
 
 ## First-Time Setup Checklist
-
-After setting configuration:
 
 1. Verify the database connection.
 2. Run migrations.

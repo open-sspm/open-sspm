@@ -171,6 +171,23 @@ func TestParseCredentialsQuery(t *testing.T) {
 	}
 }
 
+func TestCredentialAllSegmentPreservesExpiredRows(t *testing.T) {
+	initial := ParseCredentialsQuery(nil, nil)
+	if initial.ExpiryState != "active" {
+		t.Fatal("unfiltered landing page must default to active credentials")
+	}
+	all := initial.ClearSegments()
+	for _, href := range []string{all.Href(), all.ExportHref(), all.WithPage(2).WithPage(1).Href()} {
+		target, err := url.Parse(href)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := ParseCredentialsQuery(target.Query(), nil); got.ExpiryState != "" || got.HasFilters() {
+			t.Fatalf("following %q narrowed the All segment to %+v", href, got)
+		}
+	}
+}
+
 func TestParseNonNegativeInt(t *testing.T) {
 	cases := []struct {
 		name     string

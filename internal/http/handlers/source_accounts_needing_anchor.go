@@ -9,6 +9,7 @@ import (
 	"github.com/open-sspm/open-sspm/internal/db/gen"
 	"github.com/open-sspm/open-sspm/internal/http/querystate"
 	"github.com/open-sspm/open-sspm/internal/http/viewmodels"
+	"github.com/open-sspm/open-sspm/internal/http/views"
 )
 
 const sourceAccountsNeedingAnchorPerPage = 20
@@ -19,10 +20,6 @@ type sourceAccountNeedsAnchorNameError string
 
 func (e sourceAccountNeedsAnchorNameError) Error() string {
 	return string(e)
-}
-
-type sourceAccountsNeedingAnchorResult struct {
-	PageData viewmodels.SourceAccountsNeedingAnchorPageData
 }
 
 type sourceAccountsNeedingAnchorOptions struct {
@@ -39,11 +36,11 @@ type sourceAccountsNeedingAnchorOptions struct {
 	ResolveSourceName    func(c *echo.Context, configuredSourceName string) (string, error)
 }
 
-func (h *Handlers) buildSourceAccountsNeedingAnchorPage(c *echo.Context, opts sourceAccountsNeedingAnchorOptions) (sourceAccountsNeedingAnchorResult, error) {
+func (h *Handlers) renderSourceAccountsNeedingAnchor(c *echo.Context, opts sourceAccountsNeedingAnchorOptions) error {
 	ctx := c.Request().Context()
 	layout, stateView, err := h.LayoutData(ctx, c, opts.Title)
 	if err != nil {
-		return sourceAccountsNeedingAnchorResult{}, err
+		return h.renderSourceAccountsNeedingAnchorError(c, err)
 	}
 
 	query := querystate.ParseBasicListQuery(opts.BasePath, c.Request().URL.Query(), querystate.BasicListOptions{})
@@ -51,30 +48,38 @@ func (h *Handlers) buildSourceAccountsNeedingAnchorPage(c *echo.Context, opts so
 	configured := stateView.Configured(opts.ConnectorKind)
 	enabled := stateView.Enabled(opts.ConnectorKind)
 	configuredSourceName := stateView.SourceName(opts.ConnectorKind)
+	data := viewmodels.SourceAccountsNeedingAnchorPageData{
+		ConnectorName: opts.ConnectorName,
+		SourceKind:    opts.SourceKind,
+		ResultsID:     strings.ReplaceAll(opts.SourceKind, "_", "-") + "-needs-anchor-results",
+		Query:         query,
+	}
+	render := func() error {
+		return h.renderListWithHX(c, data.ResultsID, views.SourceAccountsNeedingAnchorResults(data), views.SourceAccountsNeedingAnchorPage(data))
+	}
 	if !configured || !enabled || configuredSourceName == "" {
-		return sourceAccountsNeedingAnchorResult{
-			PageData: viewmodels.SourceAccountsNeedingAnchorPageData{
-				PaginatedListPageData: pagination.PageData(layout, 0, opts.unavailableMessage(configured, enabled), opts.EmptyStateHref),
-				Query:                 query,
-				HasUsers:              false,
-			},
-		}, nil
+		msg := opts.unavailableMessage(configured, enabled)
+		if st := stateView.Raw(opts.ConnectorKind); st != nil && st.ConfigError != "" {
+			msg = "Can’t read the saved configuration for " + opts.ConnectorName + "."
+		}
+		data.PaginatedListPageData = pagination.PageData(layout, 0, msg, opts.EmptyStateHref)
+		return render()
 	}
 
 	sourceName, err := opts.resolveSourceName(c, configuredSourceName)
 	if err != nil {
-		return sourceAccountsNeedingAnchorResult{}, err
+		return h.renderSourceAccountsNeedingAnchorError(c, err)
 	}
 
 	totalCount, err := h.countSourceAccountsNeedingAnchor(ctx, opts, sourceName, query.Q)
 	if err != nil {
-		return sourceAccountsNeedingAnchorResult{}, err
+		return h.renderSourceAccountsNeedingAnchorError(c, err)
 	}
 
 	pagination = newPaginatedListState(totalCount, query.Page, sourceAccountsNeedingAnchorPerPage)
 	users, err := h.listSourceAccountsNeedingAnchor(ctx, opts, sourceName, query.Q, pagination.Offset(), sourceAccountsNeedingAnchorPerPage)
 	if err != nil {
-		return sourceAccountsNeedingAnchorResult{}, err
+		return h.renderSourceAccountsNeedingAnchorError(c, err)
 	}
 
 	emptyState := opts.SyncedEmptyState
@@ -82,14 +87,11 @@ func (h *Handlers) buildSourceAccountsNeedingAnchorPage(c *echo.Context, opts so
 		emptyState = opts.FilteredEmptyState
 	}
 
-	return sourceAccountsNeedingAnchorResult{
-		PageData: viewmodels.SourceAccountsNeedingAnchorPageData{
-			PaginatedListPageData: pagination.PageData(layout, len(users), emptyState, opts.EmptyStateHref),
-			Users:                 users,
-			Query:                 query,
-			HasUsers:              len(users) > 0,
-		},
-	}, nil
+	data.PaginatedListPageData = pagination.PageData(layout, len(users), emptyState, opts.EmptyStateHref)
+	data.SourceName = sourceName
+	data.Users = users
+	data.HasUsers = len(users) > 0
+	return render()
 }
 
 func (h *Handlers) countSourceAccountsNeedingAnchor(ctx context.Context, opts sourceAccountsNeedingAnchorOptions, sourceName, query string) (int64, error) {

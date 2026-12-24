@@ -70,8 +70,8 @@ func (h *Handlers) HandleSettings(c *echo.Context) error {
 
 	data := viewmodels.SettingsViewData{
 		Layout:                layout,
-		SyncInterval:          h.Cfg.SyncInterval.String(),
-		SyncDiscoveryInterval: h.Cfg.SyncDiscoveryInterval.String(),
+		SyncInterval:          formatDuration(h.Cfg.SyncInterval),
+		SyncDiscoveryInterval: formatDuration(h.Cfg.SyncDiscoveryInterval),
 		SyncDiscoveryEnabled:  h.Cfg.SyncDiscoveryEnabled,
 		ResyncEnabled:         h.Syncer != nil,
 		ResyncBanner:          banner,
@@ -437,7 +437,7 @@ func (h *Handlers) handleConnectorAuthoritativeToggle(c *echo.Context, kind stri
 		if isHX(c) {
 			setHXToast(c, viewmodels.ToastViewData{
 				Category:    "error",
-				Title:       "Authoritative source unavailable",
+				Title:       "Identity source unavailable",
 				Description: "Check the connector configuration and try again.",
 			})
 			data, dataErr := h.buildConnectorsViewData(ctx, c, "", "", nil)
@@ -448,7 +448,7 @@ func (h *Handlers) handleConnectorAuthoritativeToggle(c *echo.Context, kind stri
 		}
 		return h.renderConnectorsPage(c, kind, "", &viewmodels.ConnectorAlert{
 			Class:   "alert-error",
-			Title:   "Authoritative source unavailable",
+			Title:   "Identity source unavailable",
 			Message: "Check the connector configuration and try again.",
 		})
 	}
@@ -553,9 +553,13 @@ func (h *Handlers) buildConnectorsViewData(ctx context.Context, c *echo.Context,
 		authoritativeBySource[sourceKey(source.SourceKind, source.SourceName)] = source.IsAuthoritative
 	}
 
-	var data viewmodels.ConnectorsViewData
+	data := viewmodels.ConnectorsViewData{UnreadableEnabled: make(map[string]bool)}
 
 	for _, state := range states {
+		if state.ConfigError != "" {
+			data.UnreadableEnabled[state.Definition.Kind()] = state.Enabled
+			continue
+		}
 		switch state.Definition.Kind() {
 		case configstore.KindOkta:
 			if cfg, ok := state.Config.(configstore.OktaConfig); ok {
@@ -711,7 +715,6 @@ func (h *Handlers) buildConnectorsViewData(ctx context.Context, c *echo.Context,
 					TokenMasked:         configstore.MaskSecret(cfg.Token),
 					HasToken:            cfg.Token != "",
 					AppRoleMountPath:    cfg.AppRoleMountPath,
-					AppRoleRoleID:       cfg.AppRoleRoleID,
 					HasAppRoleRoleID:    cfg.AppRoleRoleID != "",
 					AppRoleSecretMasked: configstore.MaskSecret(cfg.AppRoleSecretID),
 					HasAppRoleSecretID:  cfg.AppRoleSecretID != "",
@@ -738,8 +741,62 @@ func (h *Handlers) buildConnectorsViewData(ctx context.Context, c *echo.Context,
 	data.Alert = alert
 	data.SavedName = savedName
 	data.OpenKind = openKind
+	if alert != nil && c.Request().Method == http.MethodPost && NormalizeConnectorKind(strings.Trim(c.Param("*"), "/")) == openKind {
+		restoreConnectorDraft(c, &data)
+	}
 
 	return data, nil
+}
+
+// Keep only the submitted settings an admin can safely see in the dialog.
+// Masks and Has* indicators continue to describe the persisted credentials.
+func restoreConnectorDraft(c *echo.Context, data *viewmodels.ConnectorsViewData) {
+	switch data.OpenKind {
+	case configstore.KindOkta:
+		draft := readOktaConfigUpdate(c)
+		data.Okta.Domain = draft.Domain
+		data.Okta.DiscoveryEnabled = draft.DiscoveryEnabled
+		data.Okta.EventInboxMode = draft.EventInboxMode
+		data.Okta.EventHookEnabled = draft.EventHookEnabled
+		data.Okta.EventBridgeEnabled = draft.EventBridgeEnabled
+	case configstore.KindGoogleWorkspace:
+		draft := readGoogleWorkspaceConfigUpdate(c)
+		data.GoogleWorkspace.CustomerID = draft.CustomerID
+		data.GoogleWorkspace.PrimaryDomain = draft.PrimaryDomain
+		data.GoogleWorkspace.DelegatedAdminEmail = draft.DelegatedAdminEmail
+		data.GoogleWorkspace.AuthType = draft.AuthType
+		data.GoogleWorkspace.ServiceAccountEmail = draft.ServiceAccountEmail
+		data.GoogleWorkspace.DiscoveryEnabled = draft.DiscoveryEnabled
+	case configstore.KindEntra:
+		draft := readEntraConfigUpdate(c)
+		data.Entra.TenantID = draft.TenantID
+		data.Entra.ClientID = draft.ClientID
+		data.Entra.DiscoveryEnabled = draft.DiscoveryEnabled
+	case configstore.KindGitHub:
+		draft := readGitHubConfigUpdate(c)
+		data.GitHub.Org = draft.Org
+		data.GitHub.APIBase = draft.APIBase
+		data.GitHub.Enterprise = draft.Enterprise
+		data.GitHub.SCIMEnabled = draft.SCIMEnabled
+	case configstore.KindDatadog:
+		data.Datadog.Site = readDatadogConfigUpdate(c).Site
+	case configstore.KindAWSIdentityCenter:
+		draft := readAWSIdentityCenterConfigUpdate(c)
+		data.AWSIdentityCenter.Region = draft.Region
+		data.AWSIdentityCenter.Name = draft.Name
+		data.AWSIdentityCenter.AuthType = draft.AuthType
+		data.AWSIdentityCenter.InstanceARN = draft.InstanceARN
+		data.AWSIdentityCenter.IdentityStoreID = draft.IdentityStoreID
+	case configstore.KindVault:
+		draft := readVaultConfigUpdate(c)
+		data.Vault.Address = draft.Address
+		data.Vault.Namespace = draft.Namespace
+		data.Vault.Name = draft.Name
+		data.Vault.AuthType = draft.AuthType
+		data.Vault.AppRoleMountPath = draft.AppRoleMountPath
+		data.Vault.ScanAuthRoles = draft.ScanAuthRoles
+		data.Vault.TLSSkipVerify = draft.TLSSkipVerify
+	}
 }
 
 func connectorAlert(err error) *viewmodels.ConnectorAlert {
@@ -853,7 +910,7 @@ func (h *Handlers) authoritativeSourceName(ctx context.Context, kind string) (st
 		}
 		sourceName := strings.TrimSpace(oktaCfg.Normalized().Domain)
 		if sourceName == "" {
-			sourceName = "okta"
+			return "", errors.New("configure the Okta domain before using it as an identity source")
 		}
 		return sourceName, nil
 	case configstore.KindEntra:

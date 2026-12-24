@@ -2,12 +2,18 @@
 
 Open-SSPM includes built-in email/password authentication with server-side sessions stored in PostgreSQL.
 
-## How Authentication Works
+## First admin user
 
-1. A user signs in with email and password.
-2. Open-SSPM verifies the credentials against `auth_users`.
-3. A server-side session is created and referenced by a cookie.
-4. Subsequent requests use that session for authentication.
+After migrations, run the following command and enter your password at the prompt.
+
+```bash
+go run ./cmd/open-sspm admin users bootstrap-admin \
+  --email admin@example.com
+```
+
+For Kubernetes, use the [Helm bootstrap hook](/install/kubernetes#_3-bootstrap-the-first-admin-user) with an existing Secret.
+
+`bootstrap-admin` creates the first admin user and exits successfully if an admin already exists.
 
 ## Cookie and Session Security
 
@@ -17,8 +23,8 @@ Controls whether session and CSRF cookies require HTTPS.
 
 | Value | Behavior |
 |-------|----------|
-| `0` | Cookies work over HTTP |
-| `1` | Cookies require HTTPS |
+| `0` | Local development over HTTP |
+| `1` | HTTPS, including deployments behind a TLS proxy |
 
 ```bash
 AUTH_COOKIE_SECURE=1
@@ -43,39 +49,25 @@ TRUSTED_PROXY_CIDRS=35.191.0.0/16,130.211.0.0/22
 
 By default, private, link-local, and loopback ranges are trusted.
 
-## Creating Users
+## How sessions work
 
-### First Admin User
+1. A user signs in with email and password.
+2. Open-SSPM verifies the credentials against `auth_users`.
+3. A server-side session is created and referenced by a cookie.
+4. Subsequent requests use that session for authentication.
 
-Repo-local example:
-
-```bash
-printf '%s\n' 'change-me-now' | go run ./cmd/open-sspm admin users bootstrap-admin \
-  --email admin@example.com \
-  --password-stdin
-```
-
-Kubernetes example:
-
-```yaml
-bootstrapAdmin:
-  enabled: true
-  existingSecret:
-    name: open-sspm-admin
-```
-
-`bootstrap-admin` creates the first admin user and exits successfully if an admin already exists.
+## Team access
 
 ### Additional Users
 
-Create and manage additional users in **Settings → Users**.
+Create and manage additional users in **Team members**.
 
 Admins can:
 
 - Create users
 - Change roles
 - Reset other users' passwords
-- Disable or delete users
+- Delete other accounts
 
 ### Development Mode
 
@@ -135,7 +127,7 @@ Wait for the limiter to refill, then retry. Repeated bad credentials will contin
 
 Preferred recovery paths:
 
-1. Sign in as another admin and reset the password in **Settings → Users**
+1. Sign in as another admin and reset the password in **Team members**
 2. If no admin can sign in, recover directly in Postgres against the `auth_users` table, then sign in again
 
 There is no built-in email-based password reset flow in the current application.
