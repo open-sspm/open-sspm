@@ -70,13 +70,13 @@ templ ConnectedAppsPageResults(data viewmodels.ConnectedAppsViewData) {
 									<div class="text-xs text-muted-foreground" hx-disable>{ item.TicketRef }</div>
 								}
 							</td>
-							<td data-label="Assigned owner" class="lg:py-3 lg:pr-3">
+							<td data-label="Governance owner" class="lg:py-3 lg:pr-3">
 								@governanceOwner(item.GovernanceOwner, item.GovernanceOwnerEmail)
 								if item.LikelyOwnerCount > 0 {
 									<div class="text-xs text-muted-foreground">{ FormatInt(item.LikelyOwnerCount) }{ pluralizeSuffix(item.LikelyOwnerCount," likely owner"," likely owners") }</div>
 								}
 							</td>
-							<td data-label="Active grants" class="lg:py-3 tabular-nums">{ FormatInt(item.GrantCount) }</td>
+							<td data-label="Grants" class="lg:py-3 tabular-nums">{ FormatInt(item.GrantCount) }</td>
 							<td data-label="Evidence" class="lg:py-3">
 								<details>
 									<summary class="osspm-disclosure text-muted-foreground hover:text-foreground">{ HumanizeAppAssetEvidenceConfidence(item.EvidenceConfidence) }</summary>
@@ -110,7 +110,7 @@ templ governanceOwner(name, email string) {
 	if CopyableValue(name) {
 		<div hx-disable>{ name }</div>
 		if CopyableValue(email) && email != name {
-			<div class="text-xs text-muted-foreground" hx-disable>{ email }</div>
+			<div class="text-xs text-muted-foreground" hx-disable>@breakableText(email)</div>
 		}
 	} else {
 		<span class="text-muted-foreground">Unassigned</span>
@@ -149,7 +149,7 @@ templ ConnectedAppShowBody(data viewmodels.ConnectedAppShowViewData) {
 		{{ app := data.App }}
 		<div class="mx-auto max-w-6xl space-y-7 text-sm wrap-anywhere">
 			<header class="space-y-3 border-b pb-5">
-				<a class="text-xs text-muted-foreground hover:underline" href={ (querystate.ConnectedAppsQuery{}).Href() }>← OAuth apps</a>
+				<a class="inline-block text-xs text-muted-foreground hover:underline" href={ (querystate.ConnectedAppsQuery{}).Href() }>← OAuth apps</a>
 				<div class="flex min-w-0 items-start gap-3">
 					@ProductIcon(app.DisplayName, app.ExternalID, app.SourceKind, "size-10")
 					<div class="min-w-0 space-y-1">

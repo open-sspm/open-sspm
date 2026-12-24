@@ -54,11 +54,11 @@ templ AppsPageResults(data viewmodels.AppsViewData) {
 								if showStatus {
 									<th class="w-28 px-3 text-left">Status</th>
 								}
-								<th class="w-40 px-3 text-left">Sign-on</th>
+								<th class="w-28 px-3 text-left xl:w-40">Sign-on</th>
 								if showIntegration {
-									<th class="w-48 px-3 text-left">Provider</th>
+									<th class="w-40 px-3 text-left xl:w-48">Provider</th>
 								}
-								<th class="w-36 pl-3 text-right">Assignments</th>
+								<th class="w-44 pl-3 text-right">Assignments</th>
 							</tr>
 						</thead>
 						<tbody>
@@ -120,7 +120,7 @@ templ AppRowDesktop(app viewmodels.AppListItem, isAdmin bool, csrfToken string, 
 				}
 			</td>
 		}
-		<td class="py-3 pl-3 text-right text-sm text-muted-foreground">
+		<td class="py-3 pl-3 text-right text-sm whitespace-nowrap text-muted-foreground">
 			<span aria-hidden="true">View assignments →</span>
 		</td>
 	</tr>
@@ -134,8 +134,8 @@ templ AppRowMobile(app viewmodels.AppListItem, isAdmin bool, csrfToken string, s
 		>
 			@ProductIcon(app.Label, app.Name, "", "size-8")
 			<span class="min-w-0 flex-1">
-				<span class="flex items-center gap-2">
-					<span class="truncate text-sm font-medium text-foreground">{ app.Label }</span>
+				<span class="flex items-start gap-2">
+					<span class="min-w-0 text-sm wrap-anywhere font-medium text-foreground">{ app.Label }</span>
 					if showStatus {
 						<span class={ "ml-auto inline-flex shrink-0 items-center gap-1 text-xs", StatusTextClass(app.Status) }>
 							<span class={ "h-1.5 w-1.5 rounded-full", AppStatusDotClass(app.Status) }></span>

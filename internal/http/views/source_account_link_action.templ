@@ -57,13 +57,15 @@ templ SourceAccountsNeedingAnchorResults(data viewmodels.SourceAccountsNeedingAn
 						<div class="min-w-0 wrap-anywhere">
 							<h2 class="font-medium" hx-disable>
 								if data.SourceKind == "github" || account.DisplayName == "" {
-									{ account.ExternalID }
+									@breakableText(account.ExternalID)
 								} else {
-									{ account.DisplayName }
+									@breakableText(account.DisplayName)
 								}
 							</h2>
 							if account.Email != "" && account.Email != account.DisplayName && account.Email != account.ExternalID {
-								<p hx-disable>{ account.Email }</p>
+								<p hx-disable>
+									@breakableText(account.Email)
+								</p>
 							} else if account.Email == "" {
 								<p class="text-muted-foreground">Email unavailable</p>
 							}
@@ -71,11 +73,15 @@ templ SourceAccountsNeedingAnchorResults(data viewmodels.SourceAccountsNeedingAn
 						<div class="min-w-0 text-muted-foreground wrap-anywhere">
 							if data.SourceKind == "github" {
 								if account.DisplayName != account.ExternalID {
-									<span hx-disable>{ account.DisplayName }</span>
+									<span hx-disable>
+										@breakableText(account.DisplayName)
+									</span>
 								}
 							} else if account.DisplayName != "" && account.ExternalID != account.DisplayName {
 								<div class="flex items-center gap-1">
-									<code class="min-w-0 text-xs" hx-disable>{ account.ExternalID }</code>
+									<code class="min-w-0 text-xs" hx-disable>
+										@breakableText(account.ExternalID)
+									</code>
 									@CopyTextButton(account.ExternalID, "Copy provider ID")
 								</div>
 							}
@@ -142,7 +148,9 @@ templ LinkMatches(data viewmodels.LinkTargetsViewData) {
 								<span class="text-muted-foreground">#{ FormatInt64(target.ID) } · { HumanizeIdentityType(target.Kind) }</span>
 							</span>
 							if target.PrimaryEmail != "" && target.PrimaryEmail != target.DisplayName {
-								<span class="block">{ target.PrimaryEmail }</span>
+								<span class="block">
+									@breakableText(target.PrimaryEmail)
+								</span>
 							}
 							<span class="block text-xs text-muted-foreground">{ HumanizeConnectorKind(target.SourceKind) } · { target.SourceName } · { target.ExternalID }</span>
 						</span>

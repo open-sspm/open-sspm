@@ -7,8 +7,13 @@ import { register } from "./registry.js";
 
 const init = (el) => {
   const input = el.querySelector("header input");
+  if (!input) return;
+
+  // The preserved input may now belong to a new menu or an empty response.
+  input.removeAttribute("aria-activedescendant");
+  input.removeAttribute("aria-controls");
   const menu = el.querySelector('[role="menu"]');
-  if (!input || !menu) return;
+  if (!menu) return;
 
   const getItems = () =>
     Array.from(
@@ -17,11 +22,13 @@ const init = (el) => {
       ),
     );
 
-  let activeItem = null;
+  if (menu.id) input.setAttribute("aria-controls", menu.id);
+  let activeItem = menu.querySelector("[data-command-active]");
 
   const clearActive = () => {
     if (activeItem) {
-      activeItem.classList.remove("active");
+      activeItem.removeAttribute("data-command-active");
+      input.removeAttribute("aria-activedescendant");
       activeItem = null;
     }
   };
@@ -30,11 +37,23 @@ const init = (el) => {
     clearActive();
     if (!item) return;
     activeItem = item;
-    activeItem.classList.add("active");
+    // HTMX restores the class list for repeated result IDs after the swap.
+    activeItem.setAttribute("data-command-active", "");
+    if (item.id) input.setAttribute("aria-activedescendant", item.id);
     activeItem.scrollIntoView({ block: "nearest" });
   };
 
   const filterItems = () => {
+    // HTMX preserves the input while results load. Disable links that still
+    // point to the previous query, including the fallback search actions.
+    if (menu.hasAttribute("data-command-query")) {
+      const query = input.value.trim();
+      menu.inert = query !== menu.dataset.commandQuery;
+      menu.hidden = menu.inert && !query;
+      setActive(menu.inert ? null : getItems()[0]);
+      return;
+    }
+
     const query = input.value.trim().toLowerCase();
     const items = menu.querySelectorAll("[data-filter]");
 
@@ -56,6 +75,7 @@ const init = (el) => {
   };
 
   const handleKeydown = (e) => {
+    if (e.isComposing || menu.inert) return;
     const items = getItems();
     if (items.length === 0) return;
 
@@ -99,11 +119,15 @@ const init = (el) => {
 
   input.addEventListener("input", filterItems);
   input.addEventListener("keydown", handleKeydown);
+  filterItems();
 
   return () => {
     input.removeEventListener("input", filterItems);
     input.removeEventListener("keydown", handleKeydown);
-    clearActive();
+    if (el.contains(input)) {
+      input.removeAttribute("aria-controls");
+      clearActive();
+    }
   };
 };
 

@@ -26,14 +26,16 @@ templ oktaAccountShowHeader(data viewmodels.SourceAccountShowViewData) {
 				if data.Account.DisplayName != "" {
 					{ data.Account.DisplayName }
 				} else if data.Account.Email != "" {
-					{ data.Account.Email }
+					@breakableText(data.Account.Email)
 				} else {
 					{ data.Account.ExternalID }
 				}
 			</h1>
 			if data.Account.Email != "" && data.Account.DisplayName != "" && data.Account.DisplayName != data.Account.Email {
 				<div class="flex items-center gap-1">
-					<span class="min-w-0 select-text wrap-anywhere" hx-disable>{ data.Account.Email }</span>
+					<span class="min-w-0 select-text wrap-anywhere" hx-disable>
+						@breakableText(data.Account.Email)
+					</span>
 					@CopyTextButton(data.Account.Email, "Copy email")
 				</div>
 			}
@@ -111,7 +113,7 @@ templ oktaAccountShowAssignments(section *viewmodels.OktaInspectorSection) {
 						</p>
 						if len(a.Attributes) > 0 {
 							<details>
-								<summary class="cursor-pointer">Attributes ({ FormatInt(len(a.Attributes)) })</summary>
+								<summary class="osspm-disclosure">Attributes ({ FormatInt(len(a.Attributes)) })</summary>
 								for _, attribute := range a.Attributes {
 									<p class="text-muted-foreground">{ attribute.Text }</p>
 								}
@@ -140,25 +142,25 @@ templ oktaAccountShowAssignments(section *viewmodels.OktaInspectorSection) {
 					<tbody>
 						for _, a := range section.Assignments {
 							<tr class="group" data-row-href={ a.AppHref }>
-								<td class="pr-3">
+								<td>
 									<div class="flex min-w-0 items-center gap-3">
 										@ProductIcon(a.AppLabel, a.AppName, "", "size-8")
 										<span class="min-w-0 flex-1">
 											if a.AppHref != "" {
-												<a class="osspm-truncate font-medium text-foreground no-underline hover:underline" href={ a.AppHref } title={ a.AppLabel }>{ a.AppLabel }</a>
+												<a class="block font-medium text-foreground no-underline hover:underline" href={ a.AppHref }>{ a.AppLabel }</a>
 											} else {
-												<span class="osspm-truncate font-medium text-foreground" title={ a.AppLabel }>{ a.AppLabel }</span>
+												<span class="block font-medium text-foreground">{ a.AppLabel }</span>
 											}
 											if a.AppName != "" && a.AppName != a.AppLabel {
-												<span class="osspm-truncate text-xs text-muted-foreground/70" title={ a.AppName }>{ a.AppName }</span>
+												<span class="block text-xs text-muted-foreground/70">{ a.AppName }</span>
 											}
 										</span>
 									</div>
 								</td>
-								<td class="px-3">
+								<td>
 									<span class="osspm-cell-primary font-normal text-muted-foreground">{ a.AssignedVia }</span>
 									if a.AssignedVia == "Group" && len(a.Groups) > 0 {
-										<span class="osspm-cell-secondary truncate" title={ a.Groups[0] }>
+										<span class="osspm-cell-secondary">
 											{ a.Groups[0] }
 											if len(a.Groups) > 1 {
 												<span class="text-muted-foreground/50">{ " +" }{ FormatInt(len(a.Groups) - 1) }</span>
@@ -166,17 +168,17 @@ templ oktaAccountShowAssignments(section *viewmodels.OktaInspectorSection) {
 										</span>
 									}
 								</td>
-								<td class="px-3">
+								<td>
 									if len(a.Attributes) > 0 {
-										<span class="osspm-cell-primary truncate font-normal text-muted-foreground" title={ a.Attributes[0].Text }>{ a.Attributes[0].Text }</span>
+										<span class="osspm-cell-primary font-normal text-muted-foreground">{ a.Attributes[0].Text }</span>
 										if len(a.Attributes) > 1 {
 											<span class="osspm-cell-secondary">
-												{ "+" }{ FormatInt(len(a.Attributes) - 1) }{ " attributes" }
+												{ "+" }{ FormatInt(len(a.Attributes) - 1) }{ " more" }
 											</span>
 										}
 									}
 								</td>
-								<td class="pl-3 text-right align-middle">
+								<td class="text-right align-middle">
 									if a.AppHref != "" {
 										@IconChevronRight("inline-block h-3.5 w-3.5 text-muted-foreground/30 transition-colors group-hover:text-muted-foreground")
 									}

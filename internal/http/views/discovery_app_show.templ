@@ -57,10 +57,10 @@ templ DiscoveryAppShowBody(data viewmodels.DiscoveryAppShowViewData) {
 						if CopyableValue(data.App.Owner) || CopyableValue(data.App.ReviewOwner) || data.App.FollowUpDueDate.Label!="" {
 							<div class="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
 								if CopyableValue(data.App.Owner) {
-									<span hx-disable>App owner · { data.App.Owner }</span>
+									<span hx-disable>App owner · @breakableText(data.App.Owner)</span>
 								}
 								if CopyableValue(data.App.ReviewOwner) {
-									<span hx-disable>Reviewer · { data.App.ReviewOwner }</span>
+									<span hx-disable>Reviewer · @breakableText(data.App.ReviewOwner)</span>
 								}
 								if data.App.FollowUpDueDate.Label!="" {
 									<span class={ templ.KV("text-destructive", data.App.IsFollowUpOverdue) }>{ DiscoveryFollowUpLabel(data.App.FollowUpDueDate.Label,data.App.IsFollowUpOverdue) }</span>
@@ -78,7 +78,7 @@ templ DiscoveryAppShowBody(data viewmodels.DiscoveryAppShowViewData) {
 				</div>
 				if data.App.PrimaryDomain != "" || data.App.VendorName != "" || data.App.SuggestedBusinessCriticality != "" || data.App.SuggestedDataClassification != "" {
 					<dl class="grid gap-x-6 gap-y-3 pt-2 sm:grid-cols-2 lg:grid-cols-6">
-						@discoveryAppShowFact("Domain", data.App.PrimaryDomain, "lg:col-span-2", "break-all")
+						@discoveryAppShowFact("Domain", data.App.PrimaryDomain, "lg:col-span-2", "wrap-anywhere")
 						@discoveryAppShowFact("Vendor", data.App.VendorName, "lg:col-span-1", "break-words")
 						@discoveryAppShowFact("Suggested business criticality", HumanizeBusinessCriticality(data.App.SuggestedBusinessCriticality), "lg:col-span-2", "break-words")
 						@discoveryAppShowFact("Suggested data class", HumanizeDataClassification(data.App.SuggestedDataClassification), "lg:col-span-1", "break-words")
@@ -214,14 +214,20 @@ templ DiscoveryAppShowBody(data viewmodels.DiscoveryAppShowViewData) {
 									<tr>
 										<td data-label="Source">
 											<div class="break-words">{ HumanizeConnectorKind(source.SourceKind) }</div>
-											<div class="text-xs text-muted-foreground break-all" hx-disable>{ source.SourceName }</div>
+											<div class="text-xs text-muted-foreground wrap-anywhere" hx-disable>
+												@breakableText(source.SourceName)
+											</div>
 										</td>
-										<td data-label="Observed" class="tabular-nums">{ source.LastObservedAt.Label }</td>
+										<td data-label="Last observed" class="tabular-nums">{ source.LastObservedAt.Label }</td>
 										<td data-label="Source app">
 											<div class="break-words" hx-disable>{ source.SourceAppName }</div>
-											<div class="text-xs text-muted-foreground break-all" hx-disable>{ source.SourceAppID }</div>
+											<div class="text-xs text-muted-foreground wrap-anywhere" hx-disable>
+												@breakableText(source.SourceAppID)
+											</div>
 										</td>
-										<td data-label="Domain" class="wrap-anywhere" hx-disable>{ source.SourceAppDomain }</td>
+										<td data-label="Domain" class="wrap-anywhere" hx-disable>
+											@breakableText(source.SourceAppDomain)
+										</td>
 									</tr>
 								}
 							</tbody>
@@ -245,19 +251,25 @@ templ DiscoveryAppShowBody(data viewmodels.DiscoveryAppShowViewData) {
 								<tr>
 									<th scope="col">Actor</th>
 									<th scope="col">Last observed</th>
-									<th scope="col">Events</th>
-									<th scope="col">Email</th>
-									<th scope="col">External ID</th>
+									<th scope="col" class="lg:w-[10%]">Events</th>
+									<th scope="col" class="lg:w-[30%]">Email</th>
+									<th scope="col" class="lg:w-[24%]">External ID</th>
 								</tr>
 							</thead>
 							<tbody>
 								for _, actor := range data.TopActors {
 									<tr>
-										<td data-label="Actor" class="break-words" hx-disable>{ actor.ActorLabel }</td>
-										<td data-label="Observed" class="tabular-nums">{ actor.LastObservedAt.Label }</td>
+										<td data-label="Actor" class="break-words" hx-disable>
+											@breakableText(actor.ActorLabel)
+										</td>
+										<td data-label="Last observed" class="tabular-nums">{ actor.LastObservedAt.Label }</td>
 										<td data-label="Events" class="tabular-nums"><span class="osspm-plain-value">{ FormatInt64(actor.EventCount) }</span></td>
-										<td data-label="Email" class="wrap-anywhere" hx-disable>{ actor.ActorEmail }</td>
-										<td data-label="External ID" class="wrap-anywhere" hx-disable>{ actor.ActorExternalID }</td>
+										<td data-label="Email" class="wrap-anywhere" hx-disable>
+											@breakableText(actor.ActorEmail)
+										</td>
+										<td data-label="External ID" class="wrap-anywhere" hx-disable>
+											@breakableText(actor.ActorExternalID)
+										</td>
 									</tr>
 								}
 							</tbody>
@@ -290,7 +302,9 @@ templ DiscoveryAppShowBody(data viewmodels.DiscoveryAppShowViewData) {
 								for _, event := range data.Events {
 									<tr>
 										<td data-label="Observed" class="tabular-nums">{ event.ObservedAt.Label }</td>
-										<td data-label="Actor" class="break-words">{ event.Actor }</td>
+										<td data-label="Actor" class="break-words">
+											@breakableText(event.Actor)
+										</td>
 										<td data-label="Signal" class="tabular-nums"><span class="text-sm font-medium">{ HumanizeDiscoverySignalKind(event.SignalKind) }</span></td>
 										<td data-label="Source app" class="break-words">{ event.SourceApp }</td>
 										<td data-label="Scopes" class="text-muted-foreground break-words">{ event.ScopesSummary }</td>

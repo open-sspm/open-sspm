@@ -45,15 +45,15 @@ func LoginPage(data viewmodels.LoginViewData) templ.Component {
 				return templ_7745c5c3_Err
 			}
 			if data.SetupRequired {
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 2, "<div class=\"space-y-5\"><h1 class=\"text-2xl font-semibold tracking-tight\">Create the first admin</h1><p class=\"text-sm text-muted-foreground\">Run this command on the server with your email address. Then return here to sign in.</p>")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 2, "<div class=\"space-y-5\"><h1 class=\"text-2xl font-semibold tracking-tight\">Create the first admin</h1><p class=\"text-sm text-muted-foreground\">Run this command on the server with your email address. Then return here to sign in.</p><div class=\"flex min-w-0 items-center gap-1 text-xs text-muted-foreground\"><code class=\"min-w-0 wrap-anywhere\">open-sspm admin users <span class=\"whitespace-nowrap\">bootstrap-admin</span> <span class=\"whitespace-nowrap\">--email</span> you@example.com</code>")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				templ_7745c5c3_Err = externalIdentifier("open-sspm admin users bootstrap-admin --email you@example.com", "Copy admin setup command").Render(ctx, templ_7745c5c3_Buffer)
+				templ_7745c5c3_Err = CopyTextButton("open-sspm admin users bootstrap-admin --email you@example.com", "Copy admin setup command").Render(ctx, templ_7745c5c3_Buffer)
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 3, "<details class=\"space-y-2 text-sm\"><summary class=\"osspm-disclosure font-medium\">Local development</summary><p class=\"text-muted-foreground\">For a local test instance, set <code>DEV_SEED_ADMIN=1</code> before starting the server.</p></details> <a class=\"btn-outline\" href=\"/login\">Return to sign in</a></div>")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 3, "</div><details class=\"space-y-2 text-sm\"><summary class=\"osspm-disclosure font-medium\">Local development</summary><p class=\"text-muted-foreground\">For a local test instance, set <code>DEV_SEED_ADMIN=1</code> before starting the server.</p></details> <a class=\"btn-outline\" href=\"/login\">Return to sign in</a></div>")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
@@ -128,7 +128,7 @@ func LoginForm(data viewmodels.LoginViewData) templ.Component {
 				var templ_7745c5c3_Var5 string
 				templ_7745c5c3_Var5, templ_7745c5c3_Err = templ.JoinStringErrs(data.ErrorMessage)
 				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `login.templ`, Line: 39, Col: 26}
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `login.templ`, Line: 42, Col: 26}
 				}
 				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var5))
 				if templ_7745c5c3_Err != nil {
@@ -186,7 +186,7 @@ func LoginForm(data viewmodels.LoginViewData) templ.Component {
 		var templ_7745c5c3_Var6 string
 		templ_7745c5c3_Var6, templ_7745c5c3_Err = templruntime.NewAttributeExpression(data.Next).Resolve(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `login.templ`, Line: 51, Col: 53}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `login.templ`, Line: 54, Col: 53}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var6)
 		if templ_7745c5c3_Err != nil {
@@ -199,7 +199,7 @@ func LoginForm(data viewmodels.LoginViewData) templ.Component {
 		var templ_7745c5c3_Var7 string
 		templ_7745c5c3_Var7, templ_7745c5c3_Err = templruntime.NewAttributeExpression(data.Email).Resolve(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `login.templ`, Line: 54, Col: 102}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `login.templ`, Line: 57, Col: 102}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var7)
 		if templ_7745c5c3_Err != nil {

@@ -48,7 +48,7 @@ templ appAssetShowHeader(a viewmodels.AppAssetSummaryView) {
 					<h1 class="text-2xl font-semibold leading-tight tracking-tight break-words md:text-3xl" hx-disable>{ a.DisplayName }</h1>
 					if a.ExternalID != "" {
 						<div class="flex min-w-0 items-center gap-2">
-							<p class="font-mono text-xs text-muted-foreground break-all" hx-disable>{ a.ExternalID }</p>
+							<p class="font-mono text-xs text-muted-foreground wrap-anywhere" hx-disable>{ a.ExternalID }</p>
 							@CopyTextButton(a.ExternalID, "Copy external ID")
 						</div>
 					}
@@ -118,17 +118,17 @@ templ assetOwnerList(owners []viewmodels.AppAssetOwnerItem) {
 	<ul class="divide-y border-y text-sm wrap-anywhere">
 		for _, owner := range owners {
 			<li class="grid gap-x-4 gap-y-1 py-3 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] md:items-baseline">
-				<div>
+				<div class="flex min-w-0 flex-wrap items-baseline gap-x-2">
 					if owner.OwnerIdentityHref != "" {
 						<a class="font-medium hover:underline" href={ owner.OwnerIdentityHref }><span hx-disable>{ owner.OwnerDisplayName }</span></a>
 					} else {
 						<span class="font-medium" hx-disable>{ owner.OwnerDisplayName }</span>
 					}
-					<span class="ml-1 text-xs text-muted-foreground">{ humanizeToken(owner.OwnerKind) }</span>
+					<span class="text-xs text-muted-foreground">{ humanizeToken(owner.OwnerKind) }</span>
 				</div>
 				<div class="text-muted-foreground" hx-disable>
 					if CopyableValue(owner.OwnerEmail) && owner.OwnerEmail != owner.OwnerDisplayName {
-						{ owner.OwnerEmail }
+						@breakableText(owner.OwnerEmail)
 					}
 				</div>
 				if CopyableValue(owner.OwnerExternalID) {
@@ -155,13 +155,13 @@ templ appAssetShowCredentials(data viewmodels.AppAssetShowViewData) {
 				<table class="osspm-records w-full text-sm">
 					<thead>
 						<tr class="border-b border-border/60 text-left">
-							<th scope="col" class="py-2 pr-4 text-xs font-medium text-muted-foreground">Credential</th>
+							<th scope="col" class="w-[24%] py-2 pr-4 text-xs font-medium text-muted-foreground">Credential</th>
 							<th scope="col" class="py-2 pr-4 text-xs font-medium text-muted-foreground">Kind</th>
 							<th scope="col" class="py-2 pr-4 text-xs font-medium text-muted-foreground">Status</th>
 							<th scope="col" class="py-2 pr-4 text-xs font-medium text-muted-foreground">Risk</th>
 							<th scope="col" class="py-2 pr-4 text-xs font-medium text-muted-foreground">Expires</th>
 							<th scope="col" class="py-2 pr-4 text-xs font-medium text-muted-foreground">Last used</th>
-							<th scope="col" class="py-2 pr-4 text-xs font-medium text-muted-foreground">Creator</th>
+							<th scope="col" class="w-[17%] py-2 pr-4 text-xs font-medium text-muted-foreground">Creator</th>
 						</tr>
 					</thead>
 					<tbody>
@@ -170,7 +170,7 @@ templ appAssetShowCredentials(data viewmodels.AppAssetShowViewData) {
 								<td data-label="Credential">
 									<a class="font-medium wrap-anywhere hover:underline" href={ credential.Href }>{ credential.DisplayName }</a>
 								</td>
-								<td data-label="Type" class="text-muted-foreground">{ HumanizeCredentialKind(credential.CredentialKind) }</td>
+								<td data-label="Kind" class="text-muted-foreground">{ HumanizeCredentialKind(credential.CredentialKind) }</td>
 								<td data-label="Status">{ humanizeToken(credential.Status) }</td>
 								<td data-label="Risk">
 									<span class={ CredentialRiskBadgeClass(credential.RiskLevel) }>{ HumanizeCredentialRisk(credential.RiskLevel) }</span>
@@ -226,7 +226,7 @@ templ appAssetShowAuditEvents(data viewmodels.AppAssetShowViewData) {
 								<td data-label="Credential">
 									<div class="text-sm break-words" hx-disable>{ event.CredentialDisplayName }</div>
 									if event.CredentialKind != "" || event.CredentialExternalID != "" {
-										<div class="text-xs text-muted-foreground break-all">
+										<div class="text-xs text-muted-foreground wrap-anywhere">
 											{ HumanizeCredentialKind(event.CredentialKind) }
 											if event.CredentialExternalID != "" {
 												<span hx-disable>{ " · " }{ event.CredentialExternalID }</span>

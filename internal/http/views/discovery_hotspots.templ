@@ -1,6 +1,31 @@
 package views
 
-import "github.com/open-sspm/open-sspm/internal/http/viewmodels"
+import (
+	"strings"
+
+	"github.com/open-sspm/open-sspm/internal/http/viewmodels"
+)
+
+// discoveryHotspotsShared lists the values that every hotspot has in common, so
+// the rows do not repeat them.
+func discoveryHotspotsShared(data viewmodels.DiscoveryHotspotsViewData) string {
+	var shared []string
+	if data.CommonRisk != "" {
+		shared = append(shared, strings.ToLower(HumanizeCredentialRisk(data.CommonRisk))+" risk")
+	}
+	if data.CommonManagement != "" {
+		shared = append(shared, strings.ToLower(HumanizeDiscoveryManagedState(data.CommonManagement)))
+	}
+	if data.CommonDecision == "replace" {
+		shared = append(shared, "marked for replacement")
+	} else if data.CommonDecision != "" {
+		shared = append(shared, strings.ToLower(HumanizeDiscoveryReviewDisposition(data.CommonDecision)))
+	}
+	if last := len(shared) - 1; last > 0 {
+		return strings.Join(shared[:last], ", ") + " and " + shared[last]
+	}
+	return strings.Join(shared, ", ")
+}
 
 templ DiscoveryHotspotsPage(data viewmodels.DiscoveryHotspotsViewData) {
 	@Layout(data.Layout) {
@@ -29,17 +54,8 @@ templ DiscoveryHotspotsPageResults(data viewmodels.DiscoveryHotspotsViewData) {
 			if len(data.Items) >= data.Limit {
 				Showing the first { FormatInt(data.Limit) }.
 			}
-			if data.HasItems && (data.CommonRisk!="" || data.CommonManagement!="" || data.CommonDecision!="") {
-				<span class="font-medium text-foreground">Across these apps</span>
-				if data.CommonRisk!="" {
-					· { HumanizeCredentialRisk(data.CommonRisk) } risk
-				}
-				if data.CommonManagement!="" {
-					· { HumanizeDiscoveryManagedState(data.CommonManagement) }
-				}
-				if data.CommonDecision!="" {
-					· { HumanizeDiscoveryReviewDisposition(data.CommonDecision) }
-				}
+			if shared := discoveryHotspotsShared(data); data.HasItems && shared != "" {
+				All apps shown are { shared }.
 			}
 		</p>
 		if data.HasItems {

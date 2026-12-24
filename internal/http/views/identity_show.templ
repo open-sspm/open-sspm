@@ -45,7 +45,7 @@ templ identityShowHeader(data viewmodels.IdentityShowViewData) {
 				<div class={ templ.Classes("osspm-avatar-lg shrink-0", data.Profile.AvatarClass) }>{ data.Profile.Initials }</div>
 				<div class="min-w-0 space-y-2">
 					<div class="flex flex-wrap items-center gap-2">
-						<h1 class="text-2xl font-semibold tracking-tight break-words">{ data.Profile.NamePrimary }</h1>
+						<h1 class="min-w-0 text-2xl font-semibold tracking-tight wrap-anywhere">{ data.Profile.NamePrimary }</h1>
 						if data.Profile.StatusTone == "warn" && data.Profile.StatusLabel != "" {
 							<span class="badge bg-amber-100 text-amber-800 dark:bg-amber-900/50 dark:text-amber-100">
 								<span class="mr-1 inline-block size-1.5 rounded-full bg-amber-500" aria-hidden="true"></span>
@@ -54,7 +54,9 @@ templ identityShowHeader(data viewmodels.IdentityShowViewData) {
 						}
 					</div>
 					if data.Profile.NameSecondary != "" {
-						<p class="text-sm text-muted-foreground break-all">{ data.Profile.NameSecondary }</p>
+						<p class="text-sm text-muted-foreground wrap-anywhere">
+							@breakableText(data.Profile.NameSecondary)
+						</p>
 					}
 					<div class="flex flex-wrap items-center gap-2 pt-1">
 						if data.Profile.Identity.AnchorState == "missing_anchor" && !data.Profile.ReviewSummary.MissingAnchor {
@@ -151,9 +153,13 @@ templ identityShowGraphFacts(data viewmodels.IdentityShowViewData) {
 								<div class="py-3">
 									<div class="flex min-w-0 items-start justify-between gap-3">
 										<div class="min-w-0">
-											<div class="truncate font-medium" hx-disable>{ email.Email }</div>
+											<div class="font-medium wrap-anywhere" hx-disable>
+												@breakableText(email.Email)
+											</div>
 											if email.NormalizedEmail != "" && email.NormalizedEmail != email.Email {
-												<div class="truncate text-xs text-muted-foreground" hx-disable>{ email.NormalizedEmail }</div>
+												<div class="text-xs text-muted-foreground wrap-anywhere" hx-disable>
+													@breakableText(email.NormalizedEmail)
+												</div>
 											}
 										</div>
 										if email.IsPrimary {
@@ -181,8 +187,6 @@ templ identityShowGraphFacts(data viewmodels.IdentityShowViewData) {
 								</div>
 							}
 						</div>
-					} else {
-						@EmptyState("No emails", "No identity emails have been recorded.")
 					}
 				</section>
 				<section class="min-w-0 border-t border-border/70">
@@ -194,9 +198,13 @@ templ identityShowGraphFacts(data viewmodels.IdentityShowViewData) {
 							for _, anchor := range data.GraphFacts.Anchors {
 								<div class="py-3">
 									<div class="min-w-0">
-										<div class="truncate font-medium">{ humanizeToken(anchor.AnchorKind) }</div>
-										<div class="truncate text-xs text-muted-foreground" hx-disable>{ anchor.Issuer }</div>
-										<div class="mt-1 break-all font-mono text-xs" hx-disable>{ anchor.NormalizedAnchorValue }</div>
+										<div class="font-medium wrap-anywhere">{ humanizeToken(anchor.AnchorKind) }</div>
+										<div class="text-xs text-muted-foreground wrap-anywhere" hx-disable>
+											@breakableText(anchor.Issuer)
+										</div>
+										<div class="mt-1 font-mono text-xs wrap-anywhere" hx-disable>
+											@breakableText(anchor.NormalizedAnchorValue)
+										</div>
 									</div>
 									<div class="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground">
 										<span>{ humanizeToken(anchor.TrustLevel) }</span>
@@ -218,8 +226,6 @@ templ identityShowGraphFacts(data viewmodels.IdentityShowViewData) {
 								</div>
 							}
 						</div>
-					} else {
-						@EmptyState("No external identifiers", "No external identifiers are recorded.")
 					}
 				</section>
 			</div>
@@ -272,7 +278,10 @@ templ IdentityShowLinkedAccountsSection(data viewmodels.IdentityShowViewData) {
 									<div class="min-w-0 flex-1 space-y-0.5">
 										<div class="font-medium whitespace-normal wrap-anywhere">{ HumanizeConnectorKind(linked.Account.SourceKind) }</div>
 										if linked.Account.SourceName != "" {
-											<div class="text-sm text-muted-foreground break-all" hx-disable>{ ConnectorScopeLabel(linked.Account.SourceKind) }{ ": " }{ linked.Account.SourceName }</div>
+											<div class="text-sm text-muted-foreground wrap-anywhere" hx-disable>
+												{ ConnectorScopeLabel(linked.Account.SourceKind) }{ ": " }
+												@breakableText(linked.Account.SourceName)
+											</div>
 										}
 									</div>
 									if linked.Account.Status != "" {
@@ -282,7 +291,9 @@ templ IdentityShowLinkedAccountsSection(data viewmodels.IdentityShowViewData) {
 								<div class="mt-3 space-y-1">
 									@IdentityLinkedAccountPrimary(linked)
 									if linked.Account.ExternalID != "" && linked.Account.ExternalID != linked.Account.Email {
-										<div class="text-xs text-muted-foreground break-all font-mono" hx-disable>{ linked.Account.ExternalID }</div>
+										<div class="text-xs text-muted-foreground font-mono wrap-anywhere" hx-disable>
+											@breakableText(linked.Account.ExternalID)
+										</div>
 									}
 								</div>
 								<div class="mt-3 flex items-center justify-between gap-3 text-sm">
@@ -306,8 +317,8 @@ templ IdentityShowLinkedAccountsSection(data viewmodels.IdentityShowViewData) {
 							<caption class="sr-only">Linked source accounts merged into this identity.</caption>
 							<colgroup>
 								<col class="w-[28%]"/>
-								<col class="w-[34%]"/>
-								<col class="w-[10%]"/>
+								<col class="w-[28%]"/>
+								<col class="w-[16%]"/>
 								<col class="w-[10%]"/>
 								<col class="w-[18%]"/>
 							</colgroup>
@@ -329,7 +340,10 @@ templ IdentityShowLinkedAccountsSection(data viewmodels.IdentityShowViewData) {
 												<div class="min-w-0 space-y-0.5">
 													<div class="font-medium whitespace-normal wrap-anywhere">{ HumanizeConnectorKind(linked.Account.SourceKind) }</div>
 													if linked.Account.SourceName != "" {
-														<div class="truncate text-sm text-muted-foreground" title={ ConnectorScopeLabel(linked.Account.SourceKind) + ": " + linked.Account.SourceName } hx-disable>{ ConnectorScopeLabel(linked.Account.SourceKind) }{ ": " }{ linked.Account.SourceName }</div>
+														<div class="text-sm text-muted-foreground wrap-anywhere" hx-disable>
+															{ ConnectorScopeLabel(linked.Account.SourceKind) }{ ": " }
+															@breakableText(linked.Account.SourceName)
+														</div>
 													}
 												</div>
 											</div>
@@ -338,9 +352,13 @@ templ IdentityShowLinkedAccountsSection(data viewmodels.IdentityShowViewData) {
 											if linked.Account.ExternalID != "" {
 												<div class="flex min-w-0 items-center gap-2">
 													if linked.DetailHref != "" {
-														<a class="btn-sm-link min-w-0 px-0 font-mono text-xs break-all" href={ templ.SafeURL(linked.DetailHref) }>{ linked.Account.ExternalID }</a>
+														<a class="min-w-0 font-mono text-xs no-underline wrap-anywhere hover:underline" href={ templ.SafeURL(linked.DetailHref) }>
+															@breakableText(linked.Account.ExternalID)
+														</a>
 													} else {
-														<span class="min-w-0 font-mono text-xs break-all" hx-disable>{ linked.Account.ExternalID }</span>
+														<span class="min-w-0 font-mono text-xs wrap-anywhere" hx-disable>
+															@breakableText(linked.Account.ExternalID)
+														</span>
 													}
 													@CopyTextButton(linked.Account.ExternalID, "Copy external ID")
 												</div>
@@ -429,13 +447,18 @@ templ identitySingleLinkedAccount(linked viewmodels.IdentityLinkedAccountView) {
 					}
 				</div>
 				if linked.Account.SourceName != "" {
-					<p class="mt-0.5 text-sm text-muted-foreground break-all" hx-disable>{ ConnectorScopeLabel(linked.Account.SourceKind) }{ ": " }{ linked.Account.SourceName }</p>
+					<p class="mt-0.5 text-sm text-muted-foreground wrap-anywhere" hx-disable>
+						{ ConnectorScopeLabel(linked.Account.SourceKind) }{ ": " }
+						@breakableText(linked.Account.SourceName)
+					</p>
 				}
 				<div class="mt-3 min-w-0">
 					@IdentityLinkedAccountPrimary(linked)
 					if linked.Account.ExternalID != "" && linked.Account.ExternalID != linked.Account.Email {
 						<div class="mt-1 flex min-w-0 items-center gap-2">
-							<span class="min-w-0 truncate font-mono text-xs text-muted-foreground" title={ linked.Account.ExternalID } hx-disable>{ linked.Account.ExternalID }</span>
+							<span class="min-w-0 font-mono text-xs text-muted-foreground wrap-anywhere" hx-disable>
+								@breakableText(linked.Account.ExternalID)
+							</span>
 							@CopyTextButton(linked.Account.ExternalID, "Copy external ID")
 						</div>
 					}
@@ -483,7 +506,7 @@ templ identityLinkedAccountsToolbar(data viewmodels.IdentityShowViewData) {
 		if data.Entitlements.SourceFilter != "" {
 			<input type="hidden" name="source_kind" value={ data.Entitlements.SourceFilter }/>
 		}
-		<label class="relative block min-w-[16rem] flex-1 sm:max-w-md">
+		<label class="relative block min-w-0 flex-[1_1_12rem] sm:min-w-[16rem] sm:max-w-md">
 			<span class="sr-only">Search source accounts</span>
 			<span class="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground">
 				@IconSearch("size-4")
@@ -492,9 +515,9 @@ templ identityLinkedAccountsToolbar(data viewmodels.IdentityShowViewData) {
 				type="search"
 				name="account_q"
 				value={ data.LinkedAccounts.Query }
-				placeholder="Search accounts..."
+				placeholder="Search accounts"
 				aria-label="Search source accounts"
-				class="input pl-9 pr-10"
+				class={ "input pl-9", templ.KV("pr-10", data.LinkedAccounts.Query != "") }
 			/>
 			if data.LinkedAccounts.Query != "" {
 				<a class="btn-sm-icon-ghost absolute right-1 top-1/2 -translate-y-1/2" href={ templ.SafeURL(data.LinkedAccounts.QueryClearHref) } hx-get={ data.LinkedAccounts.QueryClearHref } hx-target="#identity-linked-accounts-section" hx-swap="outerHTML show:top" hx-push-url="true" aria-label="Clear account search">
@@ -544,9 +567,9 @@ templ IdentityShowEntitlementsSection(data viewmodels.IdentityShowViewData) {
 			} else {
 				<div class="border-t border-border/60">
 					if data.Entitlements.HasFilter {
-						@EmptyState("No entitlements match", "Adjust search or filters to show more grants.")
+						@EmptyState("No matching access grants", "Try a different search or clear the filters.")
 					} else {
-						@EmptyState("No entitlements", "No entitlements found for linked accounts.")
+						@EmptyState("No access grants", "No grants were found for the linked accounts.")
 					}
 				</div>
 			}
@@ -562,12 +585,12 @@ templ identityEntitlementsToolbar(data viewmodels.IdentityShowViewData) {
 		hx-target="#identity-entitlements-section"
 		hx-push-url="true"
 		hx-sync="this:replace"
-		class="osspm-data-toolbar"
+		class="osspm-data-toolbar relative"
 	>
 		for _, hidden := range data.Entitlements.FormHiddenInputs {
 			<input type="hidden" name={ hidden.Name } value={ hidden.Value }/>
 		}
-		<label class="relative block min-w-[16rem] flex-1 sm:max-w-md">
+		<label class="relative block min-w-0 flex-[1_1_10rem] sm:min-w-[16rem] sm:max-w-md">
 			<span class="sr-only">Search access grants</span>
 			<span class="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground">
 				@IconSearch("size-4")
@@ -576,18 +599,18 @@ templ identityEntitlementsToolbar(data viewmodels.IdentityShowViewData) {
 				type="search"
 				name="entitlement_q"
 				value={ data.Entitlements.Query }
-				class="input pl-9 pr-10"
-				placeholder="Search entitlements..."
+				class={ "input pl-9", templ.KV("pr-10", data.Entitlements.Query != "") }
+				placeholder="Search grants"
 				aria-label="Search access grants"
 			/>
 			if data.Entitlements.Query != "" {
-				<a class="btn-sm-icon-ghost absolute right-1 top-1/2 -translate-y-1/2" href={ templ.SafeURL(data.Entitlements.QueryClearHref) } hx-get={ data.Entitlements.QueryClearHref } hx-target="#identity-entitlements-section" hx-swap="outerHTML show:top" hx-push-url="true" aria-label="Clear entitlement search">
+				<a class="btn-sm-icon-ghost absolute right-1 top-1/2 -translate-y-1/2" href={ templ.SafeURL(data.Entitlements.QueryClearHref) } hx-get={ data.Entitlements.QueryClearHref } hx-target="#identity-entitlements-section" hx-swap="outerHTML show:top" hx-push-url="true" aria-label="Clear grant search">
 					@IconX("size-4")
 				</a>
 			}
 		</label>
-		<button type="submit" class="sr-only">Search entitlements</button>
-		@FilterPopover("Filters", data.Entitlements.FilterCount, false, "left-auto right-0 w-[min(92vw,20rem)] space-y-3") {
+		<button type="submit" class="sr-only">Search access grants</button>
+		@FilterPopover("Filters", data.Entitlements.FilterCount, false, "left-auto right-0 w-80 max-w-full space-y-3") {
 			<label class="flex items-center gap-2 text-sm">
 				<input class="input" type="checkbox" name="admin" value="1" checked?={ data.Entitlements.AdminOnly } data-autosubmit/>
 				<span>Admin only</span>
@@ -652,7 +675,7 @@ templ identityEntitlementGroup(data viewmodels.IdentityShowViewData, group viewm
 				}
 			</div>
 			if group.Count > 1 {
-				<span class="osspm-entitlement-group-header-count" aria-label={ FormatInt(group.Count) + " entitlements" }>{ FormatInt(group.Count) }</span>
+				<span class="osspm-entitlement-group-header-count" aria-label={ FormatInt(group.Count) + " access grants" }>{ FormatInt(group.Count) }</span>
 			}
 		</header>
 		@identityEntitlementRows(data, group.PreviewItems)
@@ -675,9 +698,13 @@ templ identityEntitlementRows(data viewmodels.IdentityShowViewData, items []view
 						if data.LinkedAccounts.Total > 1 {
 							<div class="osspm-entitlement-row-account">
 								if ent.AccountHref != "" {
-									<a href={ templ.SafeURL(ent.AccountHref) }>{ ent.AccountLabel }</a>
+									<a href={ templ.SafeURL(ent.AccountHref) }>
+										@breakableText(ent.AccountLabel)
+									</a>
 								} else {
-									<span>{ ent.AccountLabel }</span>
+									<span>
+										@breakableText(ent.AccountLabel)
+									</span>
 								}
 							</div>
 						}
@@ -686,17 +713,17 @@ templ identityEntitlementRows(data viewmodels.IdentityShowViewData, items []view
 								<span>{ HumanizeConnectorKind(ent.AccountSourceKind) }</span>
 							}
 							if data.LinkedAccounts.Total > 1 && ent.AccountSourceName != "" {
-								<span hx-disable>{ ConnectorScopeLabel(ent.AccountSourceKind) }{ ": " }{ ent.AccountSourceName }</span>
+								<span hx-disable>
+									{ ConnectorScopeLabel(ent.AccountSourceKind) }{ ": " }
+									@breakableText(ent.AccountSourceName)
+								</span>
 							}
 						</div>
 					</div>
 				</div>
-				<span title={ ent.AccountLastSignIn.Title } class={ templ.Classes("osspm-entitlement-row-time", templ.KV("text-amber-700 dark:text-amber-400", ent.Dormant), templ.KV("text-muted-foreground/60", !ent.Dormant && (ent.AccountLastSignIn.Label == "—" || ent.AccountLastSignIn.Label == ""))) }>
-					if ent.AccountLastSignIn.Label != "" && ent.AccountLastSignIn.Label != "—" {
-						{ "Account sign-in " }
-					}
-					{ ent.AccountLastSignIn.Label }
-				</span>
+				if CopyableValue(ent.AccountLastSignIn.Label) {
+					<span title={ ent.AccountLastSignIn.Title } class={ templ.Classes("osspm-entitlement-row-time", templ.KV("text-amber-700 dark:text-amber-400", ent.Dormant)) }>{ "Account sign-in " }{ ent.AccountLastSignIn.Label }</span>
+				}
 			</li>
 		}
 	</ul>
@@ -715,21 +742,29 @@ templ identityPermissionBadge(ent viewmodels.IdentityEntitlementView) {
 templ IdentityLinkedAccountPrimary(linked viewmodels.IdentityLinkedAccountView) {
 	if linked.Account.Email != "" {
 		if linked.DetailHref != "" {
-			<a class="btn-sm-link px-0 osspm-cell-primary break-all" href={ templ.SafeURL(linked.DetailHref) }>{ linked.Account.Email }</a>
+			<a class="osspm-cell-primary no-underline wrap-anywhere hover:underline" href={ templ.SafeURL(linked.DetailHref) }>
+				@breakableText(linked.Account.Email)
+			</a>
 		} else {
-			<div class="osspm-cell-primary break-all" hx-disable>{ linked.Account.Email }</div>
+			<div class="osspm-cell-primary wrap-anywhere" hx-disable>
+				@breakableText(linked.Account.Email)
+			</div>
 		}
 	} else if linked.Account.ExternalID != "" {
 		if linked.DetailHref != "" {
-			<a class="btn-sm-link px-0 osspm-cell-primary break-all" href={ templ.SafeURL(linked.DetailHref) }>{ linked.Account.ExternalID }</a>
+			<a class="osspm-cell-primary no-underline wrap-anywhere hover:underline" href={ templ.SafeURL(linked.DetailHref) }>
+				@breakableText(linked.Account.ExternalID)
+			</a>
 		} else {
-			<div class="osspm-cell-primary break-all" hx-disable>{ linked.Account.ExternalID }</div>
+			<div class="osspm-cell-primary wrap-anywhere" hx-disable>
+				@breakableText(linked.Account.ExternalID)
+			</div>
 		}
 	} else if linked.Account.DisplayName != "" {
 		if linked.DetailHref != "" {
-			<a class="btn-sm-link px-0 osspm-cell-primary break-words" href={ templ.SafeURL(linked.DetailHref) }>{ linked.Account.DisplayName }</a>
+			<a class="osspm-cell-primary no-underline wrap-anywhere hover:underline" href={ templ.SafeURL(linked.DetailHref) }>{ linked.Account.DisplayName }</a>
 		} else {
-			<div class="osspm-cell-primary break-words" hx-disable>{ linked.Account.DisplayName }</div>
+			<div class="osspm-cell-primary wrap-anywhere" hx-disable>{ linked.Account.DisplayName }</div>
 		}
 	} else {
 		if linked.DetailHref != "" {

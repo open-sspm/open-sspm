@@ -109,9 +109,9 @@ templ identitiesStatStrip(data viewmodels.IdentitiesViewData) {
 		</div>
 		@identityStat(FormatInt64(data.Summary.ActionRequired), "Needs action", identityStatTone(data.Summary.ActionRequired, "danger"))
 		@identityStat(FormatInt64(data.Summary.Review), "Review", "")
-		@identityStat(FormatInt64(data.Summary.Privileged), "privileged", identityStatTone(data.Summary.Privileged, "warn"))
-		@identityStat(FormatInt64(data.Summary.MissingAnchor), "unlinked", "")
-		@identityStat(FormatInt64(data.Summary.Suspended), "suspended", "")
+		@identityStat(FormatInt64(data.Summary.Privileged), "Privileged", identityStatTone(data.Summary.Privileged, "warn"))
+		@identityStat(FormatInt64(data.Summary.MissingAnchor), "Unlinked", "")
+		@identityStat(FormatInt64(data.Summary.Suspended), "Suspended", "")
 	</section>
 }
 
@@ -129,9 +129,13 @@ templ identityCardMobile(item viewmodels.IdentityListItem) {
 	>
 		<div class="flex items-start justify-between gap-3">
 			<div class="min-w-0">
-				<div class="font-medium wrap-anywhere">{ item.NamePrimary }</div>
+				<div class="font-medium wrap-anywhere">
+					@breakableText(item.NamePrimary)
+				</div>
 				if item.NameSecondary != "" {
-					<div class="text-sm text-muted-foreground wrap-anywhere">{ item.NameSecondary }</div>
+					<div class="text-sm text-muted-foreground wrap-anywhere">
+						@breakableText(item.NameSecondary)
+					</div>
 				}
 				if identityShouldShowStatusInline(item.Status) {
 					<div class="mt-1 text-xs text-muted-foreground">{ HumanizeIdentityStatus(item.Status) }</div>
@@ -177,10 +181,14 @@ templ identityRowDesktop(item viewmodels.IdentityListItem) {
 	<tr data-row-href={ fmt.Sprintf("/identities/%d", item.ID) } class={ IdentityRowClass(item.RowState) }>
 		<td>
 			<a class="osspm-identity-link" href={ templ.SafeURL(fmt.Sprintf("/identities/%d", item.ID)) }>
-				<span class="osspm-identity-name" data-tooltip={ item.NamePrimary } data-side="top" data-align="start">{ item.NamePrimary }</span>
+				<span class="osspm-identity-name">
+					@breakableText(item.NamePrimary)
+				</span>
 				<span class="osspm-identity-meta">
 					if item.NameSecondary != "" {
-						<span class="osspm-identity-email" data-tooltip={ item.NameSecondary } data-side="top" data-align="start">{ item.NameSecondary }</span>
+						<span class="osspm-identity-email">
+							@breakableText(item.NameSecondary)
+						</span>
 					}
 					if identityShouldShowStatusInline(item.Status) {
 						<span class="osspm-identity-status">{ HumanizeIdentityStatus(item.Status) }</span>
@@ -194,7 +202,9 @@ templ identityRowDesktop(item viewmodels.IdentityListItem) {
 				if item.IntegrationsCount > 1 {
 					<span class="osspm-cell-secondary">{ FormatInt64(item.IntegrationsCount) }{ " sources" }</span>
 				} else if item.SourceName != "" {
-					<span class="osspm-cell-secondary truncate" title={ item.SourceName }>{ item.SourceName }</span>
+					<span class="osspm-cell-secondary">
+						@breakableText(item.SourceName)
+					</span>
 				}
 			} else {
 				<span class="text-muted-foreground">—</span>

@@ -24,7 +24,7 @@ templ OktaAppShowPage(data viewmodels.OktaAppShowViewData) {
 		</section>
 		<section class="space-y-3">
 			<form method="get" class="osspm-list-form-tight">
-				<div class="osspm-list-toolbar">
+				<div class="osspm-list-toolbar lg:grid-cols-[minmax(0,1fr)_auto]">
 					<div class="min-w-0">
 						<div class="text-sm font-medium">
 							{ FormatInt64(data.TotalCount) } { Pluralize(data.TotalCount, "account", "accounts") }
@@ -44,11 +44,15 @@ templ OktaAppShowPage(data viewmodels.OktaAppShowViewData) {
 						<li class="py-3">
 							<div class="flex items-start justify-between gap-3">
 								<div class="min-w-0 space-y-0.5">
-									<a class="font-medium no-underline hover:underline wrap-anywhere" href={ account.AccountHref }><span hx-disable>{ account.AccountDisplayName }</span></a>
+									<a class="font-medium no-underline hover:underline wrap-anywhere" href={ account.AccountHref }><span hx-disable>@breakableText(account.AccountDisplayName)</span></a>
 									if account.AccountEmail != "" {
-										<div class="text-sm wrap-anywhere" hx-disable>{ account.AccountEmail }</div>
+										<div class="text-sm wrap-anywhere" hx-disable>
+											@breakableText(account.AccountEmail)
+										</div>
 									} else if account.OktaAccountExternalID != "" {
-										<div class="text-sm text-muted-foreground break-all" hx-disable>{ account.OktaAccountExternalID }</div>
+										<div class="text-sm text-muted-foreground break-all" hx-disable>
+											@breakableText(account.OktaAccountExternalID)
+										</div>
 									}
 								</div>
 								<span class={ AccountStatusBadgeClass(account.OktaAccountStatus) }>{ HumanizeAccountStatus(account.OktaAccountStatus) }</span>
@@ -112,11 +116,15 @@ templ OktaAppShowPage(data viewmodels.OktaAppShowViewData) {
 								for _, account := range data.Accounts {
 									<tr data-row-href={ account.AccountHref }>
 										<td>
-											<a class="font-medium no-underline hover:underline wrap-anywhere" href={ account.AccountHref }><span hx-disable>{ account.AccountDisplayName }</span></a>
+											<a class="font-medium no-underline hover:underline wrap-anywhere" href={ account.AccountHref }><span hx-disable>@breakableText(account.AccountDisplayName)</span></a>
 											if account.AccountEmail != "" {
-												<div class="text-sm wrap-anywhere" hx-disable>{ account.AccountEmail }</div>
+												<div class="text-sm wrap-anywhere" hx-disable>
+													@breakableText(account.AccountEmail)
+												</div>
 											} else if account.OktaAccountExternalID != "" {
-												<div class="text-xs text-muted-foreground break-all" hx-disable>{ account.OktaAccountExternalID }</div>
+												<div class="text-xs text-muted-foreground break-all" hx-disable>
+													@breakableText(account.OktaAccountExternalID)
+												</div>
 											}
 										</td>
 										<td><span class={ AccountStatusBadgeClass(account.OktaAccountStatus) }>{ HumanizeAccountStatus(account.OktaAccountStatus) }</span></td>

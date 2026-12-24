@@ -624,16 +624,22 @@ func insertDiscoveryAuthUser(t *testing.T, ctx context.Context, pool *pgxpool.Po
 	return user.ID
 }
 
+// withoutLineBreakHints drops the optional breaks added inside long emails and
+// identifiers, so assertions see the text a user reads.
+func withoutLineBreakHints(body string) string {
+	return strings.ReplaceAll(body, "<wbr>", "")
+}
+
 func assertContains(t *testing.T, body, want string) {
 	t.Helper()
-	if !strings.Contains(body, want) {
+	if !strings.Contains(withoutLineBreakHints(body), want) {
 		t.Fatalf("body missing %q: %s", want, body)
 	}
 }
 
 func assertNotContains(t *testing.T, body, want string) {
 	t.Helper()
-	if strings.Contains(body, want) {
+	if strings.Contains(withoutLineBreakHints(body), want) {
 		t.Fatalf("body unexpectedly contained %q: %s", want, body)
 	}
 }

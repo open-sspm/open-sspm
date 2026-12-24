@@ -105,7 +105,10 @@ func TableResultSummary(cfg TableFrameConfig) string {
 		noun = "results"
 	}
 	if cfg.Total <= 0 {
-		return "No matching " + noun
+		if cfg.HasFilters {
+			return "No matching " + noun
+		}
+		return "No " + noun
 	}
 	if cfg.Total == 1 {
 		return "1 result"
@@ -117,6 +120,13 @@ func TableResultSummary(cfg TableFrameConfig) string {
 		return "Showing " + FormatInt(cfg.ShowingFrom) + "–" + FormatInt(cfg.ShowingTo) + " of " + FormatInt64(cfg.Total)
 	}
 	return FormatInt64(cfg.Total) + " " + noun
+}
+
+func (cfg TableFrameConfig) emptyHeading() string {
+	if cfg.HasFilters && cfg.Total == 0 {
+		return TableResultSummary(cfg)
+	}
+	return cfg.EmptyTitle
 }
 
 func TableSortAria(column TableColumnConfig, sort TableSortConfig) string {

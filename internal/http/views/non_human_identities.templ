@@ -110,7 +110,7 @@ templ NonHumanIdentitiesInventoryResults(data viewmodels.NonHumanIdentitiesViewD
 									<a class="osspm-identity-link" href={ templ.SafeURL("/non-human-identities/" + item.PrincipalRef) }>
 										<span class="osspm-identity-name" hx-disable>{ item.DisplayName }</span>
 										<span class="osspm-identity-meta">
-											<span class="truncate">
+											<span class="min-w-0">
 												{ HumanizeNonHumanPrincipalType(item.PrincipalType) }
 												{ " · " }{ HumanizeConnectorKind(item.SourceKind) }
 												if item.SourceName != "" {

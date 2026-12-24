@@ -10,7 +10,10 @@ templ LoginPage(data viewmodels.LoginViewData) {
 					<div class="space-y-5">
 						<h1 class="text-2xl font-semibold tracking-tight">Create the first admin</h1>
 						<p class="text-sm text-muted-foreground">Run this command on the server with your email address. Then return here to sign in.</p>
-						@externalIdentifier("open-sspm admin users bootstrap-admin --email you@example.com", "Copy admin setup command")
+						<div class="flex min-w-0 items-center gap-1 text-xs text-muted-foreground">
+							<code class="min-w-0 wrap-anywhere">open-sspm admin users <span class="whitespace-nowrap">bootstrap-admin</span> <span class="whitespace-nowrap">--email</span> you@example.com</code>
+							@CopyTextButton("open-sspm admin users bootstrap-admin --email you@example.com", "Copy admin setup command")
+						</div>
 						<details class="space-y-2 text-sm">
 							<summary class="osspm-disclosure font-medium">Local development</summary>
 							<p class="text-muted-foreground">For a local test instance, set <code>DEV_SEED_ADMIN=1</code> before starting the server.</p>

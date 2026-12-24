@@ -269,7 +269,7 @@ html {
     @apply relative w-full rounded-lg border px-4 py-3 text-sm grid has-[>svg]:grid-cols-[calc(var(--spacing)*4)_1fr] grid-cols-[0_1fr] has-[>svg]:gap-x-3 gap-y-0.5 items-start [&>svg]:size-4 [&>svg]:translate-y-0.5 [&>svg]:text-current;
 
     > h2, > h3, > h4, > h5, > h6, > strong, > [data-title] {
-      @apply col-start-2 line-clamp-1 min-h-4 font-medium tracking-tight;
+      @apply col-start-2 min-h-4 font-medium tracking-tight;
     }
     > section {
       @apply text-muted-foreground col-start-2 grid justify-items-start gap-1 text-sm [&_p]:leading-relaxed;
@@ -473,7 +473,7 @@ html {
     }
     &::backdrop { @apply bg-black/50 opacity-0 transition-all transition-discrete; }
     > * {
-      @apply bg-background fixed top-1/2 left-[50%] z-50 flex flex-col w-full max-w-[calc(100%_-_2rem)] -translate-x-1/2 -translate-y-1/2 overflow-hidden rounded-xl border shadow-2xl sm:max-w-[540px] max-h-[min(560px,calc(100%_-_6rem))] transition-all scale-95;
+      @apply bg-background fixed top-1/2 left-[50%] z-50 flex flex-col w-full max-w-[calc(100%_-_2rem)] -translate-x-1/2 -translate-y-1/2 overflow-hidden rounded-xl border shadow-2xl sm:max-w-[540px] max-h-[min(560px,calc(100dvh_-_2rem))] transition-all scale-95;
       > button, > form[method='dialog'] { @apply absolute top-4 right-4; }
       > button, > form[method='dialog'] > button {
         @apply ring-offset-background focus:ring-ring rounded-xs opacity-70 transition-opacity hover:opacity-100 focus:ring-2 focus:ring-offset-2 focus:outline-hidden disabled:pointer-events-none [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4;
@@ -506,9 +506,10 @@ html {
     }
     [role='menu'] {
       @apply max-h-[300px] overflow-y-auto overflow-x-hidden p-1;
+      &[inert] { @apply opacity-50; }
       [role='menuitem'] {
         @apply aria-hidden:hidden relative flex cursor-default items-center gap-2.5 rounded-md px-2 py-1.5 text-sm outline-hidden select-none aria-disabled:opacity-50 aria-disabled:pointer-events-none disabled:opacity-50 disabled:pointer-events-none w-full truncate [&_svg:not([class*='text-'])]:text-muted-foreground [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4;
-        &.active { @apply bg-accent text-accent-foreground; }
+        &[data-command-active] { @apply bg-accent text-accent-foreground; }
       }
       [role='heading'] { @apply text-muted-foreground flex px-2 py-1.5 text-xs font-medium; }
       [role='group']:not(:has([role='menuitem']:not([aria-hidden='true']))) { @apply hidden; }
@@ -519,7 +520,7 @@ html {
       &[data-empty]:not(:has([role='menuitem']:not([aria-hidden='true'])))::before { @apply content-[attr(data-empty)]; }
       &:not([data-empty]):not(:has([role='menuitem']:not([aria-hidden='true'])))::before { @apply content-['No_results_found']; }
     }
-    &:not([data-command-initialized]) [role='menuitem'] { @apply hover:bg-accent hover:text-accent-foreground; }
+    [role='menuitem'] { @apply hover:bg-accent hover:text-accent-foreground; }
     &:has(> header input:not(:placeholder-shown)) [role='separator'] { @apply hidden; }
   }
 
@@ -1186,12 +1187,6 @@ html {
     grid-template-columns: minmax(0, 1fr);
   }
 
-  @media (min-width: 1024px) {
-    .osspm-list-toolbar {
-      grid-template-columns: minmax(0, 1fr) auto;
-    }
-  }
-
   .osspm-list-section-header {
     @apply flex items-center gap-3;
   }
@@ -1364,11 +1359,11 @@ html {
     table-layout: fixed;
   }
 
-  .osspm-identity-linked-table :is(th, td) {
+  .table.osspm-identity-linked-table :is(th, td) {
     @apply whitespace-normal;
   }
 
-  .osspm-identity-linked-table :is(th:nth-child(3), td:nth-child(3), th:nth-child(4), td:nth-child(4), th:nth-child(5), td:nth-child(5)) {
+  .table.osspm-identity-linked-table :is(th:nth-child(3), td:nth-child(3), th:nth-child(4), td:nth-child(4), th:nth-child(5), td:nth-child(5)) {
     @apply whitespace-nowrap;
   }
 
@@ -1413,7 +1408,7 @@ html {
   }
 
   .osspm-entitlement-row-account {
-    @apply min-w-0 font-medium;
+    @apply min-w-0 font-medium wrap-anywhere;
   }
 
   .osspm-entitlement-row-account a {
@@ -1425,7 +1420,7 @@ html {
   }
 
   .osspm-entitlement-row-meta span {
-    @apply min-w-0 max-w-full truncate;
+    @apply min-w-0 max-w-full wrap-anywhere;
   }
 
   .osspm-entitlement-row-time {
@@ -1509,6 +1504,11 @@ html {
 
   .osspm-kpi-metric {
     @apply text-3xl font-semibold tabular-nums leading-none text-foreground;
+  }
+
+  /* Words such as "Unavailable" must fit in a quarter-width card. */
+  .osspm-kpi-metric-text {
+    @apply text-lg leading-tight;
   }
 
   .osspm-kpi-metric-danger {
@@ -1851,7 +1851,7 @@ html {
   }
 
   .osspm-askbar-suggest-item {
-    @apply mx-1.5 flex min-h-10 cursor-pointer items-center gap-2 rounded-lg border-0 bg-transparent px-3 py-2 text-left;
+    @apply mx-1.5 flex min-h-10 w-[calc(100%-0.75rem)] cursor-pointer items-center gap-2 rounded-lg border-0 bg-transparent px-3 py-2 text-left;
   }
 
   .osspm-askbar-suggest-item.is-hl,
@@ -1895,6 +1895,16 @@ html {
       min-width: 2.75rem;
     }
 
+    /* Only offset visible icons. An empty control group can push the search
+       field past the row's right edge in Firefox. */
+    .osspm-askbar-controls:has(.osspm-askbar-filter-add, .osspm-askbar-clear:not([hidden])) {
+      @apply -mr-3;
+    }
+
+    .osspm-askbar-filter-add {
+      @apply justify-center;
+    }
+
     .osspm-askbar-filter-add span {
       @apply sr-only;
     }
@@ -1930,11 +1940,11 @@ html {
      so we do not need a full Status column on the table.
      --------------------------------------------------------------------------- */
 
-  .osspm-identities-table col.osspm-col-identity  { width: 40%; }
-  .osspm-identities-table col.osspm-col-source    { width: 20%; }
-  .osspm-identities-table col.osspm-col-num       { width: 9%;  }
-  .osspm-identities-table col.osspm-col-anchor    { width: 10%; }
-  .osspm-identities-table col.osspm-col-state     { width: 12%; }
+  .osspm-identities-table col.osspm-col-identity  { width: 34%; }
+  .osspm-identities-table col.osspm-col-source    { width: 18%; }
+  .osspm-identities-table col.osspm-col-num       { width: 12%; }
+  .osspm-identities-table col.osspm-col-anchor    { width: 11%; }
+  .osspm-identities-table col.osspm-col-state     { width: 16%; }
   .osspm-identities-table col.osspm-col-lastseen  { width: 9%;  }
 
   .osspm-identity-link {
@@ -1942,7 +1952,7 @@ html {
   }
 
   .osspm-identity-name {
-    @apply block truncate font-medium leading-tight hover:underline;
+    @apply block font-medium leading-tight wrap-anywhere hover:underline;
   }
 
   .osspm-identity-meta {
@@ -1950,11 +1960,11 @@ html {
   }
 
   .osspm-identity-email {
-    @apply min-w-0 truncate;
+    @apply min-w-0 wrap-anywhere;
   }
 
   .osspm-identity-status {
-    @apply shrink-0 rounded-full bg-muted/60 px-1.5 py-0.5 text-[11px] font-medium uppercase tracking-wide text-muted-foreground;
+    @apply shrink-0 rounded-full bg-muted/60 px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground;
   }
 
   .osspm-version-pill {
@@ -2016,7 +2026,7 @@ html {
         }
         section {
           h2 { @apply font-medium tracking-tight; }
-          p { @apply text-muted-foreground break-all; }
+          p { @apply text-muted-foreground wrap-anywhere; }
         }
       }
       &[aria-hidden='true'] {
@@ -2079,6 +2089,13 @@ html {
     padding-bottom: calc(var(--spacing) * 3);
     vertical-align: top;
   }
+  /* The sidebar leaves about 680px for tables here. Tighter gutters keep
+     short words such as "Unreviewed" on one line. */
+  @media (min-width: 1024px) and (max-width: 1279px) {
+    .osspm-table-fixed.osspm-table-compact :is(th, td) {
+      padding-inline: calc(var(--spacing) * 2);
+    }
+  }
   /* osspm-table-list provides a consistent header and row rhythm for every
      list table. Header cells are muted, smaller, and slightly tracked so the
      column names act as labels rather than titles. This makes per-page th
@@ -2107,19 +2124,15 @@ html {
   .osspm-table-credentials { min-width: 0; }
   .osspm-col-principal { width: 26rem; }
   .osspm-col-owner { width: 10rem; }
-  .osspm-col-credential { width: 19rem; }
-  .osspm-col-kind { width: 13rem; }
-  .osspm-col-asset { width: 18rem; }
   .osspm-col-risk { width: 7rem; }
-  .osspm-col-time { width: 9rem; }
   .osspm-col-activity { width: 11rem; }
   .osspm-col-links { width: 8rem; }
 
-  .osspm-table-credentials col.osspm-col-credential { width: 32%; }
-  .osspm-table-credentials col.osspm-col-kind { width: 18%; }
-  .osspm-table-credentials col.osspm-col-asset { width: 24%; }
-  .osspm-table-credentials col.osspm-col-time { width: 14%; }
-  .osspm-table-credentials col.osspm-col-risk { width: 12%; }
+  /* Reserve the longest state ("Pending approval") and let the two name
+     columns share the remaining width, with or without Last used. */
+  .osspm-table-credentials col.osspm-col-kind { width: 16%; }
+  .osspm-table-credentials col.osspm-col-time { width: 12%; }
+  .osspm-table-credentials col.osspm-col-risk { width: 10rem; }
 
   .osspm-table-non-human-identities col.osspm-col-principal { width: 38%; }
   .osspm-table-non-human-identities col.osspm-col-owner { width: 18%; }
@@ -2128,7 +2141,7 @@ html {
   .osspm-table-non-human-identities col.osspm-col-links { width: 14%; }
 
   .osspm-credential-state-badge {
-    @apply inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-xs font-medium;
+    @apply inline-flex shrink-0 items-center whitespace-nowrap gap-1.5 rounded-full px-2 py-0.5 text-xs font-medium;
   }
 
   .osspm-credential-state-badge::before {

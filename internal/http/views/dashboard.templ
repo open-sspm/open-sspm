@@ -81,7 +81,7 @@ templ DashboardContent(data viewmodels.DashboardViewData) {
 						>
 							<div class="flex items-center gap-3">
 								<span class="badge-secondary w-10 shrink-0 justify-center font-mono text-[11px] uppercase tracking-wide">{ fw.BadgeLabel }</span>
-								<span class="min-w-0 flex-1 truncate text-sm font-medium text-foreground transition-colors group-hover:text-accent-foreground">{ fw.Name }</span>
+								<span class="min-w-0 flex-1 text-sm font-medium wrap-anywhere text-foreground transition-colors group-hover:text-accent-foreground">{ fw.Name }</span>
 								<span class="text-sm tabular-nums text-muted-foreground">{ FormatInt64(fw.PassedCount) }/{ FormatInt64(fw.TotalCount) }</span>
 								<span class="w-10 text-right text-sm font-semibold tabular-nums">{ FormatInt(fw.PassPercent) }%</span>
 							</div>

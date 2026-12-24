@@ -20,7 +20,7 @@ templ IdentityResolutionPageResults(data viewmodels.IdentityResolutionViewData) 
 		hx-target="this"
 		hx-sync="this:replace"
 	>
-		<section class="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+		<section class="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
 			<div class="flex flex-wrap items-baseline gap-x-4 gap-y-2">
 				for _, option := range data.StatusTabs {
 					if option.Selected {
@@ -52,9 +52,13 @@ templ IdentityResolutionPageResults(data viewmodels.IdentityResolutionViewData) 
 					<article id={ "identity-resolution-candidate-" + FormatInt64(item.ID) } class="space-y-5 py-5 text-sm wrap-anywhere">
 						<header class="flex flex-wrap items-start justify-between gap-3">
 							<div>
-								<h2 class="text-base font-semibold" hx-disable>{ item.AccountDisplayName }</h2>
+								<h2 class="text-base font-semibold" hx-disable>
+									@breakableText(item.AccountDisplayName)
+								</h2>
 								if item.AccountEmail != "" && item.AccountEmail != item.AccountDisplayName {
-									<p hx-disable>{ item.AccountEmail }</p>
+									<p hx-disable>
+										@breakableText(item.AccountEmail)
+									</p>
 								}
 								<div class="mt-1 flex flex-wrap items-baseline gap-x-2 gap-y-1 text-xs text-muted-foreground">
 									<span>{ HumanizeConnectorKind(item.AccountSourceKind) } <span hx-disable>{ item.AccountSourceName }</span></span>
@@ -72,17 +76,19 @@ templ IdentityResolutionPageResults(data viewmodels.IdentityResolutionViewData) 
 									}
 								</div>
 							</div>
-							if item.CreatedAt.Label!="" {
-								<span class="text-xs text-muted-foreground" title={ item.CreatedAt.Title }>{ item.CreatedAt.Label }</span>
+							if CopyableValue(item.CreatedAt.Label) {
+								<span class="text-xs text-muted-foreground" title={ item.CreatedAt.Title }>Found { item.CreatedAt.Label }</span>
 							}
 						</header>
 						<div class="grid gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)_minmax(0,1fr)]">
 							<section class="min-w-0">
 								<h3 class="mb-1 text-xs text-muted-foreground">Current identity</h3>
 								if item.CurrentIdentityID>0 {
-									<a class="font-medium" href={ item.CurrentIdentityHref }><span hx-disable>{ item.CurrentIdentityDisplayName }</span></a>
+									<a class="font-medium" href={ item.CurrentIdentityHref }><span hx-disable>@breakableText(item.CurrentIdentityDisplayName)</span></a>
 									if item.CurrentIdentityPrimaryEmail!="" && item.CurrentIdentityPrimaryEmail!=item.CurrentIdentityDisplayName {
-										<div hx-disable>{ item.CurrentIdentityPrimaryEmail }</div>
+										<div hx-disable>
+											@breakableText(item.CurrentIdentityPrimaryEmail)
+										</div>
 									}
 									<div class="mt-1 flex flex-wrap gap-x-2 text-xs text-muted-foreground">
 										if item.CurrentLinkState!="" {
@@ -99,7 +105,9 @@ templ IdentityResolutionPageResults(data viewmodels.IdentityResolutionViewData) 
 									<p class="mt-3 text-xs text-muted-foreground">Unconfirmed identity</p>
 									<a href={ item.ProvisionalHref }><span hx-disable>{ item.ProvisionalDisplayName }</span></a>
 									if item.ProvisionalPrimaryEmail!="" && item.ProvisionalPrimaryEmail!=item.ProvisionalDisplayName {
-										<div hx-disable>{ item.ProvisionalPrimaryEmail }</div>
+										<div hx-disable>
+											@breakableText(item.ProvisionalPrimaryEmail)
+										</div>
 									}
 								}
 							</section>
@@ -116,10 +124,10 @@ templ IdentityResolutionPageResults(data viewmodels.IdentityResolutionViewData) 
 													<div class="text-xs text-muted-foreground">{ humanizeToken(evidence.EvidenceKey) }</div>
 												}
 												if CopyableValue(evidence.AccountValue) {
-													<div hx-disable>Account · { evidence.AccountValue }</div>
+													<div hx-disable>Account · @breakableText(evidence.AccountValue)</div>
 												}
 												if CopyableValue(evidence.IdentityValue) {
-													<div hx-disable>Identity · { evidence.IdentityValue }</div>
+													<div hx-disable>Identity · @breakableText(evidence.IdentityValue)</div>
 												}
 												<div class="text-xs text-muted-foreground">
 													if evidence.SourceKind!="" {
@@ -134,9 +142,11 @@ templ IdentityResolutionPageResults(data viewmodels.IdentityResolutionViewData) 
 							</section>
 							<section class="min-w-0">
 								<h3 class="mb-1 text-xs text-muted-foreground">Proposed identity</h3>
-								<a class="font-medium" href={ item.CandidateHref }><span hx-disable>{ item.CandidateDisplayName }</span></a>
+								<a class="font-medium" href={ item.CandidateHref }><span hx-disable>@breakableText(item.CandidateDisplayName)</span></a>
 								if item.CandidatePrimaryEmail!="" && item.CandidatePrimaryEmail!=item.CandidateDisplayName {
-									<div hx-disable>{ item.CandidatePrimaryEmail }</div>
+									<div hx-disable>
+										@breakableText(item.CandidatePrimaryEmail)
+									</div>
 								}
 								<div class="mt-1 flex flex-wrap gap-x-2 text-xs text-muted-foreground">
 									if item.CandidateResolutionState!="" {

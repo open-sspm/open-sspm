@@ -26,6 +26,7 @@ templ ConnectorsPanelOOB(data viewmodels.ConnectorsViewData) {
 templ connectorsPanel(data viewmodels.ConnectorsViewData, oob bool) {
 	<div
 		id="connectors-panel"
+		class="space-y-4"
 		hx-get="/settings/connectors"
 		hx-trigger={ events.BusTrigger(events.ConnectorsChanged) }
 		hx-target="this"
@@ -50,7 +51,7 @@ templ connectorsPanel(data viewmodels.ConnectorsViewData, oob bool) {
 				<a class="underline" href="/settings/connector-health">View connector health</a>
 			}
 		}
-		<p class="mb-3 text-sm text-muted-foreground">Identity sources supply the accounts used to link people across providers. Changing a source can change which accounts are linked.</p>
+		<p class="text-sm text-muted-foreground">Identity sources supply the accounts used to link people across providers. Changing a source can change which accounts are linked.</p>
 		@connectorsTable(data)
 	</div>
 }
@@ -579,7 +580,7 @@ templ VaultConnectorFields(data viewmodels.ConnectorsViewData) {
 			<div class="flex items-center gap-3">
 				<input type="checkbox" role="switch" aria-label="Vault auth role inventory" name="scan_auth_roles" value="true" checked?={ data.Vault.ScanAuthRoles } class="input"/>
 				<input type="hidden" name="scan_auth_roles" value="false"/>
-				<span class="text-sm text-muted-foreground">Collect auth roles from AppRole/Kubernetes/JWT/OIDC mounts.</span>
+				<span class="text-sm text-muted-foreground">Collect auth roles from AppRole, Kubernetes, JWT and OIDC mounts.</span>
 			</div>
 		</label>
 		<label class="field">
@@ -602,11 +603,11 @@ templ VaultConnectorFields(data viewmodels.ConnectorsViewData) {
 
 templ connectorConfigurationStatus(item ConnectorListItem) {
 	if item.Unreadable {
-		<span class="text-sm text-destructive">Can’t read configuration</span>
+		<span class="shrink-0 whitespace-nowrap text-sm text-destructive">Can’t read configuration</span>
 	} else if item.Configured {
-		<span class="text-sm text-muted-foreground">Configured</span>
+		<span class="shrink-0 whitespace-nowrap text-sm text-muted-foreground">Configured</span>
 	} else {
-		<span class="text-sm">Not configured</span>
+		<span class="shrink-0 whitespace-nowrap text-sm">Not configured</span>
 	}
 }
 

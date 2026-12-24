@@ -91,7 +91,7 @@ func ResourceAccessAskBar(data viewmodels.ResourceShowViewData) AskBarConfig {
 	add("identity", q.IdentityKind, "identity", q.IdentityKind, "")
 
 	return AskBarConfig{
-		Placeholder: "Search identity, email, or account",
+		Placeholder: "Search access",
 		AriaLabel:   "Filter resource access",
 		SearchValue: q.Q,
 		Chips:       chips,
@@ -234,7 +234,7 @@ func AppsAskBar(data viewmodels.AppsViewData) AskBarConfig {
 	}
 
 	return AskBarConfig{
-		Placeholder: "Search apps · connected · status:active",
+		Placeholder: "Search apps",
 		AriaLabel:   "Filter apps",
 		SearchValue: strings.TrimSpace(q.Q),
 		Chips:       chips,

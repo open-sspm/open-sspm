@@ -18,6 +18,7 @@ type DiscoveryAppListItem struct {
 	RiskScore              int32
 	RiskLevel              string
 	Owner                  string
+	OwnerEmail             string
 	ReviewOwner            string
 	ReviewDisposition      string
 	FollowUpDueDate        TimeDisplay

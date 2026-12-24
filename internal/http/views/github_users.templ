@@ -6,11 +6,9 @@ templ GitHubUserMobileRow(user viewmodels.GitHubUserListItem, queue string) {
 	<article class="osspm-mobile-list-row">
 		<div class="flex items-start justify-between gap-3">
 			<div class="min-w-0">
-				<div class="font-medium break-all" hx-disable>{ user.ExternalID }</div>
+				<div class="font-medium wrap-anywhere" hx-disable>{ user.ExternalID }</div>
 				if user.DisplayName != "" {
-					<div class="text-sm text-muted-foreground" title={ user.DisplayName }>
-						<span class="osspm-truncate" hx-disable>{ user.DisplayName }</span>
-					</div>
+					<div class="text-sm text-muted-foreground wrap-anywhere" hx-disable>{ user.DisplayName }</div>
 				}
 			</div>
 		</div>

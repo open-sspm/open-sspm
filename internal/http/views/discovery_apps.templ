@@ -38,7 +38,7 @@ templ discoveryAppName(item viewmodels.DiscoveryAppListItem) {
 				<span hx-disable>{ item.DisplayName }</span>
 			</a>
 			if item.Domain != "" {
-				<div class="text-xs text-muted-foreground" hx-disable>{ item.Domain }</div>
+				<div class="text-xs text-muted-foreground" hx-disable>@breakableText(item.Domain)</div>
 			} else if item.VendorName != "" {
 				<div class="text-xs text-muted-foreground" hx-disable>{ item.VendorName }</div>
 			}
@@ -61,7 +61,14 @@ templ discoveryFollowUp(item viewmodels.DiscoveryAppListItem) {
 	if item.ReplacementDisplayName != "" {
 		<div class="text-xs text-muted-foreground" hx-disable>Replace with { item.ReplacementDisplayName }</div>
 	} else if CopyableValue(item.ReviewOwner) {
-		<div class="text-xs text-muted-foreground" hx-disable>Reviewer · { item.ReviewOwner }</div>
+		<div class="text-xs text-muted-foreground" hx-disable>Reviewer · @breakableText(item.ReviewOwner)</div>
+	}
+}
+
+templ discoveryOwner(item viewmodels.DiscoveryAppListItem) {
+	@breakableText(item.Owner)
+	if item.OwnerEmail != "" {
+		<div class="text-xs text-muted-foreground">@breakableText(item.OwnerEmail)</div>
 	}
 }
 
@@ -91,14 +98,14 @@ templ discoveryAppMobileRow(item viewmodels.DiscoveryAppListItem, hotspots *view
 				}
 			</div>
 		}
-		<dl class="grid grid-cols-[auto_1fr_auto] gap-3">
+		<dl class="grid grid-cols-[auto_minmax(0,1fr)_auto] gap-3">
 			<div>
 				<dt class="text-xs text-muted-foreground">Actors · 30d</dt>
 				<dd class="tabular-nums">{ FormatInt64(item.Actors30d) }</dd>
 			</div>
 			<div>
 				<dt class="text-xs text-muted-foreground">App owner</dt>
-				<dd hx-disable>{ item.Owner }</dd>
+				<dd hx-disable>@discoveryOwner(item)</dd>
 			</div>
 			<div>
 				<dt class="text-xs text-muted-foreground">Last seen</dt>
@@ -130,16 +137,16 @@ templ discoveryAppRows(items []viewmodels.DiscoveryAppListItem, hotspots *viewmo
 			<caption class="sr-only">Discovered apps with risk scores and actors over the last 30 days.</caption>
 			<colgroup>
 				<col/>
-				<col class="w-[12%]"/>
-				<col class="w-[10%]"/>
+				<col class="w-[11%]"/>
+				<col class="w-[9%]"/>
 				<col class="w-[17%]"/>
 				if hotspots == nil || hotspots.CommonManagement=="" {
-					<col class="w-[12%]"/>
+					<col class="w-[14%]"/>
 				}
 				if showReview {
 					<col class="w-[14%]"/>
 				}
-				<col class="w-[13%]"/>
+				<col class="w-[12%]"/>
 			</colgroup>
 			<thead>
 				<tr>
@@ -174,7 +181,7 @@ templ discoveryAppRows(items []viewmodels.DiscoveryAppListItem, hotspots *viewmo
 							}
 						</td>
 						<td class="osspm-num">{ FormatInt64(item.Actors30d) }</td>
-						<td hx-disable>{ item.Owner }</td>
+						<td hx-disable>@discoveryOwner(item)</td>
 						if hotspots == nil || hotspots.CommonManagement=="" {
 							<td class="text-muted-foreground">{ HumanizeDiscoveryManagedState(item.ManagedState) }</td>
 						}

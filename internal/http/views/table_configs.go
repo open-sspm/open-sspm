@@ -12,7 +12,7 @@ func ResourceAccessTableConfig(data viewmodels.ResourceShowViewData) TableFrameC
 	emptyDescription := "No entitlements are currently associated with this resource."
 	if hasFilters {
 		emptyKind = TableEmptyFiltered
-		emptyDescription = "No entitlements match the current search and filters."
+		emptyDescription = ""
 	}
 	return TableFrameConfig{
 		ID:               "resource-access-frame",
@@ -45,7 +45,7 @@ func FindingsRulesTableConfig(data viewmodels.FindingsRulesetViewData) TableFram
 	emptyDescription := "This ruleset has no active rules."
 	if hasFilters {
 		emptyKind = TableEmptyFiltered
-		emptyDescription = "No rules match the current search and filters."
+		emptyDescription = ""
 	}
 	return TableFrameConfig{
 		ID:               "rules-card",

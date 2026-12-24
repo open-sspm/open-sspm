@@ -17,8 +17,7 @@ import (
 const (
 	commandSearchMinQueryRunes = 2
 	commandSearchLimitRows     = 5
-	commandSearchPlaceholder   = "Search identities and apps… (⌘K / Ctrl+K)"
-	commandSearchAriaLabel     = "Search identities and apps"
+	commandSearchLabel         = "Search identities and apps"
 )
 
 func (h *Handlers) HandleCommandSearch(c *echo.Context) error {
@@ -166,8 +165,8 @@ func commandSearchShellData(query string) viewmodels.CommandSearchViewData {
 	query = strings.TrimSpace(query)
 	return viewmodels.CommandSearchViewData{
 		Query:       query,
-		Placeholder: commandSearchPlaceholder,
-		AriaLabel:   commandSearchAriaLabel,
+		Placeholder: commandSearchLabel,
+		AriaLabel:   commandSearchLabel,
 	}
 }
 

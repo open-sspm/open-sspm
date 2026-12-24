@@ -117,7 +117,7 @@ templ SettingsConnectorHealthPanel(data viewmodels.ConnectorHealthViewData) {
 										for _, lane := range item.Lanes {
 											<div class="border-l border-border/70 pl-3 text-sm">
 												<div class="font-medium">{ lane.Label }</div>
-												<dl class="mt-2 grid grid-cols-2 gap-2 text-muted-foreground"><div><dt class="text-xs">Last success</dt><dd>{ lane.LastSuccess }</dd></div><div><dt class="text-xs">Last run</dt><dd>{ lane.LastRun }</dd></div><div><dt class="text-xs">Success</dt><dd>{ lane.SuccessRate }</dd></div><div><dt class="text-xs">Average</dt><dd>{ lane.AvgDuration }</dd></div></dl>
+												<dl class="mt-2 grid grid-cols-2 gap-2 text-muted-foreground"><div><dt class="text-xs">Last success</dt><dd>{ lane.LastSuccess }</dd></div><div><dt class="text-xs">Last run</dt><dd>{ lane.LastRun }</dd></div><div><dt class="text-xs">{ data.LookbackLabel }{ " success" }</dt><dd>{ lane.SuccessRate }</dd></div><div><dt class="text-xs">Average duration</dt><dd>{ lane.AvgDuration }</dd></div></dl>
 											</div>
 										}
 									</div>

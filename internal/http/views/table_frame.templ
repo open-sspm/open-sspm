@@ -51,29 +51,32 @@ templ inventoryTableResults(cfg TableFrameConfig, layout viewmodels.LayoutData, 
 	</div>
 }
 
+templ tableClearFilters(cfg TableFrameConfig) {
+	if cfg.HasFilters && cfg.ClearHref != "" {
+		<a class="text-sm underline hover:text-foreground" href={ cfg.ClearHref } hx-get={ cfg.ClearHref } hx-target={ "#" + cfg.ClearTarget } hx-swap="outerHTML" hx-push-url="true">
+			if cfg.ClearLabel != "" {
+				{ cfg.ClearLabel }
+			} else {
+				Clear filters
+			}
+		</a>
+	}
+}
+
 templ tableResultsBody(cfg TableFrameConfig) {
-	if cfg.HasRows || cfg.HasFilters {
+	if cfg.HasRows {
 		<div class="osspm-table-results-meta">
 			@resultCount(TableResultSummary(cfg))
-			if cfg.HasFilters && cfg.ClearHref != "" {
-				<a class="text-xs no-underline hover:text-foreground" href={ cfg.ClearHref } hx-get={ cfg.ClearHref } hx-target={ "#" + cfg.ClearTarget } hx-swap="outerHTML" hx-push-url="true">
-					if cfg.ClearLabel != "" {
-						{ cfg.ClearLabel }
-					} else {
-						{ "Clear filters" }
-					}
-				</a>
-			}
+			@tableClearFilters(cfg)
 		</div>
-	}
-	if cfg.HasRows {
 		{ children... }
 		if cfg.TotalPages > 1 && cfg.PageHref != nil {
 			@ListPagination(cfg.ResultsID, cfg.Page, cfg.TotalPages, cfg.PageHref)
 		}
 	} else {
 		<div data-table-empty-kind={ string(cfg.EmptyKind) }>
-			@EmptyState(cfg.EmptyTitle, cfg.EmptyDescription) {
+			@EmptyState(cfg.emptyHeading(), cfg.EmptyDescription) {
+				@tableClearFilters(cfg)
 				if cfg.EmptyActionHref != "" && cfg.EmptyActionLabel != "" {
 					<a class="btn-sm-outline" href={ cfg.EmptyActionHref }>{ cfg.EmptyActionLabel }</a>
 				}

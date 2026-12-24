@@ -33,10 +33,12 @@ templ nonHumanIdentityShowHeader(p viewmodels.NonHumanIdentitiesSummaryView) {
 				</p>
 				<h1 class="text-2xl font-semibold leading-tight tracking-tight break-words md:text-3xl" hx-disable>{ p.DisplayName }</h1>
 				if p.SecondaryName != "" {
-					<p class="text-sm text-muted-foreground break-all" hx-disable>{ p.SecondaryName }</p>
+					<p class="text-sm text-muted-foreground wrap-anywhere" hx-disable>
+						@breakableText(p.SecondaryName)
+					</p>
 				}
 				<div class="flex min-w-0 items-center gap-2">
-					<p class="font-mono text-xs text-muted-foreground break-all" hx-disable>{ p.PrincipalRef }</p>
+					<p class="font-mono text-xs text-muted-foreground wrap-anywhere" hx-disable>{ p.PrincipalRef }</p>
 					@CopyTextButton(p.PrincipalRef, "Copy principal reference")
 				</div>
 			</div>
@@ -197,7 +199,9 @@ templ nonHumanIdentityShowRelationships(data viewmodels.NonHumanIdentitiesShowVi
 										<span class="font-medium break-words" hx-disable>{ item.IdentityDisplayName }</span>
 									}
 									if item.IdentityPrimaryEmail != "" {
-										<div class="text-xs text-muted-foreground break-all" hx-disable>{ item.IdentityPrimaryEmail }</div>
+										<div class="text-xs text-muted-foreground wrap-anywhere" hx-disable>
+											@breakableText(item.IdentityPrimaryEmail)
+										</div>
 									}
 									<div class="text-xs text-muted-foreground">{ fallbackHumanized(item.RelationshipIdentityKind) }</div>
 								</td>
@@ -208,7 +212,7 @@ templ nonHumanIdentityShowRelationships(data viewmodels.NonHumanIdentitiesShowVi
 									<div class="font-medium break-words" hx-disable>{ item.AccountDisplayName }</div>
 									<div class="text-xs text-muted-foreground">{ HumanizeConnectorKind(item.AccountSourceKind) }</div>
 									if item.AccountExternalID != "" {
-										<div class="font-mono text-[11px] text-muted-foreground break-all" hx-disable>{ item.AccountExternalID }</div>
+										<div class="font-mono text-[11px] text-muted-foreground wrap-anywhere" hx-disable>{ item.AccountExternalID }</div>
 									}
 								</td>
 								<td data-label="Last seen" class="tabular-nums text-muted-foreground">{ item.LastSeen.Label }</td>
@@ -269,7 +273,7 @@ templ nonHumanIdentityShowRelatedAssets(data viewmodels.NonHumanIdentitiesShowVi
 				<table class="osspm-records w-full text-sm">
 					<thead>
 						<tr class="border-b border-border/60 text-left">
-							<th scope="col" class="py-2 pr-4 text-xs font-medium text-muted-foreground">Asset</th>
+							<th scope="col" class="w-[28%] py-2 pr-4 text-xs font-medium text-muted-foreground">Asset</th>
 							<th scope="col" class="py-2 pr-4 text-xs font-medium text-muted-foreground">Governance</th>
 							<th scope="col" class="py-2 pr-4 text-xs font-medium text-muted-foreground">Owner</th>
 							<th scope="col" class="py-2 pr-4 text-xs font-medium text-muted-foreground">Credentials</th>
@@ -284,12 +288,14 @@ templ nonHumanIdentityShowRelatedAssets(data viewmodels.NonHumanIdentitiesShowVi
 									<a class="wrap-anywhere hover:underline font-medium break-words" href={ item.Href }><span hx-disable>{ item.DisplayName }</span></a>
 									<div class="text-xs text-muted-foreground">{ HumanizeProgrammaticKind(item.AssetKind) }{ " · " }{ HumanizeConnectorKind(item.SourceKind) }</div>
 									if item.ExternalID != "" {
-										<div class="font-mono text-[11px] text-muted-foreground break-all" hx-disable>{ item.ExternalID }</div>
+										<div class="font-mono text-[11px] text-muted-foreground wrap-anywhere" hx-disable>{ item.ExternalID }</div>
 									}
 								</td>
 								<td data-label="Governance">
 									<div class={ "text-sm font-medium", AppAssetGovernanceStateTextClass(item.GovernanceState) }>{ HumanizeAppAssetGovernanceState(item.GovernanceState) }</div>
-									<div class="text-xs text-muted-foreground">{ fallbackHumanized(item.Status) }</div>
+									if CopyableValue(item.Status) {
+										<div class="text-xs text-muted-foreground">{ fallbackHumanized(item.Status) }</div>
+									}
 								</td>
 								<td data-label="Owner">
 									if item.GovernanceOwnerHref != "" {
@@ -334,7 +340,7 @@ templ nonHumanIdentityShowCredentials(data viewmodels.NonHumanIdentitiesShowView
 				}
 			</div>
 			if data.HasCredentials {
-				<span class="text-xs text-muted-foreground">{ FormatInt(len(data.Credentials)) }{ pluralizeSuffix(len(data.Credentials), " credential", " credentials") }</span>
+				<span class="shrink-0 whitespace-nowrap text-xs text-muted-foreground">{ FormatInt(len(data.Credentials)) }{ pluralizeSuffix(len(data.Credentials), " credential", " credentials") }</span>
 			}
 		</div>
 		if data.HasCredentials {
@@ -342,7 +348,7 @@ templ nonHumanIdentityShowCredentials(data viewmodels.NonHumanIdentitiesShowView
 				<table class="osspm-records w-full text-sm">
 					<thead>
 						<tr class="border-b border-border/60 text-left">
-							<th scope="col" class="py-2 pr-4 text-xs font-medium text-muted-foreground">Credential</th>
+							<th scope="col" class="w-[22%] py-2 pr-4 text-xs font-medium text-muted-foreground">Credential</th>
 							<th scope="col" class="py-2 pr-4 text-xs font-medium text-muted-foreground">Risk</th>
 							<th scope="col" class="py-2 pr-4 text-xs font-medium text-muted-foreground">Expires</th>
 							<th scope="col" class="py-2 pr-4 text-xs font-medium text-muted-foreground">Last used</th>
@@ -363,7 +369,7 @@ templ nonHumanIdentityShowCredentials(data viewmodels.NonHumanIdentitiesShowView
 										}
 									</div>
 									if item.ExternalID != "" {
-										<div class="font-mono text-[11px] text-muted-foreground break-all" hx-disable>{ item.ExternalID }</div>
+										<div class="font-mono text-[11px] text-muted-foreground wrap-anywhere" hx-disable>{ item.ExternalID }</div>
 									}
 								</td>
 								<td data-label="Risk">

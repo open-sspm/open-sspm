@@ -151,7 +151,7 @@ func (h *Handlers) HandleDiscoveryApps(c *echo.Context) error {
 			displayName = strings.TrimSpace(row.CanonicalKey)
 		}
 		domainLabel, vendorLabel := discoveryAppSecondaryLabels(displayName, row.PrimaryDomain, row.VendorName)
-		ownerLabel := discoveryOwnerLabel(row.OwnerDisplayName, row.OwnerPrimaryEmail)
+		ownerName, ownerEmail := discoveryOwnerNameEmail(row.OwnerDisplayName, row.OwnerPrimaryEmail)
 
 		items = append(items, viewmodels.DiscoveryAppListItem{
 			ID:                     row.ID,
@@ -162,7 +162,8 @@ func (h *Handlers) HandleDiscoveryApps(c *echo.Context) error {
 			ManagedReason:          strings.TrimSpace(row.ManagedReason),
 			RiskScore:              row.RiskScore,
 			RiskLevel:              strings.TrimSpace(row.RiskLevel),
-			Owner:                  ownerLabel,
+			Owner:                  ownerName,
+			OwnerEmail:             ownerEmail,
 			ReviewOwner:            discoveryOwnerLabel(row.ReviewOwnerDisplayName, row.ReviewOwnerPrimaryEmail),
 			ReviewDisposition:      normalizeDiscoveryReviewDisposition(row.ReviewDisposition),
 			FollowUpDueDate:        dateDisplay(row.FollowUpDueDate),
@@ -219,6 +220,7 @@ func (h *Handlers) HandleDiscoveryHotspots(c *echo.Context) error {
 			displayName = strings.TrimSpace(row.CanonicalKey)
 		}
 		domainLabel, vendorLabel := discoveryAppSecondaryLabels(displayName, row.PrimaryDomain, row.VendorName)
+		ownerName, ownerEmail := discoveryOwnerNameEmail(row.OwnerDisplayName, row.OwnerPrimaryEmail)
 		items = append(items, viewmodels.DiscoveryAppListItem{
 			ID:                     row.ID,
 			DisplayName:            displayName,
@@ -228,7 +230,8 @@ func (h *Handlers) HandleDiscoveryHotspots(c *echo.Context) error {
 			ManagedState:           strings.TrimSpace(row.ManagedState),
 			RiskScore:              row.RiskScore,
 			RiskLevel:              strings.TrimSpace(row.RiskLevel),
-			Owner:                  discoveryOwnerLabel(row.OwnerDisplayName, row.OwnerPrimaryEmail),
+			Owner:                  ownerName,
+			OwnerEmail:             ownerEmail,
 			ReviewOwner:            discoveryOwnerLabel(row.ReviewOwnerDisplayName, row.ReviewOwnerPrimaryEmail),
 			ReviewDisposition:      normalizeDiscoveryReviewDisposition(row.ReviewDisposition),
 			FollowUpDueDate:        dateDisplay(row.FollowUpDueDate),
@@ -935,19 +938,22 @@ func discoveryAppSecondaryLabels(displayName, domain, vendor string) (string, st
 	return domain, vendor
 }
 
-func discoveryOwnerLabel(displayName, email string) string {
+// Only put the email on a second line when the name adds information.
+func discoveryOwnerNameEmail(displayName, email string) (string, string) {
 	displayName = strings.TrimSpace(displayName)
 	email = strings.TrimSpace(email)
-	switch {
-	case displayName != "" && email != "":
-		return displayName + " (" + email + ")"
-	case displayName != "":
-		return displayName
-	case email != "":
-		return email
-	default:
-		return "—"
+	if displayName == "" || strings.EqualFold(displayName, email) {
+		return fallbackDash(email), ""
 	}
+	return displayName, email
+}
+
+func discoveryOwnerLabel(displayName, email string) string {
+	name, address := discoveryOwnerNameEmail(displayName, email)
+	if address == "" {
+		return name
+	}
+	return name + " (" + address + ")"
 }
 
 func discoveryDispositionRequiresOwner(disposition string) bool {

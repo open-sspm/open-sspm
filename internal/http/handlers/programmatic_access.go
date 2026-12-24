@@ -42,7 +42,7 @@ func (h *Handlers) HandleAppAssets(c *echo.Context) error {
 	pagination := newPaginatedListState(0, page, perPage)
 
 	data := viewmodels.AppAssetsViewData{
-		PaginatedListPageData: pagination.PageData(layout, 0, "No app assets found for the current filters.", ""),
+		PaginatedListPageData: pagination.PageData(layout, 0, "", ""),
 		Sources:               sources,
 		Query:                 queryState,
 	}
@@ -317,11 +317,8 @@ func (h *Handlers) HandleAppAssets(c *echo.Context) error {
 	}
 
 	data.Items = items
-	data.PaginatedListPageData = pagination.PageData(layout, len(items), "No app assets found for the current filters.", "")
+	data.PaginatedListPageData = pagination.PageData(layout, len(items), "", "")
 	data.HasItems = len(items) > 0
-	if queryState.HasFilters() {
-		data.PaginatedListPageData.EmptyStateMsg = "No app assets match the current search filters."
-	}
 
 	return renderAppAssets()
 }

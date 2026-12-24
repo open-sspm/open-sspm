@@ -130,9 +130,7 @@ func TestHandleIdentityShowRendersEntitlementDetails(t *testing.T) {
 			"Enabled",
 			"Paris",
 		} {
-			if !strings.Contains(body, want) {
-				t.Fatalf("identity show missing %q: %s", want, body)
-			}
+			assertContains(t, body, want)
 		}
 		assertContains(t, body, "github-user-1")
 		assertContains(t, body, "GitHub team repo permission")

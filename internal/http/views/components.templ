@@ -164,7 +164,7 @@ templ ColumnsTable(containerClass string) {
 }
 
 templ FilterPopover(label string, activeCount int, open bool, panelClass string) {
-	<details class="relative osspm-filters-disclosure" open?={ open }>
+	<details class="ml-auto osspm-filters-disclosure" open?={ open }>
 		<summary class="osspm-filter-summary">
 			@IconFilter("h-4 w-4 text-muted-foreground")
 			<span>{ label }</span>
@@ -279,7 +279,7 @@ templ HtmxFormDialog(id string, open bool, title string, description string, for
 				@IconX("size-4")
 			</button>
 			<header>
-				<h2 class="wrap-anywhere" id={ id + "-title" }>{ title }</h2>
+				<h2 class="wrap-anywhere" id={ id + "-title" }>@breakableText(title)</h2>
 				if description != "" {
 					<p id={ id + "-description" }>{ description }</p>
 				}
@@ -299,9 +299,9 @@ templ providerContact(name, email, id, href string) {
 	<div class="min-w-0 wrap-anywhere">
 		<div class="flex flex-wrap items-center gap-x-2 gap-y-1">
 			if href != "" {
-				<a href={ href } class="min-w-0 font-medium no-underline hover:underline"><span hx-disable>{ name }</span></a>
+				<a href={ href } class="min-w-0 font-medium no-underline hover:underline"><span hx-disable>@breakableText(name)</span></a>
 			} else {
-				<span class="min-w-0 font-medium" hx-disable>{ name }</span>
+				<span class="min-w-0 font-medium" hx-disable>@breakableText(name)</span>
 			}
 			if id!="" && email!="" && id!=name && id!=email {
 				<details class="text-xs text-muted-foreground open:order-last open:w-full">
@@ -315,7 +315,7 @@ templ providerContact(name, email, id, href string) {
 		</div>
 		if email != "" && name != email {
 			<div class="flex items-center gap-1 text-sm text-muted-foreground">
-				<span class="min-w-0 select-text" hx-disable>{ email }</span>
+				<span class="min-w-0 select-text" hx-disable>@breakableText(email)</span>
 				@CopyTextButton(email, "Copy email")
 			</div>
 		}
@@ -348,7 +348,17 @@ templ providerEmpty(title, message, path string, filtered bool) {
 
 templ externalIdentifier(value, label string) {
 	<div class="flex min-w-0 items-center gap-1 text-xs text-muted-foreground">
-		<code class="min-w-0 whitespace-normal wrap-anywhere" hx-disable>{ value }</code>
+		<code class="min-w-0 whitespace-normal wrap-anywhere" hx-disable>@breakableText(value)</code>
 		@CopyTextButton(value, label)
 	</div>
+}
+
+templ breakableText(value string) {
+	for i, part := range breakableParts(value) {
+		if i == 0 {
+			{ part }
+		} else {
+			<wbr/>{ part }
+		}
+	}
 }

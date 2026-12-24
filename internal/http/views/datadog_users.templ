@@ -6,7 +6,9 @@ templ DatadogUserMobileRow(user viewmodels.DatadogUserListItem) {
 	<article class="osspm-mobile-list-row">
 		<div class="flex items-start justify-between gap-3">
 			<div class="min-w-0">
-				<div class="font-medium break-all">{ user.UserName }</div>
+				<div class="font-medium wrap-anywhere">
+					@breakableText(user.UserName)
+				</div>
 				if user.RolesDisplay != "" {
 					<div class="mt-1 text-sm text-muted-foreground">{ user.RolesDisplay }</div>
 				}

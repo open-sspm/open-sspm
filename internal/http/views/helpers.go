@@ -1059,7 +1059,7 @@ func HumanizeCredentialKind(kind string) string {
 	case "github_pat_fine_grained":
 		return "GitHub fine-grained PAT"
 	default:
-		return fallbackHumanized(kind)
+		return humanizeToken(kind)
 	}
 }
 
