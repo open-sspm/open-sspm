@@ -99,6 +99,7 @@
 }
 
 body {
+  min-width: 0;
   background: var(--vp-c-bg);
   color: var(--vp-c-text-1);
   -webkit-font-smoothing: antialiased;
@@ -134,6 +135,24 @@ body::selection {
 .VPNavBarTitle .logo {
   height: 1.9rem;
   width: auto;
+}
+
+/* The guide sidebar reserves part of the header starting at 960px. */
+@media (min-width: 768px) and (max-width: 1151px) {
+  .VPNavBar .VPNavBarMenuLink {
+    padding-inline: 8px;
+  }
+
+  .VPNavBar .DocSearch-Button-Placeholder,
+  .VPNavBar .DocSearch-Button-Keys {
+    display: none;
+  }
+
+  .VPNavBar .DocSearch-Search-Icon {
+    margin: 0;
+    width: 16px;
+    height: 16px;
+  }
 }
 
 .VPNavBarMenuLink,
@@ -253,8 +272,45 @@ body::selection {
   color: var(--vp-c-brand-1);
 }
 
-.vp-doc :is(h1, h2, h3, p, td, li) {
+.vp-doc :is(h1, h2, h3, p, li, td code) {
   overflow-wrap: anywhere;
+}
+
+@media (max-width: 639px) {
+  /* Keep the original headers available to assistive technology. */
+  .vp-doc table:has(td[data-label]) thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .vp-doc table:has(td[data-label]) :is(tbody, tr, td) {
+    display: block;
+  }
+
+  .vp-doc tr:has(td[data-label]) {
+    padding-block: 0.75rem;
+    background: transparent;
+  }
+
+  .vp-doc td[data-label] {
+    border: 0;
+    padding: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .vp-doc td[data-label]:first-child {
+    font-weight: 600;
+  }
+
+  .vp-doc td[data-label] + td::before {
+    content: attr(data-label) / "";
+    color: var(--vp-c-text-2);
+    margin-inline-end: 0.5rem;
+    font-size: 0.8125rem;
+  }
 }
 
 .vp-doc div[class*="language-"] pre code {

@@ -28,6 +28,34 @@ export default defineConfig({
     ["link", {rel: "icon", href: "/shield.png", type: "image/png"}],
   ],
   base,
+  markdown: {
+    config(md) {
+      // Suggest breaks between parts of a setting without changing its anchor or copied text.
+      for (const kind of ["text", "code_inline"]) {
+        const render = md.renderer.rules[kind]!;
+        md.renderer.rules[kind] = (...args) => {
+          const [tokens, i] = args;
+          const name = tokens[i].content;
+          const html = render(...args);
+          return /^[A-Z][A-Z0-9]*(_[A-Z0-9]+)+$/.test(name)
+            ? html.replace(name, name.replaceAll("_", "_<wbr>"))
+            : html;
+        };
+      }
+
+      // Keep each value with its column heading when the row stacks on phones.
+      md.core.ruler.after("inline", "table-labels", ({ tokens }) => {
+        let headings: string[] = [];
+        let column = 0;
+        tokens.forEach((token, i) => {
+          if (token.type === "thead_open") headings = [];
+          if (token.type === "th_open") headings.push(tokens[i + 1].content);
+          if (token.type === "tr_open") column = 0;
+          if (token.type === "td_open") token.attrSet("data-label", headings[column++] ?? "");
+        });
+      });
+    },
+  },
   themeConfig: {
     siteTitle: false,
     logo: {
@@ -40,7 +68,6 @@ export default defineConfig({
       {text: "Architecture", link: "/architecture/"},
       {text: "Connectors", link: "/config/connectors/"},
       {text: "Running", link: "/run/"},
-      {text: "GitHub", link: "https://github.com/open-sspm/open-sspm"},
     ],
     sidebar: {
       "/": [
@@ -115,7 +142,7 @@ export default defineConfig({
       provider: "local",
     },
     socialLinks: [
-      {icon: "github", link: "https://github.com/open-sspm/open-sspm"},
+      {icon: "github", link: "https://github.com/open-sspm/open-sspm", ariaLabel: "Open-SSPM on GitHub"},
     ],
     footer: {
       message: "Released under the MIT License.",
