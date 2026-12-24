@@ -84,10 +84,23 @@ func TestPrimaryEmailIdentityLookupHandlesDuplicateClaimsAndAliases(t *testing.T
 	withEntityCategoryTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, q *Queries, migrator *migrate.Migrate) {
 		migrateUp(t, migrator)
 
+		// The resolver reads active claims from identity_emails.
+		claimPrimary := func(t *testing.T, identityID int64, email string) {
+			t.Helper()
+			if _, err := q.UpsertIdentityEmail(ctx, UpsertIdentityEmailParams{
+				IdentityID: identityID, Email: email, NormalizedEmail: email,
+				EmailKind: "primary", VerificationState: "observed", LifecycleState: "active", IsPrimary: true,
+			}); err != nil {
+				t.Fatalf("claim primary email for identity %d: %v", identityID, err)
+			}
+		}
+
 		t.Run("duplicate claims", func(t *testing.T) {
 			runID := insertSyncRun(t, ctx, pool, "seed", "identity-scope")
 			retiredIdentityID := insertIdentity(t, ctx, pool, "human", "team@example.com", "Retired Anchor")
 			currentIdentityID := insertIdentity(t, ctx, pool, "human", "team@example.com", "Current Identity")
+			claimPrimary(t, retiredIdentityID, "team@example.com")
+			claimPrimary(t, currentIdentityID, "team@example.com")
 			oktaAccountID := insertAccount(t, ctx, pool, runID, accountSeed{SourceKind: "okta", SourceName: "retired.okta.com", ExternalID: "team-okta", Email: "team@example.com", DisplayName: "Team Okta", Status: "active", AccountKind: "human", EntityCategory: "user", RawJSON: `{"status":"active"}`})
 			githubAccountID := insertAccount(t, ctx, pool, runID, accountSeed{SourceKind: "github", SourceName: "acme", ExternalID: "team-gh", Email: "team@example.com", DisplayName: "Team GitHub", Status: "active", AccountKind: "human", EntityCategory: "user", RawJSON: `{"status":"active"}`})
 			insertIdentityAccountLink(t, ctx, pool, retiredIdentityID, oktaAccountID)
@@ -105,6 +118,11 @@ func TestPrimaryEmailIdentityLookupHandlesDuplicateClaimsAndAliases(t *testing.T
 				t.Fatalf("FindUnambiguousIdentityByPrimaryEmail(github+okta scope) err = %v, want ErrNoRows", err)
 			}
 
+			if _, err := q.ResolveIdentityByPrimaryEmail(ctx, ResolveIdentityByPrimaryEmailParams{
+				ConfiguredSourceKinds: []string{"github"}, ConfiguredSourceNames: []string{"acme"}, PrimaryEmail: "team@example.com",
+			}); !errors.Is(err, pgx.ErrNoRows) {
+				t.Fatalf("ResolveIdentityByPrimaryEmail(github scope) err = %v, want ErrNoRows", err)
+			}
 			resolved, err := q.ResolveIdentityByPrimaryEmail(ctx, ResolveIdentityByPrimaryEmailParams{
 				ConfiguredSourceKinds: []string{"github", "okta"}, ConfiguredSourceNames: []string{"acme", "retired.okta.com"}, PrimaryEmail: "team@example.com",
 			})
@@ -115,6 +133,7 @@ func TestPrimaryEmailIdentityLookupHandlesDuplicateClaimsAndAliases(t *testing.T
 
 		t.Run("identity email aliases", func(t *testing.T) {
 			identityID := insertIdentity(t, ctx, pool, "human", "primary@example.com", "Alias Owner")
+			claimPrimary(t, identityID, "primary@example.com")
 			if _, err := pool.Exec(ctx, `
 				INSERT INTO identity_emails (identity_id, email, normalized_email, email_kind, verification_state, lifecycle_state, is_primary)
 				VALUES ($1, 'alias@example.com', 'alias@example.com', 'alias', 'manual', 'active', false)
@@ -138,12 +157,13 @@ func TestPrimaryEmailIdentityLookupHandlesDuplicateClaimsAndAliases(t *testing.T
 		})
 
 		t.Run("rejects unconfirmed provisional identity", func(t *testing.T) {
-			if _, err := pool.Exec(ctx, `
-				INSERT INTO identities (kind, display_name, primary_email, resolution_state)
-				VALUES ('human', 'Provisional Owner', 'provisional@example.com', 'provisional')
-			`); err != nil {
+			provisional, err := q.CreateIdentity(ctx, CreateIdentityParams{
+				Kind: "human", DisplayName: "Provisional Owner", PrimaryEmail: "provisional@example.com", ResolutionState: "provisional",
+			})
+			if err != nil {
 				t.Fatalf("insert provisional identity: %v", err)
 			}
+			claimPrimary(t, provisional.ID, provisional.PrimaryEmail)
 
 			if _, err := q.FindUnambiguousIdentityByPrimaryEmail(ctx, FindUnambiguousIdentityByPrimaryEmailParams{
 				ConfiguredSourceKinds: []string{}, ConfiguredSourceNames: []string{}, PrimaryEmail: "provisional@example.com",

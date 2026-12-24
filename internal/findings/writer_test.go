@@ -404,7 +404,7 @@ func seedFindingRule(t *testing.T, ctx context.Context, q *gen.Queries, rulesetI
 		Summary:          "Summary " + key,
 		Category:         "identity",
 		Severity:         "medium",
-		MonitoringStatus: "monitored",
+		MonitoringStatus: "manual",
 		IsActive:         true,
 		DefinitionJson:   []byte(`{"check":{"type":"manual"}}`),
 	})
