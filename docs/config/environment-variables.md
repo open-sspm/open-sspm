@@ -351,7 +351,7 @@ EVENT_EVALUATOR_WORKER_MAX_ATTEMPTS=10
 
 ## Event Storage Maintenance
 
-Worker processes maintain daily partitions for canonical `events` and `event_targets`. They create partitions ahead of time and drop expired daily partitions as the retention window advances.
+Worker processes maintain daily partitions for canonical `events` and `event_targets`. They create partitions ahead of time and drop expired days at UTC day boundaries. When a day expires, Open-SSPM removes its events, targets and associated evaluation jobs, including pending jobs. Findings and their history remain available without links to the expired events.
 
 ```bash
 EVENT_PARTITION_MAINTENANCE_INTERVAL=12h

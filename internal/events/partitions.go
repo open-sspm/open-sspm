@@ -11,7 +11,7 @@ import (
 )
 
 type PartitionManager struct {
-	db gen.DBTX
+	db Beginner
 }
 
 type PartitionMaintenanceConfig struct {
@@ -26,7 +26,7 @@ type PartitionMaintenanceResult struct {
 	Dropped      int
 }
 
-func NewPartitionManager(db gen.DBTX) *PartitionManager {
+func NewPartitionManager(db Beginner) *PartitionManager {
 	return &PartitionManager{db: db}
 }
 
@@ -38,10 +38,8 @@ func (m *PartitionManager) MaintainDailyPartitions(ctx context.Context, cfg Part
 	if cfg.Now != nil {
 		now = cfg.Now
 	}
-	current := now()
-	if current.IsZero() {
-		current = time.Now()
-	}
+	// Partition names and bounds use UTC, including across local clock changes.
+	current := utcDay(now())
 	if cfg.FutureDays <= 0 {
 		cfg.FutureDays = 7
 	}
@@ -49,8 +47,8 @@ func (m *PartitionManager) MaintainDailyPartitions(ctx context.Context, cfg Part
 		cfg.RetentionDays = 90
 	}
 
-	start := utcDay(current.AddDate(0, 0, -1))
-	end := utcDay(current.AddDate(0, 0, int(cfg.FutureDays)))
+	start := current.AddDate(0, 0, -1)
+	end := current.AddDate(0, 0, int(cfg.FutureDays))
 	if err := m.EnsureDailyPartitions(ctx, start, end); err != nil {
 		return PartitionMaintenanceResult{}, err
 	}
@@ -76,10 +74,13 @@ func (m *PartitionManager) EnsureDailyPartitions(ctx context.Context, start, end
 	}
 	for day := start; !day.After(end); day = day.AddDate(0, 0, 1) {
 		next := day.AddDate(0, 0, 1)
-		if err := m.createDailyPartition(ctx, "events", day, next); err != nil {
-			return err
-		}
-		if err := m.createDailyPartition(ctx, "event_targets", day, next); err != nil {
+		err := m.withPartitionLock(ctx, func(tx pgx.Tx) error {
+			if err := createDailyPartition(ctx, tx, "events", day, next); err != nil {
+				return err
+			}
+			return createDailyPartition(ctx, tx, "event_targets", day, next)
+		})
+		if err != nil {
 			return err
 		}
 	}
@@ -91,18 +92,76 @@ func (m *PartitionManager) DropExpiredDailyPartitions(ctx context.Context, cutof
 		return 0, fmt.Errorf("event partition manager is not configured")
 	}
 	cutoff = utcDay(cutoff)
-	droppedTargets, err := m.dropExpiredDailyPartitionsForParent(ctx, "event_targets", cutoff)
-	if err != nil {
-		return droppedTargets, err
+	dropped := 0
+	// Commit one day at a time so a backlog does not hold DDL locks across days.
+	for {
+		var count int
+		err := m.withPartitionLock(ctx, func(tx pgx.Tx) error {
+			var err error
+			count, err = dropOldestExpiredDay(ctx, tx, cutoff)
+			return err
+		})
+		if err != nil || count == 0 {
+			return dropped, err
+		}
+		dropped += count
 	}
-	droppedEvents, err := m.dropExpiredDailyPartitionsForParent(ctx, "events", cutoff)
-	if err != nil {
-		return droppedTargets + droppedEvents, err
-	}
-	return droppedTargets + droppedEvents, nil
 }
 
-func (m *PartitionManager) createDailyPartition(ctx context.Context, parent string, start, end time.Time) error {
+// Every worker schedules maintenance. Serialize the catalog check and DDL
+// for each day, allowing normal reads and writes until the DDL needs its lock.
+func (m *PartitionManager) withPartitionLock(ctx context.Context, fn func(pgx.Tx) error) error {
+	return pgx.BeginFunc(ctx, m.db, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, "LOCK TABLE ONLY events IN SHARE UPDATE EXCLUSIVE MODE"); err != nil {
+			return fmt.Errorf("lock event partition maintenance: %w", err)
+		}
+		return fn(tx)
+	})
+}
+
+func dropOldestExpiredDay(ctx context.Context, tx pgx.Tx, cutoff time.Time) (int, error) {
+	day, err := oldestExpiredDay(ctx, tx, cutoff)
+	if err != nil || day.start.IsZero() {
+		return 0, err
+	}
+	if day.events != "" {
+		if err := gen.New(tx).ClearEventPartitionReferences(ctx, gen.ClearEventPartitionReferencesParams{
+			DayStart: pgTimestamptz(day.start),
+			DayEnd:   pgTimestamptz(day.start.AddDate(0, 0, 1)),
+		}); err != nil {
+			return 0, fmt.Errorf("clear references for %s: %w", day.events, err)
+		}
+	}
+
+	// Writers insert into events before event_targets. Take the lock needed by
+	// DETACH in that same order, after the bulk reference cleanup.
+	if day.events != "" && day.targets != "" {
+		if _, err := tx.Exec(ctx, "LOCK TABLE ONLY events IN ACCESS EXCLUSIVE MODE"); err != nil {
+			return 0, fmt.Errorf("lock events for detach: %w", err)
+		}
+	}
+
+	dropped := 0
+	if day.targets != "" {
+		if _, err := tx.Exec(ctx, "DROP TABLE "+day.targets); err != nil {
+			return 0, fmt.Errorf("drop %s: %w", day.targets, err)
+		}
+		dropped++
+	}
+	if day.events != "" {
+		// Detach first to preserve the foreign keys on the parent table.
+		if _, err := tx.Exec(ctx, "ALTER TABLE events DETACH PARTITION "+day.events); err != nil {
+			return 0, fmt.Errorf("detach %s: %w", day.events, err)
+		}
+		if _, err := tx.Exec(ctx, "DROP TABLE "+day.events); err != nil {
+			return 0, fmt.Errorf("drop %s: %w", day.events, err)
+		}
+		dropped++
+	}
+	return dropped, nil
+}
+
+func createDailyPartition(ctx context.Context, tx pgx.Tx, parent string, start, end time.Time) error {
 	name := fmt.Sprintf("%s_%s", parent, start.Format("20060102"))
 	stmt := fmt.Sprintf(
 		"CREATE TABLE IF NOT EXISTS %s PARTITION OF %s FOR VALUES FROM (TIMESTAMPTZ %s) TO (TIMESTAMPTZ %s)",
@@ -111,56 +170,53 @@ func (m *PartitionManager) createDailyPartition(ctx context.Context, parent stri
 		quoteSQLString(start.Format("2006-01-02 15:04:05-07")),
 		quoteSQLString(end.Format("2006-01-02 15:04:05-07")),
 	)
-	if _, err := m.db.Exec(ctx, stmt); err != nil {
+	if _, err := tx.Exec(ctx, stmt); err != nil {
 		return fmt.Errorf("create %s partition for %s: %w", parent, start.Format(time.DateOnly), err)
 	}
 	return nil
 }
 
-func (m *PartitionManager) dropExpiredDailyPartitionsForParent(ctx context.Context, parent string, cutoff time.Time) (int, error) {
-	rows, err := m.db.Query(ctx, `
-SELECT child_ns.nspname, child.relname
+type partitionDay struct {
+	start           time.Time
+	events, targets string
+}
+
+func oldestExpiredDay(ctx context.Context, tx pgx.Tx, cutoff time.Time) (partitionDay, error) {
+	var oldest partitionDay
+	rows, err := tx.Query(ctx, `
+SELECT parent.relname, ns.nspname, child.relname
 FROM pg_inherits
 JOIN pg_class parent ON parent.oid = pg_inherits.inhparent
-JOIN pg_namespace parent_ns ON parent_ns.oid = parent.relnamespace
 JOIN pg_class child ON child.oid = pg_inherits.inhrelid
-JOIN pg_namespace child_ns ON child_ns.oid = child.relnamespace
-WHERE parent.relname = $1
-  AND child.relname LIKE $2
-  AND parent_ns.nspname = child_ns.nspname
-`, parent, parent+`_%%%%%%%%`)
+JOIN pg_namespace ns ON ns.oid = child.relnamespace
+WHERE parent.oid IN ('events'::regclass, 'event_targets'::regclass)
+  AND parent.relnamespace = child.relnamespace
+  AND child.relispartition
+`)
 	if err != nil {
-		return 0, fmt.Errorf("list %s partitions: %w", parent, err)
+		return oldest, fmt.Errorf("list event partitions: %w", err)
 	}
 	defer rows.Close()
-
-	type partitionRef struct {
-		schema string
-		name   string
-	}
-	var expired []partitionRef
 	for rows.Next() {
-		var ref partitionRef
-		if err := rows.Scan(&ref.schema, &ref.name); err != nil {
-			return 0, fmt.Errorf("scan %s partition: %w", parent, err)
+		var parent, schema, child string
+		if err := rows.Scan(&parent, &schema, &child); err != nil {
+			return oldest, fmt.Errorf("scan event partition: %w", err)
 		}
-		day, ok := parseDailyPartitionDay(parent, ref.name)
-		if !ok || !day.Before(cutoff) {
+		day, ok := parseDailyPartitionDay(parent, child)
+		if !ok || !day.Before(cutoff) || (!oldest.start.IsZero() && day.After(oldest.start)) {
 			continue
 		}
-		expired = append(expired, ref)
-	}
-	if err := rows.Err(); err != nil {
-		return 0, fmt.Errorf("iterate %s partitions: %w", parent, err)
-	}
-
-	for _, ref := range expired {
-		stmt := fmt.Sprintf("DROP TABLE IF EXISTS %s", pgx.Identifier{ref.schema, ref.name}.Sanitize())
-		if _, err := m.db.Exec(ctx, stmt); err != nil {
-			return 0, fmt.Errorf("drop expired %s partition %s: %w", parent, ref.name, err)
+		if !day.Equal(oldest.start) {
+			oldest = partitionDay{start: day}
+		}
+		name := pgx.Identifier{schema, child}.Sanitize()
+		if parent == "events" {
+			oldest.events = name
+		} else {
+			oldest.targets = name
 		}
 	}
-	return len(expired), nil
+	return oldest, rows.Err()
 }
 
 func parseDailyPartitionDay(parent, name string) (time.Time, bool) {

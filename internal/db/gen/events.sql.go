@@ -12,6 +12,38 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const clearEventPartitionReferences = `-- name: ClearEventPartitionReferences :exec
+WITH expired_jobs AS (
+  DELETE FROM event_evaluation_queue
+  WHERE event_received_at >= $1::timestamptz
+    AND event_received_at < $2::timestamptz
+),
+unlinked_findings AS (
+  UPDATE findings
+  SET event_received_at = NULL, event_id = NULL
+  WHERE event_received_at >= $1::timestamptz
+    AND event_received_at < $2::timestamptz
+    AND event_id IS NOT NULL
+)
+UPDATE finding_events
+SET source_event_received_at = NULL, source_event_id = NULL
+WHERE source_event_received_at >= $1::timestamptz
+  AND source_event_received_at < $2::timestamptz
+  AND source_event_id IS NOT NULL
+`
+
+type ClearEventPartitionReferencesParams struct {
+	DayStart pgtype.Timestamptz `json:"day_start"`
+	DayEnd   pgtype.Timestamptz `json:"day_end"`
+}
+
+// DETACH PARTITION checks foreign keys without firing ON DELETE actions.
+// Apply the queue's CASCADE and the two SET NULL actions for this UTC day.
+func (q *Queries) ClearEventPartitionReferences(ctx context.Context, arg ClearEventPartitionReferencesParams) error {
+	_, err := q.db.Exec(ctx, clearEventPartitionReferences, arg.DayStart, arg.DayEnd)
+	return err
+}
+
 const deleteEventDedupeKeysBefore = `-- name: DeleteEventDedupeKeysBefore :execrows
 DELETE FROM event_dedupe_keys
 WHERE event_received_at < $1::timestamptz
