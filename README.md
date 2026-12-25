@@ -24,16 +24,18 @@ Open-SSPM is a small “who has access to what” service. It syncs identities f
 - Server-rendered UI: Echo + templ; Tailwind v4 with custom component library; minimal vanilla JS for UX.
 
 ## Requirements
-- Go 1.27.x (go.mod targets `go 1.27.4`)
+- Go 1.27.x (go.mod targets `go 1.27.5`)
 - Docker + Docker Compose
-- Node.js + npm (for building CSS)
-- Optional: `air` (live reload), `templ` (template generation), `sqlc` (regen DB code)
+- Node.js 26 + npm 12.2.3 (for building CSS)
+- Optional: `air` (live reload), `templ` v0.3.1118 (template generation), `sqlc` v1.32.0 (regen DB code)
 
 ## Quickstart
+Upgrading from Compose PostgreSQL 17? [Migrate your existing data](docs/install/docker.md#upgrading-from-postgresql-17) before starting PostgreSQL 19. The new volume starts empty.
+
 1. Copy `.env.example` to `.env` and update as needed.
 2. Start Postgres: `just dev-up`
 3. Run migrations: `just migrate`
-4. Install JS deps + build CSS: `npm install && just ui`
+4. Install JS deps + build CSS: `npm ci && just ui`
 5. Run the API/web server: `just run`
 6. Run background workers: `just worker` (full lane), `just worker discovery` (discovery lane), `just worker event-inbox` (event inbox), `just worker tail` (incremental tail), and `just worker evaluator` (event evaluation).
 7. Generate a stable connector secret key and export it before configuring connectors:

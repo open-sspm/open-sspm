@@ -2,23 +2,34 @@
 # Manual edits may be lost in future updates.
 
 provider "registry.opentofu.org/scaleway/scaleway" {
-  version     = "2.65.1"
+  version     = "2.96.0"
   constraints = "~> 2.0"
   hashes = [
-    "h1:FT8C0kU+IZXjOVjOihM4F3ihErrIprKx4cUF25cXgeM=",
-    "zh:25691571da7f021fc7c4596c01f741c1588c17e5b88463d698b54925742e0dfc",
-    "zh:4c0b3e2c35eda0e50f92ce402a12aef05e1b69f374a0fa68448a7681aeba72e8",
-    "zh:4c56286b73a802e8adaa87528250a46ccd9f6540d3da27ce7f49c9d3d242f176",
-    "zh:53abfbe4284737ca251cd750cde53e44f0984382dd6242824bbc0de6fe6ff83d",
-    "zh:6056647ede9a20b33bcfb5153503f5e3097decee3b91a3a3b8901dbd9f12db4f",
-    "zh:69b312644fd3571e0701fbcdabb533d9685095cfe0db181605a2f62f3e897170",
-    "zh:7a1dda1810317b75c3c4606de60ded1ca6fc1a633ff216756cdef716e9b4cc43",
-    "zh:9c99da519cfc0f5457669903bd6946e5496aa6c69b7d24d61cdf5020a961d14c",
-    "zh:a0f1e1a282f4ccb26794c60fd9f339f3fdf971f770015f0242e4fc63b4d4c389",
-    "zh:ae0650a09151670e6385af14619b1a211bc2a77c97f7afe66819bd9baceec4f0",
-    "zh:b63f0fca5805abbcdc5a3faca5fc818a5b85a09b1f06a838b8d93813c36cd057",
-    "zh:e4359b4a040c82794a2567926c685be4dfc7829d973089665f988f1fa2797780",
-    "zh:e639d06d9fecb40882ed61dad3d31aa3f554d1149ad52d4aad6199b2c65d365c",
-    "zh:ffd04d978f08a90b912e5fe748cb4cd9edab8aa131ce271f01b2d2d52fde0838",
+    "h1:2O7h175rOhSG5rluWwhNkeCqsWYWZFL8jMObhOlKGPc=",
+    "h1:9MtM3anTNZN9L2sGqEUZ8OI7u/SjZzEuZGR9p1S0zoU=",
+    "h1:DYq4yvPgKJtoirXU6SupMQchc4WrP2q9M/WL6XBUHY8=",
+    "h1:FD5rn5EcaobDUrmfTRXMaTWhfCzi755rD3LAvDO4hfs=",
+    "h1:J+PiCepenru7SnPfo+nnhUFhgzwHWp5yTu6z8PmzabU=",
+    "h1:XE/U6d3SACnZeP8sekglrkRYLMQmv/JIVzLDD1EajvQ=",
+    "h1:Y2kjayGQdCUXOWtDexTbgXfhE+oNnn3x7lgZHnr8R9w=",
+    "h1:oEAIYbSnw1OmsPneRSobAopo3XUuclI5Z6Mx1FrbpJE=",
+    "h1:oUS/P3D8QFlycZfhX8UX3WsyI+pNaDXJICe91JuFmqc=",
+    "h1:y1U7lNoK3+WVLMUgadANIT+demllI9XrWdNqicP5fmQ=",
+    "h1:z2wH10jheGw0L5mRUde0yTIS4pbweb8NYYb9tJTr104=",
+    "h1:zMQqHbNOYw8ze/HEdD8M/gVE8ZAHK1lXBVSMbBupaZk=",
+    "h1:zOhSd1tJq9XDD2XzAOKaU0b+sTliz13Jir99JkF39Pk=",
+    "zh:0792f2d8cdfd87ff5085e89326380bb38dece44b84c81e5c972e8301ca9ac815",
+    "zh:08e79060736023ba08c49f93e569b9b38b004b921ac414dfe9f81d76cb172b8d",
+    "zh:1dad59218bfca0956081932a5e13557fefd1c1c15a24a70d047fe3e2053b066b",
+    "zh:22f85a87baa5fd9593b6f04fa24181debc5d8b4b0bb1db2fd03479da2aa5ec70",
+    "zh:40ceaff6749b7c4649b696b608e2dbc7c1e363e823294f55669dafc1b138380d",
+    "zh:523f61177ece2c33173cca14bacf7c564d14b43d35a80e90e9a3a464d481f98b",
+    "zh:67a3dedb0d56a1895bf65ba91d2d4422fdfa9fc06e80daa57d7c29af666a2408",
+    "zh:6fc27dd1f48b6b20b640fa6f6b69527440bdf968f4cf1ce72fb9355aaf2693f3",
+    "zh:846b092ddc66869e7888073d68c936ceddb96ce564c3c70fc56db82f3296006e",
+    "zh:ad28e3c9ebd7aec17358fa89b7da3b6f122f83fee2b9a0a9fbb71ba4d64049e1",
+    "zh:c4e460a9c414a93f5a6cb8f0e40d287ecbbc2282d6683143dea7df39e2c7fb90",
+    "zh:c88188d9ea4866585339194025a6767a449c2347b6570a1ef98511df1ba1f28d",
+    "zh:d51b659101950728d101202d580f056acb02ce52ddd26416d54449f8cc597c87",
   ]
 }

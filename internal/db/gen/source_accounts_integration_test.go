@@ -65,10 +65,9 @@ func upsertSourceAccountForTest(t *testing.T, ctx context.Context, pool *pgxpool
 	lastLoginRegions := []string{""}
 
 	if email == nil {
+		// The generated []string cannot represent a NULL element. Keep these
+		// arguments in the order used by Queries.UpsertSourceAccountsBulkBySource.
 		if _, err := pool.Exec(ctx, upsertSourceAccountsBulkBySource,
-			sourceKind,
-			sourceName,
-			runID,
 			[]string{externalID},
 			[]*string{nil},
 			[]string{"Example User"},
@@ -78,6 +77,9 @@ func upsertSourceAccountForTest(t *testing.T, ctx context.Context, pool *pgxpool
 			lastLoginAts,
 			lastLoginIps,
 			lastLoginRegions,
+			sourceKind,
+			sourceName,
+			runID,
 		); err != nil {
 			t.Fatalf("pool.Exec(upsertSourceAccountsBulkBySource): %v", err)
 		}
