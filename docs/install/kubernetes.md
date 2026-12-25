@@ -6,7 +6,7 @@ Deploy the API and workers with `./helm/open-sspm`. Connect them to a separately
 
 - Kubernetes 1.24+
 - Helm 3.12+
-- A separate [PostgreSQL 14+ database](/config/database) reachable from the cluster. The chart supplies no database.
+- A separate [PostgreSQL 15+ database](/config/database) reachable from the cluster. The chart supplies no database.
 - `kubectl` configured for your cluster
 - An Open-SSPM container image, such as `ghcr.io/open-sspm/open-sspm`
 

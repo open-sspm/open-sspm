@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	sdk "github.com/okta/okta-sdk-golang/v7/okta"
+	sdk "github.com/okta/okta-sdk-golang/v9/okta"
 )
 
 type Client struct {

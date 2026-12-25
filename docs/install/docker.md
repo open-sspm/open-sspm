@@ -6,8 +6,8 @@
 
 - Docker 20.10+
 - Docker Compose 2.0+
-- Go 1.27.4 and `just`
-- Node.js + npm
+- Go 1.27.5 and `just`
+- Node.js 26 + npm 12.2.3
 
 ## Quick Start
 
@@ -31,6 +31,8 @@ printf '\nCONNECTOR_SECRET_KEY=%s\n' "$(openssl rand -base64 32)" >> .env
 ```
 
 ### 3. Start PostgreSQL
+
+If you already use the PostgreSQL 17 volume, [migrate your data](#upgrading-from-postgresql-17) first.
 
 ```bash
 just dev-up
@@ -82,6 +84,25 @@ Open `http://localhost:8080`, sign in and [configure a connector](/config/connec
 
 Run `just worker discovery` for scheduled discovery when `SYNC_DISCOVERY_ENABLED=1`. Run `just worker event-inbox` if you use push events. See [worker choices](/run/) for tail collection and evaluation.
 
+## Upgrading from PostgreSQL 17
+
+PostgreSQL 19 uses a new volume (`db-data-19`) mounted at `/var/lib/postgresql`. It starts empty. Keep the old `db-data` volume and your existing `CONNECTOR_SECRET_KEY` until you have verified the restored database. Avoid `just dev-down` because it removes volumes.
+
+Stop the API and workers. With the **old Compose file** and PostgreSQL 17 running, back up the local database to a private file outside the checkout.
+
+```bash
+umask 077
+docker compose exec -T db pg_dump -U postgres -Fc opensspm > "$HOME/opensspm-17.dump"
+docker compose stop db
+```
+
+After switching to the new Compose file, run `just dev-up`. Once PostgreSQL accepts connections, restore into the empty database before running migrations.
+
+```bash
+docker compose exec -T db pg_restore -U postgres --exit-on-error -d opensspm < "$HOME/opensspm-17.dump"
+just migrate
+```
+
 ## Optional: Fully Containerized Compose Example
 
 If you want to run the published container image in Docker Compose, create your own `compose.yaml`. The repository does not ship this file, but the following is a working starting point:
@@ -89,14 +110,14 @@ If you want to run the published container image in Docker Compose, create your 
 ```yaml
 services:
   db:
-    image: postgres:17
+    image: postgres:19
     environment:
       POSTGRES_PASSWORD: postgres
       POSTGRES_DB: opensspm
     ports:
       - "5432:5432"
     volumes:
-      - db-data:/var/lib/postgresql/data
+      - db-data-19:/var/lib/postgresql
 
   api:
     image: ghcr.io/open-sspm/open-sspm:latest
@@ -138,7 +159,7 @@ services:
       CONNECTOR_SECRET_KEY: ${CONNECTOR_SECRET_KEY}
 
 volumes:
-  db-data:
+  db-data-19:
 ```
 
 For that sample file:

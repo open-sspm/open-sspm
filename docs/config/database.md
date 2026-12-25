@@ -4,7 +4,7 @@
 postgres://USERNAME:PASSWORD@HOST:PORT/DATABASE?sslmode=MODE
 ```
 
-Set `DATABASE_URL` for the API, workers and migration command. Use PostgreSQL 14 or later with space for your sync history.
+Set `DATABASE_URL` for the API, workers and migration command. Use PostgreSQL 15 or later with space for your sync history.
 
 ### SSL Modes
 
@@ -12,7 +12,7 @@ Set `DATABASE_URL` for the API, workers and migration command. Use PostgreSQL 14
 |------|-------------|----------|
 | `disable` | No SSL | Local development only |
 | `require` | SSL required, no verification | Trusted internal networks |
-| `verify-ca` | SSL with CA verification | Production |
+| `verify-ca` | SSL with CA verification. Without an explicit root CA, pgx also checks the hostname. | Production |
 | `verify-full` | SSL with CA and hostname verification | Higher-assurance production setups |
 
 ## Setup Options

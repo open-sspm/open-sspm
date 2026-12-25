@@ -128,7 +128,7 @@ jobs:
           cache: npm
 
       - name: Setup npm
-        run: npm install --global npm@11.21.3
+        run: npm install --global npm@12.2.3
 
       - name: Install frontend dependencies
         run: npm ci
@@ -156,7 +156,7 @@ jobs:
           cache: npm
 
       - name: Setup npm
-        run: npm install --global npm@11.21.3
+        run: npm install --global npm@12.2.3
 
       - name: Install frontend dependencies
         run: npm ci

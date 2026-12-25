@@ -4,12 +4,12 @@ For a local evaluation, run the API and workers on your machine. For a cluster, 
 
 | Method | What runs where | What you need |
 | --- | --- | --- |
-| [Local setup with Docker Postgres](/install/docker) | Postgres in Docker, Open-SSPM on the host | Docker Compose, Go 1.27.4, Node.js, npm and `just` |
+| [Local setup with Docker Postgres](/install/docker) | Postgres in Docker, Open-SSPM on the host | Docker Compose, Go 1.27.5, Node.js 26, npm 12.2.3 and `just` |
 | [Kubernetes with Helm](/install/kubernetes) | API and workers in the cluster | Kubernetes, Helm, `kubectl` and a separate Postgres instance |
 
 ## Prerequisites
 
-Both methods use [PostgreSQL 14 or later](/config/database). The local Compose service supplies it. Before saving connector credentials, configure the same encryption key for the API and all workers.
+Both methods use [PostgreSQL 15 or later](/config/database). The local Compose service supplies it. Before saving connector credentials, configure the same encryption key for the API and all workers.
 
 ### Generate a Connector Secret Key
 

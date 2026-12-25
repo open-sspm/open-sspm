@@ -35,7 +35,7 @@ jobs:
           cache: npm
 
       - name: Setup npm
-        run: npm install --global npm@11.21.3
+        run: npm install --global npm@12.2.3
 
       - name: Configure GitHub Pages
         id: pages

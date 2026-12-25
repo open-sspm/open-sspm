@@ -104,7 +104,7 @@ jobs:
           sha256sum "dist/open-sspm-${{ steps.version.outputs.version }}.tgz" > dist/checksums.txt
 
       - name: Upload release assets
-        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
+        uses: softprops/action-gh-release@9f4e577e47828b3cac2364788467c2c2707c8762 # v3.1.1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:

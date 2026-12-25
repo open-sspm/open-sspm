@@ -1,7 +1,7 @@
 {
   "name": "open-sspm-ui",
   "private": true,
-  "packageManager": "npm@11.21.3",
+  "packageManager": "npm@12.2.3",
   "scripts": {
     "vendor:sync": "node ./scripts/vendor-sync.mjs",
     "vendor:check": "node ./scripts/vendor-check.mjs",
@@ -17,8 +17,9 @@
   },
   "devDependencies": {
     "@tailwindcss/cli": "^4.3.5",
-    "jsdom": "^31.0.1",
+    "jsdom": "^31.3.0",
     "tailwindcss": "^4.3.5",
+    "vite": "^8.4.6",
     "vitepress": "^1.6.4",
     "vitest": "^5.1.2"
   },
@@ -26,6 +27,16 @@
     "htmx-ext-sse": "^2.2.4",
     "htmx.org": "^2.0.11",
     "idiomorph": "^0.8.0",
-    "simple-icons": "^16.39.0"
+    "simple-icons": "^16.41.0"
+  },
+  "overrides": {
+    "vitepress": {
+      "vite": "^6.4.6"
+    }
+  },
+  "allowScripts": {
+    "@parcel/watcher": false,
+    "fsevents": false,
+    "esbuild": false
   }
 }
