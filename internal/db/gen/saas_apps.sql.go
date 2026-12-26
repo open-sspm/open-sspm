@@ -78,8 +78,11 @@ func (q *Queries) CountSaaSAppsByFilters(ctx context.Context, arg CountSaaSAppsB
 	return count, err
 }
 
-const countSaaSAppsGroupedByManagedState = `-- name: CountSaaSAppsGroupedByManagedState :many
-SELECT pr.managed_state::text AS managed_state, count(*) AS app_count
+const countSaaSAppsGroupedByManagedStateAndRiskLevel = `-- name: CountSaaSAppsGroupedByManagedStateAndRiskLevel :many
+SELECT
+  pr.managed_state::text AS managed_state,
+  pr.risk_level::text AS risk_level,
+  count(*) AS app_count
 FROM discovery_app_read_models_v pr
 WHERE EXISTS (
     SELECT 1
@@ -93,69 +96,25 @@ WHERE EXISTS (
       AND css.configured
       AND css.discovery_enabled
   )
-GROUP BY 1
-ORDER BY 1
+GROUP BY 1, 2
 `
 
-type CountSaaSAppsGroupedByManagedStateRow struct {
+type CountSaaSAppsGroupedByManagedStateAndRiskLevelRow struct {
 	ManagedState string `json:"managed_state"`
+	RiskLevel    string `json:"risk_level"`
 	AppCount     int64  `json:"app_count"`
 }
 
-func (q *Queries) CountSaaSAppsGroupedByManagedState(ctx context.Context) ([]CountSaaSAppsGroupedByManagedStateRow, error) {
-	rows, err := q.db.Query(ctx, countSaaSAppsGroupedByManagedState)
+func (q *Queries) CountSaaSAppsGroupedByManagedStateAndRiskLevel(ctx context.Context) ([]CountSaaSAppsGroupedByManagedStateAndRiskLevelRow, error) {
+	rows, err := q.db.Query(ctx, countSaaSAppsGroupedByManagedStateAndRiskLevel)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []CountSaaSAppsGroupedByManagedStateRow
+	var items []CountSaaSAppsGroupedByManagedStateAndRiskLevelRow
 	for rows.Next() {
-		var i CountSaaSAppsGroupedByManagedStateRow
-		if err := rows.Scan(&i.ManagedState, &i.AppCount); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const countSaaSAppsGroupedByRiskLevel = `-- name: CountSaaSAppsGroupedByRiskLevel :many
-SELECT pr.risk_level::text AS risk_level, count(*) AS app_count
-FROM discovery_app_read_models_v pr
-WHERE EXISTS (
-    SELECT 1
-    FROM saas_app_sources sas
-    JOIN connector_source_state css
-      ON lower(trim(css.source_kind)) = lower(trim(sas.source_kind))
-     AND lower(trim(css.source_name)) = lower(trim(sas.source_name))
-    WHERE sas.saas_app_id = pr.id
-      AND sas.expired_at IS NULL
-      AND sas.last_observed_run_id IS NOT NULL
-      AND css.configured
-      AND css.discovery_enabled
-  )
-GROUP BY 1
-ORDER BY 1
-`
-
-type CountSaaSAppsGroupedByRiskLevelRow struct {
-	RiskLevel string `json:"risk_level"`
-	AppCount  int64  `json:"app_count"`
-}
-
-func (q *Queries) CountSaaSAppsGroupedByRiskLevel(ctx context.Context) ([]CountSaaSAppsGroupedByRiskLevelRow, error) {
-	rows, err := q.db.Query(ctx, countSaaSAppsGroupedByRiskLevel)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []CountSaaSAppsGroupedByRiskLevelRow
-	for rows.Next() {
-		var i CountSaaSAppsGroupedByRiskLevelRow
-		if err := rows.Scan(&i.RiskLevel, &i.AppCount); err != nil {
+		var i CountSaaSAppsGroupedByManagedStateAndRiskLevelRow
+		if err := rows.Scan(&i.ManagedState, &i.RiskLevel, &i.AppCount); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
