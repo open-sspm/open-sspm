@@ -2,6 +2,7 @@ package events
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -283,6 +284,74 @@ func TestWriteEventsRollsBackOnTargetFailureAfterEnqueue(t *testing.T) {
 				     + (SELECT count(*) FROM event_targets) + (SELECT count(*) FROM event_evaluation_queue)`).Scan(&rows)
 			if err != nil || rows != 0 {
 				t.Fatalf("rows after rollback = %d, want 0, err = %v", rows, err)
+			}
+		}
+	})
+}
+
+// Partition maintenance locks events before it needs a conflicting lock on
+// the queue. A cached insert waiting for events must not already own the queue.
+func TestWriterLocksEventsBeforeQueue(t *testing.T) {
+	testdb.WithDatabase(t, testdb.Options{NamePrefix: "events_lock_order"}, func(ctx context.Context, pool *pgxpool.Pool, migrator *migrate.Migrate) {
+		testdb.MigrateUp(t, migrator)
+		for _, mode := range []string{"force_custom_plan", "force_generic_plan"} {
+			for _, size := range []int{1, 2} {
+				t.Run(fmt.Sprintf("%s/%d", mode, size), func(t *testing.T) {
+					conn, err := pool.Acquire(ctx)
+					if err != nil {
+						t.Fatal(err)
+					}
+					defer conn.Release()
+					if _, err := conn.Exec(ctx, "SET plan_cache_mode = "+mode); err != nil {
+						t.Fatal(err)
+					}
+					writer := NewWriter(conn)
+					write := func(prefix string) error {
+						batch := []records.EventRecord{writerRecord(prefix + "a"), writerRecord(prefix + "b")}
+						_, err := writer.WriteEvents(ctx, batch[:size], WriteOptions{})
+						return err
+					}
+					if err := write(t.Name() + "warm"); err != nil {
+						t.Fatal(err)
+					}
+					pid := conn.Conn().PgConn().PID()
+					lock, err := pool.Begin(ctx)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if _, err := lock.Exec(ctx, "LOCK TABLE ONLY events IN ACCESS EXCLUSIVE MODE"); err != nil {
+						_ = lock.Rollback(ctx)
+						t.Fatal(err)
+					}
+					done := make(chan error, 1)
+					key := t.Name() + "cached"
+					go func() { done <- write(key) }()
+					defer func() {
+						_ = lock.Rollback(ctx)
+						if err := <-done; err != nil {
+							t.Error(err)
+						}
+					}()
+					deadline := time.Now().Add(5 * time.Second)
+					for time.Now().Before(deadline) {
+						var waiting, ownsQueue bool
+						err := lock.QueryRow(ctx, `
+							SELECT EXISTS(SELECT FROM pg_locks WHERE pid=$1 AND relation='events'::regclass AND NOT granted),
+							       EXISTS(SELECT FROM pg_locks WHERE pid=$1 AND relation='event_evaluation_queue'::regclass
+							              AND mode='RowExclusiveLock' AND granted)`, int64(pid)).Scan(&waiting, &ownsQueue)
+						if err != nil {
+							t.Fatal(err)
+						}
+						if waiting {
+							if ownsQueue {
+								t.Error("writer locked the queue before events")
+							}
+							return
+						}
+						time.Sleep(10 * time.Millisecond)
+					}
+					t.Fatal("writer never waited for events")
+				})
 			}
 		}
 	})

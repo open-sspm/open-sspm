@@ -93,11 +93,15 @@ WITH inserted AS (
     sqlc.arg(trace_id)::text
   )
   RETURNING received_at, id
+), queued AS (
+  INSERT INTO event_evaluation_queue (event_received_at, event_id, status, available_at, updated_at)
+  SELECT received_at, id, 'queued', now(), now()
+  FROM inserted
+  ON CONFLICT (event_received_at, event_id) DO NOTHING
 )
-INSERT INTO event_evaluation_queue (event_received_at, event_id, status, available_at, updated_at)
-SELECT received_at, id, 'queued', now(), now()
-FROM inserted
-ON CONFLICT (event_received_at, event_id) DO NOTHING;
+-- Keep both writes in ordered CTEs so cached plans lock events first,
+-- matching partition maintenance. Both execute even with an empty result.
+SELECT 1 WHERE false;
 
 -- name: InsertEventTarget :exec
 INSERT INTO event_targets (
@@ -305,11 +309,15 @@ WITH inserted AS (
     (sqlc.arg(trace_ids)::text[])[i]
   FROM generate_subscripts(sqlc.arg(ids)::uuid[], 1) AS s(i)
   RETURNING received_at, id
+), queued AS (
+  INSERT INTO event_evaluation_queue (event_received_at, event_id, status, available_at, updated_at)
+  SELECT received_at, id, 'queued', now(), now()
+  FROM inserted
+  ON CONFLICT (event_received_at, event_id) DO NOTHING
 )
-INSERT INTO event_evaluation_queue (event_received_at, event_id, status, available_at, updated_at)
-SELECT received_at, id, 'queued', now(), now()
-FROM inserted
-ON CONFLICT (event_received_at, event_id) DO NOTHING;
+-- Keep both writes in ordered CTEs so cached plans lock events first,
+-- matching partition maintenance. Both execute even with an empty result.
+SELECT 1 WHERE false;
 
 -- name: InsertEventTargetsBulk :exec
 INSERT INTO event_targets (

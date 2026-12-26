@@ -128,11 +128,13 @@ WITH inserted AS (
     $32::text
   )
   RETURNING received_at, id
+), queued AS (
+  INSERT INTO event_evaluation_queue (event_received_at, event_id, status, available_at, updated_at)
+  SELECT received_at, id, 'queued', now(), now()
+  FROM inserted
+  ON CONFLICT (event_received_at, event_id) DO NOTHING
 )
-INSERT INTO event_evaluation_queue (event_received_at, event_id, status, available_at, updated_at)
-SELECT received_at, id, 'queued', now(), now()
-FROM inserted
-ON CONFLICT (event_received_at, event_id) DO NOTHING
+SELECT 1 WHERE false
 `
 
 type InsertEventAndEnqueueEvaluationParams struct {
@@ -170,6 +172,8 @@ type InsertEventAndEnqueueEvaluationParams struct {
 	TraceID          string             `json:"trace_id"`
 }
 
+// Keep both writes in ordered CTEs so cached plans lock events first,
+// matching partition maintenance. Both execute even with an empty result.
 func (q *Queries) InsertEventAndEnqueueEvaluation(ctx context.Context, arg InsertEventAndEnqueueEvaluationParams) error {
 	_, err := q.db.Exec(ctx, insertEventAndEnqueueEvaluation,
 		arg.ID,
@@ -588,11 +592,13 @@ WITH inserted AS (
     ($32::text[])[i]
   FROM generate_subscripts($1::uuid[], 1) AS s(i)
   RETURNING received_at, id
+), queued AS (
+  INSERT INTO event_evaluation_queue (event_received_at, event_id, status, available_at, updated_at)
+  SELECT received_at, id, 'queued', now(), now()
+  FROM inserted
+  ON CONFLICT (event_received_at, event_id) DO NOTHING
 )
-INSERT INTO event_evaluation_queue (event_received_at, event_id, status, available_at, updated_at)
-SELECT received_at, id, 'queued', now(), now()
-FROM inserted
-ON CONFLICT (event_received_at, event_id) DO NOTHING
+SELECT 1 WHERE false
 `
 
 type InsertEventsAndEnqueueEvaluationsBulkParams struct {
@@ -630,6 +636,8 @@ type InsertEventsAndEnqueueEvaluationsBulkParams struct {
 	TraceIds          []string             `json:"trace_ids"`
 }
 
+// Keep both writes in ordered CTEs so cached plans lock events first,
+// matching partition maintenance. Both execute even with an empty result.
 func (q *Queries) InsertEventsAndEnqueueEvaluationsBulk(ctx context.Context, arg InsertEventsAndEnqueueEvaluationsBulkParams) error {
 	_, err := q.db.Exec(ctx, insertEventsAndEnqueueEvaluationsBulk,
 		arg.Ids,
