@@ -372,26 +372,34 @@ func (h *Handlers) HandleFindingsRulesetOverride(c *echo.Context) error {
 	return redirectWithFlash(c, "/findings/rulesets/"+rulesetKey, toast)
 }
 
-func (h *Handlers) loadFindingsRuleContext(c *echo.Context) (string, string, gen.Ruleset, findingsScope, gen.GetFindingRuleCurrentByRulesetKeyAndRuleKeyRow, bool, error) {
+type findingsRuleContext struct {
+	rulesetKey string
+	ruleKey    string
+	ruleset    gen.Ruleset
+	scope      findingsScope
+	rule       gen.GetFindingRuleCurrentByRulesetKeyAndRuleKeyRow
+}
+
+func (h *Handlers) loadFindingsRuleContext(c *echo.Context) (findingsRuleContext, bool, error) {
 	ctx := c.Request().Context()
 
 	rulesetKey := strings.TrimSpace(c.Param("rulesetKey"))
 	ruleKey := strings.TrimSpace(c.Param("ruleKey"))
 	if rulesetKey == "" || ruleKey == "" {
-		return "", "", gen.Ruleset{}, findingsScope{}, gen.GetFindingRuleCurrentByRulesetKeyAndRuleKeyRow{}, false, h.RenderPageNotFound(c)
+		return findingsRuleContext{}, false, h.RenderPageNotFound(c)
 	}
 
 	rs, err := h.Q.GetRulesetByKey(ctx, rulesetKey)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return "", "", gen.Ruleset{}, findingsScope{}, gen.GetFindingRuleCurrentByRulesetKeyAndRuleKeyRow{}, false, h.RenderPageNotFound(c)
+			return findingsRuleContext{}, false, h.RenderPageNotFound(c)
 		}
-		return "", "", gen.Ruleset{}, findingsScope{}, gen.GetFindingRuleCurrentByRulesetKeyAndRuleKeyRow{}, false, h.RenderError(c, err)
+		return findingsRuleContext{}, false, h.RenderError(c, err)
 	}
 
 	scope, err := h.findingsConcreteScopeForRuleset(ctx, rs)
 	if err != nil {
-		return "", "", gen.Ruleset{}, findingsScope{}, gen.GetFindingRuleCurrentByRulesetKeyAndRuleKeyRow{}, false, h.RenderError(c, err)
+		return findingsRuleContext{}, false, h.RenderError(c, err)
 	}
 
 	r, err := h.Q.GetFindingRuleCurrentByRulesetKeyAndRuleKey(ctx, gen.GetFindingRuleCurrentByRulesetKeyAndRuleKeyParams{
@@ -403,21 +411,27 @@ func (h *Handlers) loadFindingsRuleContext(c *echo.Context) (string, string, gen
 	})
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return "", "", gen.Ruleset{}, findingsScope{}, gen.GetFindingRuleCurrentByRulesetKeyAndRuleKeyRow{}, false, h.RenderPageNotFound(c)
+			return findingsRuleContext{}, false, h.RenderPageNotFound(c)
 		}
-		return "", "", gen.Ruleset{}, findingsScope{}, gen.GetFindingRuleCurrentByRulesetKeyAndRuleKeyRow{}, false, h.RenderError(c, err)
+		return findingsRuleContext{}, false, h.RenderError(c, err)
 	}
 
-	return rulesetKey, ruleKey, rs, scope, r, true, nil
+	return findingsRuleContext{
+		rulesetKey: rulesetKey,
+		ruleKey:    ruleKey,
+		ruleset:    rs,
+		scope:      scope,
+		rule:       r,
+	}, true, nil
 }
 
 func (h *Handlers) HandleFindingsRule(c *echo.Context) error {
-	_, _, rs, scope, r, ok, err := h.loadFindingsRuleContext(c)
+	rc, ok, err := h.loadFindingsRuleContext(c)
 	if !ok {
 		return err
 	}
 
-	data, err := h.buildFindingsRuleViewData(c.Request().Context(), c, rs, r, scope, nil)
+	data, err := h.buildFindingsRuleViewData(c.Request().Context(), c, rc.ruleset, rc.rule, rc.scope, nil)
 	if err != nil {
 		return h.RenderError(c, err)
 	}
@@ -454,20 +468,20 @@ func (h *Handlers) renderFindingsRuleMutationResponse(c *echo.Context, rs gen.Ru
 }
 
 func (h *Handlers) HandleFindingsRuleOverride(c *echo.Context) error {
-	rulesetKey, ruleKey, rs, scope, r, ok, err := h.loadFindingsRuleContext(c)
+	rc, ok, err := h.loadFindingsRuleContext(c)
 	if !ok {
 		return err
 	}
 	ctx := c.Request().Context()
 
-	defaults := parseRuleParameters(r.DefinitionJson)
+	defaults := parseRuleParameters(rc.rule.DefinitionJson)
 	params, err := parseOverrideParamsFromForm(c, defaults)
 	if err != nil {
-		return h.renderRuleWithAlert(c, rs, r, scope, viewmodels.AlertViewData{Title: "Invalid parameters", Message: err.Error(), Destructive: true})
+		return h.renderRuleWithAlert(c, rc.ruleset, rc.rule, rc.scope, viewmodels.AlertViewData{Title: "Invalid parameters", Message: err.Error(), Destructive: true})
 	}
 
 	if err := engine.ValidateParamOverrides(defaults, params); err != nil {
-		return h.renderRuleWithAlert(c, rs, r, scope, viewmodels.AlertViewData{Title: "Invalid parameters", Message: formatParamOverrideValidationError(err), Destructive: true})
+		return h.renderRuleWithAlert(c, rc.ruleset, rc.rule, rc.scope, viewmodels.AlertViewData{Title: "Invalid parameters", Message: formatParamOverrideValidationError(err), Destructive: true})
 	}
 
 	paramsJSON, err := json.Marshal(params)
@@ -477,10 +491,10 @@ func (h *Handlers) HandleFindingsRuleOverride(c *echo.Context) error {
 
 	enabled := ParseBoolForm(c.FormValue("enabled"))
 	if _, err := h.Q.UpsertRuleOverride(ctx, gen.UpsertRuleOverrideParams{
-		RuleID:     r.ID,
-		ScopeKind:  scope.ScopeKind,
-		SourceKind: scope.SourceKind,
-		SourceName: scope.SourceName,
+		RuleID:     rc.rule.ID,
+		ScopeKind:  rc.scope.ScopeKind,
+		SourceKind: rc.scope.SourceKind,
+		SourceName: rc.scope.SourceName,
 		Params:     paramsJSON,
 		Enabled:    enabled,
 	}); err != nil {
@@ -494,15 +508,15 @@ func (h *Handlers) HandleFindingsRuleOverride(c *echo.Context) error {
 	}
 	if isHX(c) {
 		setResponseToast(c, toast)
-		addHXTrigger(c, events.FindingsRuleChanged, map[string]string{"ruleset": rulesetKey, "rule": ruleKey})
-		return h.renderFindingsRuleMutationResponse(c, rs, scope, ruleKey, nil)
+		addHXTrigger(c, events.FindingsRuleChanged, map[string]string{"ruleset": rc.rulesetKey, "rule": rc.ruleKey})
+		return h.renderFindingsRuleMutationResponse(c, rc.ruleset, rc.scope, rc.ruleKey, nil)
 	}
 
-	return redirectWithFlash(c, "/findings/rulesets/"+rulesetKey+"/rules/"+ruleKey, toast)
+	return redirectWithFlash(c, "/findings/rulesets/"+rc.rulesetKey+"/rules/"+rc.ruleKey, toast)
 }
 
 func (h *Handlers) HandleFindingsRuleAttestation(c *echo.Context) error {
-	rulesetKey, ruleKey, rs, scope, r, ok, err := h.loadFindingsRuleContext(c)
+	rc, ok, err := h.loadFindingsRuleContext(c)
 	if !ok {
 		return err
 	}
@@ -512,21 +526,21 @@ func (h *Handlers) HandleFindingsRuleAttestation(c *echo.Context) error {
 	switch status {
 	case "pass", "fail", "not_applicable":
 	default:
-		return h.renderRuleWithAlert(c, rs, r, scope, viewmodels.AlertViewData{Title: "Invalid attestation status", Message: "Status must be Pass, Fail, or Not applicable.", Destructive: true})
+		return h.renderRuleWithAlert(c, rc.ruleset, rc.rule, rc.scope, viewmodels.AlertViewData{Title: "Invalid attestation status", Message: "Status must be Pass, Fail, or Not applicable.", Destructive: true})
 	}
 
 	expiresAt, err := parseDatetimeLocal(c.FormValue("expires_at"))
 	if err != nil {
-		return h.renderRuleWithAlert(c, rs, r, scope, viewmodels.AlertViewData{Title: "Invalid expiry", Message: "Enter the expiry as a date and time.", Destructive: true})
+		return h.renderRuleWithAlert(c, rc.ruleset, rc.rule, rc.scope, viewmodels.AlertViewData{Title: "Invalid expiry", Message: "Enter the expiry as a date and time.", Destructive: true})
 	}
 
 	notes := strings.TrimSpace(c.FormValue("notes"))
 
 	if _, err := h.Q.UpsertRuleAttestation(ctx, gen.UpsertRuleAttestationParams{
-		RuleID:     r.ID,
-		ScopeKind:  scope.ScopeKind,
-		SourceKind: scope.SourceKind,
-		SourceName: scope.SourceName,
+		RuleID:     rc.rule.ID,
+		ScopeKind:  rc.scope.ScopeKind,
+		SourceKind: rc.scope.SourceKind,
+		SourceName: rc.scope.SourceName,
 		Status:     status,
 		Notes:      notes,
 		ExpiresAt:  expiresAt,
@@ -541,11 +555,11 @@ func (h *Handlers) HandleFindingsRuleAttestation(c *echo.Context) error {
 	}
 	if isHX(c) {
 		setResponseToast(c, toast)
-		addHXTrigger(c, events.FindingsRuleChanged, map[string]string{"ruleset": rulesetKey, "rule": ruleKey})
-		return h.renderFindingsRuleMutationResponse(c, rs, scope, ruleKey, nil)
+		addHXTrigger(c, events.FindingsRuleChanged, map[string]string{"ruleset": rc.rulesetKey, "rule": rc.ruleKey})
+		return h.renderFindingsRuleMutationResponse(c, rc.ruleset, rc.scope, rc.ruleKey, nil)
 	}
 
-	return redirectWithFlash(c, "/findings/rulesets/"+rulesetKey+"/rules/"+ruleKey, toast)
+	return redirectWithFlash(c, "/findings/rulesets/"+rc.rulesetKey+"/rules/"+rc.ruleKey, toast)
 }
 
 func (h *Handlers) getRuleOverride(ctx context.Context, ruleID int64, scope findingsScope) (*gen.RuleOverride, error) {

@@ -101,7 +101,7 @@ func (c *sliceTTLCache[T]) timeNow() time.Time {
 	if c.now != nil {
 		return c.now()
 	}
-	return time.Now().UTC()
+	return time.Now()
 }
 
 // Handlers groups all HTTP handlers and shared dependencies.

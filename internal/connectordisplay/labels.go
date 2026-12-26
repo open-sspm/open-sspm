@@ -63,6 +63,7 @@ func normalized(value string) string {
 	return strings.ToLower(strings.TrimSpace(value))
 }
 
+// FallbackHumanized turns a delimited identifier into title-cased words, or "—" when empty.
 func FallbackHumanized(value string) string {
 	value = strings.TrimSpace(value)
 	if value == "" {

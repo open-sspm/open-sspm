@@ -40,3 +40,31 @@ func TestProductIconFor(t *testing.T) {
 		})
 	}
 }
+
+func TestHumanizeCredentialStatus(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		input string
+		want  string
+	}{
+		{input: "", want: "Unknown"},
+		{input: "  ", want: "Unknown"},
+		{input: "—", want: "Unknown"},
+		{input: "pending_approval", want: "Pending approval"},
+		{input: "PENDING_APPROVAL", want: "Pending approval"},
+		{input: "active", want: "Active"},
+		{input: "expired", want: "Expired"},
+		{input: "revoked", want: "Revoked"},
+		{input: "approved", want: "Approved"},
+		{input: "foo-bar", want: "Foo Bar"},
+		{input: "foo__bar:baz", want: "Foo Bar Baz"},
+		{input: "über_token", want: "Über Token"},
+	}
+
+	for _, tt := range tests {
+		if got := HumanizeCredentialStatus(tt.input); got != tt.want {
+			t.Errorf("HumanizeCredentialStatus(%q) = %q, want %q", tt.input, got, tt.want)
+		}
+	}
+}

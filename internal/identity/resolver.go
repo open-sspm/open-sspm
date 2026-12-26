@@ -1503,6 +1503,7 @@ func buildIdentityClassifierText(candidate gen.ListIdentityAccountAttributesByCo
 	return registry.NormalizeClassifierText(strings.Join(parts, " "))
 }
 
+// SourceKey returns the canonical case-insensitive lookup key for a connector kind and source name.
 func SourceKey(kind, name string) string {
 	return strings.ToLower(strings.TrimSpace(kind)) + "::" + strings.ToLower(strings.TrimSpace(name))
 }
