@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"testing"
 	"time"
 
@@ -266,7 +267,7 @@ func TestRuleFindingResultKeepsActionableNonPassStatusesOpen(t *testing.T) {
 	ruleset := gen.Ruleset{Key: "cis.okta.idaas_stig.v2"}
 	rule := gen.Rule{Key: "mfa-required", Title: "MFA required", Severity: "high"}
 	evalCtx := Context{ScopeKind: "connector_instance", SourceKind: "okta", SourceName: "example.okta.com"}
-	evaluatedAt := time.Date(2026, time.May, 21, 12, 0, 0, 0, time.UTC)
+	evalCtx.EvaluatedAt = time.Date(2026, time.May, 21, 12, 0, 0, 0, time.UTC)
 
 	for _, tc := range []struct {
 		status string
@@ -283,39 +284,107 @@ func TestRuleFindingResultKeepsActionableNonPassStatusesOpen(t *testing.T) {
 			Status:          tc.status,
 			EvidenceSummary: tc.status,
 			EvidenceJSON:    []byte(`{}`),
-		}, []string{}, evaluatedAt)
+		})
+		if ids, ok := got.Output["rule_result"].(map[string]any)["affected_resource_ids"].([]string); !ok || ids == nil || len(ids) != 0 {
+			t.Fatalf("affected_resource_ids = %#v, want empty array", ids)
+		}
 		if got.Status != tc.want {
 			t.Fatalf("status %q mapped to %q, want %q", tc.status, got.Status, tc.want)
 		}
 	}
 }
 
-func TestWriteEvaluationRejectsInvalidCanonicalFinding(t *testing.T) {
-	testdb.WithDatabase(t, testdb.Options{NamePrefix: "rules_engine_tx"}, func(ctx context.Context, pool *pgxpool.Pool, migrator *migrate.Migrate) {
+func TestEngineRunFindingTransitions(t *testing.T) {
+	testdb.WithDatabase(t, testdb.Options{NamePrefix: "rules_engine_batch"}, func(ctx context.Context, pool *pgxpool.Pool, migrator *migrate.Migrate) {
 		testdb.MigrateUp(t, migrator)
-
 		q := gen.New(pool)
-		ruleset, rule := seedEngineRule(t, ctx, q)
-		badRule := rule
-		badRule.Key = ""
-		evaluatedAt := time.Date(2026, time.May, 21, 13, 0, 0, 0, time.UTC)
-
-		err := writeEvaluationWithWriter(ctx, findings.NewWriter(q), ruleset, badRule, Context{
-			ScopeKind:   "connector_instance",
-			SourceKind:  "okta",
-			SourceName:  "example.okta.com",
-			EvaluatedAt: evaluatedAt,
-		}, Evaluation{
-			Status:          "fail",
-			EvidenceSummary: "Rule failed",
-			EvidenceJSON:    []byte(`{}`),
-		})
-		if err == nil {
-			t.Fatalf("writeEvaluationWithWriter() err = nil, want invalid finding error")
+		rs, first := seedEngineRule(t, ctx, q)
+		second := seedRule(t, ctx, q, rs.ID, "second")
+		opened := time.Date(2026, time.May, 21, 13, 0, 0, 0, time.UTC)
+		e := Engine{Q: q, DB: pool, Now: func() time.Time { return opened }}
+		c := Context{ScopeKind: rs.ScopeKind, SourceKind: "okta", SourceName: "example.okta.com"}
+		for _, id := range []int64{first.ID, second.ID} {
+			attestRule(t, ctx, q, c, id, "fail")
+		}
+		for range 2 {
+			if err := e.Run(ctx, c); err != nil {
+				t.Fatal(err)
+			}
+			assertEngineCount(t, ctx, pool, `SELECT count(*) FROM findings WHERE ruleset_id = $1 AND status = 'open' AND first_seen_at = $2`, 2, rs.Key, opened)
+			assertEngineCount(t, ctx, pool, `SELECT count(*) FROM finding_events WHERE actor_id = $1`, 2, rs.Key)
 		}
 
-		assertEngineCount(t, ctx, pool, `SELECT count(*) FROM findings WHERE ruleset_id = $1`, 0, ruleset.Key)
+		c.EvaluatedAt = opened.Add(time.Hour)
+		for _, id := range []int64{first.ID, second.ID} {
+			attestRule(t, ctx, q, c, id, "pass")
+		}
+		if err := e.Run(ctx, c); err != nil {
+			t.Fatal(err)
+		}
+		assertEngineCount(t, ctx, pool, `SELECT count(*) FROM findings WHERE ruleset_id = $1 AND status = 'resolved'
+			AND first_seen_at = $2 AND last_seen_at = $3 AND resolved_at = $3`, 2, rs.Key, opened, c.EvaluatedAt)
+		assertEngineCount(t, ctx, pool, `SELECT count(*) FROM finding_events WHERE actor_id = $1 AND old_status = 'open' AND event_type = 'resolved'`, 2, rs.Key)
 	})
+}
+
+func TestEngineRunPreservesTransitionsForDuplicateFindingKeys(t *testing.T) {
+	testdb.WithDatabase(t, testdb.Options{NamePrefix: "rules_engine_duplicate"}, func(ctx context.Context, pool *pgxpool.Pool, migrator *migrate.Migrate) {
+		testdb.MigrateUp(t, migrator)
+		q := gen.New(pool)
+		rs, rule := seedEngineRule(t, ctx, q)
+		seedRule(t, ctx, q, rs.ID, rule.Key+" ")
+		rules, err := q.ListActiveRulesByRulesetID(ctx, rs.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(rules) != 2 {
+			t.Fatalf("got %d active rules, want 2", len(rules))
+		}
+		c := Context{ScopeKind: rs.ScopeKind, SourceKind: "okta", SourceName: "example.okta.com"}
+		attestRule(t, ctx, q, c, rules[0].ID, "fail")
+		attestRule(t, ctx, q, c, rules[1].ID, "pass")
+		e := Engine{Q: q, DB: pool}
+		if err := e.Run(ctx, c); err != nil {
+			t.Fatal(err)
+		}
+		assertEngineCount(t, ctx, pool, `SELECT count(*) FROM findings WHERE ruleset_id = $1 AND status = 'resolved'`, 1, rs.Key)
+		assertEngineCount(t, ctx, pool, `SELECT count(*) FROM finding_events WHERE actor_id = $1 AND event_type = 'opened'`, 1, rs.Key)
+		assertEngineCount(t, ctx, pool, `SELECT count(*) FROM finding_events WHERE actor_id = $1 AND old_status = 'open' AND event_type = 'resolved'`, 1, rs.Key)
+	})
+}
+
+func TestEngineRunKeepsValidFindingsOnInvalidRule(t *testing.T) {
+	testdb.WithDatabase(t, testdb.Options{NamePrefix: "rules_engine_tx"}, func(ctx context.Context, pool *pgxpool.Pool, migrator *migrate.Migrate) {
+		testdb.MigrateUp(t, migrator)
+		q := gen.New(pool)
+		rs, rule := seedEngineRule(t, ctx, q)
+		seedRule(t, ctx, q, rs.ID, " ")
+		for _, tc := range []struct {
+			source string
+			db     *pgxpool.Pool
+		}{{"fallback", pool}, {"no-tx", nil}} {
+			e := Engine{Q: q, DB: tc.db}
+			c := Context{ScopeKind: rs.ScopeKind, SourceKind: "okta", SourceName: tc.source}
+			if err := e.Run(ctx, c); !errors.Is(err, findings.ErrInvalidResult) {
+				t.Fatalf("%s: Run() err = %v, want invalid finding", tc.source, err)
+			}
+			assertEngineCount(t, ctx, pool, `SELECT count(*) FROM findings WHERE ruleset_id = $1 AND source_name = $2`, 1, rs.Key, tc.source)
+			assertEngineCount(t, ctx, pool, `SELECT count(*) FROM findings WHERE ruleset_id = $1 AND source_name = $2 AND rule_id = $3`, 1, rs.Key, tc.source, rule.Key)
+		}
+	})
+}
+
+func attestRule(t *testing.T, ctx context.Context, q *gen.Queries, c Context, ruleID int64, status string) {
+	t.Helper()
+	if _, err := q.UpsertRuleAttestation(ctx, gen.UpsertRuleAttestationParams{
+		RuleID:     ruleID,
+		ScopeKind:  c.ScopeKind,
+		SourceKind: c.SourceKind,
+		SourceName: c.SourceName,
+		Status:     status,
+	}); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func seedEngineRule(t *testing.T, ctx context.Context, q *gen.Queries) (gen.Ruleset, gen.Rule) {
@@ -336,9 +405,14 @@ func seedEngineRule(t *testing.T, ctx context.Context, q *gen.Queries) (gen.Rule
 	if err != nil {
 		t.Fatalf("UpsertRuleset() err = %v", err)
 	}
+	return ruleset, seedRule(t, ctx, q, ruleset.ID, "mfa-required")
+}
+
+func seedRule(t *testing.T, ctx context.Context, q *gen.Queries, rulesetID int64, key string) gen.Rule {
+	t.Helper()
 	rule, err := q.UpsertRule(ctx, gen.UpsertRuleParams{
-		RulesetID:        ruleset.ID,
-		Key:              "mfa-required",
+		RulesetID:        rulesetID,
+		Key:              key,
 		Title:            "MFA required",
 		Summary:          "Summary",
 		Category:         "identity",
@@ -350,7 +424,7 @@ func seedEngineRule(t *testing.T, ctx context.Context, q *gen.Queries) (gen.Rule
 	if err != nil {
 		t.Fatalf("UpsertRule() err = %v", err)
 	}
-	return ruleset, rule
+	return rule
 }
 
 func assertEngineCount(t *testing.T, ctx context.Context, pool *pgxpool.Pool, query string, want int, args ...any) {

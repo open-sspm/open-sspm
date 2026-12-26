@@ -163,12 +163,24 @@ func (e *Engine) Run(ctx context.Context, evalCtx Context) error {
 				defer func() {
 					_ = tx.Rollback(ctx)
 				}()
-				qtx := e.Q.WithTx(tx)
-				writer := findings.NewWriter(qtx)
+				writer := findings.NewWriter(e.Q.WithTx(tx))
+				results := make([]findings.FindingResult, 0, len(pending))
+				keys := make(map[string]struct{}, len(pending))
 				for _, pw := range pending {
-					if err := writeEvaluationWithWriter(ctx, writer, rs, pw.rule, writeCtx, pw.ev); err != nil {
-						return fmt.Errorf("%s/%s: write evaluation: %w", strings.TrimSpace(rs.Key), strings.TrimSpace(pw.rule.Key), err)
+					result := ruleFindingResult(rs, pw.rule, writeCtx, pw.ev)
+					results = append(results, result)
+					keys[result.Key] = struct{}{}
+				}
+				// Bulk SQL keeps only the last row per key. Preserve intermediate
+				// transitions when distinct rules normalize to the same finding.
+				if len(keys) != len(results) {
+					for _, result := range results {
+						if err := writer.Write(ctx, result); err != nil {
+							return fmt.Errorf("%s/%s: write evaluation: %w", strings.TrimSpace(rs.Key), result.Policy.RuleID, err)
+						}
 					}
+				} else if _, err := writer.WriteBatch(ctx, results, false); err != nil {
+					return fmt.Errorf("%s: write evaluations: %w", strings.TrimSpace(rs.Key), err)
 				}
 				if err := tx.Commit(ctx); err != nil {
 					return fmt.Errorf("%s: commit write tx: %w", strings.TrimSpace(rs.Key), err)
@@ -179,7 +191,7 @@ func (e *Engine) Run(ctx context.Context, evalCtx Context) error {
 				writer := findings.NewWriter(e.Q)
 				var fallbackErrs []error
 				for _, pw := range pending {
-					if err := writeEvaluationWithWriter(ctx, writer, rs, pw.rule, writeCtx, pw.ev); err != nil {
+					if err := writer.Write(ctx, ruleFindingResult(rs, pw.rule, writeCtx, pw.ev)); err != nil {
 						fallbackErrs = append(fallbackErrs, fmt.Errorf("%s/%s: write evaluation: %w", strings.TrimSpace(rs.Key), strings.TrimSpace(pw.rule.Key), err))
 					}
 				}
@@ -192,7 +204,7 @@ func (e *Engine) Run(ctx context.Context, evalCtx Context) error {
 		} else {
 			writer := findings.NewWriter(e.Q)
 			for _, pw := range pending {
-				if err := writeEvaluationWithWriter(ctx, writer, rs, pw.rule, writeCtx, pw.ev); err != nil {
+				if err := writer.Write(ctx, ruleFindingResult(rs, pw.rule, writeCtx, pw.ev)); err != nil {
 					errs = append(errs, fmt.Errorf("%s/%s: write evaluation: %w", strings.TrimSpace(rs.Key), strings.TrimSpace(pw.rule.Key), err))
 				}
 			}
@@ -370,20 +382,6 @@ func errorEvaluation(rulesetKey, ruleKey, errorKind, summary string, checkMap ma
 	}
 }
 
-func writeEvaluationWithWriter(ctx context.Context, writer *findings.Writer, ruleset gen.Ruleset, rule gen.Rule, evalCtx Context, ev Evaluation) error {
-	now := evalCtx.EvaluatedAt
-	if now.IsZero() {
-		now = time.Now()
-	}
-
-	affected := ev.AffectedResourceIDs
-	if affected == nil {
-		affected = []string{}
-	}
-
-	return writer.Write(ctx, ruleFindingResult(ruleset, rule, evalCtx, ev, affected, now))
-}
-
 func (e *Engine) isRulesetDisabled(ctx context.Context, rulesetID int64, scopeKind, sourceKind, sourceName string) (bool, error) {
 	row, err := e.Q.GetRulesetOverride(ctx, gen.GetRulesetOverrideParams{
 		RulesetID:  rulesetID,
@@ -416,7 +414,16 @@ func (e *Engine) getRuleOverride(ctx context.Context, ruleID int64, scopeKind, s
 	return &row, nil
 }
 
-func ruleFindingResult(ruleset gen.Ruleset, rule gen.Rule, evalCtx Context, ev Evaluation, affected []string, evaluatedAt time.Time) findings.FindingResult {
+func ruleFindingResult(ruleset gen.Ruleset, rule gen.Rule, evalCtx Context, ev Evaluation) findings.FindingResult {
+	evaluatedAt := evalCtx.EvaluatedAt
+	if evaluatedAt.IsZero() {
+		evaluatedAt = time.Now()
+	}
+	affected := ev.AffectedResourceIDs
+	if affected == nil {
+		affected = []string{}
+	}
+
 	status := findings.StatusResolved
 	switch strings.TrimSpace(ev.Status) {
 	case "fail", "error", "unknown":
