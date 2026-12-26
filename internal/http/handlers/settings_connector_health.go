@@ -32,11 +32,12 @@ const (
 func (h *Handlers) HandleConnectorHealth(c *echo.Context) error {
 	addVary(c, "HX-Request", "HX-Target")
 
-	data, err := h.buildConnectorHealthViewDataForRequest(c)
+	panelOnly := isHX(c) && !isHXBoosted(c) && isHXTarget(c, "connector-health-panel")
+	data, err := h.buildConnectorHealthViewDataForRequest(c, panelOnly)
 	if err != nil {
 		return h.RenderError(c, err)
 	}
-	if isHX(c) && !isHXBoosted(c) && isHXTarget(c, "connector-health-panel") {
+	if panelOnly {
 		return h.RenderComponent(c, views.SettingsConnectorHealthPanel(data))
 	}
 	return h.RenderComponent(c, views.SettingsConnectorHealthPage(data))
@@ -136,7 +137,7 @@ func (h *Handlers) redirectConnectorHealthWithToast(c *echo.Context, toast viewm
 	redirectURL := "/settings/connector-health"
 	if isHX(c) {
 		addHXTrigger(c, events.ConnectorHealthChanged, map[string]string{"status": normalizeToastCategory(toast.Category)})
-		data, err := h.buildConnectorHealthViewDataForRequest(c)
+		data, err := h.buildConnectorHealthViewDataForRequest(c, true)
 		if err != nil {
 			return h.RenderError(c, err)
 		}
@@ -145,22 +146,18 @@ func (h *Handlers) redirectConnectorHealthWithToast(c *echo.Context, toast viewm
 	return c.Redirect(http.StatusSeeOther, redirectURL)
 }
 
-func (h *Handlers) buildConnectorHealthViewDataForRequest(c *echo.Context) (viewmodels.ConnectorHealthViewData, error) {
+func (h *Handlers) buildConnectorHealthViewDataForRequest(c *echo.Context, panelOnly bool) (viewmodels.ConnectorHealthViewData, error) {
 	ctx := c.Request().Context()
-	layout, _, err := h.LayoutData(ctx, c, "Connector Health")
+	layout, stateView, err := h.inventoryLayout(ctx, c, "Connector Health", panelOnly)
 	if err != nil {
 		return viewmodels.ConnectorHealthViewData{}, err
 	}
-
-	var states []connregistry.ConnectorState
-	if h.Registry != nil {
-		states, err = h.Registry.LoadStates(ctx, h.Q)
-		if err != nil {
-			return viewmodels.ConnectorHealthViewData{}, err
-		}
+	if panelOnly {
+		// Preserve the one-shot flash cookie behavior of LayoutData.
+		layout.Toast = popFlashToast(c)
 	}
 
-	data, err := buildConnectorHealthViewData(h.Cfg, h.Q, ctx, states, h.Syncer != nil)
+	data, err := buildConnectorHealthViewData(h.Cfg, h.Q, ctx, stateView.States(), h.Syncer != nil)
 	if err != nil {
 		return viewmodels.ConnectorHealthViewData{}, err
 	}
