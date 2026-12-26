@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/labstack/echo/v5"
@@ -16,6 +17,18 @@ import (
 	"github.com/open-sspm/open-sspm/internal/findings"
 	"github.com/open-sspm/open-sspm/internal/http/viewmodels"
 )
+
+type rulesetOverrideReadCounter struct {
+	gen.DBTX
+	reads int
+}
+
+func (db *rulesetOverrideReadCounter) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
+	if strings.Contains(sql, "-- name: GetRulesetOverride :one") {
+		db.reads++
+	}
+	return db.DBTX.QueryRow(ctx, sql, args...)
+}
 
 func TestHandleFindingsRulesetAggregatesAllConfiguredSources(t *testing.T) {
 	withCommandSearchTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, q *gen.Queries, h *Handlers) {
@@ -50,7 +63,7 @@ func TestHandleFindingsRulesetAggregatesAllConfiguredSources(t *testing.T) {
 			assertContains(t, catalogBody, want)
 		}
 		c, _ := newTestContext(http.MethodGet, "http://example.com/findings/rulesets/"+ruleset.Key)
-		data, err := h.buildFindingsRulesetViewData(ctx, c, ruleset, nil)
+		data, err := h.buildFindingsRulesetViewData(ctx, c, ruleset, false, nil)
 		if err != nil {
 			t.Fatalf("buildFindingsRulesetViewData() err = %v", err)
 		}
@@ -64,7 +77,7 @@ func TestHandleFindingsRulesetAggregatesAllConfiguredSources(t *testing.T) {
 			t.Fatalf("rule status = %q, want fail", got)
 		}
 		filtered, _ := newTestContext(http.MethodGet, "http://example.com/findings/rulesets/"+ruleset.Key+"?q=001-aggregate&status=pass")
-		matches, err := h.buildFindingsRulesetViewData(ctx, filtered, ruleset, nil)
+		matches, err := h.buildFindingsRulesetViewData(ctx, filtered, ruleset, true, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -75,13 +88,83 @@ func TestHandleFindingsRulesetAggregatesAllConfiguredSources(t *testing.T) {
 			t.Fatalf("switching tabs lost the search: %s", got)
 		}
 		unmatched, _ := newTestContext(http.MethodGet, "http://example.com/findings/rulesets/"+ruleset.Key+"?q=missing-rule")
-		matches, err = h.buildFindingsRulesetViewData(ctx, unmatched, ruleset, nil)
+		matches, err = h.buildFindingsRulesetViewData(ctx, unmatched, ruleset, true, nil)
 		if err != nil || matches.Total != 0 || matches.Failed != 0 {
 			t.Fatalf("unmatched query returned counts: %d / %d (%v)", matches.Failed, matches.Total, err)
 		}
 		if got := data.Rules[0].EvidenceSummary; got != "1 fail, 0 error, 0 unknown, 0 not applicable, 1 pass" {
 			t.Fatalf("evidence summary = %q", got)
 		}
+
+		seedRuleForFindingsHandler(t, ctx, q, ruleset.ID, "002-unrelated")
+		path := "/findings/rulesets/" + ruleset.Key
+		card, rec := newTestContext(http.MethodGet, path+"?status=pass&q=001-aggregate")
+		card.SetPathValues(echo.PathValues{{Name: "rulesetKey", Value: ruleset.Key}})
+		card.Request().Header.Set("HX-Request", "true")
+		card.Request().Header.Set("HX-Target", "rules-card")
+		counter := &rulesetOverrideReadCounter{DBTX: pool}
+		h.Q = gen.New(counter)
+		if err := h.HandleFindingsRuleset(card); err != nil {
+			t.Fatal(err)
+		}
+		if counter.reads != 0 {
+			t.Fatalf("rules-card read the shell override %d times", counter.reads)
+		}
+		if rec.Code != http.StatusOK || rec.Header().Get("HX-Push-Url") != path+"?q=001-aggregate&status=pass" {
+			t.Fatalf("card status = %d, push URL = %q", rec.Code, rec.Header().Get("HX-Push-Url"))
+		}
+		vary := parseVaryHeader(rec.Header().Get("Vary"))
+		if vary["hx-request"] != 1 || vary["hx-target"] != 1 {
+			t.Fatalf("card Vary = %v", vary)
+		}
+		body := rec.Body.String()
+		assertContains(t, body, "All rules 1")
+		assertContains(t, body, "Failing 1")
+		assertContains(t, body, "No matching rules")
+		assertNotContains(t, body, "← All rulesets")
+	})
+}
+
+func TestHandleFindingsRulesetShellOverride(t *testing.T) {
+	withCommandSearchTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, q *gen.Queries, h *Handlers) {
+		upsertCommandSearchConnectorConfig(t, ctx, pool, configstore.KindOkta, true, configstore.OktaConfig{Domain: "example.okta.com", Token: "demo"})
+		rs := seedRulesetForFindingsHandler(t, ctx, q)
+		if _, err := q.UpsertRulesetOverride(ctx, gen.UpsertRulesetOverrideParams{
+			RulesetID: rs.ID, ScopeKind: rs.ScopeKind, SourceKind: "okta", SourceName: "example.okta.com", Enabled: false,
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		path := "/findings/rulesets/" + rs.Key
+		params := echo.PathValues{{Name: "rulesetKey", Value: rs.Key}}
+		page, rec := newTestContext(http.MethodGet, path)
+		page.SetPathValues(params)
+		page.Request().Header.Set("HX-Target", "rules-card")
+		counter := &rulesetOverrideReadCounter{DBTX: pool}
+		h.Q = gen.New(counter)
+		if err := h.HandleFindingsRuleset(page); err != nil {
+			t.Fatal(err)
+		}
+		if counter.reads != 1 {
+			t.Fatalf("full page override reads = %d, want 1", counter.reads)
+		}
+		if rec.Code != http.StatusOK || rec.Header().Get("HX-Push-Url") != "" {
+			t.Fatalf("page status = %d, push URL = %q", rec.Code, rec.Header().Get("HX-Push-Url"))
+		}
+		assertContains(t, rec.Body.String(), "This ruleset is disabled.")
+
+		post, rec := newFormTestContext(http.MethodPost, path+"/override", url.Values{"enabled": {"true"}})
+		post.SetPathValues(params)
+		post.Request().Header.Set("HX-Request", "true")
+		post.Request().Header.Set("HX-Target", "rules-card")
+		if err := h.HandleFindingsRulesetOverride(post); err != nil {
+			t.Fatal(err)
+		}
+		if rec.Code != http.StatusOK {
+			t.Fatalf("override status = %d", rec.Code)
+		}
+		assertContains(t, rec.Body.String(), "← All rulesets")
+		assertNotContains(t, rec.Body.String(), "This ruleset is disabled.")
 	})
 }
 
