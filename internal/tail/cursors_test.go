@@ -3,10 +3,12 @@ package tail
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"testing"
 	"time"
 
 	"github.com/golang-migrate/migrate/v4"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/open-sspm/open-sspm/internal/db/gen"
@@ -123,29 +125,7 @@ func TestEnsureCursorStateDoesNotOverwriteConcurrentCommit(t *testing.T) {
 		}()
 
 		// Wait until ensureCursorState is actively blocked on tx's lock.
-		deadline := time.Now().Add(5 * time.Second)
-		blocked := false
-		for time.Now().Before(deadline) {
-			var waiting int
-			if err := pool.QueryRow(ctx, `
-				SELECT count(*)
-				FROM pg_stat_activity
-				WHERE datname = current_database()
-				  AND pid <> pg_backend_pid()
-				  AND wait_event_type = 'Lock'
-				  AND query ILIKE '%connector_cursor_state%'
-			`).Scan(&waiting); err != nil {
-				t.Fatalf("query pg_stat_activity: %v", err)
-			}
-			if waiting > 0 {
-				blocked = true
-				break
-			}
-			time.Sleep(10 * time.Millisecond)
-		}
-		if !blocked {
-			t.Fatal("timed out waiting for ensureCursorState to block on uncommitted cursor insert")
-		}
+		waitForCursorWaiters(t, ctx, pool, 1)
 
 		// 3. Commit the real cursor progress and verify ensureCursorState preserves it.
 		if err := tx.Commit(ctx); err != nil {
@@ -171,6 +151,121 @@ func TestEnsureCursorStateDoesNotOverwriteConcurrentCommit(t *testing.T) {
 			!got.Watermark.Valid || !got.Watermark.Time.Equal(watermark) ||
 			got.LastProviderEventID != "evt-100" || !got.NeedsFullResync {
 			t.Fatalf("ensureCursorState overwrote committed cursor: %+v", got)
+		}
+	})
+}
+
+func waitForCursorWaiters(t *testing.T, ctx context.Context, pool *pgxpool.Pool, want int) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+
+	for time.Now().Before(deadline) {
+		var waiting int
+		if err := pool.QueryRow(ctx, `
+			SELECT count(*)
+			FROM pg_stat_activity
+			WHERE datname = current_database()
+			  AND pid <> pg_backend_pid()
+			  AND wait_event_type = 'Lock'
+			  AND query ILIKE '%connector_cursor_state%'
+		`).Scan(&waiting); err != nil {
+			t.Fatalf("query pg_stat_activity: %v", err)
+		}
+		if waiting >= want {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("timed out waiting for %d blocked cursor queries", want)
+}
+
+func TestWithLockedCursorRollbackWithOneConnection(t *testing.T) {
+	testdb.WithDatabase(t, testdb.Options{NamePrefix: "tail_cursor_rollback"}, func(ctx context.Context, pool *pgxpool.Pool, migrator *migrate.Migrate) {
+		testdb.MigrateUp(t, migrator)
+		cfg := pool.Config()
+		cfg.MaxConns = 1
+		single, err := pgxpool.NewWithConfig(ctx, cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer single.Close()
+		ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+
+		store := NewCursorStore(single)
+		key := CursorKey{SourceKind: "okta", SourceName: "example.okta.com", Resource: "system_log", CursorKind: "log_cursor"}
+		// The first call initializes the cursor. Later calls only need the lock transaction.
+		for i, cause := range []error{pgx.ErrNoRows, errors.New("callback failed"), pgx.ErrNoRows} {
+			calls := 0
+			before := single.Stat().AcquireCount()
+			err := store.WithLockedCursor(ctx, key, func(ctx context.Context, q *gen.Queries, state gen.ConnectorCursorState) error {
+				calls++
+				if err := q.UpsertConnectorCursorState(ctx, gen.UpsertConnectorCursorStateParams{
+					SourceKind: state.SourceKind, SourceName: state.SourceName, Resource: state.Resource,
+					CursorKind: state.CursorKind, CursorJson: []byte(`{}`), LastError: "must roll back",
+				}); err != nil {
+					return err
+				}
+				return cause
+			})
+			if !errors.Is(err, cause) || calls != 1 {
+				t.Fatalf("got %v after %d callbacks, want %v after one", err, calls, cause)
+			}
+			if acquired := single.Stat().AcquireCount() - before; i > 0 && acquired != 1 {
+				t.Fatalf("existing cursor used %d pool acquisitions, want one", acquired)
+			}
+			got, err := gen.New(single).GetConnectorCursorState(ctx, gen.GetConnectorCursorStateParams{
+				SourceKind: key.SourceKind, SourceName: key.SourceName, Resource: key.Resource,
+			})
+			if err != nil || got.CursorKind != key.CursorKind || got.Version != 0 || got.LastError != "" {
+				t.Fatalf("want initialized cursor with callback changes rolled back, got %+v, err %v", got, err)
+			}
+		}
+	})
+}
+
+func TestWithLockedCursorConcurrentInitialization(t *testing.T) {
+	testdb.WithDatabase(t, testdb.Options{NamePrefix: "tail_cursor_concurrent"}, func(ctx context.Context, pool *pgxpool.Pool, migrator *migrate.Migrate) {
+		testdb.MigrateUp(t, migrator)
+		ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		defer cancel()
+		store := NewCursorStore(pool)
+		key := CursorKey{SourceKind: "okta", SourceName: "example.okta.com", Resource: "system_log", CursorKind: "log_cursor"}
+
+		// Allow both locking reads to miss, but hold back INSERTs until both callers arrive.
+		tx, err := pool.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback(ctx)
+		if _, err := tx.Exec(ctx, "LOCK TABLE connector_cursor_state IN SHARE MODE"); err != nil {
+			t.Fatal(err)
+		}
+		done := make(chan error, 2)
+		for range 2 {
+			go func() {
+				done <- store.WithLockedCursor(ctx, key, func(ctx context.Context, q *gen.Queries, state gen.ConnectorCursorState) error {
+					return q.UpsertConnectorCursorState(ctx, gen.UpsertConnectorCursorStateParams{
+						SourceKind: state.SourceKind, SourceName: state.SourceName, Resource: state.Resource,
+						CursorKind: state.CursorKind, CursorJson: []byte(`{}`), LastProviderEventID: state.LastProviderEventID + "x",
+					})
+				})
+			}()
+		}
+		waitForCursorWaiters(t, ctx, pool, 2)
+		if err := tx.Commit(ctx); err != nil {
+			t.Fatal(err)
+		}
+		for range 2 {
+			if err := <-done; err != nil {
+				t.Fatal(err)
+			}
+		}
+		got, err := gen.New(pool).GetConnectorCursorState(ctx, gen.GetConnectorCursorStateParams{
+			SourceKind: key.SourceKind, SourceName: key.SourceName, Resource: key.Resource,
+		})
+		if err != nil || got.Version != 2 || got.LastProviderEventID != "xx" {
+			t.Fatalf("want two serialized updates, got %+v, err %v", got, err)
 		}
 	})
 }
