@@ -11,26 +11,6 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-const countIdentitiesByPrimaryEmail = `-- name: CountIdentitiesByPrimaryEmail :one
-WITH email_claims AS (
-  SELECT DISTINCT ie.identity_id
-  FROM identity_emails ie
-  JOIN identities owner ON owner.id = ie.identity_id
-  WHERE ie.normalized_email = lower(trim($1::text))
-    AND ie.lifecycle_state = 'active'
-    AND owner.resolution_state NOT IN ('merged', 'disabled')
-)
-SELECT count(*)
-FROM email_claims
-`
-
-func (q *Queries) CountIdentitiesByPrimaryEmail(ctx context.Context, primaryEmail string) (int64, error) {
-	row := q.db.QueryRow(ctx, countIdentitiesByPrimaryEmail, primaryEmail)
-	var count int64
-	err := row.Scan(&count)
-	return count, err
-}
-
 const createIdentity = `-- name: CreateIdentity :one
 INSERT INTO identities (kind, display_name, primary_email, resolution_state, identity_kind)
 VALUES (
@@ -495,89 +475,15 @@ func (q *Queries) ListIdentitiesInventoryPageByFilters(ctx context.Context, arg 
 	return items, nil
 }
 
-const listIdentityCandidatesByPrimaryEmail = `-- name: ListIdentityCandidatesByPrimaryEmail :many
+const resolveIdentityByPrimaryEmail = `-- name: ResolveIdentityByPrimaryEmail :many
 WITH email_claims AS MATERIALIZED (
-  SELECT DISTINCT ie.identity_id
+  -- identity_emails_active_unique_per_identity guarantees one row per claimant.
+  SELECT ie.identity_id, i.primary_email, i.resolution_state
   FROM identity_emails ie
-  JOIN identities owner ON owner.id = ie.identity_id
+  JOIN identities i ON i.id = ie.identity_id
   WHERE ie.normalized_email = lower(trim($1::text))
     AND ie.lifecycle_state = 'active'
-    AND owner.resolution_state NOT IN ('merged', 'disabled')
-),
-configured_sources AS (
-  SELECT
-    k.kind AS source_kind,
-    n.name AS source_name
-  FROM unnest($2::text[]) WITH ORDINALITY AS k(kind, ord)
-  JOIN unnest($3::text[]) WITH ORDINALITY AS n(name, ord) USING (ord)
-),
-authoritative_identities AS (
-  SELECT DISTINCT ia.identity_id
-  FROM email_claims ec
-  JOIN identity_accounts ia ON ia.identity_id = ec.identity_id
-  JOIN accounts a ON a.id = ia.account_id
-  JOIN configured_sources cs
-    ON cs.source_kind = a.source_kind
-   AND cs.source_name = a.source_name
-  JOIN identity_source_settings iss
-    ON iss.source_kind = a.source_kind
-   AND iss.source_name = a.source_name
-   AND iss.is_authoritative
-  WHERE a.expired_at IS NULL
-    AND a.last_observed_run_id IS NOT NULL
-)
-SELECT
-  i.id AS identity_id,
-  (ai.identity_id IS NOT NULL)::boolean AS is_authoritative,
-  i.primary_email
-FROM identities i
-JOIN email_claims ec ON ec.identity_id = i.id
-LEFT JOIN authoritative_identities ai ON ai.identity_id = i.id
-ORDER BY (ai.identity_id IS NOT NULL) DESC, i.id ASC
-`
-
-type ListIdentityCandidatesByPrimaryEmailParams struct {
-	PrimaryEmail          string   `json:"primary_email"`
-	ConfiguredSourceKinds []string `json:"configured_source_kinds"`
-	ConfiguredSourceNames []string `json:"configured_source_names"`
-}
-
-type ListIdentityCandidatesByPrimaryEmailRow struct {
-	IdentityID      int64  `json:"identity_id"`
-	IsAuthoritative bool   `json:"is_authoritative"`
-	PrimaryEmail    string `json:"primary_email"`
-}
-
-// Returns existing identities that share an email so ambiguous resolver runs can
-// persist review candidates without attaching the account to one of them.
-func (q *Queries) ListIdentityCandidatesByPrimaryEmail(ctx context.Context, arg ListIdentityCandidatesByPrimaryEmailParams) ([]ListIdentityCandidatesByPrimaryEmailRow, error) {
-	rows, err := q.db.Query(ctx, listIdentityCandidatesByPrimaryEmail, arg.PrimaryEmail, arg.ConfiguredSourceKinds, arg.ConfiguredSourceNames)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []ListIdentityCandidatesByPrimaryEmailRow
-	for rows.Next() {
-		var i ListIdentityCandidatesByPrimaryEmailRow
-		if err := rows.Scan(&i.IdentityID, &i.IsAuthoritative, &i.PrimaryEmail); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const resolveIdentityByPrimaryEmail = `-- name: ResolveIdentityByPrimaryEmail :one
-WITH email_claims AS MATERIALIZED (
-  SELECT DISTINCT ie.identity_id
-  FROM identity_emails ie
-  JOIN identities owner ON owner.id = ie.identity_id
-  WHERE ie.normalized_email = lower(trim($1::text))
-    AND ie.lifecycle_state = 'active'
-    AND owner.resolution_state NOT IN ('merged', 'disabled')
+    AND i.resolution_state NOT IN ('merged', 'disabled')
 ),
 configured_sources AS (
   SELECT
@@ -602,28 +508,28 @@ authoritative_identities AS (
     AND a.last_observed_run_id IS NOT NULL
 ),
 candidates AS (
-  SELECT
-    i.id,
-    (ai.identity_id IS NOT NULL) AS is_authoritative
-  FROM identities i
-  JOIN email_claims ec ON ec.identity_id = i.id
-  LEFT JOIN authoritative_identities ai ON ai.identity_id = i.id
-  WHERE i.resolution_state = 'confirmed'
+  SELECT ec.identity_id, ec.primary_email, ec.resolution_state, (ai.identity_id IS NOT NULL)::boolean AS is_authoritative
+  FROM email_claims ec
+  LEFT JOIN authoritative_identities ai ON ai.identity_id = ec.identity_id
 ),
-top_tier AS (
-  SELECT
-    id,
-    count(*) OVER () AS top_tier_count
+winner AS (
+  -- A tie in the highest confirmed tier must not fall through to a lower tier.
+  SELECT CASE WHEN count(*) = 1 THEN min(identity_id) END AS identity_id
   FROM candidates
-  WHERE is_authoritative = (SELECT bool_or(is_authoritative) FROM candidates)
+  WHERE resolution_state = 'confirmed'
+  GROUP BY is_authoritative
+  ORDER BY is_authoritative DESC
+  LIMIT 1
 )
 SELECT
-  id AS identity_id,
-  'auto_email'::text AS link_reason
-FROM top_tier
-WHERE top_tier_count = 1
-ORDER BY id ASC
-LIMIT 1
+  c.identity_id,
+  c.primary_email,
+  c.is_authoritative,
+  (w.identity_id IS NOT NULL)::boolean AS auto_email
+FROM candidates c
+LEFT JOIN winner w ON true
+WHERE w.identity_id IS NULL OR c.identity_id = w.identity_id
+ORDER BY c.is_authoritative DESC, c.identity_id ASC
 `
 
 type ResolveIdentityByPrimaryEmailParams struct {
@@ -633,19 +539,37 @@ type ResolveIdentityByPrimaryEmailParams struct {
 }
 
 type ResolveIdentityByPrimaryEmailRow struct {
-	IdentityID int64  `json:"identity_id"`
-	LinkReason string `json:"link_reason"`
+	IdentityID      int64  `json:"identity_id"`
+	PrimaryEmail    string `json:"primary_email"`
+	IsAuthoritative bool   `json:"is_authoritative"`
+	AutoEmail       bool   `json:"auto_email"`
 }
 
-// Returns an existing identity only when the email has one strict top-tier
-// winner. Ambiguous email matches intentionally return no row so the resolver
-// can create a safe provisional identity and queue/review candidates instead
-// of attaching the account to a deterministic low-id identity.
-func (q *Queries) ResolveIdentityByPrimaryEmail(ctx context.Context, arg ResolveIdentityByPrimaryEmailParams) (ResolveIdentityByPrimaryEmailRow, error) {
-	row := q.db.QueryRow(ctx, resolveIdentityByPrimaryEmail, arg.PrimaryEmail, arg.ConfiguredSourceKinds, arg.ConfiguredSourceNames)
-	var i ResolveIdentityByPrimaryEmailRow
-	err := row.Scan(&i.IdentityID, &i.LinkReason)
-	return i, err
+// Only confirmed claimants compete for auto_email. Without a unique winner,
+// return every active claimant for review, even a lone provisional identity.
+func (q *Queries) ResolveIdentityByPrimaryEmail(ctx context.Context, arg ResolveIdentityByPrimaryEmailParams) ([]ResolveIdentityByPrimaryEmailRow, error) {
+	rows, err := q.db.Query(ctx, resolveIdentityByPrimaryEmail, arg.PrimaryEmail, arg.ConfiguredSourceKinds, arg.ConfiguredSourceNames)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ResolveIdentityByPrimaryEmailRow
+	for rows.Next() {
+		var i ResolveIdentityByPrimaryEmailRow
+		if err := rows.Scan(
+			&i.IdentityID,
+			&i.PrimaryEmail,
+			&i.IsAuthoritative,
+			&i.AutoEmail,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const summarizeIdentitiesForDashboard = `-- name: SummarizeIdentitiesForDashboard :one

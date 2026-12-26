@@ -30,18 +30,17 @@ JOIN email_claims ec ON ec.identity_id = i.id
 WHERE (SELECT count(*) FROM email_claims) = 1
   AND i.resolution_state = 'confirmed';
 
--- name: ResolveIdentityByPrimaryEmail :one
--- Returns an existing identity only when the email has one strict top-tier
--- winner. Ambiguous email matches intentionally return no row so the resolver
--- can create a safe provisional identity and queue/review candidates instead
--- of attaching the account to a deterministic low-id identity.
+-- name: ResolveIdentityByPrimaryEmail :many
+-- Only confirmed claimants compete for auto_email. Without a unique winner,
+-- return every active claimant for review, even a lone provisional identity.
 WITH email_claims AS MATERIALIZED (
-  SELECT DISTINCT ie.identity_id
+  -- identity_emails_active_unique_per_identity guarantees one row per claimant.
+  SELECT ie.identity_id, i.primary_email, i.resolution_state
   FROM identity_emails ie
-  JOIN identities owner ON owner.id = ie.identity_id
+  JOIN identities i ON i.id = ie.identity_id
   WHERE ie.normalized_email = lower(trim(sqlc.arg(primary_email)::text))
     AND ie.lifecycle_state = 'active'
-    AND owner.resolution_state NOT IN ('merged', 'disabled')
+    AND i.resolution_state NOT IN ('merged', 'disabled')
 ),
 configured_sources AS (
   SELECT
@@ -66,82 +65,28 @@ authoritative_identities AS (
     AND a.last_observed_run_id IS NOT NULL
 ),
 candidates AS (
-  SELECT
-    i.id,
-    (ai.identity_id IS NOT NULL) AS is_authoritative
-  FROM identities i
-  JOIN email_claims ec ON ec.identity_id = i.id
-  LEFT JOIN authoritative_identities ai ON ai.identity_id = i.id
-  WHERE i.resolution_state = 'confirmed'
-),
-top_tier AS (
-  SELECT
-    id,
-    count(*) OVER () AS top_tier_count
-  FROM candidates
-  WHERE is_authoritative = (SELECT bool_or(is_authoritative) FROM candidates)
-)
-SELECT
-  id AS identity_id,
-  'auto_email'::text AS link_reason
-FROM top_tier
-WHERE top_tier_count = 1
-ORDER BY id ASC
-LIMIT 1;
-
--- name: ListIdentityCandidatesByPrimaryEmail :many
--- Returns existing identities that share an email so ambiguous resolver runs can
--- persist review candidates without attaching the account to one of them.
-WITH email_claims AS MATERIALIZED (
-  SELECT DISTINCT ie.identity_id
-  FROM identity_emails ie
-  JOIN identities owner ON owner.id = ie.identity_id
-  WHERE ie.normalized_email = lower(trim(sqlc.arg(primary_email)::text))
-    AND ie.lifecycle_state = 'active'
-    AND owner.resolution_state NOT IN ('merged', 'disabled')
-),
-configured_sources AS (
-  SELECT
-    k.kind AS source_kind,
-    n.name AS source_name
-  FROM unnest(sqlc.arg(configured_source_kinds)::text[]) WITH ORDINALITY AS k(kind, ord)
-  JOIN unnest(sqlc.arg(configured_source_names)::text[]) WITH ORDINALITY AS n(name, ord) USING (ord)
-),
-authoritative_identities AS (
-  SELECT DISTINCT ia.identity_id
+  SELECT ec.*, (ai.identity_id IS NOT NULL)::boolean AS is_authoritative
   FROM email_claims ec
-  JOIN identity_accounts ia ON ia.identity_id = ec.identity_id
-  JOIN accounts a ON a.id = ia.account_id
-  JOIN configured_sources cs
-    ON cs.source_kind = a.source_kind
-   AND cs.source_name = a.source_name
-  JOIN identity_source_settings iss
-    ON iss.source_kind = a.source_kind
-   AND iss.source_name = a.source_name
-   AND iss.is_authoritative
-  WHERE a.expired_at IS NULL
-    AND a.last_observed_run_id IS NOT NULL
+  LEFT JOIN authoritative_identities ai ON ai.identity_id = ec.identity_id
+),
+winner AS (
+  -- A tie in the highest confirmed tier must not fall through to a lower tier.
+  SELECT CASE WHEN count(*) = 1 THEN min(identity_id) END AS identity_id
+  FROM candidates
+  WHERE resolution_state = 'confirmed'
+  GROUP BY is_authoritative
+  ORDER BY is_authoritative DESC
+  LIMIT 1
 )
 SELECT
-  i.id AS identity_id,
-  (ai.identity_id IS NOT NULL)::boolean AS is_authoritative,
-  i.primary_email
-FROM identities i
-JOIN email_claims ec ON ec.identity_id = i.id
-LEFT JOIN authoritative_identities ai ON ai.identity_id = i.id
-ORDER BY (ai.identity_id IS NOT NULL) DESC, i.id ASC;
-
--- name: CountIdentitiesByPrimaryEmail :one
-WITH email_claims AS (
-  SELECT DISTINCT ie.identity_id
-  FROM identity_emails ie
-  JOIN identities owner ON owner.id = ie.identity_id
-  WHERE ie.normalized_email = lower(trim(sqlc.arg(primary_email)::text))
-    AND ie.lifecycle_state = 'active'
-    AND owner.resolution_state NOT IN ('merged', 'disabled')
-)
-SELECT count(*)
-FROM email_claims;
+  c.identity_id,
+  c.primary_email,
+  c.is_authoritative,
+  (w.identity_id IS NOT NULL)::boolean AS auto_email
+FROM candidates c
+LEFT JOIN winner w ON true
+WHERE w.identity_id IS NULL OR c.identity_id = w.identity_id
+ORDER BY c.is_authoritative DESC, c.identity_id ASC;
 
 -- name: SummarizeIdentityClaimantsByPrimaryEmail :one
 -- Returns counts grouped by resolution_state for identities that claim the
