@@ -3,8 +3,11 @@ package handlers
 import (
 	"context"
 	"net/http"
+	"slices"
+	"strings"
 	"testing"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/labstack/echo/v5"
 	"github.com/open-sspm/open-sspm/internal/connectors/configstore"
@@ -104,6 +107,65 @@ func TestHandleOktaAppShowReadsAssignmentsFromGenericEntitlements(t *testing.T) 
 		assertContains(t, body, "Engineering")
 		assertContains(t, body, "appUserName: alice.payroll")
 		assertNotContains(t, body, "No Okta users are assigned to this app.")
+	})
+}
+
+type oktaGrantingGroupQueries struct {
+	gen.DBTX
+	batches [][]int64
+}
+
+func (db *oktaGrantingGroupQueries) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
+	if strings.HasPrefix(sql, "-- name: ListOktaAppGrantingGroupsFromEntitlementsForAccounts ") {
+		db.batches = append(db.batches, args[1].([]int64))
+	}
+	return db.DBTX.Query(ctx, sql, args...)
+}
+
+func TestHandleOktaAppShowGrantingGroupLookups(t *testing.T) {
+	withCommandSearchTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, q *gen.Queries, h *Handlers) {
+		const source = "example.okta.com"
+		upsertCommandSearchConnectorConfig(t, ctx, pool, configstore.KindOkta, true, configstore.OktaConfig{Domain: source})
+		runID := insertCommandSearchSyncRun(t, ctx, pool, configstore.KindOkta, source)
+		insertCommandSearchOktaApp(t, ctx, q, runID, "payroll", "Payroll", "payroll", "active")
+		assign := func(name string, scopes ...string) int64 {
+			t.Helper()
+			id := insertCommandSearchAccount(t, ctx, pool, runID, commandSearchAccountSeed{
+				SourceKind: configstore.KindOkta, SourceName: source, ExternalID: name, DisplayName: name,
+				Status: "ACTIVE", AccountKind: "human", EntityCategory: "user", RawJSON: "{}",
+			})
+			for _, scope := range scopes {
+				insertDashboardEntitlement(t, ctx, pool, runID, id, "application_assignment", "payroll", scope, "{}")
+			}
+			return id
+		}
+		assign("Alice", "GROUP", "USER")
+		bob := assign("Bob", " gRoUp ")
+		assign("Carol", "OTHER")
+
+		for _, tc := range []struct {
+			name, query, wantText string
+			wantBatches           [][]int64
+		}{
+			{"empty", "?q=missing", "No assigned accounts found", nil},
+			{"direct", "?q=Alice", "assigned direct", nil},
+			{"mixed", "", "(unknown)", [][]int64{{bob}}},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				db := &oktaGrantingGroupQueries{DBTX: pool}
+				h.Q = gen.New(db)
+				c, rec := newTestContext(http.MethodGet, "http://example.com/assigned-apps/example.okta.com/payroll"+tc.query)
+				c.SetPath("/assigned-apps/:sourceName/:externalID")
+				c.SetPathValues(echo.PathValues{{Name: "sourceName", Value: source}, {Name: "externalID", Value: "payroll"}})
+				if err := h.HandleOktaAppShow(c); err != nil || rec.Code != http.StatusOK {
+					t.Fatalf("app show: status %d, err %v", rec.Code, err)
+				}
+				if !slices.EqualFunc(db.batches, tc.wantBatches, slices.Equal[[]int64]) {
+					t.Errorf("granting group batches = %v, want %v", db.batches, tc.wantBatches)
+				}
+				assertContains(t, rec.Body.String(), tc.wantText)
+			})
+		}
 	})
 }
 
