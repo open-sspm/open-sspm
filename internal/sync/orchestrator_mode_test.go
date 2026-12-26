@@ -8,8 +8,10 @@ import (
 	"testing"
 
 	"github.com/golang-migrate/migrate/v4"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/open-sspm/open-sspm/internal/connectors/configstore"
+	"github.com/open-sspm/open-sspm/internal/connectors/okta"
 	"github.com/open-sspm/open-sspm/internal/connectors/registry"
 	"github.com/open-sspm/open-sspm/internal/db/gen"
 	"github.com/open-sspm/open-sspm/internal/identity"
@@ -300,6 +302,80 @@ func TestOrchestrator_MetricsFetchUsesAllConfiguredSourcesFromRegistry(t *testin
 		wantNames := []string{"acme.okta.com", "acme"}
 		if !slices.Equal(ghProvider.gotKinds, wantKinds) || !slices.Equal(ghProvider.gotNames, wantNames) {
 			t.Fatalf("FetchMetrics configured sources = (%v, %v), want (%v, %v)", ghProvider.gotKinds, ghProvider.gotNames, wantKinds, wantNames)
+		}
+	})
+}
+
+type metricReadCounter struct {
+	gen.DBTX
+	lists, summaries int
+}
+
+func (db *metricReadCounter) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
+	db.lists++
+	return db.DBTX.Query(ctx, sql, args...)
+}
+
+func (db *metricReadCounter) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
+	db.summaries++
+	return db.DBTX.QueryRow(ctx, sql, args...)
+}
+
+func TestOrchestrator_OktaMetricSources(t *testing.T) {
+	testdb.WithDatabase(t, testdb.Options{NamePrefix: "orch_okta_metrics"}, func(ctx context.Context, pool *pgxpool.Pool, migrator *migrate.Migrate) {
+		testdb.MigrateUp(t, migrator)
+		if _, err := pool.Exec(ctx, "UPDATE connector_configs SET enabled = true WHERE kind IN ('okta', 'github')"); err != nil {
+			t.Fatal(err)
+		}
+
+		builtin := okta.NewDefinition(1).MetricsProvider()
+		for _, tc := range []struct {
+			name                     string
+			provider                 registry.MetricsProvider
+			mixed                    bool
+			github                   registry.MetricsProvider
+			wantLists, wantSummaries int
+		}{
+			{"built-in", builtin, false, nil, 0, 1},
+			{"custom", &capturingMetricsProvider{}, false, nil, 1, 0},
+			{"mixed", builtin, true, &capturingMetricsProvider{}, 1, 1},
+			{"mixed without peer metrics", builtin, true, nil, 1, 1},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				reg := registry.NewRegistry()
+				if err := reg.Register(orchestratorMetricsTestDef{kind: "okta", sourceName: "metrics.okta.com", provider: tc.provider}); err != nil {
+					t.Fatal(err)
+				}
+				if err := reg.Register(orchestratorMetricsTestDef{kind: "github", sourceName: "acme", provider: tc.github}); err != nil {
+					t.Fatal(err)
+				}
+				orch := NewOrchestrator(pool, reg)
+				orch.SetLockManager(orchestratorTestLockManager{})
+				orch.SetRunMode(registry.RunModeTail)
+				db := &metricReadCounter{DBTX: pool}
+				orch.q = gen.New(db)
+				if err := orch.AddIntegration(&orchestratorCountingIntegration{name: "metrics.okta.com"}); err != nil {
+					t.Fatal(err)
+				}
+				if tc.mixed {
+					if err := orch.AddIntegration(&orchestratorCountingIntegration{kind: "github", name: "run-only", role: registry.RoleApp}); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if err := orch.RunOnce(ctx); err != nil {
+					t.Fatal(err)
+				}
+				if db.lists != tc.wantLists || db.summaries != tc.wantSummaries {
+					t.Errorf("metric reads = (%d, %d), want (%d, %d)", db.lists, db.summaries, tc.wantLists, tc.wantSummaries)
+				}
+				for _, provider := range []registry.MetricsProvider{tc.provider, tc.github} {
+					if p, ok := provider.(*capturingMetricsProvider); ok {
+						if !slices.Equal(p.gotKinds, []string{"okta", "github"}) || !slices.Equal(p.gotNames, []string{"metrics.okta.com", "acme"}) {
+							t.Errorf("unexpected configured sources: (%v, %v)", p.gotKinds, p.gotNames)
+						}
+					}
+				}
+			})
 		}
 	})
 }
