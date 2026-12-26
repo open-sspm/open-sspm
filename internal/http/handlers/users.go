@@ -57,7 +57,7 @@ func (h *Handlers) HandleOktaAccounts(c *echo.Context) error {
 	}
 
 	pagination := newPaginatedListState(totalCount, page, perPage)
-	users, err := h.Q.ListOktaAccountsPageByQueryAndState(ctx, gen.ListOktaAccountsPageByQueryAndStateParams{
+	users, err := listPageIfMatches(ctx, totalCount, h.Q.ListOktaAccountsPageByQueryAndState, gen.ListOktaAccountsPageByQueryAndStateParams{
 		SourceName: sourceName,
 		Query:      queryState.Q,
 		State:      queryState.State,
@@ -420,7 +420,7 @@ func (h *Handlers) HandleDatadogUsers(c *echo.Context) error {
 	}
 
 	pagination := newPaginatedListState(totalCount, page, perPage)
-	users, err := h.Q.ListSourceAccountsPageBySourceAndQueryAndState(ctx, gen.ListSourceAccountsPageBySourceAndQueryAndStateParams{
+	users, err := listPageIfMatches(ctx, totalCount, h.Q.ListSourceAccountsPageBySourceAndQueryAndState, gen.ListSourceAccountsPageBySourceAndQueryAndStateParams{
 		SourceKind:     "datadog",
 		SourceName:     sourceName,
 		EntityCategory: registry.EntityCategoryUser,
