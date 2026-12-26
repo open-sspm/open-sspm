@@ -20,21 +20,26 @@ func TestIdentityResolutionCoreSchemaAllowsAmbiguousEmailsButExclusiveAnchors(t 
 		identityA := insertIdentity(t, ctx, pool, "human", "shared@example.com", "Shared A")
 		identityB := insertIdentity(t, ctx, pool, "human", "shared@example.com", "Shared B")
 
-		emailA, err := q.UpsertIdentityEmail(ctx, UpsertIdentityEmailParams{
+		changed, err := q.UpsertIdentityEmail(ctx, UpsertIdentityEmailParams{
 			IdentityID: identityA, Email: "Shared@Example.com", NormalizedEmail: "Shared@Example.com",
 			EmailKind: "primary", VerificationState: "verified_authoritative", LifecycleState: "active", IsPrimary: true,
 			SourceKind: pgtype.Text{String: "okta", Valid: true}, SourceName: pgtype.Text{String: "acme.okta.com", Valid: true}, SourceAccountID: pgtype.Int8{Int64: accountA, Valid: true},
 		})
-		if err != nil || emailA.NormalizedEmail != "shared@example.com" {
-			t.Fatalf("UpsertIdentityEmail(identity A) = (%q, %v), want (shared@example.com, nil)", emailA.NormalizedEmail, err)
+		if err != nil || !changed {
+			t.Fatalf("UpsertIdentityEmail(identity A) = (%v, %v), want (true, nil)", changed, err)
 		}
-		emailAReplay, err := q.UpsertIdentityEmail(ctx, UpsertIdentityEmailParams{
+		changed, err = q.UpsertIdentityEmail(ctx, UpsertIdentityEmailParams{
 			IdentityID: identityA, Email: "shared@example.com", NormalizedEmail: "shared@example.com",
 			EmailKind: "login", VerificationState: "observed", LifecycleState: "active", IsPrimary: false,
 			SourceKind: pgtype.Text{String: "github", Valid: true}, SourceName: pgtype.Text{String: "acme", Valid: true}, SourceAccountID: pgtype.Int8{Int64: accountB, Valid: true},
 		})
-		if err != nil || emailAReplay.EmailKind != "primary" || emailAReplay.VerificationState != "verified_authoritative" || !emailAReplay.IsPrimary {
-			t.Fatalf("UpsertIdentityEmail(lower-trust replay) = (%+v, %v), want primary verified_authoritative preserved", emailAReplay, err)
+		if err != nil || !changed {
+			t.Fatalf("UpsertIdentityEmail(new provenance) = (%v, %v), want (true, nil)", changed, err)
+		}
+		emails, err := q.ListIdentityEmails(ctx, identityA)
+		if err != nil || len(emails) != 1 || emails[0].NormalizedEmail != "shared@example.com" ||
+			emails[0].EmailKind != "primary" || emails[0].VerificationState != "verified_authoritative" || !emails[0].IsPrimary {
+			t.Fatalf("lower-trust replay = (%+v, %v), want primary verified_authoritative preserved", emails, err)
 		}
 		if _, err := q.UpsertIdentityEmail(ctx, UpsertIdentityEmailParams{
 			IdentityID: identityB, Email: "shared@example.com", NormalizedEmail: "shared@example.com",
@@ -82,6 +87,67 @@ func TestIdentityResolutionCoreSchemaAllowsAmbiguousEmailsButExclusiveAnchors(t 
 		})
 		if err != nil || duplicateAnchor.IdentityID != identityA {
 			t.Fatalf("UpsertIdentityAnchor(duplicate active anchor) = (owner=%d, %v), want (%d, nil)", duplicateAnchor.IdentityID, err, identityA)
+		}
+	})
+}
+
+func TestUpsertIdentityEmailReportsSemanticChanges(t *testing.T) {
+	t.Parallel()
+
+	withEntityCategoryTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, q *Queries) {
+		const email = "alice@example.com"
+		identityID := insertIdentity(t, ctx, pool, "human", email, "Alice")
+		runID := insertSyncRun(t, ctx, pool, "github", "acme")
+		accountID := insertAccount(t, ctx, pool, runID, accountSeed{SourceKind: "github", SourceName: "acme", ExternalID: "gh-1", Email: email, DisplayName: "Alice", Status: "active", AccountKind: "human", EntityCategory: "user", RawJSON: "{}"})
+		p := UpsertIdentityEmailParams{
+			IdentityID: identityID, Email: email, NormalizedEmail: email,
+			EmailKind: "alias", VerificationState: "observed", LifecycleState: "historical",
+		}
+		check := func(step string, want bool) {
+			t.Helper()
+			if changed, err := q.UpsertIdentityEmail(ctx, p); err != nil || changed != want {
+				t.Fatalf("%s: changed = %v, err = %v, want (%v, nil)", step, changed, err, want)
+			}
+		}
+
+		check("historical insert", true)
+		p.LifecycleState = "active"
+		check("first active row with identical history", true)
+		check("replay with null sources", false)
+		p.Email = "Alice@example.com"
+		check("case change", true)
+		p.EmailKind = "login"
+		check("kind upgrade", true)
+		p.VerificationState = "verified_authoritative"
+		check("trust upgrade", true)
+		p.IsPrimary = true
+		check("primary promotion", true)
+		p.SourceKind = pgtype.Text{String: "github", Valid: true}
+		check("source kind", true)
+		p.SourceName = pgtype.Text{String: "acme", Valid: true}
+		check("source name", true)
+		p.SourceAccountID = pgtype.Int8{Int64: accountID, Valid: true}
+		check("source account", true)
+
+		if _, err := pool.Exec(ctx, `
+			UPDATE identity_emails SET last_seen_at = 'epoch', updated_at = 'epoch'
+			WHERE identity_id = $1 AND lifecycle_state = 'active'
+		`, identityID); err != nil {
+			t.Fatal(err)
+		}
+		p.EmailKind, p.VerificationState, p.IsPrimary = "alias", "observed", false
+		p.SourceKind, p.SourceName, p.SourceAccountID = pgtype.Text{}, pgtype.Text{}, pgtype.Int8{}
+		check("lower trust and missing provenance", false)
+		rows, err := q.ListIdentityEmails(ctx, identityID)
+		if err != nil || len(rows) != 2 || rows[1].LifecycleState != "historical" || rows[1].Email != email {
+			t.Fatalf("expected active row and retained history, got (%+v, %v)", rows, err)
+		}
+		active := rows[0]
+		if active.LifecycleState != "active" || active.Email != p.Email || active.EmailKind != "login" ||
+			active.VerificationState != "verified_authoritative" || !active.IsPrimary ||
+			active.SourceKind.String != "github" || active.SourceName.String != "acme" || active.SourceAccountID.Int64 != accountID ||
+			active.LastSeenAt.Time.Unix() <= 0 || active.UpdatedAt.Time.Unix() <= 0 {
+			t.Fatalf("expected preserved active fields and refreshed timestamps, got %+v", active)
 		}
 	})
 }

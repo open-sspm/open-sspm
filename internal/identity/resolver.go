@@ -35,8 +35,7 @@ type queryRunner interface {
 	CreateIdentity(context.Context, gen.CreateIdentityParams) (gen.Identity, error)
 	UpsertIdentityAccountLink(context.Context, gen.UpsertIdentityAccountLinkParams) (gen.IdentityAccount, error)
 	GetIdentityAccountLinkByAccountID(context.Context, int64) (gen.IdentityAccount, error)
-	ListIdentityEmails(context.Context, int64) ([]gen.IdentityEmail, error)
-	UpsertIdentityEmail(context.Context, gen.UpsertIdentityEmailParams) (gen.IdentityEmail, error)
+	UpsertIdentityEmail(context.Context, gen.UpsertIdentityEmailParams) (bool, error)
 	UpsertAccountAnchor(context.Context, gen.UpsertAccountAnchorParams) (gen.AccountAnchor, error)
 	ListIdentityAnchorMatchesForAccount(context.Context, int64) ([]gen.ListIdentityAnchorMatchesForAccountRow, error)
 	UpsertIdentityAnchor(context.Context, gen.UpsertIdentityAnchorParams) (gen.IdentityAnchor, error)
@@ -264,7 +263,7 @@ func (r Resolver) resolveMissingIdentityLinkForAccount(ctx context.Context, acco
 		return out, err
 	}
 
-	if err := r.persistLinkedEmailAndAnchors(ctx, identityID, account, anchors, authoritativeSources, createdIdentity, &out); err != nil {
+	if err := r.persistLinkedEmailAndAnchors(ctx, identityID, account, anchors, authoritativeSources, &out); err != nil {
 		return out, err
 	}
 
@@ -370,7 +369,7 @@ func (r Resolver) upgradeProvisionalLinkByAnchors(ctx context.Context, account g
 		if _, err := r.mergeEmptyProvisionalIdentity(ctx, existing.IdentityID, identityID, "resolver_anchor_upgrade"); err != nil {
 			return out, err
 		}
-		if err := r.persistLinkedEmailAndAnchors(ctx, identityID, account, anchors, authoritativeSources, false, &out); err != nil {
+		if err := r.persistLinkedEmailAndAnchors(ctx, identityID, account, anchors, authoritativeSources, &out); err != nil {
 			return out, err
 		}
 		out.UpgradedProvisionalLinks++
@@ -742,13 +741,13 @@ func flushIdentityAnchorsBulk(ctx context.Context, q queryRunner, all gen.Upsert
 	return updated, nil
 }
 
-func (r Resolver) persistLinkedEmailAndAnchors(ctx context.Context, identityID int64, account gen.Account, anchors []accountAnchor, authoritativeSources map[string]struct{}, isNewIdentity bool, out *Stats) error {
+func (r Resolver) persistLinkedEmailAndAnchors(ctx context.Context, identityID int64, account gen.Account, anchors []accountAnchor, authoritativeSources map[string]struct{}, out *Stats) error {
 	_, isAuthoritativeSource := authoritativeSources[SourceKey(account.SourceKind, account.SourceName)]
 	emailVerification := "observed"
 	if isAuthoritativeSource {
 		emailVerification = "verified_authoritative"
 	}
-	updatedEmail, err := r.persistIdentityEmailForAccountWithHint(ctx, identityID, account, emailVerification, isNewIdentity)
+	updatedEmail, err := r.persistIdentityEmailForAccount(ctx, identityID, account, emailVerification)
 	if err != nil {
 		return err
 	}
@@ -765,7 +764,7 @@ func (r Resolver) persistLinkedEmailAndAnchors(ctx context.Context, identityID i
 	return nil
 }
 
-func (r Resolver) persistIdentityEmailForAccountWithHint(ctx context.Context, identityID int64, account gen.Account, verificationState string, isNewIdentity bool) (bool, error) {
+func (r Resolver) persistIdentityEmailForAccount(ctx context.Context, identityID int64, account gen.Account, verificationState string) (bool, error) {
 	email := NormalizeEmail(account.Email)
 	if email == "" {
 		return false, nil
@@ -774,7 +773,7 @@ func (r Resolver) persistIdentityEmailForAccountWithHint(ctx context.Context, id
 	if verificationState == "" {
 		verificationState = "observed"
 	}
-	params := gen.UpsertIdentityEmailParams{
+	return r.Q.UpsertIdentityEmail(ctx, gen.UpsertIdentityEmailParams{
 		IdentityID:        identityID,
 		Email:             strings.TrimSpace(account.Email),
 		NormalizedEmail:   email,
@@ -785,129 +784,7 @@ func (r Resolver) persistIdentityEmailForAccountWithHint(ctx context.Context, id
 		SourceKind:        pgtype.Text{String: strings.TrimSpace(account.SourceKind), Valid: strings.TrimSpace(account.SourceKind) != ""},
 		SourceName:        pgtype.Text{String: strings.TrimSpace(account.SourceName), Valid: strings.TrimSpace(account.SourceName) != ""},
 		SourceAccountID:   pgtype.Int8{Int64: account.ID, Valid: account.ID > 0},
-	}
-	updated := true
-	if !isNewIdentity {
-		existingEmails, err := r.Q.ListIdentityEmails(ctx, identityID)
-		if err != nil {
-			return false, err
-		}
-		updated = identityEmailWouldChange(existingEmails, params)
-	}
-	_, err := r.Q.UpsertIdentityEmail(ctx, params)
-	if err != nil {
-		return false, err
-	}
-	return updated, nil
-}
-
-func identityEmailWouldChange(existingEmails []gen.IdentityEmail, params gen.UpsertIdentityEmailParams) bool {
-	normalized := NormalizeEmail(params.NormalizedEmail)
-	for _, existing := range existingEmails {
-		if existing.NormalizedEmail != normalized || existing.LifecycleState != "active" {
-			continue
-		}
-		return identityEmailRowWouldChange(existing, params)
-	}
-	return true
-}
-
-func identityEmailRowWouldChange(existing gen.IdentityEmail, params gen.UpsertIdentityEmailParams) bool {
-	if existing.Email != params.Email {
-		return true
-	}
-	if mergeIdentityEmailKind(existing.EmailKind, params.EmailKind) != existing.EmailKind {
-		return true
-	}
-	if strongerIdentityEmailVerification(existing.VerificationState, params.VerificationState) != existing.VerificationState {
-		return true
-	}
-	if !existing.IsPrimary && params.IsPrimary {
-		return true
-	}
-	if !nullableTextEqual(coalesceText(params.SourceKind, existing.SourceKind), existing.SourceKind) {
-		return true
-	}
-	if !nullableTextEqual(coalesceText(params.SourceName, existing.SourceName), existing.SourceName) {
-		return true
-	}
-	return !nullableInt8Equal(coalesceInt8(params.SourceAccountID, existing.SourceAccountID), existing.SourceAccountID)
-}
-
-func mergeIdentityEmailKind(current, incoming string) string {
-	current = strings.TrimSpace(current)
-	incoming = strings.TrimSpace(incoming)
-	if incoming == "" {
-		incoming = "alias"
-	}
-	switch {
-	case current == "primary":
-		return current
-	case incoming == "primary":
-		return incoming
-	case current == "login" && incoming == "alias":
-		return current
-	default:
-		return incoming
-	}
-}
-
-func strongerIdentityEmailVerification(current, incoming string) string {
-	current = strings.TrimSpace(current)
-	incoming = strings.TrimSpace(incoming)
-	if current == "" {
-		current = "observed"
-	}
-	if incoming == "" {
-		incoming = "observed"
-	}
-	if identityEmailVerificationRank(current) <= identityEmailVerificationRank(incoming) {
-		return current
-	}
-	return incoming
-}
-
-func identityEmailVerificationRank(value string) int {
-	switch strings.TrimSpace(value) {
-	case "verified_authoritative":
-		return 0
-	case "verified_source":
-		return 1
-	case "manual":
-		return 2
-	case "observed":
-		return 3
-	default:
-		return 5
-	}
-}
-
-func coalesceText(first, fallback pgtype.Text) pgtype.Text {
-	if first.Valid {
-		return first
-	}
-	return fallback
-}
-
-func coalesceInt8(first, fallback pgtype.Int8) pgtype.Int8 {
-	if first.Valid {
-		return first
-	}
-	return fallback
-}
-
-func nullableTextEqual(left, right pgtype.Text) bool {
-	if left.Valid != right.Valid {
-		return false
-	}
-	return !left.Valid || left.String == right.String
-}
-
-func nullableInt8Equal(left, right pgtype.Int8) bool {
-	if left.Valid != right.Valid {
-		return false
-	}
-	return !left.Valid || left.Int64 == right.Int64
+	})
 }
 
 func (r Resolver) persistIdentityAnchorsFromExtracted(ctx context.Context, identityID int64, account gen.Account, anchors []accountAnchor, trustLevel string) (int64, error) {
