@@ -41,7 +41,9 @@ INSERT INTO sync_jobs (
   $8::text,
   false
 )
-ON CONFLICT DO NOTHING
+ON CONFLICT (lane, COALESCE(connector_kind, ''), COALESCE(source_name, ''), COALESCE(resource, ''))
+  WHERE status IN ('pending', 'claimed', 'running')
+DO NOTHING
 `
 
 type CreateTailSyncJobParams struct {

@@ -2,6 +2,7 @@ package tail
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -74,16 +75,45 @@ func TestSchedulerCoalescesTailWakeupsBySourceResource(t *testing.T) {
 		wakeup.Resource = "users"
 		checkWake("distinct resource", true, 2, 1)
 
-		tag, err := pool.Exec(ctx, `
-			UPDATE sync_jobs SET status = 'succeeded', finished_at = now()
-			WHERE lane = 'tail' AND connector_kind = 'okta'
-			  AND source_name = 'example.okta.com' AND resource = 'system_log'
-		`)
-		if err != nil || tag.RowsAffected() != 1 {
-			t.Fatalf("complete original job: %v, %v", tag, err)
-		}
 		wakeup.Resource = "system_log"
-		checkWake("after completion", true, 2, 1)
+		for _, status := range []string{"claimed", "running", "succeeded", "failed"} {
+			tag, err := pool.Exec(ctx, `
+				UPDATE sync_jobs SET status = $1,
+				  finished_at = CASE WHEN $1 IN ('succeeded', 'failed') THEN now() END
+				WHERE lane = 'tail' AND connector_kind = 'okta'
+				  AND source_name = 'example.okta.com' AND resource = 'system_log'
+				  AND status IN ('pending', 'claimed', 'running')
+			`, status)
+			if err != nil || tag.RowsAffected() != 1 {
+				t.Fatalf("set status %s: %v, %v", status, tag, err)
+			}
+			if status == "claimed" || status == "running" {
+				checkWake(status, false, 1, 0)
+			} else {
+				checkWake(status, true, 2, 1)
+			}
+		}
+
+		// An unrelated ID collision must not look like a coalesced wake.
+		var existingID pgtype.UUID
+		if err := pool.QueryRow(ctx, "SELECT id FROM sync_jobs WHERE resource = 'users'").Scan(&existingID); err != nil {
+			t.Fatal(err)
+		}
+		_, err = gen.New(conn).CreateTailSyncJob(ctx, gen.CreateTailSyncJobParams{
+			ID: existingID, ConnectorKind: "okta", SourceName: wakeup.SourceName, Resource: "other",
+			AvailableAt: pgtype.Timestamptz{Time: time.Now(), Valid: true}, Payload: []byte("{}"),
+		})
+		var dbErr *pgconn.PgError
+		if !errors.As(err, &dbErr) || dbErr.Code != "23505" || dbErr.ConstraintName != "sync_jobs_pkey" {
+			t.Fatalf("duplicate job ID: %v, want primary key violation", err)
+		}
+
+		canceled, cancel := context.WithCancel(ctx)
+		cancel()
+		notifications = 0
+		if created, err := scheduler.Wake(canceled, wakeup); created || !errors.Is(err, context.Canceled) || notifications != 0 {
+			t.Fatalf("canceled wake: created=%t err=%v notifications=%d", created, err, notifications)
+		}
 	})
 }
 

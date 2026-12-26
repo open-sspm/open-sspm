@@ -28,7 +28,9 @@ INSERT INTO sync_jobs (
   sqlc.arg(created_reason)::text,
   false
 )
-ON CONFLICT DO NOTHING;
+ON CONFLICT (lane, COALESCE(connector_kind, ''), COALESCE(source_name, ''), COALESCE(resource, ''))
+  WHERE status IN ('pending', 'claimed', 'running')
+DO NOTHING;
 
 -- name: NotifyTailSyncJobs :exec
 SELECT pg_notify('open_sspm_sync_jobs_tail', '');
