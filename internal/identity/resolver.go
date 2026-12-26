@@ -191,7 +191,7 @@ func (r Resolver) Resolve(ctx context.Context) (Stats, error) {
 				if account.ID > cursor {
 					cursor = account.ID
 				}
-				anchors := extractAccountAnchors(account.ID, account.SourceKind, account.SourceName, account.ExternalID, account.AccountKind, account.EntityCategory, account.RawJson)
+				anchors := extractAccountAnchors(account.SourceKind, account.SourceName, account.ExternalID, account.AccountKind, account.EntityCategory, account.RawJson)
 				if len(anchors) > 0 {
 					anchorsByAccount[account.ID] = anchors
 				}
@@ -365,7 +365,7 @@ func (r Resolver) upgradeProvisionalLinkByAnchors(ctx context.Context, account g
 
 	var anchors []accountAnchor
 	if anchorsAlreadyPersisted {
-		anchors = extractAccountAnchors(account.ID, account.SourceKind, account.SourceName, account.ExternalID, account.AccountKind, account.EntityCategory, account.RawJson)
+		anchors = extractAccountAnchors(account.SourceKind, account.SourceName, account.ExternalID, account.AccountKind, account.EntityCategory, account.RawJson)
 	} else {
 		anchors, err = r.persistAccountAnchors(ctx, account)
 		if err != nil {
@@ -530,7 +530,7 @@ func (r Resolver) mergeEmptyProvisionalIdentity(ctx context.Context, sourceIdent
 }
 
 func (r Resolver) resolveIdentityIDForAccount(ctx context.Context, account gen.Account) (identityID int64, reason string, createdIdentity bool, err error) {
-	anchors := extractAccountAnchors(account.ID, account.SourceKind, account.SourceName, account.ExternalID, account.AccountKind, account.EntityCategory, account.RawJson)
+	anchors := extractAccountAnchors(account.SourceKind, account.SourceName, account.ExternalID, account.AccountKind, account.EntityCategory, account.RawJson)
 	identityID, reason, createdIdentity, _, err = r.resolveIdentityIDForAccountWithAnchors(ctx, account, anchors, false)
 	return identityID, reason, createdIdentity, err
 }
@@ -687,7 +687,7 @@ type accountAnchor struct {
 }
 
 func (r Resolver) persistAccountAnchors(ctx context.Context, account gen.Account) ([]accountAnchor, error) {
-	anchors := extractAccountAnchors(account.ID, account.SourceKind, account.SourceName, account.ExternalID, account.AccountKind, account.EntityCategory, account.RawJson)
+	anchors := extractAccountAnchors(account.SourceKind, account.SourceName, account.ExternalID, account.AccountKind, account.EntityCategory, account.RawJson)
 	return r.persistAccountAnchorsFromExtracted(ctx, account, anchors)
 }
 
@@ -1017,7 +1017,7 @@ func (r Resolver) refreshIdentityAnchors(ctx context.Context, authoritativeSourc
 			if linkState == "provisional" || linkState == "needs_review" {
 				hasProvisional = true
 			}
-			anchors := extractAccountAnchors(row.AccountID, row.SourceKind, row.SourceName, row.ExternalID, row.AccountKind, row.EntityCategory, row.RawJson)
+			anchors := extractAccountAnchors(row.SourceKind, row.SourceName, row.ExternalID, row.AccountKind, row.EntityCategory, row.RawJson)
 			if len(anchors) == 0 {
 				continue
 			}
@@ -1246,8 +1246,7 @@ func (r Resolver) persistAnchorConflictCandidates(ctx context.Context, account g
 	return nil
 }
 
-func extractAccountAnchors(accountID int64, sourceKind, sourceName, externalID, accountKind, entityCategory string, rawJSON []byte) []accountAnchor {
-	_ = accountID
+func extractAccountAnchors(sourceKind, sourceName, externalID, accountKind, entityCategory string, rawJSON []byte) []accountAnchor {
 	sourceKind = strings.ToLower(strings.TrimSpace(sourceKind))
 	sourceName = strings.TrimSpace(sourceName)
 	externalID = strings.TrimSpace(externalID)

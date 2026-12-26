@@ -41,7 +41,7 @@ func (h *Handlers) HandleOktaAccounts(c *echo.Context) error {
 		unavailablePagination := newPaginatedListState(0, page, perPage)
 		message := connectorUnavailableMessage("Okta", okta.Configured(), okta.Enabled())
 		data := viewmodels.OktaAccountsViewData{
-			PaginatedListPageData: unavailablePagination.PageData(layout, 0, message, "/settings/connectors?open=okta"),
+			PaginatedListPageData: unavailablePagination.PageData(layout, 0, message),
 			Query:                 queryState,
 			HasUsers:              false,
 		}
@@ -75,7 +75,7 @@ func (h *Handlers) HandleOktaAccounts(c *echo.Context) error {
 	}
 
 	data := viewmodels.OktaAccountsViewData{
-		PaginatedListPageData: pagination.PageData(layout, len(users), emptyState, ""),
+		PaginatedListPageData: pagination.PageData(layout, len(users), emptyState),
 		Users:                 users,
 		Query:                 queryState,
 		HasUsers:              len(users) > 0,
@@ -353,7 +353,6 @@ func (h *Handlers) HandleGitHubUsers(c *echo.Context) error {
 		BasePath:           "/accounts/github",
 		ConnectorName:      "GitHub",
 		ConnectorKind:      "github",
-		EmptyStateHref:     "/settings/connectors?open=github",
 		SyncedEmptyState:   "No GitHub users synced yet.",
 		FilteredEmptyState: "No GitHub users match the current search.",
 		Count: func(ctx context.Context, sourceName, query string) (int64, error) {
@@ -394,7 +393,6 @@ func (h *Handlers) HandleGitHubUsers(c *echo.Context) error {
 	items := make([]viewmodels.GitHubUserListItem, 0, len(inventory.Accounts))
 	for _, user := range inventory.Accounts {
 		items = append(items, viewmodels.GitHubUserListItem{
-			ID:          user.ID,
 			ExternalID:  user.ExternalID,
 			DisplayName: user.DisplayName,
 			IdentityID:  user.IdentityID,
@@ -430,7 +428,7 @@ func (h *Handlers) HandleDatadogUsers(c *echo.Context) error {
 	if !datadog.Configured() || !datadog.Enabled() || sourceName == "" {
 		message := connectorUnavailableMessage("Datadog", datadog.Configured(), datadog.Enabled())
 		data := viewmodels.DatadogUsersViewData{
-			PaginatedListPageData: unavailablePagination.PageData(layout, 0, message, "/settings/connectors?open=datadog"),
+			PaginatedListPageData: unavailablePagination.PageData(layout, 0, message),
 			Query:                 queryState,
 			HasUsers:              false,
 		}
@@ -514,7 +512,7 @@ func (h *Handlers) HandleDatadogUsers(c *echo.Context) error {
 	}
 
 	data := viewmodels.DatadogUsersViewData{
-		PaginatedListPageData: pagination.PageData(layout, len(items), emptyState, "/settings/connectors?open=datadog"),
+		PaginatedListPageData: pagination.PageData(layout, len(items), emptyState),
 		Users:                 items,
 		Query:                 queryState,
 		HasUsers:              len(items) > 0,
@@ -531,7 +529,6 @@ func (h *Handlers) HandleGitHubAccountsNeedingAnchor(c *echo.Context) error {
 		ConnectorKind:      "github",
 		SourceKind:         "github",
 		EntityCategory:     registry.EntityCategoryUser,
-		EmptyStateHref:     "/settings/connectors?open=github",
 		SyncedEmptyState:   "All GitHub accounts are linked to an identity.",
 		FilteredEmptyState: "No unlinked GitHub accounts match the current search.",
 		ResolveSourceName: func(c *echo.Context, configuredSourceName string) (string, error) {
@@ -556,7 +553,6 @@ func (h *Handlers) HandleDatadogAccountsNeedingAnchor(c *echo.Context) error {
 		ConnectorKind:      "datadog",
 		SourceKind:         "datadog",
 		EntityCategory:     registry.EntityCategoryUser,
-		EmptyStateHref:     "/settings/connectors?open=datadog",
 		SyncedEmptyState:   "All Datadog accounts are linked to an identity.",
 		FilteredEmptyState: "No unlinked Datadog accounts match the current search.",
 		ResolveSourceName: func(c *echo.Context, configuredSourceName string) (string, error) {

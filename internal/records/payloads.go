@@ -13,14 +13,11 @@ type ResourcePayload interface {
 	ToEnvelope() ResourceEnvelope
 }
 
-type ProviderFields map[string]any
-
 type ResourceEnvelope struct {
 	Resource      ResourceName   `json:"resource"`
 	SchemaVersion int            `json:"schema_version"`
 	ExternalID    string         `json:"external_id"`
 	DisplayName   string         `json:"display_name,omitempty"`
-	Provider      ProviderFields `json:"provider"`
 	Attributes    map[string]any `json:"attributes"`
 	Raw           map[string]any `json:"raw,omitempty"`
 }
@@ -65,7 +62,6 @@ func (p IdentityPayload) ToEnvelope() ResourceEnvelope {
 		SchemaVersion: p.SchemaVersion(),
 		ExternalID:    strings.TrimSpace(p.ExternalID),
 		DisplayName:   strings.TrimSpace(p.DisplayName),
-		Provider:      ProviderFields{},
 		Attributes:    attrs,
 		Raw:           copyMap(p.Raw),
 	}
@@ -97,7 +93,6 @@ func (p GroupPayload) ToEnvelope() ResourceEnvelope {
 		SchemaVersion: p.SchemaVersion(),
 		ExternalID:    strings.TrimSpace(p.ExternalID),
 		DisplayName:   strings.TrimSpace(p.DisplayName),
-		Provider:      ProviderFields{},
 		Attributes:    attrs,
 		Raw:           copyMap(p.Raw),
 	}
@@ -133,7 +128,6 @@ func (p ApplicationPayload) ToEnvelope() ResourceEnvelope {
 		SchemaVersion: p.SchemaVersion(),
 		ExternalID:    strings.TrimSpace(p.ExternalID),
 		DisplayName:   strings.TrimSpace(p.DisplayName),
-		Provider:      ProviderFields{},
 		Attributes:    attrs,
 		Raw:           copyMap(p.Raw),
 	}
@@ -193,7 +187,6 @@ func (p EntitlementPayload) ToEnvelope() ResourceEnvelope {
 		SchemaVersion: p.SchemaVersion(),
 		ExternalID:    strings.TrimSpace(p.ExternalID),
 		DisplayName:   strings.TrimSpace(p.ExternalID),
-		Provider:      ProviderFields{},
 		Attributes:    attrs,
 		Raw:           copyMap(p.Raw),
 	}
@@ -274,7 +267,6 @@ func (p DiscoveryEvidencePayload) ToEnvelope() ResourceEnvelope {
 		SchemaVersion: p.SchemaVersion(),
 		ExternalID:    strings.TrimSpace(p.ExternalID),
 		DisplayName:   strings.TrimSpace(p.SourceAppName),
-		Provider:      ProviderFields{},
 		Attributes:    attrs,
 		Raw:           copyMap(p.Raw),
 	}

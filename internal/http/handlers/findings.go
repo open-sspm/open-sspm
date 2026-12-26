@@ -42,7 +42,7 @@ func (h *Handlers) HandleFindings(c *echo.Context) error {
 		failed := querystate.FindingsRulesQuery{BasePath: href, Status: "fail"}
 		items = append(items, viewmodels.FindingsRulesetItem{
 			Key: key, Name: fallbackNonEmpty(rs.RulesetName, key),
-			Description: strings.TrimSpace(rs.Description), ScopeKind: rs.ScopeKind,
+			Description:   strings.TrimSpace(rs.Description),
 			ConnectorKind: rs.ConnectorKind, Source: strings.TrimSpace(rs.Source),
 			SourceVersion: strings.TrimSpace(rs.SourceVersion), Href: href,
 			Failed: rs.OpenFail, Evaluated: rs.EvaluatedRules, Total: rs.TotalRules,
@@ -211,7 +211,6 @@ func (h *Handlers) buildFindingsRulesetViewData(ctx context.Context, c *echo.Con
 			Key:           strings.TrimSpace(rs.Key),
 			Name:          strings.TrimSpace(rs.Name),
 			Description:   strings.TrimSpace(rs.Description),
-			ScopeKind:     strings.TrimSpace(rs.ScopeKind),
 			ConnectorKind: connectorKind,
 			Status:        strings.TrimSpace(rs.Status),
 			Source:        strings.TrimSpace(rs.Source),
@@ -914,7 +913,6 @@ func (h *Handlers) buildFindingsRuleViewData(ctx context.Context, c *echo.Contex
 			Key:           strings.TrimSpace(rs.Key),
 			Name:          strings.TrimSpace(rs.Name),
 			Description:   strings.TrimSpace(rs.Description),
-			ScopeKind:     strings.TrimSpace(rs.ScopeKind),
 			ConnectorKind: connectorKind,
 			Status:        strings.TrimSpace(rs.Status),
 			Source:        strings.TrimSpace(rs.Source),

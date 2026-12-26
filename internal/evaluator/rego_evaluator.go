@@ -36,13 +36,6 @@ func astInt64Term(v int64) *ast.Term {
 	return ast.NumberTerm(json.Number(strconv.FormatInt(v, 10)))
 }
 
-func astNullableStringTerm(value *string) *ast.Term {
-	if value == nil {
-		return astTermNull
-	}
-	return ast.StringTerm(*value)
-}
-
 type entityPolicyEvaluator struct {
 	query      rego.PreparedEvalQuery
 	policyTerm *ast.Term
@@ -75,14 +68,6 @@ func (e entityPolicyEvaluator) EvaluateAST(entityTerm *ast.Term) (osspecv2.Entit
 		return osspecv2.EntityPolicyEvaluateResult{}, err
 	}
 	return entityPolicyEvaluateResultFromMap(result)
-}
-
-func (e entityPolicyEvaluator) Evaluate(pack PolicyPack, entity map[string]any) (osspecv2.EntityPolicyEvaluateResult, error) {
-	entityVal, err := ast.InterfaceToValue(entity)
-	if err != nil {
-		return osspecv2.EntityPolicyEvaluateResult{}, err
-	}
-	return e.EvaluateAST(ast.NewTerm(entityVal))
 }
 
 func (e entityPolicyEvaluator) evaluateRegoParsed(input ast.Value) (map[string]any, error) {

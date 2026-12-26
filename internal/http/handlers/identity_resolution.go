@@ -79,7 +79,7 @@ func (h *Handlers) HandleIdentityResolutionReview(c *echo.Context) error {
 
 	emptyMessage := identityResolutionEmptyState(filters)
 	data := viewmodels.IdentityResolutionViewData{
-		PaginatedListPageData: pagination.PageData(layout, len(items), emptyMessage, ""),
+		PaginatedListPageData: pagination.PageData(layout, len(items), emptyMessage),
 		Items:                 items,
 		HasItems:              len(items) > 0,
 		Status:                filters.Status,
@@ -103,13 +103,12 @@ func (h *Handlers) identityResolutionEvidenceByCandidateID(ctx context.Context, 
 	if err != nil {
 		return nil, err
 	}
-	now := time.Now().UTC()
 	for _, row := range evidenceRows {
 		if !row.CandidateID.Valid {
 			continue
 		}
 		candidateID := row.CandidateID.Int64
-		out[candidateID] = append(out[candidateID], identityResolutionEvidenceItem(now, row))
+		out[candidateID] = append(out[candidateID], identityResolutionEvidenceItem(row))
 	}
 	return out, nil
 }
@@ -516,7 +515,6 @@ func (h *Handlers) handleIdentityResolutionCandidateMarkServiceLike(c *echo.Cont
 func identityResolutionCandidateItem(now time.Time, row gen.ListIdentityMatchCandidateDetailsByFiltersRow, evidence []viewmodels.IdentityResolutionEvidenceItem) viewmodels.IdentityResolutionCandidateItem {
 	item := viewmodels.IdentityResolutionCandidateItem{
 		ID:                          row.ID,
-		AccountID:                   row.AccountID,
 		AccountSourceKind:           strings.TrimSpace(row.AccountSourceKind),
 		AccountSourceName:           strings.TrimSpace(row.AccountSourceName),
 		AccountExternalID:           strings.TrimSpace(row.AccountExternalID),
@@ -524,10 +522,8 @@ func identityResolutionCandidateItem(now time.Time, row gen.ListIdentityMatchCan
 		AccountDisplayName:          fallbackNonEmpty(row.AccountDisplayName, row.AccountEmail, row.AccountExternalID),
 		AccountKind:                 strings.TrimSpace(row.AccountKind),
 		EntityCategory:              strings.TrimSpace(row.EntityCategory),
-		CandidateIdentityID:         row.CandidateIdentityID,
 		CandidateDisplayName:        fallbackNonEmpty(row.CandidateDisplayName, row.CandidatePrimaryEmail, strconv.FormatInt(row.CandidateIdentityID, 10)),
 		CandidatePrimaryEmail:       strings.TrimSpace(row.CandidatePrimaryEmail),
-		CandidateKind:               strings.TrimSpace(row.CandidateKind),
 		CandidateResolutionState:    strings.TrimSpace(row.CandidateResolutionState),
 		CandidateIdentityKind:       strings.TrimSpace(row.CandidateIdentityKind),
 		CandidateHref:               "/identities/" + strconv.FormatInt(row.CandidateIdentityID, 10),
@@ -535,9 +531,6 @@ func identityResolutionCandidateItem(now time.Time, row gen.ListIdentityMatchCan
 		ConfidenceBand:              strings.TrimSpace(row.ConfidenceBand),
 		Score:                       row.Score,
 		MatchReason:                 strings.TrimSpace(row.MatchReason),
-		AmbiguityKey:                strings.TrimSpace(row.AmbiguityKey.String),
-		ResolverVersion:             strings.TrimSpace(row.ResolverVersion),
-		ResolverFingerprint:         strings.TrimSpace(row.ResolverFingerprint),
 		CreatedAt:                   relativeWithTitleDisplay(now, row.CreatedAt, "—", ""),
 		Evidence:                    evidence,
 		HasEvidence:                 len(evidence) > 0,
@@ -581,7 +574,7 @@ func canMergeResolutionState(state string) bool {
 	}
 }
 
-func identityResolutionEvidenceItem(now time.Time, row gen.IdentityLinkEvidence) viewmodels.IdentityResolutionEvidenceItem {
+func identityResolutionEvidenceItem(row gen.IdentityLinkEvidence) viewmodels.IdentityResolutionEvidenceItem {
 	return viewmodels.IdentityResolutionEvidenceItem{
 		ID:            row.ID,
 		EvidenceType:  strings.TrimSpace(row.EvidenceType),
@@ -592,8 +585,6 @@ func identityResolutionEvidenceItem(now time.Time, row gen.IdentityLinkEvidence)
 		SourceName:    strings.TrimSpace(row.SourceName.String),
 		Strength:      row.Strength,
 		IsPositive:    row.IsPositive,
-		ObservedAt:    relativeWithTitleDisplay(now, row.ObservedAt, "—", ""),
-		Metadata:      strings.TrimSpace(string(row.Metadata)),
 	}
 }
 
@@ -684,8 +675,7 @@ func identityResolutionGroupFilters(filters identityResolutionCandidateFilters) 
 	for _, group := range groups {
 		out = append(out, viewmodels.IdentityResolutionFilterOption{
 			Label:    group.label,
-			Value:    group.value,
-			Href:     identityResolutionFilterHref(filters.Status, group.value, 1),
+			Href:     identityResolutionFilterHref(filters.Status, group.value),
 			Selected: filters.Group == group.value,
 		})
 	}
@@ -695,22 +685,18 @@ func identityResolutionGroupFilters(filters identityResolutionCandidateFilters) 
 func identityResolutionFilterOption(label, value, selectedStatus, selectedGroup string) viewmodels.IdentityResolutionFilterOption {
 	return viewmodels.IdentityResolutionFilterOption{
 		Label:    label,
-		Value:    value,
-		Href:     identityResolutionFilterHref(value, selectedGroup, 1),
+		Href:     identityResolutionFilterHref(value, selectedGroup),
 		Selected: selectedStatus == value,
 	}
 }
 
-func identityResolutionFilterHref(status, group string, page int) string {
+func identityResolutionFilterHref(status, group string) string {
 	values := url.Values{}
 	if status != "" && status != "pending" {
 		values.Set("status", status)
 	}
 	if group != "" {
 		values.Set("group", group)
-	}
-	if page > 1 {
-		values.Set("page", strconv.Itoa(page))
 	}
 	encoded := values.Encode()
 	if encoded == "" {

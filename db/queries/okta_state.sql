@@ -128,11 +128,6 @@ ON CONFLICT (source_kind, source_name, external_id) DO UPDATE SET
   updated_at = now()
 ;
 
--- name: CountOktaApps :one
-SELECT count(*)
-FROM okta_apps
-WHERE expired_at IS NULL AND last_observed_run_id IS NOT NULL;
-
 -- name: CountOktaAppsFiltered :one
 SELECT count(*)
 FROM okta_apps oa

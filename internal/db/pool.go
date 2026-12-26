@@ -29,15 +29,6 @@ type PoolConfig struct {
 	MaxConnIdleTime time.Duration
 }
 
-// EffectiveMaxConns returns the configured maximum connection count, falling
-// back to DefaultMaxConns.
-func (c PoolConfig) EffectiveMaxConns() int32 {
-	if c.MaxConns > 0 {
-		return c.MaxConns
-	}
-	return DefaultMaxConns
-}
-
 type urlPoolOverrides struct {
 	maxConns        bool
 	minConns        bool
@@ -81,11 +72,6 @@ func parseURLPoolOverrides(databaseURL string) urlPoolOverrides {
 		}
 	}
 	return ov
-}
-
-// ConfigurePoolConfig applies tuned pool settings onto a parsed pgxpool.Config.
-func ConfigurePoolConfig(poolCfg *pgxpool.Config, opts PoolConfig) {
-	configurePoolConfigWithOverrides(poolCfg, opts, urlPoolOverrides{})
 }
 
 func configurePoolConfigWithOverrides(poolCfg *pgxpool.Config, opts PoolConfig, urlOv urlPoolOverrides) {

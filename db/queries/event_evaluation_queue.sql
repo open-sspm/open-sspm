@@ -101,12 +101,6 @@ WHERE id = sqlc.arg(id)::bigint
   AND status = 'processing'
   AND lease_until > clock_timestamp();
 
--- name: GetEventForEvaluation :one
-SELECT *
-FROM events
-WHERE received_at = sqlc.arg(received_at)::timestamptz
-  AND id = sqlc.arg(id)::uuid;
-
 -- name: DeleteFinishedEventEvaluationQueueBefore :execrows
 DELETE FROM event_evaluation_queue
 WHERE status IN ('processed', 'dead')

@@ -65,7 +65,7 @@ export const hasLazyHxError = (element) => {
   return element.querySelector("[data-hx-lazy-error]") instanceof HTMLElement;
 };
 
-export const wireAutosubmit = (root = document) => {
+const wireAutosubmit = (root = document) => {
   root.querySelectorAll("[data-autosubmit]").forEach((element) => {
     if (!(element instanceof HTMLElement)) return;
     if (boundAutosubmit.has(element)) return;
@@ -94,7 +94,7 @@ const syncDiscoveryReplacementFields = (select) => {
   replacementFields.hidden = (select.value || "").trim() !== "replace";
 };
 
-export const wireDiscoveryGovernanceDisposition = (root = document) => {
+const wireDiscoveryGovernanceDisposition = (root = document) => {
   root.querySelectorAll("select[data-discovery-review-disposition]").forEach((element) => {
     if (!(element instanceof HTMLSelectElement)) return;
     if (boundDiscoveryDispositions.has(element)) {

@@ -114,7 +114,6 @@ func (h *Handlers) HandleDashboard(c *echo.Context) error {
 		}
 
 		frameworkPosture = append(frameworkPosture, viewmodels.DashboardFrameworkPostureItem{
-			Key:         key,
 			Name:        name,
 			PassedCount: row.PassedRules,
 			TotalCount:  row.TotalRules,
@@ -158,31 +157,6 @@ func (h *Handlers) HandleDashboard(c *echo.Context) error {
 		return h.RenderComponent(c, views.DashboardContent(data))
 	}
 	return h.RenderComponent(c, views.DashboardPage(data))
-}
-
-func dashboardAccumulateFindingSeverity(summary *viewmodels.DashboardFindingSeverity, rows []gen.ListFindingRulesetCurrentByRulesetKeyRow) {
-	for _, row := range rows {
-		if !row.CurrentEvaluatedAt.Valid {
-			continue
-		}
-		summary.Evaluated++
-		if strings.TrimSpace(row.CurrentStatus) != "fail" {
-			continue
-		}
-		summary.Open++
-		switch strings.ToUpper(strings.TrimSpace(row.Severity)) {
-		case "CRITICAL", "CAT I", "CAT 1":
-			summary.Critical++
-		case "HIGH", "CAT II", "CAT 2":
-			summary.High++
-		case "MEDIUM", "CAT III", "CAT 3":
-			summary.Medium++
-		case "LOW":
-			summary.Low++
-		default:
-			summary.Informational++
-		}
-	}
 }
 
 func (h *Handlers) dashboardIdentitySummary(ctx context.Context, stateView connectorStateView) (int64, int64, error) {

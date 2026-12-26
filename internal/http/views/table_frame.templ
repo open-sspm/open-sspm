@@ -4,15 +4,10 @@ import "github.com/open-sspm/open-sspm/internal/http/viewmodels"
 
 templ TableFrame(cfg TableFrameConfig) {
 	<section id={ cfg.ID } class={ TableFrameClass(cfg) } data-table-frame>
-		if cfg.Title != "" || cfg.Description != "" {
+		if cfg.Title != "" {
 			<header class="osspm-table-frame-header">
 				<div class="min-w-0">
-					if cfg.Title != "" {
-						<h2 class="text-base font-semibold">{ cfg.Title }</h2>
-					}
-					if cfg.Description != "" {
-						<p class="max-w-3xl text-sm text-muted-foreground">{ cfg.Description }</p>
-					}
+					<h2 class="text-base font-semibold">{ cfg.Title }</h2>
 				</div>
 			</header>
 		}
@@ -74,14 +69,12 @@ templ tableResultsBody(cfg TableFrameConfig) {
 			@ListPagination(cfg.ResultsID, cfg.Page, cfg.TotalPages, cfg.PageHref)
 		}
 	} else {
-		<div data-table-empty-kind={ string(cfg.EmptyKind) }>
-			@EmptyState(cfg.emptyHeading(), cfg.EmptyDescription) {
-				@tableClearFilters(cfg)
-				if cfg.EmptyActionHref != "" && cfg.EmptyActionLabel != "" {
-					<a class="btn-sm-outline" href={ cfg.EmptyActionHref }>{ cfg.EmptyActionLabel }</a>
-				}
+		@EmptyState(cfg.emptyHeading(), cfg.EmptyDescription) {
+			@tableClearFilters(cfg)
+			if cfg.EmptyActionHref != "" && cfg.EmptyActionLabel != "" {
+				<a class="btn-sm-outline" href={ cfg.EmptyActionHref }>{ cfg.EmptyActionLabel }</a>
 			}
-		</div>
+		}
 	}
 }
 

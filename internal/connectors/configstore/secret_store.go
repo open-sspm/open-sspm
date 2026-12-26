@@ -39,13 +39,10 @@ type SecretValues map[string]string
 
 type ResolvedConnectorConfig struct {
 	Row            gen.ConnectorConfig
-	PublicConfig   []byte
 	ResolvedConfig []byte
-	SecretValues   SecretValues
 }
 
 type SecretCipher struct {
-	key []byte
 	gcm cipher.AEAD
 }
 
@@ -71,7 +68,6 @@ func NewSecretCipher(key []byte) (*SecretCipher, error) {
 		return nil, fmt.Errorf("create connector secret gcm: %w", err)
 	}
 	return &SecretCipher{
-		key: append([]byte(nil), key...),
 		gcm: gcm,
 	}, nil
 }
@@ -399,9 +395,7 @@ func (s *Store) resolveRow(row gen.ConnectorConfig, secretRows []gen.ConnectorSe
 	}
 	return ResolvedConnectorConfig{
 		Row:            row,
-		PublicConfig:   publicRaw,
 		ResolvedConfig: resolvedRaw,
-		SecretValues:   effectiveSecrets,
 	}, nil
 }
 

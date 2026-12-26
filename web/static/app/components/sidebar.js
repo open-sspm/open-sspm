@@ -266,21 +266,13 @@ export const wireSidebarToggle = (root = document) => {
 const init = (el) => {
   const doc = el.ownerDocument;
   const view = doc.defaultView;
-  const resizeTarget =
-    view &&
-    typeof view.addEventListener === "function" &&
-    typeof view.removeEventListener === "function"
-      ? view
-      : null;
   const nav = el.querySelector("nav");
   if (!nav) return;
 
   const breakpoint =
     Number.parseInt(el.dataset.breakpoint || "", 10) || DEFAULT_SIDEBAR_BREAKPOINT;
   const isMobile = () =>
-    (typeof resizeTarget?.innerWidth === "number"
-      ? resizeTarget.innerWidth
-      : window.innerWidth) < breakpoint;
+    (typeof view?.innerWidth === "number" ? view.innerWidth : window.innerWidth) < breakpoint;
 
   const initialMobileOpen = el.dataset.initialMobileOpen === "true";
 
@@ -326,19 +318,8 @@ const init = (el) => {
 
   doc.addEventListener("osspm:sidebar", handler);
 
-  // Keep inert in sync when the visible state changes across breakpoints.
-  const onResize = () => {
-    syncInteractivity();
-  };
-  if (resizeTarget && typeof resizeTarget.addEventListener === "function") {
-    resizeTarget.addEventListener("resize", onResize);
-  }
-
   return () => {
     doc.removeEventListener("osspm:sidebar", handler);
-    if (resizeTarget && typeof resizeTarget.removeEventListener === "function") {
-      resizeTarget.removeEventListener("resize", onResize);
-    }
   };
 };
 

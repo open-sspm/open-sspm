@@ -150,7 +150,6 @@ func loadRulesFromOpenSSPMDescriptor() ([]LoadedRuleset, error) {
 		}
 
 		out = append(out, LoadedRuleset{
-			Path:    strings.TrimSpace(compiled.SourcePath),
 			Ruleset: seedRuleset,
 			Rules:   seedRules,
 		})
@@ -270,7 +269,6 @@ type SeedRule struct {
 }
 
 type LoadedRuleset struct {
-	Path    string
 	Ruleset SeedRuleset
 	Rules   []SeedRule
 }

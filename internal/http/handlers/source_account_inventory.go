@@ -37,7 +37,6 @@ type sourceAccountInventoryOptions struct {
 	BasePath             string
 	ConnectorName        string
 	ConnectorKind        string
-	EmptyStateHref       string
 	SyncedEmptyState     string
 	FilteredEmptyState   string
 	UnavailableMessageFn func(configured, enabled bool) string
@@ -72,7 +71,7 @@ func (h *Handlers) buildSourceAccountInventoryPage(c *echo.Context, opts sourceA
 		}
 		return sourceAccountInventoryResult{
 			PageData: viewmodels.SourceAccountInventoryPageData{
-				PaginatedListPageData: pagination.PageData(layout, 0, msg, opts.EmptyStateHref),
+				PaginatedListPageData: pagination.PageData(layout, 0, msg),
 				Query:                 query,
 			},
 		}, nil
@@ -96,7 +95,7 @@ func (h *Handlers) buildSourceAccountInventoryPage(c *echo.Context, opts sourceA
 
 	return sourceAccountInventoryResult{
 		PageData: viewmodels.SourceAccountInventoryPageData{
-			PaginatedListPageData: pagination.PageData(layout, len(accounts), emptyState, opts.EmptyStateHref),
+			PaginatedListPageData: pagination.PageData(layout, len(accounts), emptyState),
 			Query:                 query,
 			HasAccounts:           len(accounts) > 0,
 		},

@@ -7,15 +7,13 @@ const waitForAsyncWork = async () => {
   await new Promise((resolve) => setTimeout(resolve, 25));
 };
 
-const renderBusyFixture = ({ withCard = false, targetHtml = '<div id="target"></div>' } = {}) => {
-  const inner = withCard ? `<article id="card" class="card">${targetHtml}</article>` : targetHtml;
+const renderBusyFixture = ({ targetHtml = '<div id="target"></div>' } = {}) => {
   document.body.innerHTML = `
-    <main id="main" data-main-content data-busy-region>${inner}</main>
+    <main id="main" data-main-content data-busy-region>${targetHtml}</main>
     <div id="busy-indicator" data-htmx-busy-indicator hidden aria-hidden="true"></div>
   `;
   return {
     region: document.getElementById("main"),
-    card: document.getElementById("card"),
     target: document.getElementById("target"),
     indicator: document.getElementById("busy-indicator"),
   };
@@ -51,15 +49,14 @@ describe("htmx integration wiring", () => {
     vi.useRealTimers();
   });
 
-  it("increments and decrements busy state on target, card, region, and debounced indicator", () => {
+  it("increments and decrements busy state on target, region, and debounced indicator", () => {
     vi.useFakeTimers();
-    const { region, card, target, indicator } = renderBusyFixture({ withCard: true });
+    const { region, target, indicator } = renderBusyFixture();
     const xhr = new XMLHttpRequest();
 
     dispatchHtmx("htmx:beforeRequest", { xhr, target, elt: target, requestConfig: {} });
 
     expect(target.getAttribute("aria-busy")).toBe("true");
-    expect(card.getAttribute("aria-busy")).toBe("true");
     expect(region.getAttribute("aria-busy")).toBe("true");
     expect(document.documentElement.dataset.htmxBusy).toBe("true");
     expect(indicator.hidden).toBe(true);
@@ -73,7 +70,6 @@ describe("htmx integration wiring", () => {
     dispatchHtmx("htmx:afterRequest", { xhr, failed: true });
 
     expect(target.getAttribute("aria-busy")).toBe("false");
-    expect(card.getAttribute("aria-busy")).toBe("false");
     expect(region.getAttribute("aria-busy")).toBe("false");
     expect(document.documentElement.dataset.htmxBusy).toBe("false");
     expect(indicator.hidden).toBe(true);

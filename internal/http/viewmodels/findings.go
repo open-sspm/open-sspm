@@ -15,7 +15,6 @@ type FindingsRulesetItem struct {
 	Key            string
 	Name           string
 	Description    string
-	ScopeKind      string
 	ConnectorKind  string
 	Status         string
 	Source         string

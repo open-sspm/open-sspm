@@ -60,17 +60,11 @@ func TestGenericAccountQueriesFilterEntityCategory(t *testing.T) {
 		if got, err := q.CountSourceAccountsBySourceAndQuery(ctx, CountSourceAccountsBySourceAndQueryParams{SourceKind: "datadog", SourceName: "datadoghq.com"}); err != nil || got != 4 {
 			t.Fatalf("CountSourceAccountsBySourceAndQuery(all datadog) = (%d, %v), want (4, nil)", got, err)
 		}
-		if got, err := q.CountSourceAccountsBySource(ctx, CountSourceAccountsBySourceParams{SourceKind: "datadog", SourceName: "datadoghq.com", EntityCategory: "user"}); err != nil || got != 2 {
-			t.Fatalf("CountSourceAccountsBySource(user) = (%d, %v), want (2, nil)", got, err)
+		if got, err := q.GetSourceAccountMetricsBySource(ctx, GetSourceAccountMetricsBySourceParams{SourceKind: "datadog", SourceName: "datadoghq.com", EntityCategory: "user"}); err != nil || got.Total != 2 || got.Anchored != 1 || got.NeedsAnchor != 1 {
+			t.Fatalf("GetSourceAccountMetricsBySource(user) = (%+v, %v), want (Total:2 Anchored:1 NeedsAnchor:1, nil)", got, err)
 		}
-		if got, err := q.CountAnchoredSourceAccountsBySource(ctx, CountAnchoredSourceAccountsBySourceParams{SourceKind: "datadog", SourceName: "datadoghq.com", EntityCategory: "user"}); err != nil || got != 1 {
-			t.Fatalf("CountAnchoredSourceAccountsBySource(user) = (%d, %v), want (1, nil)", got, err)
-		}
-		if got, err := q.CountSourceAccountsNeedingAnchorBySource(ctx, CountSourceAccountsNeedingAnchorBySourceParams{SourceKind: "datadog", SourceName: "datadoghq.com", EntityCategory: "user"}); err != nil || got != 1 {
-			t.Fatalf("CountSourceAccountsNeedingAnchorBySource(user) = (%d, %v), want (1, nil)", got, err)
-		}
-		if got, err := q.CountSourceAccountsNeedingAnchorBySource(ctx, CountSourceAccountsNeedingAnchorBySourceParams{SourceKind: "datadog", SourceName: "datadoghq.com"}); err != nil || got != 3 {
-			t.Fatalf("CountSourceAccountsNeedingAnchorBySource(all) = (%d, %v), want (3, nil)", got, err)
+		if got, err := q.GetSourceAccountMetricsBySource(ctx, GetSourceAccountMetricsBySourceParams{SourceKind: "datadog", SourceName: "datadoghq.com"}); err != nil || got.Total != 4 || got.Anchored != 1 || got.NeedsAnchor != 3 {
+			t.Fatalf("GetSourceAccountMetricsBySource(all) = (%+v, %v), want (Total:4 Anchored:1 NeedsAnchor:3, nil)", got, err)
 		}
 		if got, err := q.CountSourceAccountsNeedingAnchorBySourceAndQuery(ctx, CountSourceAccountsNeedingAnchorBySourceAndQueryParams{SourceKind: "datadog", SourceName: "datadoghq.com", EntityCategory: "user"}); err != nil || got != 1 {
 			t.Fatalf("CountSourceAccountsNeedingAnchorBySourceAndQuery(user) = (%d, %v), want (1, nil)", got, err)
@@ -309,15 +303,6 @@ func insertEntitlement(t *testing.T, ctx context.Context, pool *pgxpool.Pool, ru
 	`, accountID, kind, resource, permission, runID); err != nil {
 		t.Fatalf("insert entitlement %s/%s for account %d: %v", kind, resource, accountID, err)
 	}
-}
-
-func linkedExternalIDs(rows []ListSourceAccountsPageBySourceAndQueryWithEntitlementCountsRow) []string {
-	ids := make([]string, 0, len(rows))
-	for _, row := range rows {
-		ids = append(ids, row.ExternalID)
-	}
-	slices.Sort(ids)
-	return ids
 }
 
 func accountExternalIDs(rows []Account) []string {

@@ -69,11 +69,6 @@ func SetStaticAssetVersion(version string) {
 	currentAssetState.Store(newAssetVersionState(version))
 }
 
-// CurrentStaticAssetVersion returns the active static asset version string.
-func CurrentStaticAssetVersion() string {
-	return currentAssetState.Load().version
-}
-
 func StaticAssetURL(path string) string {
 	return path + "?v=" + currentAssetState.Load().escapedVersion
 }

@@ -2,7 +2,6 @@ package oktaapi
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strings"
 )
@@ -22,8 +21,6 @@ type APIError struct {
 	Summary    string
 }
 
-var ErrAPI = errors.New("okta api error")
-
 func (e *APIError) Error() string {
 	if e == nil {
 		return ""
@@ -40,10 +37,6 @@ func (e *APIError) Error() string {
 		return fmt.Sprintf("okta api error: %s", summary)
 	}
 	return "okta api error"
-}
-
-func (e *APIError) Unwrap() error {
-	return ErrAPI
 }
 
 type Policy struct {

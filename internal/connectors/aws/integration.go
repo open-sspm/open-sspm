@@ -203,7 +203,6 @@ func dedupeAWSEntitlements(facts []EntitlementFact) []EntitlementFact {
 		return nil
 	}
 	seen := make(map[awsEntitlementKey]EntitlementFact)
-	hasDirect := make(map[awsEntitlementKey]bool)
 
 	for _, fact := range facts {
 		accountID := strings.TrimSpace(fact.AccountID)
@@ -216,21 +215,15 @@ func dedupeAWSEntitlements(facts []EntitlementFact) []EntitlementFact {
 		}
 		key := awsEntitlementKey{accountID: accountID, permission: permission}
 		if existing, ok := seen[key]; ok {
-			if hasDirect[key] {
+			if existing.AssignmentSource == AssignmentSourceDirect {
 				continue
 			}
 			if fact.AssignmentSource == AssignmentSourceDirect {
 				seen[key] = fact
-				hasDirect[key] = true
-				continue
 			}
-			seen[key] = existing
 			continue
 		}
 		seen[key] = fact
-		if fact.AssignmentSource == AssignmentSourceDirect {
-			hasDirect[key] = true
-		}
 	}
 
 	out := make([]EntitlementFact, 0, len(seen))

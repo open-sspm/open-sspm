@@ -6,14 +6,13 @@ import (
 )
 
 type PaginatedListPageData struct {
-	Layout         LayoutData
-	ShowingFrom    int
-	ShowingTo      int
-	TotalCount     int64
-	Page           int
-	TotalPages     int
-	EmptyStateMsg  string
-	EmptyStateHref string
+	Layout        LayoutData
+	ShowingFrom   int
+	ShowingTo     int
+	TotalCount    int64
+	Page          int
+	TotalPages    int
+	EmptyStateMsg string
 }
 
 type SourceAccountsNeedingAnchorPageData struct {

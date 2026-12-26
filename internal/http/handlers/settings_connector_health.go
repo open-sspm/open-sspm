@@ -238,8 +238,6 @@ func (h *Handlers) HandleConnectorHealthErrorDetails(c *echo.Context) error {
 
 		runKey := fmt.Sprintf("connector-health-run-%s-%d-%d", sanitizeDialogIDPart(run.sourceKind), row.ID, idx)
 		viewRows = append(viewRows, viewmodels.ConnectorHealthErrorDetailsRow{
-			RowID:             runKey,
-			RunID:             row.ID,
 			LaneLabel:         connectorHealthLaneLabel(run.runMode),
 			StatusLabel:       connectorHealthRunStatusLabel(row.Status),
 			StatusClass:       connectorHealthRunStatusClass(row.Status),
@@ -258,7 +256,6 @@ func (h *Handlers) HandleConnectorHealthErrorDetails(c *echo.Context) error {
 	data := viewmodels.ConnectorHealthErrorDetailsDialogViewData{
 		DialogID:      connectorHealthErrorDialogID(strings.Join(sourceKinds, "-"), sourceName),
 		ConnectorName: connectorName,
-		SourceKind:    strings.Join(sourceKinds, ", "),
 		SourceName:    sourceName,
 		Rows:          viewRows,
 		HasRows:       len(viewRows) > 0,
@@ -410,7 +407,6 @@ func buildConnectorHealthViewData(cfg config.Config, q *gen.Queries, ctx context
 		item := viewmodels.ConnectorHealthItem{
 			Kind:             kind,
 			Name:             displayName,
-			SourceKind:       connectorSyncKind(kind),
 			SourceName:       sourceName,
 			StatusLabel:      res.statusLabel,
 			StatusClass:      res.statusClass,

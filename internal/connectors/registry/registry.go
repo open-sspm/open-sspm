@@ -14,10 +14,9 @@ import (
 
 // ConnectorRegistry is the central registry for all connectors.
 type ConnectorRegistry struct {
-	definitions        map[string]ConnectorDefinition
-	order              []string // Display order
-	connectorSecretKey []byte
-	secretCipher       *configstore.SecretCipher
+	definitions  map[string]ConnectorDefinition
+	order        []string // Display order
+	secretCipher *configstore.SecretCipher
 
 	cacheMu        sync.RWMutex
 	cacheTTL       time.Duration
@@ -50,11 +49,9 @@ func (r *ConnectorRegistry) Register(def ConnectorDefinition) error {
 
 func (r *ConnectorRegistry) SetConnectorSecretKey(key []byte) {
 	if len(key) == 0 {
-		r.connectorSecretKey = nil
 		r.secretCipher = nil
 	} else {
-		r.connectorSecretKey = append([]byte(nil), key...)
-		r.secretCipher, _ = configstore.NewSecretCipher(r.connectorSecretKey)
+		r.secretCipher, _ = configstore.NewSecretCipher(key)
 	}
 	r.InvalidateStateCache()
 }

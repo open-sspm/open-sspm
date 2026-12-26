@@ -28,9 +28,7 @@ SELECT i.*
 FROM identities i
 JOIN email_claims ec ON ec.identity_id = i.id
 WHERE (SELECT count(*) FROM email_claims) = 1
-  AND i.resolution_state = 'confirmed'
-  AND COALESCE(cardinality(sqlc.arg(configured_source_kinds)::text[]), 0) >= 0
-  AND COALESCE(cardinality(sqlc.arg(configured_source_names)::text[]), 0) >= 0;
+  AND i.resolution_state = 'confirmed';
 
 -- name: ResolveIdentityByPrimaryEmail :one
 -- Returns an existing identity only when the email has one strict top-tier
@@ -890,13 +888,10 @@ SELECT
     WHEN i.kind IN ('service', 'bot') THEN 'not_applicable'
     WHEN ai.identity_id IS NOT NULL THEN 'anchored'
     ELSE 'missing_anchor'
-  END AS anchor_state,
-  COUNT(ia.account_id) AS linked_accounts
+  END AS anchor_state
 FROM identities i
-LEFT JOIN identity_accounts ia ON ia.identity_id = i.id
 LEFT JOIN authoritative_identities ai ON ai.identity_id = i.id
-WHERE i.id = $1
-GROUP BY i.id, ai.identity_id;
+WHERE i.id = $1;
 
 -- name: SummarizeIdentitiesForDashboard :one
 WITH configured_sources AS (

@@ -122,17 +122,6 @@ templ BusyInlineIndicator(label string) {
 	</div>
 }
 
-templ ListSectionHeader(title, description string) {
-	<div class="osspm-list-section-header">
-		<div>
-			<h2 class="text-base font-semibold">{ title }</h2>
-			if description != "" {
-				<p class="text-sm text-muted-foreground">{ description }</p>
-			}
-		</div>
-	</div>
-}
-
 templ ListPagination(targetID string, page, totalPages int, hrefForPage func(int) string) {
 	<div class="osspm-list-pagination">
 		<div class="text-sm text-muted-foreground">{ "Page " }{ FormatInt(page) }{ " of " }{ FormatInt(totalPages) }</div>

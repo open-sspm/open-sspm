@@ -1127,36 +1127,6 @@ func nonHumanPrincipalRiskInputRowFromRefsRow(row gen.ListNonHumanPrincipalRiskI
 	}
 }
 
-func nonHumanPrincipalRiskInputRowFromSourceRow(row gen.ListNonHumanPrincipalRiskInputsBySourceRow) nonHumanPrincipalRiskInputRow {
-	return nonHumanPrincipalRiskInputRow{
-		principalRef:                 row.PrincipalRef,
-		identityID:                   row.IdentityID,
-		appAssetID:                   row.AppAssetID,
-		principalType:                row.PrincipalType,
-		sourceKind:                   row.SourceKind,
-		sourceName:                   row.SourceName,
-		displayName:                  row.DisplayName,
-		secondaryName:                row.SecondaryName,
-		primaryEmail:                 row.PrimaryEmail,
-		linkedAssetsCount:            row.LinkedAssetsCount,
-		linkedCredentialsCount:       row.LinkedCredentialsCount,
-		lastSeenAt:                   row.LastSeenAt,
-		activityState:                row.ActivityState,
-		freshnessState:               row.FreshnessState,
-		governanceState:              row.GovernanceState,
-		accountableOwnerIdentityID:   row.AccountableOwnerIdentityID,
-		accountableOwnerDisplayName:  row.AccountableOwnerDisplayName,
-		accountableOwnerPrimaryEmail: row.AccountableOwnerPrimaryEmail,
-		ownerPresence:                row.OwnerPresence,
-		hasCriticalCredential:        row.HasCriticalCredential,
-		hasHighRiskCredential:        row.HasHighRiskCredential,
-		hasExpiredCredential:         row.HasExpiredCredential,
-		hasExpiringCredential:        row.HasExpiringCredential,
-		hasUnusedCredential:          row.HasUnusedCredential,
-		hasStaleEvidence:             row.HasStaleEvidence,
-	}
-}
-
 func FreshnessWindow(cfg RefreshConfig, kind string) time.Duration {
 	interval := cfg.SyncInterval
 

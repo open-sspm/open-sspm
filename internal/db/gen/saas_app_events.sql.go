@@ -339,7 +339,6 @@ SELECT
     OR lower(COALESCE(d.scopes_json, '[]'::jsonb)::text) LIKE '%rolemanagement.readwrite.directory%'
     OR lower(COALESCE(d.scopes_json, '[]'::jsonb)::text) LIKE '%mailboxsettings.readwrite%'
     OR lower(COALESCE(d.scopes_json, '[]'::jsonb)::text) LIKE '%full_access_as_app%'
-    OR lower(COALESCE(d.scopes_json, '[]'::jsonb)::text) LIKE '%files.readwrite.all%'
     OR lower(COALESCE(d.scopes_json, '[]'::jsonb)::text) LIKE '%files.readwrite%'
     OR lower(COALESCE(d.scopes_json, '[]'::jsonb)::text) LIKE '%sites.readwrite.all%'
     OR lower(COALESCE(d.scopes_json, '[]'::jsonb)::text) LIKE '%user.readwrite.all%'

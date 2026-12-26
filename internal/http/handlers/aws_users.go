@@ -19,7 +19,6 @@ func (h *Handlers) HandleAWSUsers(c *echo.Context) error {
 		BasePath:           "/accounts/aws",
 		ConnectorName:      "AWS Identity Center",
 		ConnectorKind:      "aws_identity_center",
-		EmptyStateHref:     "/settings/connectors?open=aws_identity_center",
 		SyncedEmptyState:   "No AWS Identity Center users synced yet.",
 		FilteredEmptyState: "No AWS Identity Center users match the current search.",
 		UnavailableMessageFn: func(configured, enabled bool) string {
@@ -37,7 +36,6 @@ func (h *Handlers) HandleAWSUsers(c *echo.Context) error {
 
 	items := mapSourceAccountInventoryItems(inventory.Accounts, func(user sourceAccountInventoryAccount) viewmodels.AWSUserListItem {
 		return viewmodels.AWSUserListItem{
-			ID:              user.ID,
 			ExternalID:      user.ExternalID,
 			Email:           user.Email,
 			DisplayName:     user.DisplayName,
@@ -64,7 +62,6 @@ func (h *Handlers) HandleAWSAccountsNeedingAnchor(c *echo.Context) error {
 		ConnectorKind:      "aws_identity_center",
 		SourceKind:         "aws",
 		EntityCategory:     registry.EntityCategoryUser,
-		EmptyStateHref:     "/settings/connectors?open=aws_identity_center",
 		SyncedEmptyState:   "All AWS Identity Center users are linked to an identity.",
 		FilteredEmptyState: "No unlinked AWS Identity Center users match the current search.",
 		UnavailableMessageFn: func(configured, enabled bool) string {

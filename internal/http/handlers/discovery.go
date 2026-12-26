@@ -159,7 +159,6 @@ func (h *Handlers) HandleDiscoveryApps(c *echo.Context) error {
 			Domain:                 domainLabel,
 			VendorName:             vendorLabel,
 			ManagedState:           strings.TrimSpace(row.ManagedState),
-			ManagedReason:          strings.TrimSpace(row.ManagedReason),
 			RiskScore:              row.RiskScore,
 			RiskLevel:              strings.TrimSpace(row.RiskLevel),
 			Owner:                  ownerName,
@@ -176,7 +175,7 @@ func (h *Handlers) HandleDiscoveryApps(c *echo.Context) error {
 	}
 
 	data := viewmodels.DiscoveryAppsViewData{
-		PaginatedListPageData: pagination.PageData(layout, len(items), "No discovered SaaS apps match the current filters.", ""),
+		PaginatedListPageData: pagination.PageData(layout, len(items), "No discovered SaaS apps match the current filters."),
 		SourceOptions:         sourceKindOptions(sourceOptions),
 		Query:                 queryState,
 		Items:                 items,
@@ -374,17 +373,9 @@ func (h *Handlers) renderDiscoveryGovernanceValidationError(c *echo.Context, app
 
 func (h *Handlers) resolveDiscoveryGovernanceIdentities(ctx context.Context, form discoveryGovernanceFormInput) (discoveryGovernanceIdentityRefs, *viewmodels.AlertViewData, error) {
 	refs := discoveryGovernanceIdentityRefs{}
-	configuredSourceKinds, configuredSourceNames := []string(nil), []string(nil)
-	if form.accountableOwnerEmailInput != "" || form.reviewOwnerEmailInput != "" {
-		var err error
-		configuredSourceKinds, configuredSourceNames, err = h.loadConfiguredIdentitySourcePairs(ctx)
-		if err != nil {
-			return refs, nil, err
-		}
-	}
 
 	if form.accountableOwnerEmailInput != "" {
-		result, err := h.resolveStrictOwnerByEmail(ctx, "Accountable owner", form.accountableOwnerEmailInput, configuredSourceKinds, configuredSourceNames)
+		result, err := h.resolveStrictOwnerByEmail(ctx, "Accountable owner", form.accountableOwnerEmailInput)
 		if err != nil {
 			return refs, nil, err
 		}
@@ -395,7 +386,7 @@ func (h *Handlers) resolveDiscoveryGovernanceIdentities(ctx context.Context, for
 	}
 
 	if form.reviewOwnerEmailInput != "" {
-		result, err := h.resolveStrictOwnerByEmail(ctx, "Review owner", form.reviewOwnerEmailInput, configuredSourceKinds, configuredSourceNames)
+		result, err := h.resolveStrictOwnerByEmail(ctx, "Review owner", form.reviewOwnerEmailInput)
 		if err != nil {
 			return refs, nil, err
 		}

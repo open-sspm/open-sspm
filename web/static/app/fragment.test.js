@@ -6,7 +6,6 @@ describe("fragment", () => {
   beforeEach(() => {
     document.body.innerHTML = "";
     vi.restoreAllMocks();
-    delete window.htmx;
   });
 
   it("only submits fields for the active connector mode and keeps unsaved edits when switching back", () => {

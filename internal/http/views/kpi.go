@@ -2,20 +2,15 @@ package views
 
 import "strings"
 
-// KPICard is one card in a list-page KPI strip. Each card is either a clickable
-// active-filter trigger (Href set) or a static stat (Href empty). Cards know
-// whether they reflect the current filter state via Active so the strip can
-// render the dark "this is the active filter" ring from the mockup.
+// KPICard is one card in a dashboard KPI grid. Each card is either a clickable
+// link (Href set) or a static stat (Href empty).
 type KPICard struct {
 	Label      string
 	Metric     string
 	MetricTone string
 	Caption    string
 	Breakdown  []KPIBreakdownSegment
-	Trend      string
 	Href       string
-	HxTarget   string
-	Active     bool
 }
 
 // KPIBreakdownSegment is one slice of the optional segmented bar beneath a
@@ -27,16 +22,11 @@ type KPIBreakdownSegment struct {
 	Tone  string
 }
 
-// KPICardClass returns the wrapper class for a card. The active variant carries
-// a darker border so the operator can tell at a glance which filter the page
-// is currently scoped to.
+// KPICardClass returns the wrapper class for a card.
 func KPICardClass(card KPICard) string {
 	base := "osspm-kpi-card"
 	if card.Href != "" {
 		base += " osspm-kpi-card-clickable"
-	}
-	if card.Active {
-		base += " osspm-kpi-card-active"
 	}
 	return base
 }

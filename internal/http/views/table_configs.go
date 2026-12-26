@@ -8,10 +8,8 @@ import (
 
 func ResourceAccessTableConfig(data viewmodels.ResourceShowViewData) TableFrameConfig {
 	hasFilters := strings.TrimSpace(data.Query.Q) != "" || data.Query.FilterCount() > 0
-	emptyKind := TableEmptyInitial
 	emptyDescription := "No entitlements are currently associated with this resource."
 	if hasFilters {
-		emptyKind = TableEmptyFiltered
 		emptyDescription = ""
 	}
 	return TableFrameConfig{
@@ -20,7 +18,6 @@ func ResourceAccessTableConfig(data viewmodels.ResourceShowViewData) TableFrameC
 		Title:            "Access",
 		Variant:          TableVariantDetail,
 		Caption:          "People and accounts with access to this resource.",
-		LoadingLabel:     "Updating access…",
 		ResultNoun:       "access records",
 		Total:            data.MatchingRows,
 		ShowingFrom:      data.ShowingFrom,
@@ -30,7 +27,6 @@ func ResourceAccessTableConfig(data viewmodels.ResourceShowViewData) TableFrameC
 		ClearHref:        data.Query.BasePath,
 		ClearLabel:       "Clear filters",
 		ClearTarget:      "resource-access-frame",
-		EmptyKind:        emptyKind,
 		EmptyTitle:       "No access found",
 		EmptyDescription: emptyDescription,
 		Page:             data.Page,
@@ -41,10 +37,8 @@ func ResourceAccessTableConfig(data viewmodels.ResourceShowViewData) TableFrameC
 
 func FindingsRulesTableConfig(data viewmodels.FindingsRulesetViewData) TableFrameConfig {
 	hasFilters := strings.TrimSpace(data.Query.Q) != "" || data.Query.FilterCount() > 0
-	emptyKind := TableEmptyInitial
 	emptyDescription := "This ruleset has no active rules."
 	if hasFilters {
-		emptyKind = TableEmptyFiltered
 		emptyDescription = ""
 	}
 	return TableFrameConfig{
@@ -52,7 +46,6 @@ func FindingsRulesTableConfig(data viewmodels.FindingsRulesetViewData) TableFram
 		ResultsID:        "rules-results",
 		Variant:          TableVariantInventory,
 		Caption:          "Rules in this ruleset with severity, monitoring, and current status.",
-		LoadingLabel:     "Updating rules…",
 		ResultNoun:       "rules",
 		Total:            int64(len(data.Rules)),
 		HasRows:          data.HasRules,
@@ -60,7 +53,6 @@ func FindingsRulesTableConfig(data viewmodels.FindingsRulesetViewData) TableFram
 		ClearHref:        data.Query.BasePath,
 		ClearLabel:       "Clear filters",
 		ClearTarget:      "rules-card",
-		EmptyKind:        emptyKind,
 		EmptyTitle:       "No rules found",
 		EmptyDescription: emptyDescription,
 	}
@@ -68,15 +60,10 @@ func FindingsRulesTableConfig(data viewmodels.FindingsRulesetViewData) TableFram
 
 func AppAssetsTableConfig(data viewmodels.AppAssetsViewData) TableFrameConfig {
 	hasFilters := data.Query.HasFilters()
-	emptyKind := TableEmptyInitial
-	if hasFilters {
-		emptyKind = TableEmptyFiltered
-	}
 	cfg := TableFrameConfig{
 		ResultsID:        "app-assets-results",
 		Variant:          TableVariantInventory,
 		Caption:          "Programmatic app assets with type, source, owner counts, credential counts, and last-seen time.",
-		LoadingLabel:     "Updating app assets…",
 		ResultNoun:       "app assets",
 		Total:            data.TotalCount,
 		ShowingFrom:      data.ShowingFrom,
@@ -85,7 +72,6 @@ func AppAssetsTableConfig(data viewmodels.AppAssetsViewData) TableFrameConfig {
 		HasFilters:       hasFilters,
 		ClearHref:        "/app-assets",
 		ClearTarget:      "app-assets-results",
-		EmptyKind:        emptyKind,
 		EmptyTitle:       "No app assets found",
 		EmptyDescription: data.EmptyStateMsg,
 		Page:             data.Page,
@@ -95,7 +81,6 @@ func AppAssetsTableConfig(data viewmodels.AppAssetsViewData) TableFrameConfig {
 	if len(data.Sources) == 0 {
 		cfg.EmptyTitle = "No app asset sources available"
 		cfg.HasFilters = false
-		cfg.EmptyKind = TableEmptyInitial
 	} else if !hasFilters {
 		cfg.EmptyDescription = "No app assets have been synced from the enabled sources yet."
 	}
@@ -108,15 +93,10 @@ func AppAssetsTableConfig(data viewmodels.AppAssetsViewData) TableFrameConfig {
 
 func NonHumanIdentitiesTableConfig(data viewmodels.NonHumanIdentitiesViewData) TableFrameConfig {
 	hasFilters := data.Query.HasFilters()
-	emptyKind := TableEmptyInitial
-	if hasFilters {
-		emptyKind = TableEmptyFiltered
-	}
 	return TableFrameConfig{
 		ResultsID:        "non-human-identities-inventory",
 		Variant:          TableVariantInventory,
 		Caption:          "Non-human principals with ownership, credential risk, and activity.",
-		LoadingLabel:     "Updating non-human identities…",
 		ResultNoun:       "non-human identities",
 		Total:            data.TotalCount,
 		ShowingFrom:      data.ShowingFrom,
@@ -125,7 +105,6 @@ func NonHumanIdentitiesTableConfig(data viewmodels.NonHumanIdentitiesViewData) T
 		HasFilters:       hasFilters,
 		ClearHref:        "/non-human-identities",
 		ClearTarget:      "non-human-identities-inventory",
-		EmptyKind:        emptyKind,
 		EmptyTitle:       "No non-human identities",
 		EmptyDescription: data.EmptyStateMsg,
 		Page:             data.Page,
@@ -136,16 +115,12 @@ func NonHumanIdentitiesTableConfig(data viewmodels.NonHumanIdentitiesViewData) T
 
 func ConnectorsTableConfig(total int) TableFrameConfig {
 	return TableFrameConfig{
-		ResultsID:        "connectors-table-results",
-		Variant:          TableVariantOperational,
-		Caption:          "Available connectors, configuration status, enabled state, and identity source settings.",
-		LoadingLabel:     "Updating connectors…",
-		ResultNoun:       "connectors",
-		Total:            int64(total),
-		HasRows:          true,
-		EmptyKind:        TableEmptyInitial,
-		EmptyTitle:       "No connectors available",
-		EmptyDescription: "No connectors are available.",
+		ResultsID:  "connectors-table-results",
+		Variant:    TableVariantOperational,
+		Caption:    "Available connectors, configuration status, enabled state, and identity source settings.",
+		ResultNoun: "connectors",
+		Total:      int64(total),
+		HasRows:    true,
 	}
 }
 
@@ -156,11 +131,9 @@ func ConnectorHealthTableConfig(data viewmodels.ConnectorHealthViewData) TableFr
 		ResultSummary:    data.SummaryLabel,
 		Variant:          TableVariantOperational,
 		Caption:          "Connector health, recent successful runs, success rates, durations, and actions.",
-		LoadingLabel:     "Updating connector health…",
 		ResultNoun:       "connectors",
 		Total:            int64(len(data.Items)),
 		HasRows:          len(data.Items) > 0,
-		EmptyKind:        TableEmptyInitial,
 		EmptyTitle:       "No connector health data",
 		EmptyDescription: "Enable a connector to begin collecting health information.",
 	}

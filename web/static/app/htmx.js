@@ -124,11 +124,6 @@ const collectBusyElements = (detail) => {
     if (!(element instanceof HTMLElement)) return;
     elements.add(element);
 
-    const card = element.closest(".card");
-    if (card instanceof HTMLElement) {
-      elements.add(card);
-    }
-
     const region = element.closest("[data-busy-region]");
     if (region instanceof HTMLElement) {
       elements.add(region);
@@ -261,7 +256,6 @@ const createRequestState = (detail, lazyElement) => {
     focusStrategy: null,
     focusDescriptor: null,
     busyFinalized: false,
-    failureReported: false,
     lazyElement,
   };
 
@@ -536,13 +530,12 @@ const handleFailedRequest = (event) => {
     htmxRequestState.delete(xhr);
     return;
   }
-  if (reportedFailures.has(xhr) || state?.failureReported) {
+  if (reportedFailures.has(xhr)) {
     htmxRequestState.delete(xhr);
     return;
   }
 
   reportedFailures.add(xhr);
-  if (state) state.failureReported = true;
   htmxRequestState.delete(xhr);
 
   const status = Number(xhr.status || 0);

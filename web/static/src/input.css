@@ -389,32 +389,6 @@ html {
       > *:not(:last-child),
       > :is(.dropdown-menu, .popover, .select):not(:last-child) > button { @apply rounded-r-none; }
     }
-    &[data-orientation='vertical'] {
-      @apply flex-col;
-      > hr[role='separator'] { @apply w-auto h-px; }
-      > *:not(:first-child),
-      > :is(.dropdown-menu, .popover, .select):not(:first-child) > button { @apply rounded-t-none border-t-0; }
-      > *:not(:last-child),
-      > :is(.dropdown-menu, .popover, .select):not(:last-child) > button { @apply rounded-b-none; }
-    }
-  }
-}
-
-/* ---------------------------------------------------------------------------
-   Card
-   --------------------------------------------------------------------------- */
-
-@layer components {
-  .card {
-    @apply bg-card text-card-foreground flex flex-col gap-6 rounded-xl border py-6 shadow-sm;
-
-    > header {
-      @apply @container/card-header grid auto-rows-min grid-rows-[auto_auto] items-start gap-1.5 px-6 has-data-[slot=card-action]:grid-cols-[1fr_auto] [.border-b]:pb-6;
-      h2 { @apply leading-none font-semibold; }
-      p { @apply text-muted-foreground text-sm; }
-    }
-    > section { @apply px-6; }
-    > footer { @apply flex items-center px-6 [.border-t]:pt-6; }
   }
 }
 
@@ -431,16 +405,6 @@ html {
       @apply content-[''] block size-3.5 bg-primary-foreground;
       @apply mask-[image:var(--check-icon)] mask-size-[0.875rem] mask-no-repeat mask-center;
     }
-  }
-}
-
-/* ---------------------------------------------------------------------------
-   Global View
-   --------------------------------------------------------------------------- */
-
-@layer components {
-  .global-view-bar {
-    @apply h-1.5 w-full overflow-hidden rounded-full bg-foreground/10;
   }
 }
 
@@ -730,7 +694,6 @@ html {
       }
     }
     &.max-w-2xl > * { @apply sm:max-w-2xl; }
-    &.max-w-6xl > * { @apply sm:max-w-6xl; }
   }
 }
 
@@ -776,9 +739,6 @@ html {
       ul { @apply ml-4 flex list-disc flex-col gap-1; }
     }
     section { @apply flex flex-1 flex-col gap-1.5 leading-snug; }
-    &[data-orientation='horizontal'] {
-      @apply flex-row items-center [&>label]:flex-auto has-[>section]:items-start has-[>section]:[&>[type=checkbox],[type=radio]]:mt-px [&_p]:text-balance;
-    }
   }
   .field > p,
   .field section > p {
@@ -914,14 +874,6 @@ html {
         & + * { @apply lg:ml-0; }
       }
     }
-    &[data-side=right] {
-      nav { @apply right-0 border-l; }
-      & + * { @apply relative lg:mr-(--sidebar-width); }
-      &[aria-hidden=true] {
-        nav { @apply translate-x-full; }
-        & + * { @apply lg:mr-0; }
-      }
-    }
     nav {
       > header { @apply flex flex-row items-center gap-2 p-2; }
       > footer { @apply flex flex-col gap-2 p-2; }
@@ -936,11 +888,7 @@ html {
             @apply relative;
             > a, > details > summary {
               @apply flex w-full items-center gap-2 overflow-hidden rounded-md p-2 text-left text-sm outline-hidden ring-sidebar-ring transition-[width,height,padding] hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-2 active:bg-sidebar-accent active:text-sidebar-accent-foreground disabled:pointer-events-none disabled:opacity-50 aria-disabled:pointer-events-none aria-disabled:opacity-50 [&[aria-current=page]]:bg-sidebar-accent [&[aria-current=page]]:font-medium [&[aria-current=page]]:text-sidebar-accent-foreground [&>span:last-child]:truncate [&>svg]:size-4 [&>svg]:shrink-0;
-              &:not([data-variant]), &[data-variant=default] { @apply hover:bg-sidebar-accent hover:text-sidebar-accent-foreground; }
-              &[data-variant=outline] { @apply bg-background shadow-[0_0_0_1px_hsl(var(--sidebar-border))] hover:bg-sidebar-accent hover:text-sidebar-accent-foreground hover:shadow-[0_0_0_1px_hsl(var(--sidebar-accent))]; }
               &:not([data-size]), &[data-size=default] { @apply h-8 text-sm; }
-              &[data-size=sm] { @apply h-7 text-xs; }
-              &[data-size=lg] { @apply h-12 text-sm group-data-[collapsible=icon]:p-0!; }
             }
             > details {
               &:not([open]) > summary::after { @apply -rotate-90; }
@@ -948,7 +896,6 @@ html {
                 @apply content-[''] block size-3.5 bg-primary ml-auto transition-transform ease-linear;
                 @apply mask-[image:var(--chevron-down-icon)] mask-size-[1rem] mask-no-repeat mask-center;
               }
-              &::details-content { @apply px-3.5; }
             }
           }
           ul { @apply border-sidebar-border flex min-w-0 translate-x-px flex-col gap-1 border-l px-2.5 py-0.5 w-full; }
@@ -1079,10 +1026,6 @@ html {
     @apply min-w-0 space-y-3;
   }
 
-  .card > .osspm-table-frame-body {
-    @apply px-6;
-  }
-
   .osspm-table-toolbar {
     @apply min-w-0;
   }
@@ -1101,26 +1044,6 @@ html {
 
   .osspm-plain-value {
     @apply font-medium tabular-nums text-foreground;
-  }
-
-  .osspm-section-count {
-    @apply text-sm font-medium tabular-nums text-muted-foreground;
-  }
-
-  .osspm-detail-section {
-    @apply flex min-w-0 flex-col gap-4 border-t border-border/70 pt-6;
-  }
-
-  .osspm-detail-section > header {
-    @apply grid min-w-0 auto-rows-min grid-rows-[auto_auto] items-start gap-1.5 has-data-[slot=card-action]:grid-cols-[1fr_auto];
-  }
-
-  .osspm-detail-section > header h2 {
-    @apply font-semibold leading-none;
-  }
-
-  .osspm-detail-section > header p {
-    @apply text-sm text-muted-foreground;
   }
 
   .osspm-table-sort-link {
@@ -1185,10 +1108,6 @@ html {
   .osspm-list-toolbar {
     @apply grid items-start gap-3;
     grid-template-columns: minmax(0, 1fr);
-  }
-
-  .osspm-list-section-header {
-    @apply flex items-center gap-3;
   }
 
   .osspm-list-pagination {
@@ -1467,27 +1386,12 @@ html {
      with restrained borders — this is operator UI, not a marketing dashboard.
      --------------------------------------------------------------------------- */
 
-  .osspm-kpi-strip {
-    @apply grid grid-cols-1 gap-3;
-  }
-
-  @media (min-width: 640px) {
-    .osspm-kpi-strip {
-      grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr) minmax(0, 1fr);
-    }
-  }
-
   .osspm-kpi-card {
     @apply flex flex-col gap-3 rounded-lg border border-border/70 bg-card px-4 py-3 no-underline;
   }
 
   .osspm-kpi-card-clickable {
     @apply cursor-pointer transition-colors hover:border-border hover:bg-muted/40 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring/40;
-  }
-
-  .osspm-kpi-card-active {
-    @apply border-foreground bg-card;
-    box-shadow: 0 0 0 1px var(--color-foreground);
   }
 
   .osspm-kpi-header {
@@ -1575,10 +1479,6 @@ html {
     @apply text-emerald-700 dark:text-emerald-400;
   }
 
-  .osspm-kpi-trend {
-    @apply text-xs text-muted-foreground;
-  }
-
   /* ---------------------------------------------------------------------------
      List meta strip
      Thin row between the smart-query bar and the table. Left: count + sublabel
@@ -1591,10 +1491,6 @@ html {
 
   .osspm-list-meta-summary {
     @apply flex flex-wrap items-center gap-2;
-  }
-
-  .osspm-list-meta-count {
-    @apply font-medium tabular-nums text-foreground;
   }
 
   .osspm-list-meta-actions {
@@ -2120,13 +2016,7 @@ html {
   .osspm-table-list tbody tr:hover td { background: color-mix(in oklab, var(--color-muted) 20%, transparent); }
   .osspm-table-list tbody tr[data-row-href] { cursor: pointer; }
 
-  .osspm-col-id-wide { width: 16rem; }
   .osspm-table-credentials { min-width: 0; }
-  .osspm-col-principal { width: 26rem; }
-  .osspm-col-owner { width: 10rem; }
-  .osspm-col-risk { width: 7rem; }
-  .osspm-col-activity { width: 11rem; }
-  .osspm-col-links { width: 8rem; }
 
   /* Reserve the longest state ("Pending approval") and let the two name
      columns share the remaining width, with or without Last used. */
@@ -2165,10 +2055,6 @@ html {
   .osspm-credential-state-muted {
     @apply bg-muted text-muted-foreground;
   }
-
-  .osspm-credential-state-ok {
-    @apply bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-200;
-  }
 }
 
 /* ---------------------------------------------------------------------------
@@ -2193,7 +2079,6 @@ html {
     overflow-wrap: anywhere;
   }
   .table .osspm-num, .osspm-num { text-align: right; font-variant-numeric: tabular-nums; font-feature-settings: "tnum"; }
-  .osspm-truncate { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 }
 

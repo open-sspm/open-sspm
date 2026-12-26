@@ -16,7 +16,6 @@ type ConnectorHealthViewData struct {
 type ConnectorHealthItem struct {
 	Kind             string
 	Name             string
-	SourceKind       string
 	SourceName       string
 	StatusLabel      string
 	StatusClass      string
@@ -42,7 +41,6 @@ type ConnectorHealthItemLane struct {
 type ConnectorHealthErrorDetailsDialogViewData struct {
 	DialogID      string
 	ConnectorName string
-	SourceKind    string
 	SourceName    string
 	Rows          []ConnectorHealthErrorDetailsRow
 	HasRows       bool
@@ -50,8 +48,6 @@ type ConnectorHealthErrorDetailsDialogViewData struct {
 }
 
 type ConnectorHealthErrorDetailsRow struct {
-	RowID             string
-	RunID             int64
 	LaneLabel         string
 	StatusLabel       string
 	StatusClass       string

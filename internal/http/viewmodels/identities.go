@@ -12,7 +12,6 @@ type IdentityListItem struct {
 	ID                int64
 	NamePrimary       string
 	NameSecondary     string
-	IdentityType      string
 	AnchorState       string
 	SourceKind        string
 	SourceName        string
@@ -141,7 +140,6 @@ type IdentityShowBreadcrumb struct {
 	RootLabel string
 	RootHref  string
 	KindLabel string
-	KindHref  string
 }
 
 type IdentityShowProfile struct {

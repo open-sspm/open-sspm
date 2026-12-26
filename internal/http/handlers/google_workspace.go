@@ -25,7 +25,6 @@ func (h *Handlers) HandleGoogleWorkspaceUsers(c *echo.Context) error {
 		BasePath:           "/accounts/google-workspace",
 		ConnectorName:      "Google Workspace",
 		ConnectorKind:      configstore.KindGoogleWorkspace,
-		EmptyStateHref:     "/settings/connectors?open=google_workspace",
 		SyncedEmptyState:   "No Google Workspace users synced yet.",
 		FilteredEmptyState: "No Google Workspace users match the current search.",
 		Count:              queries.Count,
@@ -37,7 +36,6 @@ func (h *Handlers) HandleGoogleWorkspaceUsers(c *echo.Context) error {
 
 	items := mapSourceAccountInventoryItems(inventory.Accounts, func(user sourceAccountInventoryAccount) viewmodels.GoogleWorkspaceUserListItem {
 		return viewmodels.GoogleWorkspaceUserListItem{
-			ID:             user.ID,
 			ExternalID:     user.ExternalID,
 			Email:          user.Email,
 			DisplayName:    user.DisplayName,
@@ -73,7 +71,7 @@ func (h *Handlers) HandleGoogleWorkspaceGroups(c *echo.Context) error {
 	if !google.Configured() || !google.Enabled() {
 		message := connectorUnavailableMessage("Google Workspace", google.Configured(), google.Enabled())
 		data := viewmodels.GoogleWorkspaceGroupsViewData{
-			PaginatedListPageData: unavailablePagination.PageData(layout, 0, message, "/settings/connectors?open=google_workspace"),
+			PaginatedListPageData: unavailablePagination.PageData(layout, 0, message),
 			Query:                 queryState,
 			HasGroups:             false,
 		}
@@ -146,7 +144,6 @@ func (h *Handlers) HandleGoogleWorkspaceGroups(c *echo.Context) error {
 		}
 		items = append(items, viewmodels.GoogleWorkspaceGroupListItem{
 			ResourceHref: href,
-			ID:           group.ID,
 			ExternalID:   externalID,
 			Email:        strings.TrimSpace(group.Email),
 			DisplayName:  displayName,
@@ -162,7 +159,7 @@ func (h *Handlers) HandleGoogleWorkspaceGroups(c *echo.Context) error {
 	}
 
 	data := viewmodels.GoogleWorkspaceGroupsViewData{
-		PaginatedListPageData: pagination.PageData(layout, len(items), emptyState, "/settings/connectors?open=google_workspace"),
+		PaginatedListPageData: pagination.PageData(layout, len(items), emptyState),
 		Groups:                items,
 		Query:                 queryState,
 		HasGroups:             len(items) > 0,
@@ -178,7 +175,6 @@ func (h *Handlers) HandleGoogleWorkspaceAccountsNeedingAnchor(c *echo.Context) e
 		ConnectorKind:      configstore.KindGoogleWorkspace,
 		SourceKind:         configstore.KindGoogleWorkspace,
 		EntityCategory:     registry.EntityCategoryUser,
-		EmptyStateHref:     "/settings/connectors?open=google_workspace",
 		SyncedEmptyState:   "All Google Workspace users are linked to an identity.",
 		FilteredEmptyState: "No unlinked Google Workspace users match the current search.",
 		ResolveSourceName: func(_ *echo.Context, configuredSourceName string) (string, error) {

@@ -2,7 +2,6 @@ package evaluator
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -420,17 +419,6 @@ func (c *eventEvaluationClaim) MarkProcessedBulk(ctx context.Context, ids []int6
 	return updated, err
 }
 
-func (c *eventEvaluationClaim) MarkProcessed(ctx context.Context, id int64) (int64, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	updated, err := c.q.MarkEventEvaluationProcessed(ctx, gen.MarkEventEvaluationProcessedParams{
-		ID:        id,
-		ClaimedBy: c.claimedBy,
-	})
-	c.releaseLocked(id)
-	return updated, err
-}
-
 func (c *eventEvaluationClaim) MarkDead(ctx context.Context, id int64, lastError string) (int64, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -675,27 +663,6 @@ func timestamptzTime(value pgtype.Timestamptz) time.Time {
 	return value.Time.UTC()
 }
 
-func eventEntityKind(event gen.Event) string {
-	if value := strings.TrimSpace(event.TargetKind); value != "" {
-		return value
-	}
-	return "event"
-}
-
-func eventEntityID(event gen.Event) string {
-	if value := strings.TrimSpace(event.TargetID); value != "" {
-		return value
-	}
-	return strings.TrimSpace(event.ProviderEventID)
-}
-
-func eventEntityName(event gen.Event) string {
-	if value := strings.TrimSpace(event.TargetName); value != "" {
-		return value
-	}
-	return strings.TrimSpace(event.EventType)
-}
-
 func durationSecondsCeil(d time.Duration) int64 {
 	if d <= 0 {
 		return 0
@@ -720,12 +687,4 @@ func truncateQueueError(err error) string {
 		return msg
 	}
 	return msg[:limit]
-}
-
-func mustEvaluationOutputJSON(value any) []byte {
-	b, err := json.Marshal(value)
-	if err != nil {
-		return []byte("{}")
-	}
-	return b
 }

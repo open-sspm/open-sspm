@@ -27,11 +27,7 @@ templ identityShowBreadcrumb(data viewmodels.IdentityShowViewData) {
 		<a href={ templ.SafeURL(data.Breadcrumb.RootHref) }>{ data.Breadcrumb.RootLabel }</a>
 		<span class="osspm-breadcrumb-sep" aria-hidden="true">›</span>
 		if data.Breadcrumb.KindLabel != "" {
-			if data.Breadcrumb.KindHref != "" {
-				<a href={ templ.SafeURL(data.Breadcrumb.KindHref) }>{ data.Breadcrumb.KindLabel }</a>
-			} else {
-				<span>{ data.Breadcrumb.KindLabel }</span>
-			}
+			<span>{ data.Breadcrumb.KindLabel }</span>
 			<span class="osspm-breadcrumb-sep" aria-hidden="true">›</span>
 		}
 		<span class="min-w-0 flex-1 truncate text-foreground" aria-current="page">{ data.Profile.NamePrimary }</span>

@@ -740,16 +740,12 @@ func programmaticSourceTokenKeys(kind string) []string {
 		keys = append(keys, hyphenated)
 	}
 	switch normalized {
-	case "github":
-		keys = append(keys, "github")
 	case "entra":
-		keys = append(keys, "entra", "azure")
+		keys = append(keys, "azure")
 	case "google_workspace":
 		keys = append(keys, "google", "workspace")
 	case "hashicorp_vault":
 		keys = append(keys, "vault")
-	case "aws":
-		keys = append(keys, "aws")
 	}
 	return keys
 }

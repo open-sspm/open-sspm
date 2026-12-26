@@ -103,11 +103,7 @@ func (h *Handlers) HandleAppAssetGovernanceUpdate(c *echo.Context) error {
 	ownerEmailInput := auth.NormalizeEmail(c.FormValue("owner_email"))
 	var ownerIdentityID pgtype.Int8
 	if ownerEmailInput != "" {
-		configuredSourceKinds, configuredSourceNames, err := h.loadConfiguredIdentitySourcePairs(ctx)
-		if err != nil {
-			return h.RenderError(c, err)
-		}
-		result, err := h.resolveStrictOwnerByEmail(ctx, "Owner", ownerEmailInput, configuredSourceKinds, configuredSourceNames)
+		result, err := h.resolveStrictOwnerByEmail(ctx, "Owner", ownerEmailInput)
 		if err != nil {
 			return h.RenderError(c, err)
 		}
@@ -428,7 +424,7 @@ func (h *Handlers) HandleConnectedAppGrantRevoke(c *echo.Context) error {
 func (h *Handlers) buildConnectedAppsViewData(ctx context.Context, layout viewmodels.LayoutData, stateView connectorStateView, queryState querystate.ConnectedAppsQuery) (viewmodels.ConnectedAppsViewData, error) {
 	pagination := newPaginatedListState(0, queryState.Page, connectedAppsPerPage)
 	data := viewmodels.ConnectedAppsViewData{
-		PaginatedListPageData: pagination.PageData(layout, 0, "No OAuth apps match the current filters.", ""),
+		PaginatedListPageData: pagination.PageData(layout, 0, "No OAuth apps match the current filters."),
 		Query:                 queryState,
 	}
 
@@ -500,7 +496,7 @@ func (h *Handlers) buildConnectedAppsViewData(ctx context.Context, layout viewmo
 	}
 
 	data.Items = items
-	data.PaginatedListPageData = pagination.PageData(layout, len(items), "No OAuth apps match the current filters.", "")
+	data.PaginatedListPageData = pagination.PageData(layout, len(items), "No OAuth apps match the current filters.")
 	data.HasItems = len(items) > 0
 	if !queryState.HasFilters() {
 		data.PaginatedListPageData.EmptyStateMsg = "No OAuth apps have been synced from Google Workspace yet."
@@ -508,7 +504,7 @@ func (h *Handlers) buildConnectedAppsViewData(ctx context.Context, layout viewmo
 	return data, nil
 }
 
-func (h *Handlers) buildConnectedAppShowViewData(ctx context.Context, layout viewmodels.LayoutData, stateView connectorStateView, appID int64, opts connectedAppShowOptions) (viewmodels.ConnectedAppShowViewData, error) {
+func (h *Handlers) buildConnectedAppShowViewData(ctx context.Context, layout viewmodels.LayoutData, appID int64, opts connectedAppShowOptions) (viewmodels.ConnectedAppShowViewData, error) {
 	data := viewmodels.ConnectedAppShowViewData{}
 
 	summary, err := h.Q.GetAppAssetPostureByID(ctx, appID)
@@ -519,7 +515,7 @@ func (h *Handlers) buildConnectedAppShowViewData(ctx context.Context, layout vie
 		return data, pgx.ErrNoRows
 	}
 
-	linkResolver := newIdentityLinkResolver(h, ctx, stateView)
+	linkResolver := newIdentityLinkResolver(h, ctx)
 
 	owners, err := h.Q.ListAppAssetOwnersByAssetID(ctx, appID)
 	if err != nil {
@@ -702,12 +698,12 @@ func (h *Handlers) buildConnectedAppShowViewData(ctx context.Context, layout vie
 func (h *Handlers) renderAppAssetShow(c *echo.Context, appID int64, opts connectedAppShowOptions) error {
 	addVary(c, "HX-Request", "HX-Target")
 	ctx := c.Request().Context()
-	layout, stateView, err := h.LayoutData(ctx, c, "App Asset")
+	layout, _, err := h.LayoutData(ctx, c, "App Asset")
 	if err != nil {
 		return h.RenderError(c, err)
 	}
 
-	oauthData, err := h.buildConnectedAppShowViewData(ctx, layout, stateView, appID, opts)
+	oauthData, err := h.buildConnectedAppShowViewData(ctx, layout, appID, opts)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return h.RenderPageNotFound(c)
@@ -718,7 +714,6 @@ func (h *Handlers) renderAppAssetShow(c *echo.Context, appID int64, opts connect
 	data := viewmodels.AppAssetShowViewData{
 		Layout: layout,
 		Asset: viewmodels.AppAssetSummaryView{
-			ID:               oauthData.App.ID,
 			SourceKind:       oauthData.App.SourceKind,
 			SourceName:       oauthData.App.SourceName,
 			AssetKind:        connectedAppAssetKindGoogle,

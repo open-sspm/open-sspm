@@ -38,8 +38,6 @@ func TestVaultClientTokenInventory(t *testing.T) {
 					"member_entity_ids": []string{"entity-1"},
 				},
 			})
-		case r.URL.Path == "/v1/sys/policies/acl":
-			writeJSON(t, w, map[string]any{"data": map[string]any{"keys": []string{"default", "ci", "eng-policy"}}})
 		case r.URL.Path == "/v1/sys/auth":
 			writeJSON(t, w, map[string]any{
 				"data": map[string]any{
@@ -96,14 +94,6 @@ func TestVaultClientTokenInventory(t *testing.T) {
 	}
 	if len(groups) != 1 || groups[0].Name != "engineers" {
 		t.Fatalf("unexpected groups: %+v", groups)
-	}
-
-	policies, err := client.ListACLPolicies(ctx)
-	if err != nil {
-		t.Fatalf("ListACLPolicies() error = %v", err)
-	}
-	if len(policies) != 3 {
-		t.Fatalf("expected 3 policies, got %d", len(policies))
 	}
 
 	authMounts, err := client.ListAuthMounts(ctx)

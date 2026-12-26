@@ -2,20 +2,10 @@ package capabilities
 
 import (
 	"context"
-	"net/http"
 	"time"
 
-	"github.com/open-sspm/open-sspm/internal/connectors/registry"
 	"github.com/open-sspm/open-sspm/internal/records"
 )
-
-type Descriptor struct {
-	Kind        string
-	DisplayName string
-	Role        registry.IntegrationRole
-	Resources   []records.ResourceName
-	EventTypes  []string
-}
 
 type Capabilities struct {
 	Push      *PushCapability
@@ -29,10 +19,6 @@ type PushCapability struct {
 	DeliverySemantics    DeliverySemantics
 	RequiresSubscription bool
 	SubscriptionTTL      time.Duration
-	Register             func(context.Context, SubscriptionContext) error
-	Renew                func(context.Context, SubscriptionContext) error
-	VerifyHandshake      func(context.Context, *http.Request, []byte) (*HandshakeResponse, error)
-	VerifyAndDecode      func(context.Context, string, *http.Request, []byte) (*PushDecodeResult, error)
 }
 
 type DeliverySemantics string
@@ -55,28 +41,6 @@ type PushChannel struct {
 	RequiresHMAC bool
 }
 
-type PushDecodeResult struct {
-	SourceRef    records.SourceRef
-	ExternalID   string
-	DedupeKey    string
-	Records      []records.InboundRecord
-	WakeTail     []TailWakeup
-	IgnoreReason string
-}
-
-type SubscriptionContext struct {
-	Source      records.SourceRef
-	CallbackURL string
-	SecretRef   string
-	Now         time.Time
-}
-
-type HandshakeResponse struct {
-	StatusCode  int
-	ContentType string
-	Body        []byte
-}
-
 type TailCapability struct {
 	Resources          []TailResource
 	TargetLatency      time.Duration
@@ -84,7 +48,6 @@ type TailCapability struct {
 	CursorKind         CursorKind
 	CursorExpiresAfter time.Duration
 	MaxBatchSize       int
-	Poll               func(context.Context, TailContext) (*TailResult, error)
 }
 
 type CursorKind string
@@ -100,44 +63,9 @@ type TailResource struct {
 	SupportsCheckpoint bool
 }
 
-type TailWakeup struct {
-	Source   records.SourceRef
-	Resource records.ResourceName
-	Reason   string
-	Priority int
-	RunAfter time.Time
-	Payload  map[string]any
-}
-
-type TailResult struct {
-	Records    []records.InboundRecord
-	NextCursor CursorState
-	HasMore    bool
-}
-
-type CursorState struct {
-	Kind                CursorKind
-	Cursor              map[string]any
-	Watermark           time.Time
-	ExpiresAt           time.Time
-	LastProviderEventID string
-	NeedsFullResync     bool
-}
-
-type TailContext interface {
-	RecordEmitter
-	Source() records.SourceRef
-	Resource() records.ResourceName
-	Cursor() CursorState
-	SetCursor(context.Context, CursorState) error
-	WakeReason() string
-	Deadline() time.Time
-}
-
 type FullCapability struct {
 	Resources           []FullResource
 	RecommendedInterval time.Duration
-	Run                 func(context.Context, FullContext) (*FullResult, error)
 }
 
 type FullResource struct {
@@ -153,19 +81,6 @@ const (
 	SnapshotBestEffort SnapshotCompleteness = "best_effort_snapshot"
 	SnapshotBootstrap  SnapshotCompleteness = "bootstrap_snapshot"
 )
-
-type FullContext interface {
-	RecordEmitter
-	Source() records.SourceRef
-	RunID() string
-	Scope() records.FullScope
-	Deadline() time.Time
-}
-
-type FullResult struct {
-	Records  []records.InboundRecord
-	Complete bool
-}
 
 type DiscoveryCapability struct {
 	Resources           []DiscoveryResource

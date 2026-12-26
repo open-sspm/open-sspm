@@ -12,14 +12,12 @@ type IdentityResolutionViewData struct {
 
 type IdentityResolutionFilterOption struct {
 	Label    string
-	Value    string
 	Href     string
 	Selected bool
 }
 
 type IdentityResolutionCandidateItem struct {
 	ID                          int64
-	AccountID                   int64
 	AccountSourceKind           string
 	AccountSourceName           string
 	AccountExternalID           string
@@ -27,10 +25,8 @@ type IdentityResolutionCandidateItem struct {
 	AccountDisplayName          string
 	AccountKind                 string
 	EntityCategory              string
-	CandidateIdentityID         int64
 	CandidateDisplayName        string
 	CandidatePrimaryEmail       string
-	CandidateKind               string
 	CandidateResolutionState    string
 	CandidateIdentityKind       string
 	CandidateHref               string
@@ -48,9 +44,6 @@ type IdentityResolutionCandidateItem struct {
 	ConfidenceBand              string
 	Score                       int32
 	MatchReason                 string
-	AmbiguityKey                string
-	ResolverVersion             string
-	ResolverFingerprint         string
 	CreatedAt                   TimeDisplay
 	Evidence                    []IdentityResolutionEvidenceItem
 	HasEvidence                 bool
@@ -82,6 +75,4 @@ type IdentityResolutionEvidenceItem struct {
 	SourceName    string
 	Strength      int32
 	IsPositive    bool
-	ObservedAt    TimeDisplay
-	Metadata      string
 }

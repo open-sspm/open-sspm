@@ -10,22 +10,13 @@ const (
 	TableVariantDetail      TableVariant = "detail"
 )
 
-type TableEmptyKind string
-
-const (
-	TableEmptyInitial  TableEmptyKind = "initial"
-	TableEmptyFiltered TableEmptyKind = "filtered"
-)
-
 type TableFrameConfig struct {
-	ID          string
-	ResultsID   string
-	Title       string
-	Description string
-	Variant     TableVariant
+	ID        string
+	ResultsID string
+	Title     string
+	Variant   TableVariant
 
 	Caption       string
-	LoadingLabel  string
 	ResultNoun    string
 	ResultSummary string
 	Total         int64
@@ -37,7 +28,6 @@ type TableFrameConfig struct {
 	ClearLabel    string
 	ClearTarget   string
 
-	EmptyKind        TableEmptyKind
 	EmptyTitle       string
 	EmptyDescription string
 	EmptyActionHref  string

@@ -7,44 +7,25 @@ import (
 	"testing"
 )
 
-func TestKPIStripUsesAriaCurrentAndOmitsLeadingBreakdownSeparator(t *testing.T) {
+func TestKPICardOmitsLeadingBreakdownSeparator(t *testing.T) {
 	t.Parallel()
 
 	var body bytes.Buffer
-	err := KPIStrip([]KPICard{
-		{
-			Label:  "Needs action",
-			Metric: "5",
-			Href:   "/credentials?risk_level=critical%2Chigh",
-			Active: true,
-			Breakdown: []KPIBreakdownSegment{
-				{Label: "critical", Count: 0, Tone: "critical"},
-				{Label: "high", Count: 2, Tone: "warn"},
-				{Label: "warning", Count: 3, Tone: "neutral"},
-			},
-		},
-		{
-			Label:  "In scope",
-			Metric: "12",
-			Href:   "/credentials",
-			Active: false,
+	err := kpiCard(KPICard{
+		Label:  "Needs action",
+		Metric: "5",
+		Href:   "/credentials?risk_level=critical%2Chigh",
+		Breakdown: []KPIBreakdownSegment{
+			{Label: "critical", Count: 0, Tone: "critical"},
+			{Label: "high", Count: 2, Tone: "warn"},
+			{Label: "warning", Count: 3, Tone: "neutral"},
 		},
 	}).Render(context.Background(), &body)
 	if err != nil {
-		t.Fatalf("render KPIStrip: %v", err)
+		t.Fatalf("render kpiCard: %v", err)
 	}
 
 	html := body.String()
-	if strings.Contains(html, "aria-pressed=") {
-		t.Fatalf("KPI card link should not emit invalid aria-pressed attribute: %s", html)
-	}
-	if got := strings.Count(html, `aria-current="true"`); got != 1 {
-		t.Fatalf("aria-current=\"true\" count = %d, want 1 (active card only): %s", got, html)
-	}
-	if strings.Contains(html, `aria-current=""`) {
-		t.Fatalf("inactive KPI card should omit aria-current: %s", html)
-	}
-
 	legendIdx := strings.Index(html, `class="osspm-kpi-breakdown-legend"`)
 	if legendIdx == -1 {
 		t.Fatalf("KPI breakdown legend missing: %s", html)

@@ -25,7 +25,6 @@ type ResourceShowViewData struct {
 	SourceName  string
 	SourceLabel string
 
-	ResourceKind      string
 	ResourceKindLabel string
 	ExternalID        string
 	DisplayName       string

@@ -72,12 +72,22 @@ func TestBuildGoogleWorkspaceAccountRowsMapsUsersAndGroups(t *testing.T) {
 		rowByExternalID[row.ExternalID] = row
 	}
 
+	rawStatus := func(raw []byte) string {
+		t.Helper()
+		var payload map[string]any
+		if err := json.Unmarshal(raw, &payload); err != nil {
+			t.Fatalf("json.Unmarshal(raw): %v", err)
+		}
+		status, _ := payload["status"].(string)
+		return status
+	}
+
 	userRow := rowByExternalID["u-1"]
 	if userRow.Email != "alice@example.com" {
 		t.Fatalf("user email = %q, want %q", userRow.Email, "alice@example.com")
 	}
-	if userRow.Status != "active" {
-		t.Fatalf("user status = %q, want %q", userRow.Status, "active")
+	if got := rawStatus(userRow.RawJSON); got != "active" {
+		t.Fatalf("user status = %q, want %q", got, "active")
 	}
 	if userRow.AccountKind != registry.AccountKindHuman {
 		t.Fatalf("user account kind = %q, want %q", userRow.AccountKind, registry.AccountKindHuman)
@@ -90,8 +100,8 @@ func TestBuildGoogleWorkspaceAccountRowsMapsUsersAndGroups(t *testing.T) {
 	if serviceRow.AccountKind != registry.AccountKindService {
 		t.Fatalf("service account kind = %q, want %q", serviceRow.AccountKind, registry.AccountKindService)
 	}
-	if serviceRow.Status != "suspended" {
-		t.Fatalf("service status = %q, want %q", serviceRow.Status, "suspended")
+	if got := rawStatus(serviceRow.RawJSON); got != "suspended" {
+		t.Fatalf("service status = %q, want %q", got, "suspended")
 	}
 	if serviceRow.EntityCategory != registry.EntityCategoryUser {
 		t.Fatalf("service entity category = %q, want %q", serviceRow.EntityCategory, registry.EntityCategoryUser)
@@ -104,8 +114,8 @@ func TestBuildGoogleWorkspaceAccountRowsMapsUsersAndGroups(t *testing.T) {
 	if groupRow.AccountKind != registry.AccountKindUnknown {
 		t.Fatalf("group account kind = %q, want %q", groupRow.AccountKind, registry.AccountKindUnknown)
 	}
-	if groupRow.Status != "active" {
-		t.Fatalf("group status = %q, want %q", groupRow.Status, "active")
+	if got := rawStatus(groupRow.RawJSON); got != "active" {
+		t.Fatalf("group status = %q, want %q", got, "active")
 	}
 	if groupRow.EntityCategory != registry.EntityCategoryGroup {
 		t.Fatalf("group entity category = %q, want %q", groupRow.EntityCategory, registry.EntityCategoryGroup)
@@ -150,7 +160,7 @@ func TestBuildGoogleWorkspaceAdminRoleEntitlementsMapsAssignments(t *testing.T) 
 func TestBuildOAuthInventoryRowsMapsAssetsOwnersAndCredentials(t *testing.T) {
 	t.Parallel()
 
-	integration := NewGoogleWorkspaceIntegration(nil, "C0123", "example.com", true)
+	integration := NewGoogleWorkspaceIntegration(nil, "C0123", true)
 	grants := []WorkspaceOAuthTokenGrant{
 		{
 			UserKey:     "u-1",
@@ -384,7 +394,7 @@ func TestGoogleWorkspaceSyncDiscoveryUsesSeparateSignalWatermarks(t *testing.T) 
 		if err != nil {
 			t.Fatalf("StartSyncRunWithMode(next): %v", err)
 		}
-		integration := NewGoogleWorkspaceIntegration(client, "C0123", "example.com", true)
+		integration := NewGoogleWorkspaceIntegration(client, "C0123", true)
 		if err := integration.syncDiscovery(ctx, q, func(registry.Event) {}, nextRunID); err != nil {
 			t.Fatalf("syncDiscovery(): %v", err)
 		}
