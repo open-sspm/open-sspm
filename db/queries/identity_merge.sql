@@ -207,6 +207,44 @@ DO UPDATE SET
   updated_at = EXCLUDED.updated_at
 RETURNING *;
 
+-- name: UpsertLinkedAccountIdentityRelationships :execrows
+-- Match strings.TrimSpace for the blank check, but trim only ordinary spaces
+-- from nonblank values, as in UpsertAccountIdentityRelationship.
+WITH whitespace AS (
+  SELECT E'\u0009\u000a\u000b\u000c\u000d\u0020\u0085\u00a0\u1680' ||
+         E'\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a' ||
+         E'\u2028\u2029\u202f\u205f\u3000' AS chars
+)
+INSERT INTO account_identity_relationships (
+  account_id, identity_id, relationship_type, source_kind, source_name,
+  confidence, lifecycle_state, last_seen_at, updated_at
+)
+SELECT
+  a.id,
+  sqlc.arg(owner_identity_id)::bigint,
+  sqlc.arg(relationship_type)::text,
+  CASE WHEN btrim(a.source_kind, whitespace.chars) <> '' THEN trim(a.source_kind) END,
+  CASE WHEN btrim(a.source_name, whitespace.chars) <> '' THEN trim(a.source_name) END,
+  sqlc.arg(confidence)::int,
+  'active',
+  now(),
+  now()
+FROM accounts a
+JOIN identity_accounts ia ON ia.account_id = a.id
+CROSS JOIN whitespace
+WHERE ia.identity_id = sqlc.arg(principal_identity_id)::bigint
+  AND a.expired_at IS NULL
+  AND a.last_observed_run_id IS NOT NULL
+ORDER BY a.source_kind, a.source_name, a.external_id
+ON CONFLICT (account_id, identity_id, relationship_type)
+WHERE lifecycle_state = 'active'
+DO UPDATE SET
+  source_kind = COALESCE(EXCLUDED.source_kind, account_identity_relationships.source_kind),
+  source_name = COALESCE(EXCLUDED.source_name, account_identity_relationships.source_name),
+  confidence = EXCLUDED.confidence,
+  last_seen_at = EXCLUDED.last_seen_at,
+  updated_at = EXCLUDED.updated_at;
+
 -- name: ListAccountIdentityRelationships :many
 SELECT *
 FROM account_identity_relationships
