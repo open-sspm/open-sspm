@@ -132,6 +132,15 @@ func TestHandleOktaAccountsScopesToConfiguredSourceAndExcludesGroups(t *testing.
 			EntityCategory: "user",
 			RawJSON:        `{"status":"ACTIVE"}`,
 		})
+		unnamedID := insertCommandSearchAccount(t, ctx, pool, activeRunID, commandSearchAccountSeed{
+			SourceKind:     "okta",
+			SourceName:     "acme.okta.com",
+			ExternalID:     "00u-unnamed",
+			Status:         "SUSPENDED",
+			AccountKind:    "human",
+			EntityCategory: "user",
+			RawJSON:        `{}`,
+		})
 		insertCommandSearchAccount(t, ctx, pool, activeRunID, commandSearchAccountSeed{
 			SourceKind:     "okta",
 			SourceName:     "acme.okta.com",
@@ -163,6 +172,10 @@ func TestHandleOktaAccountsScopesToConfiguredSourceAndExcludesGroups(t *testing.
 		}
 		body := rec.Body.String()
 		assertContains(t, body, "Alice Active")
+		assertContains(t, body, "Account #"+fmt.Sprint(unnamedID))
+		assertContains(t, body, "00u-unnamed")
+		assertContains(t, body, "Suspended")
+		assertContains(t, body, "/accounts/okta/"+fmt.Sprint(unnamedID))
 		assertNotContains(t, body, "Engineering Group Leak")
 		assertNotContains(t, body, "Retired Tenant User")
 

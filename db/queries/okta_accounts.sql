@@ -30,7 +30,7 @@ WHERE
   );
 
 -- name: ListOktaAccountsPageByQueryAndState :many
-SELECT *
+SELECT id, email, display_name, external_id, status
 FROM accounts
 WHERE
   source_kind = 'okta'

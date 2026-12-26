@@ -7,7 +7,7 @@ import (
 
 type OktaAccountsViewData struct {
 	PaginatedListPageData
-	Users    []gen.Account
+	Users    []gen.ListOktaAccountsPageByQueryAndStateRow
 	Query    querystate.BasicListQuery
 	HasUsers bool
 }

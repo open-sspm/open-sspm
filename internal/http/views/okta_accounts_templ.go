@@ -14,7 +14,7 @@ import (
 	"github.com/open-sspm/open-sspm/internal/http/viewmodels"
 )
 
-func OktaAccountMobileRow(account gen.Account) templ.Component {
+func OktaAccountMobileRow(account gen.ListOktaAccountsPageByQueryAndStateRow) templ.Component {
 	return templruntime.GeneratedTemplate(func(templ_7745c5c3_Input templruntime.GeneratedComponentInput) (templ_7745c5c3_Err error) {
 		templ_7745c5c3_W, ctx := templ_7745c5c3_Input.Writer, templ_7745c5c3_Input.Context
 		if templ_7745c5c3_CtxErr := ctx.Err(); templ_7745c5c3_CtxErr != nil {
