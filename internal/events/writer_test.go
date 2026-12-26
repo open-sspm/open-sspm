@@ -95,6 +95,8 @@ func TestWriteEventInsertsOnceAndPreservesTargets(t *testing.T) {
 			t.Fatal("expected duplicate result to return original event id")
 		}
 
+		assertQueuedEvents(t, ctx, pool, first)
+
 		var eventCount, targetCount, duplicateCount int64
 		if err := pool.QueryRow(ctx, "SELECT count(*) FROM events").Scan(&eventCount); err != nil {
 			t.Fatalf("count events: %v", err)
@@ -166,6 +168,8 @@ func TestWriteEventConcurrentDuplicatesReturnOriginalEvent(t *testing.T) {
 			}
 		}
 
+		assertQueuedEvents(t, ctx, pool, results[0])
+
 		var eventCount, duplicateCount int64
 		if err := pool.QueryRow(ctx, "SELECT count(*) FROM events").Scan(&eventCount); err != nil {
 			t.Fatalf("count events: %v", err)
@@ -178,6 +182,108 @@ func TestWriteEventConcurrentDuplicatesReturnOriginalEvent(t *testing.T) {
 		}
 		if duplicateCount != writers-1 {
 			t.Fatalf("duplicate count = %d, want %d", duplicateCount, writers-1)
+		}
+	})
+}
+
+func assertQueuedEvents(t *testing.T, ctx context.Context, pool *pgxpool.Pool, want ...WriteResult) {
+	t.Helper()
+	var count int
+	if err := pool.QueryRow(ctx, "SELECT count(*) FROM event_evaluation_queue").Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	if count != len(want) {
+		t.Fatalf("queue size = %d, want %d", count, len(want))
+	}
+	for _, event := range want {
+		var queued bool
+		err := pool.QueryRow(ctx, `
+			SELECT q.status = 'queued' AND q.available_at = e.normalized_at AND q.updated_at = e.normalized_at
+			FROM event_evaluation_queue q
+			JOIN events e ON (e.received_at, e.id) = (q.event_received_at, q.event_id)
+			WHERE q.event_received_at = $1 AND q.event_id = $2`, event.ReceivedAt, event.EventID).Scan(&queued)
+		if err != nil || !queued {
+			t.Fatalf("event %s at %s queued with transaction timestamps = %t, err = %v", event.EventID, event.ReceivedAt, queued, err)
+		}
+	}
+}
+
+func writerRecord(key string) records.EventRecord {
+	return records.EventRecord{
+		Source:         records.SourceRef{Kind: "okta", Name: "example.okta.com"},
+		Channel:        "event_hook",
+		DedupeKeyValue: key,
+		EventType:      "user.lifecycle.create",
+		Category:       "identity",
+		Targets:        []records.TargetRef{{Kind: "user", ID: key}},
+		Raw:            map[string]any{"uuid": key},
+	}
+}
+
+func TestWriteEventsQueuesOnlyFreshEvents(t *testing.T) {
+	testdb.WithDatabase(t, testdb.Options{NamePrefix: "events_writer_mixed"}, func(ctx context.Context, pool *pgxpool.Pool, migrator *migrate.Migrate) {
+		testdb.MigrateUp(t, migrator)
+		writer := NewWriter(pool)
+		at := time.Now().UTC().Truncate(time.Microsecond)
+		previous, err := writer.WriteEvent(ctx, writerRecord("old"), WriteOptions{ReceivedAt: at.Add(-time.Hour)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		batch := []records.EventRecord{writerRecord("a"), writerRecord("old"), writerRecord("a"), writerRecord("b")}
+		got, err := writer.WriteEvents(ctx, batch, WriteOptions{ReceivedAt: at})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(got) != 4 || !got[0].Inserted || got[1].Inserted || got[2].Inserted || !got[3].Inserted {
+			t.Fatalf("expected fresh, duplicate, duplicate, fresh, got %+v", got)
+		}
+		if got[1].EventID != previous.EventID || !got[1].ReceivedAt.Equal(previous.ReceivedAt) ||
+			got[2].EventID != got[0].EventID || !got[2].ReceivedAt.Equal(got[0].ReceivedAt) || got[0].EventID == got[3].EventID {
+			t.Fatalf("unexpected event keys for mixed batch: %+v", got)
+		}
+		assertQueuedEvents(t, ctx, pool, previous, got[0], got[3])
+		var targets, duplicates int
+		err = pool.QueryRow(ctx, `
+			SELECT count(*), sum(d.duplicate_count)
+			FROM event_targets t JOIN event_dedupe_keys d USING (event_received_at, event_id)
+			WHERE t.target_id = d.dedupe_key`).Scan(&targets, &duplicates)
+		if err != nil || targets != 3 || duplicates != 2 {
+			t.Fatalf("matched targets = %d, duplicates = %d, want 3 and 2, err = %v", targets, duplicates, err)
+		}
+	})
+}
+
+func TestWriteEventsRollsBackOnTargetFailureAfterEnqueue(t *testing.T) {
+	testdb.WithDatabase(t, testdb.Options{NamePrefix: "events_writer_rollback"}, func(ctx context.Context, pool *pgxpool.Pool, migrator *migrate.Migrate) {
+		testdb.MigrateUp(t, migrator)
+		_, err := pool.Exec(ctx, `
+			CREATE FUNCTION reject_queued_target() RETURNS trigger LANGUAGE plpgsql AS $$
+			BEGIN
+				IF EXISTS (SELECT FROM event_evaluation_queue
+					WHERE event_received_at = NEW.event_received_at AND event_id = NEW.event_id) THEN
+					RAISE EXCEPTION 'target failed after enqueue';
+				END IF;
+				RETURN NEW;
+			END $$;
+			CREATE TRIGGER reject_queued_target BEFORE INSERT ON event_targets
+			FOR EACH ROW WHEN (NEW.target_id = 'fail') EXECUTE FUNCTION reject_queued_target();`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		writer := NewWriter(pool)
+		batch := []records.EventRecord{writerRecord("ok"), writerRecord("fail")}
+		for _, input := range [][]records.EventRecord{batch[1:], batch} {
+			_, err := writer.WriteEvents(ctx, input, WriteOptions{})
+			if err == nil || !strings.Contains(err.Error(), "target failed after enqueue") {
+				t.Fatalf("write %d events: expected target failure after enqueue, got %v", len(input), err)
+			}
+			var rows int
+			err = pool.QueryRow(ctx, `
+				SELECT (SELECT count(*) FROM event_dedupe_keys) + (SELECT count(*) FROM events)
+				     + (SELECT count(*) FROM event_targets) + (SELECT count(*) FROM event_evaluation_queue)`).Scan(&rows)
+			if err != nil || rows != 0 {
+				t.Fatalf("rows after rollback = %d, want 0, err = %v", rows, err)
+			}
 		}
 	})
 }

@@ -88,34 +88,6 @@ func (q *Queries) DeleteFinishedEventEvaluationQueueBefore(ctx context.Context, 
 	return result.RowsAffected(), nil
 }
 
-const enqueueEventEvaluationsBulk = `-- name: EnqueueEventEvaluationsBulk :exec
-INSERT INTO event_evaluation_queue (
-  event_received_at,
-  event_id,
-  status,
-  available_at,
-  updated_at
-)
-SELECT
-  ($1::timestamptz[])[i],
-  ($2::uuid[])[i],
-  'queued',
-  now(),
-  now()
-FROM generate_subscripts($2::uuid[], 1) AS s(i)
-ON CONFLICT (event_received_at, event_id) DO NOTHING
-`
-
-type EnqueueEventEvaluationsBulkParams struct {
-	EventReceivedAts []pgtype.Timestamptz `json:"event_received_ats"`
-	EventIds         []pgtype.UUID        `json:"event_ids"`
-}
-
-func (q *Queries) EnqueueEventEvaluationsBulk(ctx context.Context, arg EnqueueEventEvaluationsBulkParams) error {
-	_, err := q.db.Exec(ctx, enqueueEventEvaluationsBulk, arg.EventReceivedAts, arg.EventIds)
-	return err
-}
-
 const listEventsForEvaluationByKeys = `-- name: ListEventsForEvaluationByKeys :many
 WITH keys AS (
   SELECT
