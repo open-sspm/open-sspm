@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/labstack/echo/v5"
+	"github.com/labstack/echo/v5/middleware"
 	"github.com/open-sspm/open-sspm/internal/config"
 	"github.com/open-sspm/open-sspm/internal/connectors/configstore"
 	connregistry "github.com/open-sspm/open-sspm/internal/connectors/registry"
@@ -196,6 +197,52 @@ func (r stubConnectorHealthSyncRunner) RunOnce(context.Context) error {
 	return r.err
 }
 
+func TestHandleConnectorHealthLoadsNavigationOnlyForPages(t *testing.T) {
+	withCommandSearchTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, _ *gen.Queries, h *Handlers) {
+		upsertCommandSearchConnectorConfig(t, ctx, pool, configstore.KindGitHub, true, configstore.GitHubConfig{
+			Org: "acme", Token: "github-token",
+		})
+		h.Syncer = stubConnectorHealthSyncRunner{}
+		h.RulesetsCacheTTL = time.Minute
+		for _, tc := range []struct {
+			name, hx, boosted, target string
+			wantPage                  bool
+		}{
+			{"page", "", "", "", true},
+			{"target without HX request", "", "", "connector-health-panel", true},
+			{"panel", "true", "", "connector-health-panel", false},
+			{"boosted", "true", "true", "connector-health-panel", true},
+			{"other target", "true", "", "other", true},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				navAccessed := false
+				h.rulesetsCache.now = func() time.Time {
+					navAccessed = true
+					return time.Now()
+				}
+				c, rec := newTestContext(http.MethodGet, "/settings/connector-health")
+				c.Request().Header.Set("HX-Request", tc.hx)
+				c.Request().Header.Set("HX-Boosted", tc.boosted)
+				c.Request().Header.Set("HX-Target", tc.target)
+				c.Set(middleware.DefaultCSRFConfig.ContextKey, "health-csrf")
+				if err := h.HandleConnectorHealth(c); err != nil {
+					t.Fatal(err)
+				}
+				if rec.Code != http.StatusOK {
+					t.Fatalf("status = %d, want 200", rec.Code)
+				}
+				body := rec.Body.String()
+				assertContains(t, body, "GitHub has never synced")
+				assertContains(t, body, `name="csrf" value="health-csrf"`)
+				hasPage := strings.Contains(body, "Skip to main content")
+				if navAccessed != tc.wantPage || hasPage != tc.wantPage {
+					t.Fatalf("navigation accessed = %t, page rendered = %t, want both %t", navAccessed, hasPage, tc.wantPage)
+				}
+			})
+		}
+	})
+}
+
 func TestHandleConnectorHealthSyncHTMXReturnsPanelFragment(t *testing.T) {
 	withCommandSearchTestDatabase(t, func(ctx context.Context, _ *pgxpool.Pool, _ *gen.Queries, h *Handlers) {
 		upsertCommandSearchConnectorConfig(t, ctx, h.Pool, configstore.KindGitHub, true, configstore.GitHubConfig{
@@ -203,13 +250,15 @@ func TestHandleConnectorHealthSyncHTMXReturnsPanelFragment(t *testing.T) {
 			Token: "github-token",
 		})
 		h.Syncer = stubConnectorHealthSyncRunner{}
+		h.RulesetsCacheTTL = time.Minute
 
 		c, rec := newConnectorHealthSyncFormContext(url.Values{
 			"connector_kind": {configstore.KindGitHub},
 			"source_name":    {"acme"},
 		})
 		c.Request().Header.Set("HX-Request", "true")
-		c.Request().Header.Set("HX-Target", "connector-health-panel")
+		c.Request().AddCookie(&http.Cookie{Name: flashToastCookieName, Value: "old"})
+		c.Set(middleware.DefaultCSRFConfig.ContextKey, "health-csrf")
 
 		if err := h.HandleConnectorHealthSync(c); err != nil {
 			t.Fatalf("HandleConnectorHealthSync(): %v", err)
@@ -225,6 +274,13 @@ func TestHandleConnectorHealthSyncHTMXReturnsPanelFragment(t *testing.T) {
 			t.Fatalf("HX-Trigger = %q, want toast and connector-health event", trigger)
 		}
 		body := rec.Body.String()
+		assertContains(t, body, `name="csrf" value="health-csrf"`)
+		if len(h.rulesetsCache.entries) != 0 {
+			t.Fatal("sync fragment loaded navigation")
+		}
+		if cookies := rec.Result().Cookies(); len(cookies) != 1 || cookies[0].Name != flashToastCookieName || cookies[0].MaxAge >= 0 {
+			t.Fatal("expected the previous flash toast to be consumed")
+		}
 		if !strings.Contains(body, `id="connector-health-panel"`) {
 			t.Fatalf("body missing connector-health panel: %s", body)
 		}
