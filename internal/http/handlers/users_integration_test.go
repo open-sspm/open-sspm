@@ -129,6 +129,70 @@ func TestHandleOktaAccountShowReadsAssignmentsFromGenericEntitlements(t *testing
 	})
 }
 
+func TestOktaMembershipLabelsFilterAndPreserveLastName(t *testing.T) {
+	withCommandSearchTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, q *gen.Queries, _ *Handlers) {
+		runID := insertCommandSearchSyncRun(t, ctx, pool, "okta", "example.okta.com")
+		userID := insertCommandSearchAccount(t, ctx, pool, runID, commandSearchAccountSeed{
+			SourceKind: "okta", SourceName: "example.okta.com", ExternalID: "00u-alice",
+			AccountKind: "human", EntityCategory: "user", Status: "ACTIVE", RawJSON: "{}",
+		})
+		add := func(kind, resource, raw string) {
+			t.Helper()
+			insertDashboardEntitlement(t, ctx, pool, runID, userID, kind, resource, "member", raw)
+		}
+		add("group_membership", "group:eng", `{"attributes":{"target":{"display_name":"Old"}}}`)
+		add("\u00a0group_membership\t\u3000", "group:eng", `{"attributes":{"target":{"display_name":"Engineering"}}}`)
+		add("application_assignment", "0oa-payroll", "{}")
+		add("Group_Membership", "group:wrong-case", "{}")
+		add("group_membership", "group:expired", "{}")
+		add("group_membership", "group:unobserved", "{}")
+		if _, err := pool.Exec(ctx, "UPDATE entitlements SET expired_at=now(), expired_run_id=$1 WHERE resource='group:expired'", runID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pool.Exec(ctx, "UPDATE entitlements SET last_observed_run_id=NULL, last_observed_at=NULL WHERE resource='group:unobserved'"); err != nil {
+			t.Fatal(err)
+		}
+
+		rows, err := q.ListEntitlementLabelsForAccountIDs(ctx, gen.ListEntitlementLabelsForAccountIDsParams{
+			AccountIds: []int64{userID}, Kind: "group_membership",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		badges, names := oktaGroupBadgesFromEntitlements(rows)
+		if len(rows) != 2 || len(badges) != 1 || names["eng"] != "Engineering" {
+			t.Fatalf("want two live memberships and the last name, got %d rows and badges %+v", len(rows), badges)
+		}
+	})
+}
+
+func TestHandleDatadogUsersShowsUniqueSortedRoleLabels(t *testing.T) {
+	withCommandSearchTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, _ *gen.Queries, h *Handlers) {
+		upsertCommandSearchConnectorConfig(t, ctx, pool, configstore.KindDatadog, true, configstore.DatadogConfig{Site: "datadoghq.com", APIKey: "test-api", AppKey: "test-app"})
+		runID := insertCommandSearchSyncRun(t, ctx, pool, configstore.KindDatadog, "datadoghq.com")
+		userID := insertCommandSearchAccount(t, ctx, pool, runID, commandSearchAccountSeed{
+			SourceKind: configstore.KindDatadog, SourceName: "datadoghq.com", ExternalID: "alice",
+			AccountKind: "human", EntityCategory: "user", Status: "active", RawJSON: "{}",
+		})
+		add := func(kind, role, raw string) {
+			t.Helper()
+			insertDashboardEntitlement(t, ctx, pool, runID, userID, kind, "datadog_role:"+role, "member", raw)
+		}
+		add("datadog_role", "1", `{"role_name":"Viewer"}`)
+		add("\vdatadog_role\u202f", "2", `{"role_id":"Admin"}`)
+		add("datadog_role", "3", `{"role_name":" Viewer "}`)
+		add("DATADOG_ROLE", "4", `{"role_name":"Excluded"}`)
+
+		c, rec := newTestContext(http.MethodGet, "http://example.com/accounts/datadog")
+		if err := h.HandleDatadogUsers(c); err != nil {
+			t.Fatal(err)
+		}
+		assertContains(t, rec.Body.String(), "Admin, Viewer")
+		assertNotContains(t, rec.Body.String(), "Viewer, Viewer")
+		assertNotContains(t, rec.Body.String(), "Excluded")
+	})
+}
+
 func TestWorkspaceGroupCountsAndLabelAreScopedToLiveSource(t *testing.T) {
 	withCommandSearchTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, q *gen.Queries, _ *Handlers) {
 		for _, customer := range []string{"tenant-one", "tenant-two"} {

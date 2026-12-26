@@ -312,6 +312,51 @@ func (q *Queries) ListEntitlementAccessBySourceAndResourceRefPage(ctx context.Co
 	return items, nil
 }
 
+const listEntitlementLabelsForAccountIDs = `-- name: ListEntitlementLabelsForAccountIDs :many
+SELECT app_user_id AS account_id, resource, raw_json
+FROM entitlements
+WHERE app_user_id = ANY($1::bigint[])
+  AND expired_at IS NULL
+  AND last_observed_run_id IS NOT NULL
+  -- Match the case-sensitive strings.TrimSpace comparison for legacy kinds.
+  AND btrim(kind,
+    E' \t\n\r\f\013\u0085\u00A0\u1680\u2000\u2001\u2002\u2003\u2004' ||
+    E'\u2005\u2006\u2007\u2008\u2009\u200A\u2028\u2029\u202F\u205F\u3000'
+  ) = $2::text
+ORDER BY app_user_id, id
+`
+
+type ListEntitlementLabelsForAccountIDsParams struct {
+	AccountIds []int64 `json:"account_ids"`
+	Kind       string  `json:"kind"`
+}
+
+type ListEntitlementLabelsForAccountIDsRow struct {
+	AccountID int64  `json:"account_id"`
+	Resource  string `json:"resource"`
+	RawJson   []byte `json:"raw_json"`
+}
+
+func (q *Queries) ListEntitlementLabelsForAccountIDs(ctx context.Context, arg ListEntitlementLabelsForAccountIDsParams) ([]ListEntitlementLabelsForAccountIDsRow, error) {
+	rows, err := q.db.Query(ctx, listEntitlementLabelsForAccountIDs, arg.AccountIds, arg.Kind)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListEntitlementLabelsForAccountIDsRow
+	for rows.Next() {
+		var i ListEntitlementLabelsForAccountIDsRow
+		if err := rows.Scan(&i.AccountID, &i.Resource, &i.RawJson); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listEntitlementsForAccountIDs = `-- name: ListEntitlementsForAccountIDs :many
 SELECT
   id,

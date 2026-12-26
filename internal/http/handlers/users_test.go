@@ -9,18 +9,12 @@ import (
 func TestOktaGroupBadgesFromEntitlementsUsesGenericMemberships(t *testing.T) {
 	t.Parallel()
 
-	entitlements := []gen.ListEntitlementsForAccountIDsRow{
+	entitlements := []gen.ListEntitlementLabelsForAccountIDsRow{
 		{
-			Kind:     "group_membership",
 			Resource: "group:00g-eng",
 			RawJson:  []byte(`{"attributes":{"target":{"external_id":"00g-eng","display_name":"Engineering"}}}`),
 		},
 		{
-			Kind:     "application_assignment",
-			Resource: "0oa-payroll",
-		},
-		{
-			Kind:     "group_membership",
 			Resource: "group:00g-it",
 		},
 	}

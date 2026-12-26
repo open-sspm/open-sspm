@@ -114,7 +114,10 @@ func (h *Handlers) HandleOktaAccountShow(c *echo.Context) error {
 		return h.RenderPageNotFound(c)
 	}
 
-	entitlements, err := h.Q.ListEntitlementsForAccountIDs(ctx, []int64{user.ID})
+	entitlements, err := h.Q.ListEntitlementLabelsForAccountIDs(ctx, gen.ListEntitlementLabelsForAccountIDsParams{
+		AccountIds: []int64{user.ID},
+		Kind:       "group_membership",
+	})
 	if err != nil {
 		return h.RenderError(c, err)
 	}
@@ -226,7 +229,7 @@ func (h *Handlers) HandleOktaAccountShow(c *echo.Context) error {
 	return h.RenderComponent(c, views.OktaAccountShowPage(data))
 }
 
-func oktaGroupBadgesFromEntitlements(entitlements []gen.ListEntitlementsForAccountIDsRow) ([]viewmodels.OktaGroupBadge, map[string]string) {
+func oktaGroupBadgesFromEntitlements(entitlements []gen.ListEntitlementLabelsForAccountIDsRow) ([]viewmodels.OktaGroupBadge, map[string]string) {
 	groupNames := make(map[string]string)
 	for _, entitlement := range entitlements {
 		badge, ok := oktaGroupBadgeFromEntitlement(entitlement)
@@ -249,10 +252,7 @@ func oktaGroupBadgesFromEntitlements(entitlements []gen.ListEntitlementsForAccou
 	return badges, groupNames
 }
 
-func oktaGroupBadgeFromEntitlement(entitlement gen.ListEntitlementsForAccountIDsRow) (viewmodels.OktaGroupBadge, bool) {
-	if strings.TrimSpace(entitlement.Kind) != "group_membership" {
-		return viewmodels.OktaGroupBadge{}, false
-	}
+func oktaGroupBadgeFromEntitlement(entitlement gen.ListEntitlementLabelsForAccountIDsRow) (viewmodels.OktaGroupBadge, bool) {
 	externalID := oktaGroupExternalIDFromEntitlementResource(entitlement.Resource)
 	rawName, rawExternalID := oktaGroupDetailsFromEntitlementRaw(entitlement.RawJson)
 	if externalID == "" {
@@ -439,14 +439,14 @@ func (h *Handlers) HandleDatadogUsers(c *echo.Context) error {
 
 	rolesByAccountID := make(map[int64][]string)
 	if len(accountIDs) > 0 {
-		ents, err := h.Q.ListEntitlementsForAccountIDs(ctx, accountIDs)
+		ents, err := h.Q.ListEntitlementLabelsForAccountIDs(ctx, gen.ListEntitlementLabelsForAccountIDsParams{
+			AccountIds: accountIDs,
+			Kind:       "datadog_role",
+		})
 		if err != nil {
 			return h.RenderError(c, err)
 		}
 		for _, ent := range ents {
-			if strings.TrimSpace(ent.Kind) != "datadog_role" {
-				continue
-			}
 			label := strings.TrimSpace(identitydomain.DisplayResourceLabel(ent.Resource, ent.RawJson))
 			if label == "" {
 				continue
