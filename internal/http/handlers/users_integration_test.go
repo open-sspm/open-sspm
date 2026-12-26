@@ -209,12 +209,14 @@ func TestHandleDatadogUsersShowsUniqueSortedRoleLabels(t *testing.T) {
 		if rec.Code != http.StatusOK {
 			t.Fatalf("status = %d, want 200", rec.Code)
 		}
-		_, afterAlice, foundAlice := strings.Cut(rec.Body.String(), "Alice Avery")
-		alice, afterBob, foundBob := strings.Cut(afterAlice, "Bob Bailey")
-		if !foundAlice || !foundBob {
-			t.Fatal("expected both configured users in order")
+		// The newest user is first. Check both roles within the same list.
+		firstBob := strings.Index(rec.Body.String(), "Bob Bailey")
+		firstAlice := strings.Index(rec.Body.String(), "Alice Avery")
+		if firstBob < 0 || firstAlice <= firstBob {
+			t.Fatal("expected Bob before Alice in descending account ID order")
 		}
-		bob, _, _ := strings.Cut(afterBob, "Alice Avery")
+		bob := rec.Body.String()[firstBob:firstAlice]
+		alice, _, _ := strings.Cut(rec.Body.String()[firstAlice:], "Bob Bailey")
 		assertContains(t, alice, "Admin, Viewer")
 		assertNotContains(t, alice, "Observer")
 		assertContains(t, bob, "Observer")
