@@ -202,7 +202,7 @@ func (h *Handlers) PartialLayoutData(c *echo.Context, title string) viewmodels.L
 
 func (h *Handlers) listFindingsRulesetNavItems(ctx context.Context) ([]viewmodels.FindingsRulesetItem, error) {
 	return h.rulesetsCache.get("", h.RulesetsCacheTTL, func() ([]viewmodels.FindingsRulesetItem, error) {
-		rulesets, err := h.Q.ListRulesets(ctx)
+		rulesets, err := h.Q.ListRulesetNavItems(ctx)
 		if err != nil {
 			return nil, err
 		}

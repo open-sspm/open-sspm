@@ -342,6 +342,44 @@ func (q *Queries) ListRuleOverridesByRulesetAndScope(ctx context.Context, arg Li
 	return items, nil
 }
 
+const listRulesetNavItems = `-- name: ListRulesetNavItems :many
+SELECT key, name, connector_kind, status
+FROM rulesets
+ORDER BY key
+`
+
+type ListRulesetNavItemsRow struct {
+	Key           string      `json:"key"`
+	Name          string      `json:"name"`
+	ConnectorKind pgtype.Text `json:"connector_kind"`
+	Status        string      `json:"status"`
+}
+
+func (q *Queries) ListRulesetNavItems(ctx context.Context) ([]ListRulesetNavItemsRow, error) {
+	rows, err := q.db.Query(ctx, listRulesetNavItems)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListRulesetNavItemsRow
+	for rows.Next() {
+		var i ListRulesetNavItemsRow
+		if err := rows.Scan(
+			&i.Key,
+			&i.Name,
+			&i.ConnectorKind,
+			&i.Status,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listRulesets = `-- name: ListRulesets :many
 SELECT id, key, name, description, source, source_version, source_date, scope_kind, connector_kind, status, definition_hash, created_at, updated_at, definition_json
 FROM rulesets
