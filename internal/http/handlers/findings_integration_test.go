@@ -18,14 +18,20 @@ import (
 	"github.com/open-sspm/open-sspm/internal/http/viewmodels"
 )
 
-type rulesetOverrideReadCounter struct {
+type rulesetReadCounter struct {
 	gen.DBTX
-	reads int
+	total, overrides int
 }
 
-func (db *rulesetOverrideReadCounter) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
+func (db *rulesetReadCounter) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
+	db.total++
+	return db.DBTX.Query(ctx, sql, args...)
+}
+
+func (db *rulesetReadCounter) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
+	db.total++
 	if strings.Contains(sql, "-- name: GetRulesetOverride :one") {
-		db.reads++
+		db.overrides++
 	}
 	return db.DBTX.QueryRow(ctx, sql, args...)
 }
@@ -102,13 +108,22 @@ func TestHandleFindingsRulesetAggregatesAllConfiguredSources(t *testing.T) {
 		card.SetPathValues(echo.PathValues{{Name: "rulesetKey", Value: ruleset.Key}})
 		card.Request().Header.Set("HX-Request", "true")
 		card.Request().Header.Set("HX-Target", "rules-card")
-		counter := &rulesetOverrideReadCounter{DBTX: pool}
+		previous, redirect := newTestContext(http.MethodPost, "/")
+		setFlashToast(previous, viewmodels.ToastViewData{Title: "Saved"})
+		card.Request().AddCookie(redirect.Result().Cookies()[0])
+		counter := &rulesetReadCounter{DBTX: pool}
 		h.Q = gen.New(counter)
 		if err := h.HandleFindingsRuleset(card); err != nil {
 			t.Fatal(err)
 		}
-		if counter.reads != 0 {
-			t.Fatalf("rules-card read the shell override %d times", counter.reads)
+		if counter.overrides != 0 {
+			t.Fatalf("rules-card read the shell override %d times", counter.overrides)
+		}
+		if counter.total != 2 {
+			t.Fatalf("rules-card reads with caches disabled = %d, want only the ruleset and current rules", counter.total)
+		}
+		if hasSetCookie(rec, flashToastCookieName) {
+			t.Fatal("rules-card consumed a flash toast meant for the next page")
 		}
 		if rec.Code != http.StatusOK || rec.Header().Get("HX-Push-Url") != path+"?q=001-aggregate&status=pass" {
 			t.Fatalf("card status = %d, push URL = %q", rec.Code, rec.Header().Get("HX-Push-Url"))
@@ -140,13 +155,13 @@ func TestHandleFindingsRulesetShellOverride(t *testing.T) {
 		page, rec := newTestContext(http.MethodGet, path)
 		page.SetPathValues(params)
 		page.Request().Header.Set("HX-Target", "rules-card")
-		counter := &rulesetOverrideReadCounter{DBTX: pool}
+		counter := &rulesetReadCounter{DBTX: pool}
 		h.Q = gen.New(counter)
 		if err := h.HandleFindingsRuleset(page); err != nil {
 			t.Fatal(err)
 		}
-		if counter.reads != 1 {
-			t.Fatalf("full page override reads = %d, want 1", counter.reads)
+		if counter.overrides != 1 {
+			t.Fatalf("full page override reads = %d, want 1", counter.overrides)
 		}
 		if rec.Code != http.StatusOK || rec.Header().Get("HX-Push-Url") != "" {
 			t.Fatalf("page status = %d, push URL = %q", rec.Code, rec.Header().Get("HX-Push-Url"))
