@@ -896,8 +896,6 @@ func HumanizeIdentityStatus(status string) string {
 		return "Suspended"
 	case "deleted":
 		return "Deleted"
-	case "orphaned":
-		return "Orphaned"
 	case "unknown":
 		return "Unknown"
 	default:
@@ -978,7 +976,7 @@ func IdentityRowStateBadgeClass(state string) string {
 
 // identityShouldShowStatusInline decides when to expose the raw account status
 // next to the identity name. "active" is the dominant value on the page so we
-// suppress it; anything non-standard (suspended, deleted, orphaned, unknown)
+// suppress it; anything non-standard (suspended, deleted, unknown)
 // is worth surfacing inline since the Status column is no longer separate.
 func identityShouldShowStatusInline(status string) bool {
 	switch strings.ToLower(strings.TrimSpace(status)) {

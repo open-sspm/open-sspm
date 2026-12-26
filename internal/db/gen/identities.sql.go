@@ -708,8 +708,7 @@ ORDER BY
         WHEN 'active' THEN 0
         WHEN 'suspended' THEN 1
         WHEN 'deleted' THEN 2
-        WHEN 'orphaned' THEN 3
-        ELSE 4
+        ELSE 3
       END
   END ASC,
   CASE
@@ -720,8 +719,7 @@ ORDER BY
         WHEN 'active' THEN 0
         WHEN 'suspended' THEN 1
         WHEN 'deleted' THEN 2
-        WHEN 'orphaned' THEN 3
-        ELSE 4
+        ELSE 3
       END
   END DESC,
 

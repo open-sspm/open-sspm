@@ -116,13 +116,12 @@ export const wireSidebarToggle = (root = document) => {
   };
 
   const applyDesktopPreference = () => {
-    if (isMobileViewport()) return true;
-    if (desktopOpenPreference === null) return true;
-    if (isSidebarOpen() === desktopOpenPreference) return true;
-    if (!isSidebarComponentReady()) return false;
+    if (isMobileViewport()) return;
+    if (desktopOpenPreference === null) return;
+    if (isSidebarOpen() === desktopOpenPreference) return;
+    if (!isSidebarComponentReady()) return;
 
     dispatchSidebarEvent({ action: desktopOpenPreference ? "open" : "close" });
-    return true;
   };
 
   const initializeDesktopPersistence = () => {

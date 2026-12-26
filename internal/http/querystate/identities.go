@@ -206,8 +206,6 @@ func normalizeIdentityStatus(raw string) string {
 		return "suspended"
 	case "deleted":
 		return "deleted"
-	case "orphaned":
-		return "orphaned"
 	case "unknown":
 		return "unknown"
 	default:

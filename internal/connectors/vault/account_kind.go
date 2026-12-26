@@ -31,6 +31,7 @@ func vaultEntityAccountKind(entity Entity) string {
 	return registry.AccountKindUnknown
 }
 
+// vaultHasStrongHumanSignal assumes the caller already ruled out bot/service signals.
 func vaultHasStrongHumanSignal(entity Entity) bool {
 	if bestEntityEmail(entity) != "" {
 		return true

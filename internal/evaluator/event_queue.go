@@ -380,9 +380,6 @@ func newEventEvaluationClaim(q *gen.Queries, rows []gen.EventEvaluationQueue, cl
 }
 
 func (c *eventEvaluationClaim) RenewActive(ctx context.Context) error {
-	if c == nil {
-		return nil
-	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	ids := c.activeIDsLocked()
@@ -454,9 +451,6 @@ func (c *eventEvaluationClaim) ActiveCount() int {
 }
 
 func (c *eventEvaluationClaim) releaseLocked(id int64) {
-	if c == nil || id <= 0 {
-		return
-	}
 	delete(c.active, id)
 }
 
