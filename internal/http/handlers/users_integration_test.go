@@ -140,21 +140,38 @@ func TestWorkspaceGroupCountsAndLabelAreScopedToLiveSource(t *testing.T) {
 				})
 			}
 			seed("staff", "group")
+			seed("empty", "group")
 			for _, role := range []string{"owner", "manager", "member"} {
 				userID := seed(role, "user")
 				insertDashboardEntitlement(t, ctx, pool, runID, userID, "google_group_member", "google_group:staff", role, "{}")
+				if role == "owner" {
+					insertDashboardEntitlement(t, ctx, pool, runID, userID, "google_group_member", "google_group:staff", " OWNER ", "{}")
+				}
 				if role == "manager" && customer == "tenant-one" {
 					if _, err := pool.Exec(ctx, "UPDATE accounts SET expired_at=now(),expired_run_id=$2 WHERE id=$1", userID, runID); err != nil {
 						t.Fatal(err)
 					}
 				}
 			}
+			nestedID := seed("nested", "group")
+			insertDashboardEntitlement(t, ctx, pool, runID, nestedID, "google_group_member", "google_group:staff", "manager", "{}")
+			insertDashboardEntitlement(t, ctx, pool, runID, nestedID, "google_group_member", "google_group:staff", "MANAGER", "{}")
+			insertDashboardEntitlement(t, ctx, pool, runID, nestedID, "google_group_member", "google_group:empty", "owner", "{}")
+			if _, err := pool.Exec(ctx, "UPDATE entitlements SET expired_at=now(),expired_run_id=$2 WHERE app_user_id=$1 AND resource='google_group:empty'", nestedID, runID); err != nil {
+				t.Fatal(err)
+			}
 		}
-		rows, err := q.ListGoogleWorkspaceGroupMemberCountsByGroupExternalIDs(ctx, gen.ListGoogleWorkspaceGroupMemberCountsByGroupExternalIDsParams{
-			SourceName: "tenant-one", GroupExternalIds: []string{"staff"},
+		rows, err := q.ListGoogleWorkspaceGroupsPageBySourceAndQuery(ctx, gen.ListGoogleWorkspaceGroupsPageBySourceAndQueryParams{
+			SourceKind: configstore.KindGoogleWorkspace, SourceName: "tenant-one", PageLimit: 20,
 		})
-		if err != nil || len(rows) != 1 || rows[0].MemberCount != 2 || rows[0].ManagerCount != 0 || rows[0].OwnerCount != 1 {
-			t.Fatalf("expected only the two live members of tenant one, got %+v (%v)", rows, err)
+		if err != nil || len(rows) != 3 || rows[0].ExternalID != "empty" || rows[1].ExternalID != "nested" || rows[2].ExternalID != "staff" {
+			t.Fatalf("expected tenant one's groups in display order, got %+v (%v)", rows, err)
+		}
+		if empty := rows[0]; empty.MemberCount != 0 || empty.OwnerCount != 0 || empty.ManagerCount != 0 {
+			t.Fatalf("expected expired membership to be excluded, got %+v", empty)
+		}
+		if staff := rows[2]; staff.MemberCount != 3 || staff.ManagerCount != 1 || staff.OwnerCount != 1 {
+			t.Fatalf("expected tenant one's two live users and nested group counted once each, got %+v", staff)
 		}
 		label, err := q.GetGoogleWorkspaceGroupLabel(ctx, gen.GetGoogleWorkspaceGroupLabelParams{SourceName: "tenant-one", ExternalID: "staff"})
 		if err != nil || label != "tenant-one staff" {
