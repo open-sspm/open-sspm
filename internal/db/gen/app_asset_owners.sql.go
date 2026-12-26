@@ -7,6 +7,8 @@ package gen
 
 import (
 	"context"
+
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 const expireAppAssetOwnersNotSeenInRunBySource = `-- name: ExpireAppAssetOwnersNotSeenInRunBySource :execrows
@@ -76,6 +78,78 @@ func (q *Queries) ListAppAssetOwnersByAssetID(ctx context.Context, appAssetID in
 			&i.ExpiredRunID,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listCredentialAssetOwners = `-- name: ListCredentialAssetOwners :many
+SELECT
+  a.id AS asset_id,
+  a.display_name AS asset_display_name,
+  o.id AS owner_id,
+  o.owner_display_name,
+  o.owner_email,
+  o.owner_external_id
+FROM app_assets a
+LEFT JOIN app_asset_owners o
+  ON o.app_asset_id = a.id
+  AND o.expired_at IS NULL
+  AND o.last_observed_run_id IS NOT NULL
+WHERE a.source_kind = $1::text
+  AND a.source_name = $2::text
+  AND a.asset_kind = $3::text
+  AND a.external_id = $4::text
+  AND a.expired_at IS NULL
+  AND a.last_observed_run_id IS NOT NULL
+ORDER BY
+  lower(COALESCE(NULLIF(trim(o.owner_display_name), ''), NULLIF(trim(o.owner_email), ''), o.owner_external_id)) ASC,
+  o.id ASC
+`
+
+type ListCredentialAssetOwnersParams struct {
+	SourceKind string `json:"source_kind"`
+	SourceName string `json:"source_name"`
+	AssetKind  string `json:"asset_kind"`
+	ExternalID string `json:"external_id"`
+}
+
+type ListCredentialAssetOwnersRow struct {
+	AssetID          int64       `json:"asset_id"`
+	AssetDisplayName string      `json:"asset_display_name"`
+	OwnerID          pgtype.Int8 `json:"owner_id"`
+	OwnerDisplayName pgtype.Text `json:"owner_display_name"`
+	OwnerEmail       pgtype.Text `json:"owner_email"`
+	OwnerExternalID  pgtype.Text `json:"owner_external_id"`
+}
+
+func (q *Queries) ListCredentialAssetOwners(ctx context.Context, arg ListCredentialAssetOwnersParams) ([]ListCredentialAssetOwnersRow, error) {
+	rows, err := q.db.Query(ctx, listCredentialAssetOwners,
+		arg.SourceKind,
+		arg.SourceName,
+		arg.AssetKind,
+		arg.ExternalID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListCredentialAssetOwnersRow
+	for rows.Next() {
+		var i ListCredentialAssetOwnersRow
+		if err := rows.Scan(
+			&i.AssetID,
+			&i.AssetDisplayName,
+			&i.OwnerID,
+			&i.OwnerDisplayName,
+			&i.OwnerEmail,
+			&i.OwnerExternalID,
 		); err != nil {
 			return nil, err
 		}

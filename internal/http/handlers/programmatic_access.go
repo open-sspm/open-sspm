@@ -797,18 +797,6 @@ func (h *Handlers) HandleCredentialShow(c *echo.Context) error {
 	if err != nil {
 		return h.RenderError(c, err)
 	}
-	var assetHref string
-	var assetOwners []string
-	if asset.ID != 0 {
-		assetHref = "/app-assets/" + strconv.FormatInt(asset.ID, 10)
-		owners, err := h.Q.ListAppAssetOwnersByAssetID(ctx, asset.ID)
-		if err != nil {
-			return h.RenderError(c, err)
-		}
-		for _, owner := range owners {
-			assetOwners = append(assetOwners, assetOwnerName(owner))
-		}
-	}
 	displayName := strings.TrimSpace(credential.DisplayName)
 	if displayName == "" {
 		displayName = strings.TrimSpace(credential.ExternalID)
@@ -836,10 +824,10 @@ func (h *Handlers) HandleCredentialShow(c *echo.Context) error {
 			CreatedByHref:      linkResolver.Resolve(strings.TrimSpace(credential.SourceKind), strings.TrimSpace(credential.SourceName), credential.CreatedByExternalID, "", credential.CreatedByDisplayName),
 			ApprovedBy:         fallbackDash(registry.FirstNonEmptyTrimmed(credential.ApprovedByDisplayName, credential.ApprovedByExternalID)),
 			ApprovedByHref:     linkResolver.Resolve(strings.TrimSpace(credential.SourceKind), strings.TrimSpace(credential.SourceName), credential.ApprovedByExternalID, "", credential.ApprovedByDisplayName),
-			AssetHref:          assetHref,
-			AssetName:          strings.TrimSpace(asset.DisplayName),
-			AssetOwners:        assetOwners,
-			LikelyOwners:       isGoogleConnectedApp(asset.SourceKind, asset.AssetKind),
+			AssetHref:          asset.Href,
+			AssetName:          asset.Name,
+			AssetOwners:        asset.Owners,
+			LikelyOwners:       asset.LikelyOwners,
 		},
 		ScopeJSON:    prettyProgrammaticJSON(credential.ScopeJson),
 		AuditEvents:  eventItems,
@@ -1473,20 +1461,46 @@ func assetOwnerName(owner gen.AppAssetOwner) string {
 	return "—"
 }
 
-func (h *Handlers) credentialAsset(ctx context.Context, sourceKind, sourceName, assetRefKind, assetRefExternalID string) (gen.AppAsset, error) {
+type credentialAssetDetails struct {
+	Href         string
+	Name         string
+	Owners       []string
+	LikelyOwners bool
+}
+
+func (h *Handlers) credentialAsset(ctx context.Context, sourceKind, sourceName, assetRefKind, assetRefExternalID string) (credentialAssetDetails, error) {
 	assetKind, assetExternalID, ok := credentialAssetLookupKeyValues(assetRefKind, assetRefExternalID)
 	if !ok {
-		return gen.AppAsset{}, nil
+		return credentialAssetDetails{}, nil
 	}
 
-	asset, err := h.Q.GetAppAssetBySourceAndKindAndExternalID(ctx, gen.GetAppAssetBySourceAndKindAndExternalIDParams{
+	rows, err := h.Q.ListCredentialAssetOwners(ctx, gen.ListCredentialAssetOwnersParams{
 		SourceKind: strings.TrimSpace(sourceKind),
 		SourceName: strings.TrimSpace(sourceName),
 		AssetKind:  assetKind,
 		ExternalID: assetExternalID,
 	})
-	if errors.Is(err, pgx.ErrNoRows) {
-		return gen.AppAsset{}, nil
+	if err != nil || len(rows) == 0 {
+		return credentialAssetDetails{}, err
 	}
-	return asset, err
+
+	asset := credentialAssetDetails{
+		Name:         strings.TrimSpace(rows[0].AssetDisplayName),
+		LikelyOwners: isGoogleConnectedApp(sourceKind, assetKind),
+	}
+	if rows[0].AssetID == 0 {
+		return asset, nil
+	}
+	asset.Href = "/app-assets/" + strconv.FormatInt(rows[0].AssetID, 10)
+	for _, row := range rows {
+		if !row.OwnerID.Valid {
+			continue
+		}
+		asset.Owners = append(asset.Owners, assetOwnerName(gen.AppAssetOwner{
+			OwnerDisplayName: row.OwnerDisplayName.String,
+			OwnerEmail:       row.OwnerEmail.String,
+			OwnerExternalID:  row.OwnerExternalID.String,
+		}))
+	}
+	return asset, nil
 }
