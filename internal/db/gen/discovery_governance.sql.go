@@ -59,90 +59,6 @@ func (q *Queries) GetSaaSAppReplacementCandidateByID(ctx context.Context, id int
 	return i, err
 }
 
-const insertSaaSAppReviewDecisionIfChanged = `-- name: InsertSaaSAppReviewDecisionIfChanged :execrows
-INSERT INTO saas_app_review_decisions (
-  saas_app_id,
-  owner_identity_id,
-  review_owner_identity_id,
-  review_disposition,
-  ticket_ref,
-  notes,
-  follow_up_due_date,
-  replacement_saas_app_id,
-  changed_by_auth_user_id,
-  changed_at
-)
-SELECT
-  $1::bigint,
-  $2::bigint,
-  $3::bigint,
-  $4::text,
-  $5::text,
-  $6::text,
-  $7::date,
-  $8::bigint,
-  $9::bigint,
-  now()
-WHERE NOT EXISTS (
-  SELECT 1
-  FROM (
-    SELECT
-      d.owner_identity_id,
-      d.review_owner_identity_id,
-      d.review_disposition,
-      d.ticket_ref,
-      d.notes,
-      d.follow_up_due_date,
-      d.replacement_saas_app_id,
-      d.changed_by_auth_user_id
-    FROM saas_app_review_decisions d
-    WHERE d.saas_app_id = $1::bigint
-    ORDER BY d.changed_at DESC, d.id DESC
-    LIMIT 1
-  ) latest
-  WHERE latest.owner_identity_id IS NOT DISTINCT FROM $2::bigint
-    AND latest.review_owner_identity_id IS NOT DISTINCT FROM $3::bigint
-    AND latest.review_disposition = $4::text
-    AND latest.ticket_ref = $5::text
-    AND latest.notes = $6::text
-    AND latest.follow_up_due_date IS NOT DISTINCT FROM $7::date
-    AND latest.replacement_saas_app_id IS NOT DISTINCT FROM $8::bigint
-    AND latest.changed_by_auth_user_id IS NOT DISTINCT FROM $9::bigint
-)
-`
-
-type InsertSaaSAppReviewDecisionIfChangedParams struct {
-	SaasAppID             int64       `json:"saas_app_id"`
-	OwnerIdentityID       pgtype.Int8 `json:"owner_identity_id"`
-	ReviewOwnerIdentityID pgtype.Int8 `json:"review_owner_identity_id"`
-	ReviewDisposition     string      `json:"review_disposition"`
-	TicketRef             string      `json:"ticket_ref"`
-	Notes                 string      `json:"notes"`
-	FollowUpDueDate       pgtype.Date `json:"follow_up_due_date"`
-	ReplacementSaasAppID  pgtype.Int8 `json:"replacement_saas_app_id"`
-	ChangedByAuthUserID   pgtype.Int8 `json:"changed_by_auth_user_id"`
-}
-
-// Call after LockSaaSAppForGovernanceUpdate in the same transaction. The
-// per-app row lock serializes this latest-decision comparison.
-func (q *Queries) InsertSaaSAppReviewDecisionIfChanged(ctx context.Context, arg InsertSaaSAppReviewDecisionIfChangedParams) (int64, error) {
-	result, err := q.db.Exec(ctx, insertSaaSAppReviewDecisionIfChanged,
-		arg.SaasAppID,
-		arg.OwnerIdentityID,
-		arg.ReviewOwnerIdentityID,
-		arg.ReviewDisposition,
-		arg.TicketRef,
-		arg.Notes,
-		arg.FollowUpDueDate,
-		arg.ReplacementSaasAppID,
-		arg.ChangedByAuthUserID,
-	)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
-}
-
 const listSaaSAppReviewDecisionsBySaaSAppID = `-- name: ListSaaSAppReviewDecisionsBySaaSAppID :many
 SELECT
   d.id::bigint AS id,
@@ -244,6 +160,149 @@ func (q *Queries) LockSaaSAppForGovernanceUpdate(ctx context.Context, saasAppID 
 	return id, err
 }
 
+const saveSaaSAppReviewGovernance = `-- name: SaveSaaSAppReviewGovernance :execrows
+WITH saved AS (
+  INSERT INTO governance_subject_overrides (
+    subject_kind,
+    subject_id,
+    governance_state,
+    owner_identity_id,
+    ticket_ref,
+    notes,
+    review_disposition,
+    review_owner_identity_id,
+    follow_up_due_date,
+    replacement_saas_app_id,
+    updated_by_auth_user_id,
+    updated_at
+  )
+  VALUES (
+    'saas_app',
+    $1::bigint,
+    CASE $2::text
+      WHEN 'under_review' THEN 'in_review'
+      WHEN 'sanctioned' THEN 'approved'
+      WHEN 'tolerated' THEN 'approved'
+      WHEN 'replace' THEN 'action_required'
+      ELSE 'unreviewed'
+    END,
+    $3::bigint,
+    $4::text,
+    $5::text,
+    $2::text,
+    $6::bigint,
+    $7::date,
+    $8::bigint,
+    $9::bigint,
+    now()
+  )
+  ON CONFLICT (subject_kind, subject_id) DO UPDATE SET
+    governance_state = EXCLUDED.governance_state,
+    owner_identity_id = EXCLUDED.owner_identity_id,
+    ticket_ref = EXCLUDED.ticket_ref,
+    notes = EXCLUDED.notes,
+    review_disposition = EXCLUDED.review_disposition,
+    review_owner_identity_id = EXCLUDED.review_owner_identity_id,
+    follow_up_due_date = EXCLUDED.follow_up_due_date,
+    replacement_saas_app_id = EXCLUDED.replacement_saas_app_id,
+    updated_by_auth_user_id = EXCLUDED.updated_by_auth_user_id,
+    updated_at = now()
+  RETURNING
+    subject_id,
+    owner_identity_id,
+    review_owner_identity_id,
+    review_disposition,
+    ticket_ref,
+    notes,
+    follow_up_due_date,
+    replacement_saas_app_id,
+    updated_by_auth_user_id
+)
+INSERT INTO saas_app_review_decisions (
+  saas_app_id,
+  owner_identity_id,
+  review_owner_identity_id,
+  review_disposition,
+  ticket_ref,
+  notes,
+  follow_up_due_date,
+  replacement_saas_app_id,
+  changed_by_auth_user_id,
+  changed_at
+)
+SELECT
+  saved.subject_id,
+  saved.owner_identity_id,
+  saved.review_owner_identity_id,
+  saved.review_disposition,
+  saved.ticket_ref,
+  saved.notes,
+  saved.follow_up_due_date,
+  saved.replacement_saas_app_id,
+  saved.updated_by_auth_user_id,
+  now()
+FROM saved
+WHERE NOT EXISTS (
+  SELECT 1
+  FROM (
+    SELECT
+      d.owner_identity_id,
+      d.review_owner_identity_id,
+      d.review_disposition,
+      d.ticket_ref,
+      d.notes,
+      d.follow_up_due_date,
+      d.replacement_saas_app_id,
+      d.changed_by_auth_user_id
+    FROM saas_app_review_decisions d
+    WHERE d.saas_app_id = saved.subject_id
+    ORDER BY d.changed_at DESC, d.id DESC
+    LIMIT 1
+  ) latest
+  WHERE latest.owner_identity_id IS NOT DISTINCT FROM saved.owner_identity_id
+    AND latest.review_owner_identity_id IS NOT DISTINCT FROM saved.review_owner_identity_id
+    AND latest.review_disposition = saved.review_disposition
+    AND latest.ticket_ref = saved.ticket_ref
+    AND latest.notes = saved.notes
+    AND latest.follow_up_due_date IS NOT DISTINCT FROM saved.follow_up_due_date
+    AND latest.replacement_saas_app_id IS NOT DISTINCT FROM saved.replacement_saas_app_id
+    AND latest.changed_by_auth_user_id IS NOT DISTINCT FROM saved.updated_by_auth_user_id
+)
+`
+
+type SaveSaaSAppReviewGovernanceParams struct {
+	SaasAppID             int64       `json:"saas_app_id"`
+	ReviewDisposition     string      `json:"review_disposition"`
+	OwnerIdentityID       pgtype.Int8 `json:"owner_identity_id"`
+	TicketRef             string      `json:"ticket_ref"`
+	Notes                 string      `json:"notes"`
+	ReviewOwnerIdentityID pgtype.Int8 `json:"review_owner_identity_id"`
+	FollowUpDueDate       pgtype.Date `json:"follow_up_due_date"`
+	ReplacementSaasAppID  pgtype.Int8 `json:"replacement_saas_app_id"`
+	UpdatedByAuthUserID   pgtype.Int8 `json:"updated_by_auth_user_id"`
+}
+
+// LockSaaSAppForGovernanceUpdate must run in a prior statement in this
+// transaction so the comparison sees the previous lock holder's decision.
+// The row count reports new history entries, even though we always save.
+func (q *Queries) SaveSaaSAppReviewGovernance(ctx context.Context, arg SaveSaaSAppReviewGovernanceParams) (int64, error) {
+	result, err := q.db.Exec(ctx, saveSaaSAppReviewGovernance,
+		arg.SaasAppID,
+		arg.ReviewDisposition,
+		arg.OwnerIdentityID,
+		arg.TicketRef,
+		arg.Notes,
+		arg.ReviewOwnerIdentityID,
+		arg.FollowUpDueDate,
+		arg.ReplacementSaasAppID,
+		arg.UpdatedByAuthUserID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const searchManagedReplacementSaaSApps = `-- name: SearchManagedReplacementSaaSApps :many
 SELECT
   pr.id::bigint AS id,
@@ -335,97 +394,4 @@ func (q *Queries) SearchManagedReplacementSaaSApps(ctx context.Context, arg Sear
 		return nil, err
 	}
 	return items, nil
-}
-
-const upsertSaaSAppReviewGovernance = `-- name: UpsertSaaSAppReviewGovernance :one
-INSERT INTO governance_subject_overrides (
-  subject_kind,
-  subject_id,
-  governance_state,
-  owner_identity_id,
-  ticket_ref,
-  notes,
-  review_disposition,
-  review_owner_identity_id,
-  follow_up_due_date,
-  replacement_saas_app_id,
-  updated_by_auth_user_id,
-  updated_at
-)
-VALUES (
-  'saas_app',
-  $1::bigint,
-  CASE $2::text
-    WHEN 'under_review' THEN 'in_review'
-    WHEN 'sanctioned' THEN 'approved'
-    WHEN 'tolerated' THEN 'approved'
-    WHEN 'replace' THEN 'action_required'
-    ELSE 'unreviewed'
-  END,
-  $3::bigint,
-  $4::text,
-  $5::text,
-  $2::text,
-  $6::bigint,
-  $7::date,
-  $8::bigint,
-  $9::bigint,
-  now()
-)
-ON CONFLICT (subject_kind, subject_id) DO UPDATE SET
-  governance_state = EXCLUDED.governance_state,
-  owner_identity_id = EXCLUDED.owner_identity_id,
-  ticket_ref = EXCLUDED.ticket_ref,
-  notes = EXCLUDED.notes,
-  review_disposition = EXCLUDED.review_disposition,
-  review_owner_identity_id = EXCLUDED.review_owner_identity_id,
-  follow_up_due_date = EXCLUDED.follow_up_due_date,
-  replacement_saas_app_id = EXCLUDED.replacement_saas_app_id,
-  updated_by_auth_user_id = EXCLUDED.updated_by_auth_user_id,
-  updated_at = now()
-RETURNING subject_kind, subject_id, governance_state, owner_identity_id, business_criticality, data_classification, ticket_ref, notes, updated_by_auth_user_id, updated_at, review_disposition, review_owner_identity_id, follow_up_due_date, replacement_saas_app_id
-`
-
-type UpsertSaaSAppReviewGovernanceParams struct {
-	SaasAppID             int64       `json:"saas_app_id"`
-	ReviewDisposition     string      `json:"review_disposition"`
-	OwnerIdentityID       pgtype.Int8 `json:"owner_identity_id"`
-	TicketRef             string      `json:"ticket_ref"`
-	Notes                 string      `json:"notes"`
-	ReviewOwnerIdentityID pgtype.Int8 `json:"review_owner_identity_id"`
-	FollowUpDueDate       pgtype.Date `json:"follow_up_due_date"`
-	ReplacementSaasAppID  pgtype.Int8 `json:"replacement_saas_app_id"`
-	UpdatedByAuthUserID   pgtype.Int8 `json:"updated_by_auth_user_id"`
-}
-
-func (q *Queries) UpsertSaaSAppReviewGovernance(ctx context.Context, arg UpsertSaaSAppReviewGovernanceParams) (GovernanceSubjectOverride, error) {
-	row := q.db.QueryRow(ctx, upsertSaaSAppReviewGovernance,
-		arg.SaasAppID,
-		arg.ReviewDisposition,
-		arg.OwnerIdentityID,
-		arg.TicketRef,
-		arg.Notes,
-		arg.ReviewOwnerIdentityID,
-		arg.FollowUpDueDate,
-		arg.ReplacementSaasAppID,
-		arg.UpdatedByAuthUserID,
-	)
-	var i GovernanceSubjectOverride
-	err := row.Scan(
-		&i.SubjectKind,
-		&i.SubjectID,
-		&i.GovernanceState,
-		&i.OwnerIdentityID,
-		&i.BusinessCriticality,
-		&i.DataClassification,
-		&i.TicketRef,
-		&i.Notes,
-		&i.UpdatedByAuthUserID,
-		&i.UpdatedAt,
-		&i.ReviewDisposition,
-		&i.ReviewOwnerIdentityID,
-		&i.FollowUpDueDate,
-		&i.ReplacementSaasAppID,
-	)
-	return i, err
 }

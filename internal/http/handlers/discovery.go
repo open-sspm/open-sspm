@@ -407,7 +407,7 @@ func (h *Handlers) persistDiscoveryGovernanceUpdate(ctx context.Context, appID i
 			return err
 		}
 
-		if _, err := qtx.UpsertSaaSAppReviewGovernance(ctx, gen.UpsertSaaSAppReviewGovernanceParams{
+		if _, err := qtx.SaveSaaSAppReviewGovernance(ctx, gen.SaveSaaSAppReviewGovernanceParams{
 			SaasAppID:             appID,
 			OwnerIdentityID:       identityRefs.ownerIdentityID,
 			TicketRef:             form.ticketRefInput,
@@ -417,20 +417,6 @@ func (h *Handlers) persistDiscoveryGovernanceUpdate(ctx context.Context, appID i
 			FollowUpDueDate:       validated.followUpDueDate,
 			ReplacementSaasAppID:  validated.replacementRef,
 			UpdatedByAuthUserID:   authUserID,
-		}); err != nil {
-			return err
-		}
-
-		if _, err := qtx.InsertSaaSAppReviewDecisionIfChanged(ctx, gen.InsertSaaSAppReviewDecisionIfChangedParams{
-			SaasAppID:             appID,
-			OwnerIdentityID:       identityRefs.ownerIdentityID,
-			ReviewOwnerIdentityID: identityRefs.reviewOwnerIdentityID,
-			ReviewDisposition:     form.reviewDispositionInput,
-			TicketRef:             form.ticketRefInput,
-			Notes:                 form.notesInput,
-			FollowUpDueDate:       validated.followUpDueDate,
-			ReplacementSaasAppID:  validated.replacementRef,
-			ChangedByAuthUserID:   authUserID,
 		}); err != nil {
 			return err
 		}
