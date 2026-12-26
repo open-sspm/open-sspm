@@ -54,6 +54,23 @@ WHERE ia.identity_id = $1
   AND a.last_observed_run_id IS NOT NULL
 ORDER BY a.source_kind, a.source_name, a.external_id;
 
+-- name: ListLinkedAccountsWithGrantCountsForIdentity :many
+SELECT
+  sqlc.embed(a),
+  (
+    SELECT count(*)
+    FROM entitlements e
+    WHERE e.app_user_id = a.id
+      AND e.expired_at IS NULL
+      AND e.last_observed_run_id IS NOT NULL
+  )::bigint AS grant_count
+FROM accounts a
+JOIN identity_accounts ia ON ia.account_id = a.id
+WHERE ia.identity_id = $1
+  AND a.expired_at IS NULL
+  AND a.last_observed_run_id IS NOT NULL
+ORDER BY a.source_kind, a.source_name, a.external_id;
+
 -- name: ListAccountsMissingIdentityLinkPageByConfiguredSources :many
 -- Cursor-paginated. Pass 0 for the first page; subsequent calls pass the max
 -- a.id from the previous page so the loop makes forward progress even if a

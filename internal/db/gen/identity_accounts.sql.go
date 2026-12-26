@@ -596,6 +596,72 @@ func (q *Queries) ListLinkedAccountsForIdentity(ctx context.Context, identityID 
 	return items, nil
 }
 
+const listLinkedAccountsWithGrantCountsForIdentity = `-- name: ListLinkedAccountsWithGrantCountsForIdentity :many
+SELECT
+  a.id, a.source_kind, a.source_name, a.external_id, a.email, a.display_name, a.raw_json, a.created_at, a.updated_at, a.last_login_at, a.last_login_ip, a.last_login_region, a.seen_in_run_id, a.seen_at, a.last_observed_run_id, a.last_observed_at, a.expired_at, a.expired_run_id, a.status, a.account_kind, a.entity_category,
+  (
+    SELECT count(*)
+    FROM entitlements e
+    WHERE e.app_user_id = a.id
+      AND e.expired_at IS NULL
+      AND e.last_observed_run_id IS NOT NULL
+  )::bigint AS grant_count
+FROM accounts a
+JOIN identity_accounts ia ON ia.account_id = a.id
+WHERE ia.identity_id = $1
+  AND a.expired_at IS NULL
+  AND a.last_observed_run_id IS NOT NULL
+ORDER BY a.source_kind, a.source_name, a.external_id
+`
+
+type ListLinkedAccountsWithGrantCountsForIdentityRow struct {
+	Account    Account `json:"account"`
+	GrantCount int64   `json:"grant_count"`
+}
+
+func (q *Queries) ListLinkedAccountsWithGrantCountsForIdentity(ctx context.Context, identityID int64) ([]ListLinkedAccountsWithGrantCountsForIdentityRow, error) {
+	rows, err := q.db.Query(ctx, listLinkedAccountsWithGrantCountsForIdentity, identityID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListLinkedAccountsWithGrantCountsForIdentityRow
+	for rows.Next() {
+		var i ListLinkedAccountsWithGrantCountsForIdentityRow
+		if err := rows.Scan(
+			&i.Account.ID,
+			&i.Account.SourceKind,
+			&i.Account.SourceName,
+			&i.Account.ExternalID,
+			&i.Account.Email,
+			&i.Account.DisplayName,
+			&i.Account.RawJson,
+			&i.Account.CreatedAt,
+			&i.Account.UpdatedAt,
+			&i.Account.LastLoginAt,
+			&i.Account.LastLoginIp,
+			&i.Account.LastLoginRegion,
+			&i.Account.SeenInRunID,
+			&i.Account.SeenAt,
+			&i.Account.LastObservedRunID,
+			&i.Account.LastObservedAt,
+			&i.Account.ExpiredAt,
+			&i.Account.ExpiredRunID,
+			&i.Account.Status,
+			&i.Account.AccountKind,
+			&i.Account.EntityCategory,
+			&i.GrantCount,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listManualLinkTargets = `-- name: ListManualLinkTargets :many
 WITH sources AS (
   SELECT k.kind, n.name
