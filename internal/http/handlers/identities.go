@@ -477,8 +477,6 @@ func (h *Handlers) HandleIdentityShow(c *echo.Context) error {
 	}
 	configuredSourceKinds, configuredSourceNames := configuredIdentitySourcePairsFromView(stateView)
 	var (
-		redirect           gen.IdentityMergeRedirect
-		hasRedirect        bool
 		summary            gen.GetIdentitySummaryByIDRow
 		summaryNotFound    bool
 		identityEmails     []gen.IdentityEmail
@@ -488,18 +486,6 @@ func (h *Handlers) HandleIdentityShow(c *echo.Context) error {
 		acctsPrefetched    bool
 	)
 	gInit, gInitCtx := errgroup.WithContext(ctx)
-	gInit.Go(func() error {
-		r, err := h.Q.GetIdentityMergeRedirect(gInitCtx, id)
-		if err == nil {
-			redirect = r
-			hasRedirect = true
-			return nil
-		}
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil
-		}
-		return err
-	})
 	gInit.Go(func() error {
 		s, err := h.Q.GetIdentitySummaryByID(gInitCtx, gen.GetIdentitySummaryByIDParams{
 			ID:                    id,
@@ -553,8 +539,8 @@ func (h *Handlers) HandleIdentityShow(c *echo.Context) error {
 	if err := gInit.Wait(); err != nil {
 		return h.RenderError(c, err)
 	}
-	if hasRedirect {
-		return c.Redirect(http.StatusSeeOther, "/identities/"+strconv.FormatInt(redirect.TargetIdentityID, 10))
+	if summary.RedirectTargetID.Valid {
+		return c.Redirect(http.StatusSeeOther, "/identities/"+strconv.FormatInt(summary.RedirectTargetID.Int64, 10))
 	}
 	if summaryNotFound {
 		return h.RenderPageNotFound(c)
