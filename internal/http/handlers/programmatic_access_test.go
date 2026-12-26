@@ -205,3 +205,17 @@ func TestCredentialAssetLookupKey(t *testing.T) {
 		})
 	}
 }
+
+func TestSortAssetCredentialsBreaksNormalizedNameTiesByID(t *testing.T) {
+	rows := []gen.ListCredentialArtifactsForAssetRefRow{
+		{ID: 1, DisplayName: "Zebra"},
+		{ID: 3, DisplayName: " ALPHA "},
+		{ID: 2, DisplayName: "alpha"},
+	}
+	sortAssetCredentials(rows)
+	for i, id := range []int64{2, 3, 1} {
+		if rows[i].ID != id {
+			t.Errorf("credential %d has ID %d, want %d", i, rows[i].ID, id)
+		}
+	}
+}

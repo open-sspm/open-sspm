@@ -607,6 +607,27 @@ ORDER BY
   COALESCE(ca.expires_at_source, 'infinity'::timestamptz) ASC,
   ca.id ASC;
 
+-- name: ListCredentialArtifactsForAssetRefs :many
+-- Unordered. The asset detail handler sorts by normalized display name and ID.
+SELECT
+  ca.*,
+  COALESCE(risk.risk_level, 'low')::text AS risk_level
+FROM credential_artifacts ca
+LEFT JOIN credential_artifact_risk_read_models risk
+  ON risk.credential_artifact_id = ca.id
+WHERE ca.source_kind = sqlc.arg(source_kind)::text
+  AND ca.source_name = sqlc.arg(source_name)::text
+  AND ca.expired_at IS NULL
+  AND ca.last_observed_run_id IS NOT NULL
+  AND EXISTS (
+    SELECT 1
+    FROM unnest(sqlc.arg(asset_ref_kinds)::text[]) WITH ORDINALITY AS k(asset_ref_kind, ord)
+    JOIN unnest(sqlc.arg(asset_ref_external_ids)::text[]) WITH ORDINALITY AS e(asset_ref_external_id, ord)
+      USING (ord)
+    WHERE k.asset_ref_kind = ca.asset_ref_kind
+      AND e.asset_ref_external_id = ca.asset_ref_external_id
+  );
+
 -- name: GetCredentialArtifactByID :one
 SELECT
   ca.*,
