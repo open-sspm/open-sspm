@@ -109,9 +109,14 @@ func (h *Handlers) HandleResourceShow(c *echo.Context) error {
 	}
 
 	title := ConnectorDisplayName(sourceKind) + " resource"
-	layout, _, err := h.LayoutData(ctx, c, title)
-	if err != nil {
-		return h.RenderError(c, err)
+	var layout viewmodels.LayoutData
+	if renderFrame || renderResults {
+		layout = h.PartialLayoutData(c, title)
+	} else {
+		layout, _, err = h.LayoutData(ctx, c, title)
+		if err != nil {
+			return h.RenderError(c, err)
+		}
 	}
 
 	resourceKindLabel := humanizeResourceKind(resourceKind)
