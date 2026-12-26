@@ -179,3 +179,33 @@ func TestSyncProgrammaticAccessFailsWhenDatasetUnavailable(t *testing.T) {
 		t.Fatalf("syncProgrammaticAccess() error kind = %q, want %q", syncErr.kind, registry.SyncErrorKindAPI)
 	}
 }
+
+func TestResolveGitHubMemberEmailFallsThroughEmptySCIMEmail(t *testing.T) {
+	t.Parallel()
+
+	external := map[string]githubExternalIdentity{
+		"alice": {
+			scimUserName: "alice-scim",
+			scimEmail:    "alice.scim@example.com",
+			userEmail:    "alice.gh@example.com",
+		},
+		"bob": {
+			nameID: "bob@example.com",
+		},
+	}
+	scimByLogin := map[string]SCIMUser{
+		// Matched by login, but has no email and non-email username -> PreferredEmail() is "".
+		"alice": {UserName: "alice-non-email", GitHubLogin: "alice"},
+		"bob":   {UserName: "bob-non-email", GitHubLogin: "bob"},
+	}
+	scimByUserName := map[string]SCIMUser{
+		"alice-scim": {UserName: "alice-scim", Emails: []SCIMEmail{{Value: "alice.from.username@example.com", Primary: true}}},
+	}
+
+	if got := resolveGitHubMemberEmail("alice", true, external, scimByLogin, scimByUserName); got != "alice.from.username@example.com" {
+		t.Fatalf("resolveGitHubMemberEmail(alice) = %q, want fallthrough to scimByUserName email", got)
+	}
+	if got := resolveGitHubMemberEmail("bob", true, external, scimByLogin, scimByUserName); got != "bob@example.com" {
+		t.Fatalf("resolveGitHubMemberEmail(bob) = %q, want fallthrough to SAML nameID email", got)
+	}
+}

@@ -3,13 +3,17 @@ package sync
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/golang-migrate/migrate/v4"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/open-sspm/open-sspm/internal/connectors/configstore"
 	"github.com/open-sspm/open-sspm/internal/connectors/registry"
 	"github.com/open-sspm/open-sspm/internal/db/gen"
 	"github.com/open-sspm/open-sspm/internal/identity"
+	"github.com/open-sspm/open-sspm/internal/testdb"
 )
 
 type orchestratorTestLock struct {
@@ -211,4 +215,91 @@ func TestRunGlobalComplianceEvaluations_StrictSkipGuard(t *testing.T) {
 			}
 		})
 	}
+}
+
+type capturingMetricsProvider struct {
+	gotKinds []string
+	gotNames []string
+}
+
+func (p *capturingMetricsProvider) FetchMetrics(_ context.Context, _ *gen.Queries, _ string, configuredKinds, configuredNames []string) (registry.ConnectorMetrics, error) {
+	p.gotKinds = append([]string(nil), configuredKinds...)
+	p.gotNames = append([]string(nil), configuredNames...)
+	return registry.ConnectorMetrics{Total: 1, Anchored: 1}, nil
+}
+
+type orchestratorMetricsTestDef struct {
+	kind       string
+	sourceName string
+	provider   registry.MetricsProvider
+}
+
+func (d orchestratorMetricsTestDef) Kind() string                              { return d.kind }
+func (d orchestratorMetricsTestDef) DisplayName() string                       { return d.kind }
+func (d orchestratorMetricsTestDef) Role() registry.IntegrationRole            { return registry.RoleApp }
+func (d orchestratorMetricsTestDef) DecodeConfig([]byte) (any, error)          { return d.sourceName, nil }
+func (d orchestratorMetricsTestDef) ValidateConfig(any) error                  { return nil }
+func (d orchestratorMetricsTestDef) IsConfigured(any) bool                     { return d.sourceName != "" }
+func (d orchestratorMetricsTestDef) SourceName(any) string                     { return d.sourceName }
+func (d orchestratorMetricsTestDef) MetricsProvider() registry.MetricsProvider { return d.provider }
+func (d orchestratorMetricsTestDef) NewIntegration(any) (registry.Integration, error) {
+	return nil, nil
+}
+
+func TestOrchestrator_MetricsFetchUsesAllConfiguredSourcesFromRegistry(t *testing.T) {
+	testdb.WithDatabase(t, testdb.Options{NamePrefix: "orch_metrics_cfg"}, func(ctx context.Context, pool *pgxpool.Pool, migrator *migrate.Migrate) {
+		testdb.MigrateUp(t, migrator)
+
+		// Configure both Okta (enabled) and GitHub (enabled) in connector_configs, plus Datadog (disabled).
+		for _, row := range []struct {
+			kind    string
+			enabled bool
+		}{
+			{configstore.KindOkta, true},
+			{configstore.KindGitHub, true},
+			{configstore.KindDatadog, false},
+		} {
+			if _, err := pool.Exec(ctx, `
+				INSERT INTO connector_configs (kind, enabled, config, updated_at)
+				VALUES ($1, $2, '{}'::jsonb, now())
+				ON CONFLICT (kind) DO UPDATE SET enabled = EXCLUDED.enabled, config = EXCLUDED.config
+			`, row.kind, row.enabled); err != nil {
+				t.Fatalf("seed connector_configs(%s): %v", row.kind, err)
+			}
+		}
+
+		ghProvider := &capturingMetricsProvider{}
+		reg := registry.NewRegistry()
+		_ = reg.Register(orchestratorMetricsTestDef{kind: configstore.KindOkta, sourceName: "acme.okta.com"})
+		_ = reg.Register(orchestratorMetricsTestDef{kind: configstore.KindGitHub, sourceName: "acme", provider: ghProvider})
+		_ = reg.Register(orchestratorMetricsTestDef{kind: configstore.KindDatadog, sourceName: "datadoghq.com"})
+
+		orch := NewOrchestrator(pool, reg)
+		orch.SetLockManager(orchestratorTestLockManager{})
+		orch.SetRunMode(registry.RunModeFull)
+		orch.identityFn = func(context.Context, *gen.Queries, []string, []string) (identity.Stats, error) {
+			return identity.Stats{}, nil
+		}
+		orch.globalEvalFn = func(context.Context, *gen.Queries, *pgxpool.Pool, string, bool, func(registry.Event)) error {
+			return nil
+		}
+
+		// Run ONLY GitHub in this sync execution; metrics fetch must still see Okta as configured.
+		if err := orch.AddIntegration(&orchestratorCountingIntegration{
+			kind: configstore.KindGitHub,
+			name: "acme",
+			role: registry.RoleApp,
+		}); err != nil {
+			t.Fatalf("AddIntegration(): %v", err)
+		}
+		if err := orch.RunOnce(ctx); err != nil {
+			t.Fatalf("RunOnce(): %v", err)
+		}
+
+		wantKinds := []string{"okta", "github"}
+		wantNames := []string{"acme.okta.com", "acme"}
+		if !slices.Equal(ghProvider.gotKinds, wantKinds) || !slices.Equal(ghProvider.gotNames, wantNames) {
+			t.Fatalf("FetchMetrics configured sources = (%v, %v), want (%v, %v)", ghProvider.gotKinds, ghProvider.gotNames, wantKinds, wantNames)
+		}
+	})
 }

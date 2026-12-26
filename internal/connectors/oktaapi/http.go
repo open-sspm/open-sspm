@@ -19,7 +19,7 @@ const (
 	defaultRequestTimeout = 120 * time.Second
 	maxRateLimitRetries   = 4
 	defaultRateLimitBase  = 500 * time.Millisecond
-	maxRateLimitBackoff   = 30 * time.Second
+	maxRateLimitBackoff   = 60 * time.Second
 )
 
 var defaultHTTPClient = &http.Client{Timeout: defaultRequestTimeout}
@@ -129,11 +129,13 @@ func getBody(ctx context.Context, reqURL, token string) ([]byte, string, error) 
 			return nil, "", readErr
 		}
 		if resp.StatusCode == http.StatusTooManyRequests && attempt < maxRateLimitRetries {
-			delay := rateLimitRetryDelay(resp, attempt, time.Now())
-			if !timing.SleepContext(ctx, delay) {
-				return nil, "", ctx.Err()
+			delay, shouldRetry := rateLimitRetryDelay(resp, attempt, time.Now())
+			if shouldRetry {
+				if !timing.SleepContext(ctx, delay) {
+					return nil, "", ctx.Err()
+				}
+				continue
 			}
-			continue
 		}
 		if resp.StatusCode >= 300 {
 			return nil, "", &APIError{
@@ -146,27 +148,40 @@ func getBody(ctx context.Context, reqURL, token string) ([]byte, string, error) 
 	}
 }
 
-func rateLimitRetryDelay(resp *http.Response, attempt int, now time.Time) time.Duration {
+func rateLimitRetryDelay(resp *http.Response, attempt int, now time.Time) (time.Duration, bool) {
 	if resp != nil {
 		if raw := strings.TrimSpace(resp.Header.Get("Retry-After")); raw != "" {
-			if secs, err := strconv.Atoi(raw); err == nil && secs > 0 {
-				return min(time.Duration(secs)*time.Second, maxRateLimitBackoff)
+			if secs, err := strconv.Atoi(raw); err == nil {
+				if secs <= 0 {
+					return 0, true
+				}
+				d := time.Duration(secs) * time.Second
+				if d > maxRateLimitBackoff {
+					return 0, false
+				}
+				return d, true
 			}
 			if until, err := http.ParseTime(raw); err == nil {
 				if d := until.Sub(now); d > 0 {
-					return min(d, maxRateLimitBackoff)
+					if d > maxRateLimitBackoff {
+						return 0, false
+					}
+					return d, true
 				}
 			}
 		}
 		if raw := strings.TrimSpace(resp.Header.Get("X-Rate-Limit-Reset")); raw != "" {
 			if resetUnix, err := strconv.ParseInt(raw, 10, 64); err == nil {
 				if d := time.Unix(resetUnix, 0).Sub(now); d > 0 {
-					return min(d, maxRateLimitBackoff)
+					if d > maxRateLimitBackoff {
+						return 0, false
+					}
+					return d, true
 				}
 			}
 		}
 	}
-	return timing.ExponentialBackoff(attempt+1, defaultRateLimitBase, maxRateLimitBackoff)
+	return timing.ExponentialBackoff(attempt+1, defaultRateLimitBase, maxRateLimitBackoff), true
 }
 
 func ErrorSummaryFromBody(body []byte) string {

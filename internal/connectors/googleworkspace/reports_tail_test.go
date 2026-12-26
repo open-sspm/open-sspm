@@ -46,6 +46,42 @@ func TestGoogleWorkspaceActivityOutcome(t *testing.T) {
 			}
 		})
 	}
+
+	// Multi-event activities evaluate all events rather than only the first event.
+	challengeThenSuccess := WorkspaceActivity{
+		Events: []WorkspaceActivityEvent{
+			{Name: "login_verification", Type: "login"},
+			{Name: "login_success", Type: "login"},
+		},
+	}
+	if got := googleWorkspaceActivityOutcome(challengeThenSuccess); got != records.OutcomeSuccess {
+		t.Fatalf("challenge+success outcome = %q, want %q", got, records.OutcomeSuccess)
+	}
+	successThenSuspicious := WorkspaceActivity{
+		Events: []WorkspaceActivityEvent{
+			{Name: "login_success", Type: "login"},
+			{Name: "suspicious_login", Type: "login"},
+		},
+	}
+	if got := googleWorkspaceActivityOutcome(successThenSuspicious); got != records.OutcomeFailure {
+		t.Fatalf("success+suspicious outcome = %q, want %q", got, records.OutcomeFailure)
+	}
+
+	// Multi-event targets pair each event's client ID with its own app name.
+	var multiTarget WorkspaceActivity
+	if err := json.Unmarshal([]byte(`{
+		"actor":{"email":"alice@example.com","profileId":"u-1"},
+		"events":[
+			{"name":"authorize","parameters":[{"name":"client_id","value":"client-a"},{"name":"app_name","value":"App Alpha"}]},
+			{"name":"authorize","parameters":[{"name":"client_id","value":"client-b"},{"name":"app_name","value":"App Beta"}]}
+		]
+	}`), &multiTarget); err != nil {
+		t.Fatalf("unmarshal multiTarget: %v", err)
+	}
+	targets := googleWorkspaceActivityTargets(multiTarget)
+	if len(targets) != 3 || targets[1].ID != "client-a" || targets[1].Name != "App Alpha" || targets[2].ID != "client-b" || targets[2].Name != "App Beta" {
+		t.Fatalf("multi-event targets = %+v, want actor + client-a/App Alpha + client-b/App Beta", targets)
+	}
 }
 
 func withGoogleWorkspaceReportsTailDB(t *testing.T, namePrefix string, fn func(ctx context.Context, pool *pgxpool.Pool, q *gen.Queries, sourceName string, runID int64, occurredAt time.Time)) {

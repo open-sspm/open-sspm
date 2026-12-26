@@ -847,10 +847,6 @@ func (i *GoogleWorkspaceIntegration) normalizeDiscovery(loginActivities, tokenAc
 	return sources, events
 }
 
-func discoverySourceFromActivity(activity WorkspaceActivity) (string, string, string) {
-	return discoverySourceFromParamLookup(activity.ParameterValues)
-}
-
 func discoverySourceFromActivityEvent(event WorkspaceActivityEvent) (string, string, string) {
 	return discoverySourceFromParamLookup(event.ParameterValues)
 }

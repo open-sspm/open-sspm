@@ -25,6 +25,19 @@ func TestDemoSeedContractsHandleDuplicateOwnerIdentityEmails(t *testing.T) {
 		if ownerIdentityID == 0 {
 			t.Fatalf("owner_identity_id for azure-reference-ops-portal = 0, want non-zero")
 		}
+
+		// Ensure migration 000086 active_credential_artifacts_v resolves all seeded GitHub asset names.
+		var totalGitHubCreds, blankGitHubAssetNames int64
+		if err := pool.QueryRow(ctx, `
+			SELECT count(*), count(*) FILTER (WHERE asset_name = '')
+			FROM active_credential_artifacts_v
+			WHERE source_kind = 'github'
+		`).Scan(&totalGitHubCreds, &blankGitHubAssetNames); err != nil {
+			t.Fatalf("query demo github credentials asset names: %v", err)
+		}
+		if totalGitHubCreds == 0 || blankGitHubAssetNames != 0 {
+			t.Fatalf("demo github active_credential_artifacts_v = (total=%d blank_asset_name=%d), want >0 total and 0 blank", totalGitHubCreds, blankGitHubAssetNames)
+		}
 	})
 }
 

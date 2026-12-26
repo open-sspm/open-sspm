@@ -9,7 +9,9 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/open-sspm/open-sspm/internal/db/gen"
+	"github.com/open-sspm/open-sspm/internal/metrics"
 	"github.com/open-sspm/open-sspm/internal/testdb"
+	"github.com/prometheus/client_golang/prometheus/testutil"
 )
 
 func TestWriteRowsZeroTimeDoesNotClobberFirstSeenAt(t *testing.T) {
@@ -59,6 +61,28 @@ func TestWriteRowsZeroTimeDoesNotClobberFirstSeenAt(t *testing.T) {
 			if !firstSeen.Valid || !firstSeen.Time.UTC().Equal(wantFirst) {
 				t.Fatalf("saas_apps[%s].first_seen_at = %+v, want %v", key, firstSeen, wantFirst)
 			}
+		}
+	})
+}
+
+func TestDiscoveryRefreshMetricsPreservesGaugesOnQueryError(t *testing.T) {
+	testdb.WithDatabase(t, testdb.Options{NamePrefix: "discovery_metrics_err"}, func(ctx context.Context, pool *pgxpool.Pool, migrator *migrate.Migrate) {
+		testdb.MigrateUp(t, migrator)
+
+		metrics.DiscoveryAppsTotal.WithLabelValues("managed").Set(7)
+		metrics.DiscoveryHotspotsTotal.WithLabelValues("high").Set(3)
+
+		canceledCtx, cancel := context.WithCancel(ctx)
+		cancel()
+
+		if err := RefreshMetrics(canceledCtx, gen.New(pool), time.Now()); err == nil {
+			t.Fatal("RefreshMetrics(canceled) err = nil, want error")
+		}
+		if got := testutil.ToFloat64(metrics.DiscoveryAppsTotal.WithLabelValues("managed")); got != 7 {
+			t.Fatalf("DiscoveryAppsTotal[managed] = %v, want preserved 7", got)
+		}
+		if got := testutil.ToFloat64(metrics.DiscoveryHotspotsTotal.WithLabelValues("high")); got != 3 {
+			t.Fatalf("DiscoveryHotspotsTotal[high] = %v, want preserved 3", got)
 		}
 	})
 }

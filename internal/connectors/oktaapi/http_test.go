@@ -2,6 +2,7 @@ package oktaapi
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
@@ -24,7 +25,7 @@ func TestGetJSONRetries429AndSucceeds(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		n := attempts.Add(1)
 		if n == 1 {
-			w.Header().Set("X-Rate-Limit-Reset", "0")
+			w.Header().Set("Retry-After", "0")
 			w.WriteHeader(http.StatusTooManyRequests)
 			_, _ = w.Write([]byte(`{"errorSummary":"too many requests"}`))
 			return
@@ -52,24 +53,49 @@ func TestGetJSONRetries429AndSucceeds(t *testing.T) {
 	}
 }
 
+func TestGetJSONStopsRetryingWhenRetryAfterExceedsCap(t *testing.T) {
+	t.Parallel()
+
+	var attempts atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		attempts.Add(1)
+		w.Header().Set("Retry-After", "180")
+		w.WriteHeader(http.StatusTooManyRequests)
+		_, _ = w.Write([]byte(`{"errorSummary":"rate limit exceeded"}`))
+	}))
+	t.Cleanup(srv.Close)
+
+	type item struct {
+		ID string `json:"id"`
+	}
+	_, err := GetJSON[item](context.Background(), srv.URL, "token-1", "/api/v1/test")
+	var apiErr *APIError
+	if !errors.As(err, &apiErr) || apiErr.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("GetJSON(Retry-After: 180) err = %v, want 429 APIError", err)
+	}
+	if got := attempts.Load(); got != 1 {
+		t.Fatalf("attempts = %d, want 1 (must not hammer server before Retry-After)", got)
+	}
+}
+
 func TestRateLimitRetryDelayRespectsHeadersAndCap(t *testing.T) {
 	t.Parallel()
 
 	now := time.Date(2026, time.May, 1, 12, 0, 0, 0, time.UTC)
 
-	respRetryAfter := &http.Response{Header: http.Header{"Retry-After": []string{"5"}}}
-	if got := rateLimitRetryDelay(respRetryAfter, 0, now); got != 5*time.Second {
-		t.Fatalf("Retry-After 5s delay = %v, want 5s", got)
+	respRetryAfter := &http.Response{Header: http.Header{"Retry-After": []string{"45"}}}
+	if got, ok := rateLimitRetryDelay(respRetryAfter, 0, now); !ok || got != 45*time.Second {
+		t.Fatalf("Retry-After 45s = (%v, %v), want (45s, true)", got, ok)
 	}
 
-	respHuge := &http.Response{Header: http.Header{"Retry-After": []string{"999"}}}
-	if got := rateLimitRetryDelay(respHuge, 0, now); got != maxRateLimitBackoff {
-		t.Fatalf("Retry-After cap delay = %v, want %v", got, maxRateLimitBackoff)
+	respHuge := &http.Response{Header: http.Header{"Retry-After": []string{"180"}}}
+	if _, ok := rateLimitRetryDelay(respHuge, 0, now); ok {
+		t.Fatalf("Retry-After 180s should stop retrying (ok=false)")
 	}
 
 	respReset := &http.Response{Header: http.Header{"X-Rate-Limit-Reset": []string{"1777636807"}}}
 	wantReset := time.Unix(1777636807, 0).Sub(now)
-	if got := rateLimitRetryDelay(respReset, 0, now); got != wantReset {
-		t.Fatalf("X-Rate-Limit-Reset delay = %v, want %v", got, wantReset)
+	if got, ok := rateLimitRetryDelay(respReset, 0, now); !ok || got != wantReset {
+		t.Fatalf("X-Rate-Limit-Reset = (%v, %v), want (%v, true)", got, ok, wantReset)
 	}
 }

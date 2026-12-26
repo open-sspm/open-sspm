@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"bytes"
+	"errors"
 	"net/http"
 
 	"github.com/labstack/echo/v5"
@@ -16,7 +17,10 @@ func renderPlainForbidden(c *echo.Context) error {
 }
 
 func (h *Handlers) RenderForbidden(c *echo.Context) error {
-	if c == nil || c.Request() == nil {
+	if c == nil {
+		return errors.New("render forbidden: nil context")
+	}
+	if c.Request() == nil {
 		return renderPlainForbidden(c)
 	}
 	addVary(c, echo.HeaderAccept, "HX-Request", "HX-Boosted")

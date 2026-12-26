@@ -209,7 +209,10 @@ func (o *Orchestrator) RunOnce(ctx context.Context) error {
 	resolveConfiguredMetricSources := func() ([]string, []string) {
 		configuredMetricsOnce.Do(func() {
 			if o.registry != nil && o.q != nil {
-				if states, loadErr := o.registry.LoadStates(ctx, o.q); loadErr == nil {
+				states, loadErr := o.registry.LoadStates(ctx, o.q)
+				if loadErr != nil {
+					slog.Warn("failed to load configured connector states for metrics; falling back to run integrations", "err", loadErr)
+				} else {
 					configuredMetricKinds, configuredMetricNames = registry.ConfiguredSourcePairs(states)
 				}
 			}

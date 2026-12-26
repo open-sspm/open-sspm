@@ -181,3 +181,187 @@ func writeQueuedTestEvent(t *testing.T, ctx context.Context, pool *pgxpool.Pool,
 	}
 	return res
 }
+
+type failingRowSignalSink struct {
+	onSignal func(ctx context.Context, signal EventSignal) (bool, error)
+}
+
+func (s failingRowSignalSink) WriteEventSignal(ctx context.Context, signal EventSignal) (bool, error) {
+	return s.onSignal(ctx, signal)
+}
+
+func TestEventEvaluationClaimPreservesActiveIDsOnError(t *testing.T) {
+	testdb.WithDatabase(t, testdb.Options{NamePrefix: "event_eval_claim_err"}, func(ctx context.Context, pool *pgxpool.Pool, migrator *migrate.Migrate) {
+		testdb.MigrateUp(t, migrator)
+
+		writeQueuedTestEvent(t, ctx, pool, "evt-claim-err", "app.oauth2.signon", "discovery.oauth_grant")
+		q := gen.New(pool)
+		rows, err := q.ClaimEventEvaluations(ctx, gen.ClaimEventEvaluationsParams{
+			ClaimedBy:    "test",
+			LeaseSeconds: 30,
+			LimitRows:    10,
+		})
+		if err != nil || len(rows) != 1 {
+			t.Fatalf("ClaimEventEvaluations() = (%d, %v), want 1", len(rows), err)
+		}
+		claim := newEventEvaluationClaim(q, rows, "test", 30*time.Second)
+
+		canceledCtx, cancel := context.WithCancel(ctx)
+		cancel()
+
+		if _, err := claim.MarkProcessedBulk(canceledCtx, []int64{rows[0].ID}); err == nil {
+			t.Fatal("MarkProcessedBulk(canceled) err = nil, want error")
+		}
+		if claim.ActiveCount() != 1 {
+			t.Fatalf("ActiveCount after MarkProcessedBulk error = %d, want 1", claim.ActiveCount())
+		}
+		if _, err := claim.MarkDead(canceledCtx, rows[0].ID, "boom"); err == nil {
+			t.Fatal("MarkDead(canceled) err = nil, want error")
+		}
+		if claim.ActiveCount() != 1 {
+			t.Fatalf("ActiveCount after MarkDead error = %d, want 1", claim.ActiveCount())
+		}
+		if _, err := claim.MarkRetry(canceledCtx, rows[0].ID, time.Now().Add(time.Minute), "boom"); err == nil {
+			t.Fatal("MarkRetry(canceled) err = nil, want error")
+		}
+		if claim.ActiveCount() != 1 {
+			t.Fatalf("ActiveCount after MarkRetry error = %d, want 1", claim.ActiveCount())
+		}
+	})
+}
+
+func TestEventQueueProcessorLeaseLossDuringFailedRowDoesNotFlushProcessedRows(t *testing.T) {
+	testdb.WithDatabase(t, testdb.Options{NamePrefix: "event_eval_lease_fail"}, func(ctx context.Context, pool *pgxpool.Pool, migrator *migrate.Migrate) {
+		testdb.MigrateUp(t, migrator)
+
+		// Seed two events: row 1 succeeds (queued in processedIDs), row 2 triggers
+		// lease loss on the heartbeat and then fails evaluation so recordFailedRow
+		// runs after processCtx has been canceled with errEventEvaluationLeaseLost.
+		ev1 := writeQueuedTestEvent(t, ctx, pool, "evt-ok-first", "app.oauth2.signon", "discovery.oauth_grant")
+		ev2 := writeQueuedTestEvent(t, ctx, pool, "evt-fail-second", "app.oauth2.signon", "discovery.oauth_grant")
+
+		evaluator, err := NewEventEvaluator([]EventRule{{
+			ID:       "event.test",
+			Severity: SeverityLow,
+			Title:    "Test event",
+			Match: func(in EventInput) (bool, error) {
+				if in.ProviderEventID == "evt-fail-second" {
+					// Steal row 2's lease while leaving row 1's lease intact so heartbeat
+					// sees partial lease loss and cancels processCtx with errEventEvaluationLeaseLost.
+					if _, err := pool.Exec(ctx, `
+						UPDATE event_evaluation_queue
+						SET claimed_by = 'other-worker'
+						WHERE event_received_at = $1 AND event_id = $2
+					`, ev2.ReceivedAt, ev2.EventID); err != nil {
+						return false, err
+					}
+					// Wait for the 500ms heartbeat tick (for a 1s lease) to detect lease loss.
+					time.Sleep(800 * time.Millisecond)
+					return false, errors.New("row 2 evaluation failed after lease loss")
+				}
+				return true, nil
+			},
+		}})
+		if err != nil {
+			t.Fatalf("NewEventEvaluator() err = %v", err)
+		}
+
+		// Use non-batch per-row sink so row 1 enters processedIDs before row 2 evaluates.
+		processor, err := NewEventQueueProcessor(gen.New(pool), EventQueueProcessorConfig{
+			ClaimedBy:  "worker-a",
+			Lease:      time.Second,
+			Evaluator:  evaluator,
+			SignalSink: failingRowSignalSink{onSignal: func(context.Context, EventSignal) (bool, error) { return true, nil }},
+		})
+		if err != nil {
+			t.Fatalf("NewEventQueueProcessor() err = %v", err)
+		}
+
+		result, err := processor.ProcessQueued(ctx, 10)
+		if err != nil {
+			t.Fatalf("ProcessQueued() err = %v, want nil on lease-loss stop", err)
+		}
+		if result.Processed != 0 || result.LeaseLost != 2 {
+			t.Fatalf("result = %+v, want Processed=0 LeaseLost=2 (must not flush row 1 after lease loss)", result)
+		}
+
+		// Verify row 1 was NOT marked processed in DB after lease loss.
+		var status1 string
+		if err := pool.QueryRow(ctx, `
+			SELECT status FROM event_evaluation_queue
+			WHERE event_received_at = $1 AND event_id = $2
+		`, ev1.ReceivedAt, ev1.EventID).Scan(&status1); err != nil {
+			t.Fatalf("load row 1 status: %v", err)
+		}
+		if status1 == "processed" {
+			t.Fatalf("row 1 status = %q, want not processed after lease loss", status1)
+		}
+	})
+}
+
+func TestEventQueueProcessorFlushPartialCountsPartialLeaseLoss(t *testing.T) {
+	testdb.WithDatabase(t, testdb.Options{NamePrefix: "event_eval_partial_loss"}, func(ctx context.Context, pool *pgxpool.Pool, migrator *migrate.Migrate) {
+		testdb.MigrateUp(t, migrator)
+
+		ev1 := writeQueuedTestEvent(t, ctx, pool, "evt-partial-1", "app.oauth2.signon", "discovery.oauth_grant")
+		writeQueuedTestEvent(t, ctx, pool, "evt-partial-2", "app.oauth2.signon", "discovery.oauth_grant")
+
+		// Inject a DB failure ONLY when marking row 2 for retry so recordFailedRow enters
+		// flushPartialProcessed(nil) while row 1's lease has been stolen.
+		if _, err := pool.Exec(ctx, `
+			CREATE OR REPLACE FUNCTION fail_injected_queue_mark() RETURNS trigger AS $$
+			BEGIN
+				IF NEW.last_error LIKE '%force-db-mark-fail%' THEN
+					RAISE EXCEPTION 'injected mark failure';
+				END IF;
+				RETURN NEW;
+			END;
+			$$ LANGUAGE plpgsql;
+			CREATE TRIGGER trg_fail_injected_queue_mark
+			BEFORE UPDATE ON event_evaluation_queue
+			FOR EACH ROW EXECUTE FUNCTION fail_injected_queue_mark();
+		`); err != nil {
+			t.Fatalf("install mark failure trigger: %v", err)
+		}
+
+		evaluator, err := NewEventEvaluator([]EventRule{{
+			ID:       "event.partial",
+			Severity: SeverityLow,
+			Title:    "Partial flush test",
+			Match: func(in EventInput) (bool, error) {
+				if in.ProviderEventID == "evt-partial-2" {
+					if _, err := pool.Exec(ctx, `
+						UPDATE event_evaluation_queue
+						SET claimed_by = 'other-worker'
+						WHERE event_received_at = $1 AND event_id = $2
+					`, ev1.ReceivedAt, ev1.EventID); err != nil {
+						return false, err
+					}
+					return false, errors.New("force-db-mark-fail")
+				}
+				return true, nil
+			},
+		}})
+		if err != nil {
+			t.Fatalf("NewEventEvaluator() err = %v", err)
+		}
+
+		processor, err := NewEventQueueProcessor(gen.New(pool), EventQueueProcessorConfig{
+			ClaimedBy:  "worker-a",
+			Lease:      30 * time.Second,
+			Evaluator:  evaluator,
+			SignalSink: failingRowSignalSink{onSignal: func(context.Context, EventSignal) (bool, error) { return true, nil }},
+		})
+		if err != nil {
+			t.Fatalf("NewEventQueueProcessor() err = %v", err)
+		}
+
+		result, err := processor.ProcessQueued(ctx, 10)
+		if err == nil {
+			t.Fatalf("ProcessQueued() err = nil, want injected mark failure")
+		}
+		if result.Processed != 0 || result.LeaseLost != 1 {
+			t.Fatalf("result = %+v, want Processed=0 LeaseLost=1 from flushPartialProcessed", result)
+		}
+	})
+}

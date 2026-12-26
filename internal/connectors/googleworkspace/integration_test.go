@@ -318,7 +318,7 @@ func TestNormalizeDiscoverySourceFromActivity(t *testing.T) {
 		t.Fatalf("unmarshal activity: %v", err)
 	}
 
-	appID, appName, appDomain := discoverySourceFromActivity(activity)
+	appID, appName, appDomain := discoverySourceFromActivityEvent(activity.Events[0])
 	if appID != "client-123" {
 		t.Fatalf("appID = %q, want %q", appID, "client-123")
 	}

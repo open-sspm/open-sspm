@@ -481,3 +481,112 @@ func TestHandleIdentityResolutionCandidateRejectIgnoresReviewedByFormValue(t *te
 		}
 	})
 }
+
+func TestHandleIdentityMatchCandidateAcceptProvisionalMergeConflictReturns409(t *testing.T) {
+	withCommandSearchTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, q *gen.Queries, h *Handlers) {
+		// Seed candidate whose provisional_identity_id is already confirmed (not provisional).
+		seeded := seedResolutionCandidate(t, ctx, pool, q, resolutionCandidateSeed{
+			withProvisional: true,
+			markProvisional: false,
+		})
+
+		c, rec := newResolutionCandidateActionContext(seeded.candidate.ID, "accept", "merge_provisional=true", true)
+		if err := h.HandleIdentityResolutionCandidateAccept(c); err != nil {
+			t.Fatalf("HandleIdentityResolutionCandidateAccept(): %v", err)
+		}
+		if rec.Code != http.StatusConflict {
+			t.Fatalf("status = %d, want %d (409 Conflict for non-provisional merge source); body=%s", rec.Code, http.StatusConflict, rec.Body.String())
+		}
+	})
+}
+
+func TestHandleResourceShowNormalizesSourceKind(t *testing.T) {
+	withCommandSearchTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, _ *gen.Queries, h *Handlers) {
+		ghRunID := insertCommandSearchSyncRun(t, ctx, pool, configstore.KindGitHub, "acme")
+		ghAccID := insertCommandSearchAccount(t, ctx, pool, ghRunID, commandSearchAccountSeed{
+			SourceKind:     "github",
+			SourceName:     "acme",
+			ExternalID:     "octo-alice",
+			Email:          "alice@example.com",
+			DisplayName:    "Alice Octo",
+			Status:         "active",
+			AccountKind:    "human",
+			EntityCategory: "user",
+			RawJSON:        `{"status":"active"}`,
+		})
+		if _, err := pool.Exec(ctx, `
+			INSERT INTO entitlements (app_user_id, kind, resource, permission, raw_json, seen_in_run_id, seen_at, last_observed_run_id, last_observed_at, updated_at)
+			VALUES ($1, 'repository_permission', 'repository:acme/api', 'ADMIN', '{}'::jsonb, $2, now(), $2, now(), now())
+		`, ghAccID, ghRunID); err != nil {
+			t.Fatalf("insert github entitlement: %v", err)
+		}
+
+		awsRunID := insertCommandSearchSyncRun(t, ctx, pool, "aws", "prod")
+		awsAccID := insertCommandSearchAccount(t, ctx, pool, awsRunID, commandSearchAccountSeed{
+			SourceKind:     "aws",
+			SourceName:     "prod",
+			ExternalID:     "aws-bob",
+			Email:          "bob@example.com",
+			DisplayName:    "Bob AWS",
+			Status:         "active",
+			AccountKind:    "human",
+			EntityCategory: "user",
+			RawJSON:        `{"status":"active"}`,
+		})
+		if _, err := pool.Exec(ctx, `
+			INSERT INTO entitlements (app_user_id, kind, resource, permission, raw_json, seen_in_run_id, seen_at, last_observed_run_id, last_observed_at, updated_at)
+			VALUES ($1, 'aws_permission_set', 'aws_account:123456789012', 'AdministratorAccess', '{}'::jsonb, $2, now(), $2, now(), now())
+		`, awsAccID, awsRunID); err != nil {
+			t.Fatalf("insert aws entitlement: %v", err)
+		}
+
+		for _, tc := range []struct {
+			name         string
+			sourceKind   string
+			sourceName   string
+			resourceKind string
+			externalID   string
+			wantBody     string
+		}{
+			{
+				name:         "mixed case github",
+				sourceKind:   "GitHub",
+				sourceName:   "acme",
+				resourceKind: "repository",
+				externalID:   "acme/api",
+				wantBody:     "Alice Octo",
+			},
+			{
+				name:         "aws_identity_center alias normalized to aws",
+				sourceKind:   "AWS_IDENTITY_CENTER",
+				sourceName:   "prod",
+				resourceKind: "aws_account",
+				externalID:   "123456789012",
+				wantBody:     "Bob AWS",
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				req := httptest.NewRequest(http.MethodGet, "http://example.com/resources/"+tc.sourceKind+"/"+tc.sourceName+"/"+tc.resourceKind+"/"+tc.externalID, nil)
+				rec := httptest.NewRecorder()
+				e := echo.New()
+				c := e.NewContext(req, rec)
+				c.SetPath("/resources/:sourceKind/:sourceName/:resourceKind/*")
+				c.SetPathValues(echo.PathValues{
+					{Name: "sourceKind", Value: tc.sourceKind},
+					{Name: "sourceName", Value: tc.sourceName},
+					{Name: "resourceKind", Value: tc.resourceKind},
+					{Name: "*", Value: tc.externalID},
+				})
+				if err := h.HandleResourceShow(c); err != nil {
+					t.Fatalf("HandleResourceShow(): %v", err)
+				}
+				if rec.Code != http.StatusOK {
+					t.Fatalf("status = %d, want 200; body=%s", rec.Code, rec.Body.String())
+				}
+				if !strings.Contains(rec.Body.String(), tc.wantBody) {
+					t.Fatalf("response missing %q", tc.wantBody)
+				}
+			})
+		}
+	})
+}

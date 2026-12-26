@@ -199,16 +199,16 @@ func TailWatermarkWithCursor[E any](ctx context.Context, pool *pgxpool.Pool, run
 	stats.Since = since
 
 	commitError := func(cause error) (WatermarkStats, error) {
-		lockParentCtx := ctx
-		if lockParentCtx.Err() != nil {
-			lockParentCtx = context.WithoutCancel(ctx)
+		lockCtx := ctx
+		if ctx.Err() != nil {
+			var cancelErrCtx context.CancelFunc
+			lockCtx, cancelErrCtx = context.WithTimeout(context.WithoutCancel(ctx), watermarkErrorCommitTimeout)
+			defer cancelErrCtx()
 		}
-		errCtx, cancelErrCtx := context.WithTimeout(lockParentCtx, watermarkErrorCommitTimeout)
-		defer cancelErrCtx()
-		if lockErr := store.WithLockedCursor(errCtx, cursorKey, func(lockCtx context.Context, qtx *gen.Queries, latest gen.ConnectorCursorState) error {
-			return updateWatermarkTailCursorError(lockCtx, qtx, spec.SourceKind, latest, runID, attemptedAt, cause)
+		if lockErr := store.WithLockedCursor(lockCtx, cursorKey, func(txCtx context.Context, qtx *gen.Queries, latest gen.ConnectorCursorState) error {
+			return updateWatermarkTailCursorError(txCtx, qtx, spec.SourceKind, latest, runID, attemptedAt, cause)
 		}); lockErr != nil {
-			return stats, errors.Join(cause, lockErr)
+			return stats, fmt.Errorf("%w (record cursor error: %v)", cause, lockErr)
 		}
 		return stats, cause
 	}

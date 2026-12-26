@@ -590,11 +590,11 @@ func TestMigration000086RoundTrip(t *testing.T) {
 
 	testdb.WithDatabase(t, testdb.Options{NamePrefix: "mig_86_roundtrip"}, func(ctx context.Context, pool *pgxpool.Pool, migrator *migrate.Migrate) {
 		testdb.MigrateUp(t, migrator)
-		if err := migrator.Steps(-1); err != nil {
-			t.Fatalf("migrator.Steps(-1) err = %v", err)
+		if err := migrator.Migrate(85); err != nil {
+			t.Fatalf("migrator.Migrate(85) err = %v", err)
 		}
-		if err := migrator.Up(); err != nil {
-			t.Fatalf("migrator.Up() after down err = %v", err)
+		if err := migrator.Migrate(86); err != nil {
+			t.Fatalf("migrator.Migrate(86) err = %v", err)
 		}
 		var status string
 		if err := pool.QueryRow(ctx, `SELECT rollup_connector_rule_status(2, 0, 0, 0, 1, 1)`).Scan(&status); err != nil {
