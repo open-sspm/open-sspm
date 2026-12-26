@@ -12,6 +12,54 @@ import (
 	"github.com/open-sspm/open-sspm/internal/db/gen"
 )
 
+func TestIdentityBacklinkForAccount(t *testing.T) {
+	withCommandSearchTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, _ *gen.Queries, h *Handlers) {
+		runID := insertCommandSearchSyncRun(t, ctx, pool, "okta", "example.okta.com")
+		accountID := insertCommandSearchAccount(t, ctx, pool, runID, commandSearchAccountSeed{
+			SourceKind: "okta", SourceName: "example.okta.com", ExternalID: "00u-alice",
+			AccountKind: "human", EntityCategory: "user", Status: "ACTIVE", RawJSON: "{}",
+		})
+		check := func(wantHref, wantName string) {
+			t.Helper()
+			href, name := h.identityBacklinkForAccount(ctx, accountID)
+			if href != wantHref || name != wantName {
+				t.Fatalf("backlink = (%q, %q), want (%q, %q)", href, name, wantHref, wantName)
+			}
+		}
+		check("", "")
+		// Keep the identity ID distinct from the account ID.
+		insertCommandSearchIdentity(t, ctx, pool, "human", "", "Unrelated")
+		id := insertCommandSearchIdentity(t, ctx, pool, "human", "alice@example.com", " Alice ")
+		insertCommandSearchIdentityAccountLink(t, ctx, pool, id, accountID)
+		href := fmt.Sprintf("/identities/%d", id)
+		check(href, "Alice")
+		if _, err := pool.Exec(ctx, "UPDATE identities SET display_name = '' WHERE id = $1", id); err != nil {
+			t.Fatal(err)
+		}
+		check(href, "alice@example.com")
+		if _, err := pool.Exec(ctx, "UPDATE identities SET primary_email = '' WHERE id = $1", id); err != nil {
+			t.Fatal(err)
+		}
+		check(href, fmt.Sprintf("Identity %d", id))
+
+		// Shadow the identity on one connection to simulate a missing row, then a failed join.
+		conn, err := pool.Acquire(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.Release()
+		h.Q = gen.New(conn)
+		if _, err := conn.Exec(ctx, "CREATE TEMP TABLE identities (LIKE public.identities)"); err != nil {
+			t.Fatal(err)
+		}
+		check(href, "")
+		if _, err := conn.Exec(ctx, "ALTER TABLE pg_temp.identities RENAME COLUMN display_name TO unavailable"); err != nil {
+			t.Fatal(err)
+		}
+		check(href, "")
+	})
+}
+
 func TestHandleOktaAccountShowReadsAssignmentsFromGenericEntitlements(t *testing.T) {
 	withCommandSearchTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, q *gen.Queries, h *Handlers) {
 		upsertCommandSearchConnectorConfig(t, ctx, pool, configstore.KindOkta, true, configstore.OktaConfig{Domain: "example.okta.com"})
