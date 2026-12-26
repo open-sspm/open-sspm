@@ -24,16 +24,23 @@ WHERE source_kind = $1
 ORDER BY finished_at DESC
 LIMIT $4;
 
--- name: ListRecentNonSuccessSyncRunsBySource :many
-SELECT id, status, finished_at, error_kind, message
-FROM sync_runs
-WHERE source_kind = $1
-  AND source_name = $2
-  AND run_mode = $3
-  AND finished_at IS NOT NULL
-  AND status <> 'success'
-ORDER BY finished_at DESC
-LIMIT $4;
+-- name: ListRecentNonSuccessSyncRunsForLanes :many
+SELECT r.source_kind, r.run_mode, r.id, r.status, r.finished_at, r.error_kind, r.message
+FROM unnest(sqlc.arg(source_kinds)::text[]) WITH ORDINALITY AS k(kind, ord)
+JOIN unnest(sqlc.arg(run_modes)::text[]) WITH ORDINALITY AS m(mode, ord) USING (ord)
+CROSS JOIN LATERAL (
+  SELECT source_kind, run_mode, id, status, finished_at, error_kind, message
+  FROM sync_runs
+  WHERE source_kind = k.kind
+    AND source_name = sqlc.arg(source_name)::text
+    AND run_mode = m.mode
+    AND finished_at IS NOT NULL
+    AND status <> 'success'
+  ORDER BY finished_at DESC, id DESC
+  LIMIT sqlc.arg(limit_rows)::int
+) AS r
+ORDER BY r.finished_at DESC, k.ord, r.id DESC
+LIMIT sqlc.arg(limit_rows)::int;
 
 -- name: ListRecentFinishedSyncRunsForSources :many
 WITH requested AS (

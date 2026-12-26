@@ -10,6 +10,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/labstack/echo/v5"
 	"github.com/open-sspm/open-sspm/internal/config"
@@ -77,6 +78,71 @@ func TestSizeConnectorHealthErrorMessage(t *testing.T) {
 			}
 		})
 	}
+}
+
+type connectorHealthQueryCounter struct {
+	gen.DBTX
+	calls int
+}
+
+func (db *connectorHealthQueryCounter) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
+	db.calls++
+	return db.DBTX.Query(ctx, sql, args...)
+}
+
+func TestHandleConnectorHealthErrorDetailsPairedLanes(t *testing.T) {
+	withCommandSearchTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, _ *gen.Queries, h *Handlers) {
+		_, err := pool.Exec(ctx, `
+			INSERT INTO sync_runs (source_kind, source_name, run_mode, status, finished_at, message) VALUES
+			  ('okta', 'acme', 'full', 'error', now() - interval '2 min', 'detail-old'),
+			  ('okta', 'acme', 'full', 'error', now() - interval '1 min', 'detail-first'),
+			  ('okta', 'acme', 'full', 'error', now() - interval '1 min', 'detail-second'),
+			  ('entra', 'acme', 'discovery', 'error', now() - interval '1 min', 'detail-tied'),
+			  ('entra', 'acme', 'discovery', 'canceled', now(), 'detail-newest'),
+			  ('okta', 'acme', 'discovery', 'error', now(), 'detail-wrong-mode'),
+			  ('entra', 'acme', 'full', 'error', now(), 'detail-wrong-kind'),
+			  ('okta', 'other', 'full', 'error', now(), 'detail-wrong-name'),
+			  ('okta', 'acme', 'full', 'success', now(), 'detail-success'),
+			  ('okta', 'acme', 'full', 'running', NULL, 'detail-running')`)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		render := func(name string, wantCalls int) string {
+			t.Helper()
+			db := &connectorHealthQueryCounter{DBTX: pool}
+			h.Q = gen.New(db)
+			target := connectorHealthErrorDetailsURL([]string{"okta", "entra", "okta"},
+				[]connregistry.RunMode{connregistry.RunModeFull, connregistry.RunModeDiscovery, connregistry.RunModeFull}, name, "Test")
+			c, rec := newTestContext(http.MethodGet, target)
+			if err := h.HandleConnectorHealthErrorDetails(c); err != nil || rec.Code != http.StatusOK {
+				t.Fatalf("error details: status %d, err %v, body %s", rec.Code, err, rec.Body.String())
+			}
+			if db.calls != wantCalls {
+				t.Fatalf("got %d queries, want %d", db.calls, wantCalls)
+			}
+			return rec.Body.String()
+		}
+
+		body := render("acme", 1)
+		// Equal times follow request order, then descending run ID within each lane.
+		want := []string{"detail-newest", "detail-second", "detail-first", "detail-tied", "detail-second"}
+		if got := strings.Count(body, "detail-"); got != len(want) {
+			t.Fatalf("got %d messages, want %d: %s", got, len(want), body)
+		}
+		for _, message := range want {
+			_, rest, found := strings.Cut(body, message)
+			if !found {
+				t.Fatalf("expected %q next in %s", message, body)
+			}
+			body = rest
+		}
+
+		empty := render("empty", 2)
+		if !strings.Contains(empty, "No failed runs") || strings.Count(empty, "Last successful sync Never") != 3 {
+			t.Fatalf("missing per-lane fallback: %s", empty)
+		}
+	})
 }
 
 func TestConnectorHealthRequestedRollupKeys_IncludeVault(t *testing.T) {
