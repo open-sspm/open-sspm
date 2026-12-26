@@ -94,7 +94,6 @@ func (es *EchoServer) registerAdminRoutes(admin *echo.Group) {
 	admin.POST("/identity-resolution/candidates/:id/mark-service", es.h.HandleIdentityResolutionCandidateMarkService)
 	admin.POST("/identity-resolution/candidates/:id/mark-shared", es.h.HandleIdentityResolutionCandidateMarkShared)
 	admin.POST("/app-assets/:id/grants/:credentialID/revoke", es.h.HandleAppAssetGrantRevoke)
-	admin.POST("/oauth-apps/:id/grants/:credentialID/revoke", es.h.HandleConnectedAppGrantRevoke)
 	admin.GET("/links/targets", es.h.HandleLinkTargets)
 	admin.POST("/links", es.h.HandleCreateLink)
 	admin.POST("/findings/rulesets/:rulesetKey/override", es.h.HandleFindingsRulesetOverride)

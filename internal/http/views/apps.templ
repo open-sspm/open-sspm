@@ -37,13 +37,11 @@ templ AppsPageResults(data viewmodels.AppsViewData) {
 		if data.HasApps {
 			{{ showStatus := appsHasStatusVariance(data.Apps) }}
 			{{ showIntegration := appsHasAnyIntegration(data.Apps) }}
-			<!-- Mobile list -->
 			<div class="divide-y divide-border/60 lg:hidden">
 				for _, app := range data.Apps {
 					@AppRowMobile(app, data.Layout.IsAdmin, data.Layout.CSRFToken, showStatus)
 				}
 			</div>
-			<!-- Desktop table -->
 			<div class="hidden lg:block">
 				<div class="overflow-x-auto">
 					<table class="table osspm-table-fixed osspm-table-compact osspm-table-list">
@@ -83,7 +81,6 @@ templ AppRowDesktop(app viewmodels.AppListItem, isAdmin bool, csrfToken string, 
 		class="group cursor-pointer"
 		data-row-href={ app.AssignmentsHref }
 	>
-		<!-- App -->
 		<td class="py-3 pr-3">
 			<a href={ app.AssignmentsHref } class="flex min-w-0 items-center gap-3 no-underline">
 				@ProductIcon(app.Label, app.Name, "", "size-8")
@@ -96,7 +93,6 @@ templ AppRowDesktop(app viewmodels.AppListItem, isAdmin bool, csrfToken string, 
 			</a>
 		</td>
 		if showStatus {
-			<!-- Status -->
 			<td class="py-3 px-3">
 				<span class="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
 					<span class={ "h-1.5 w-1.5 rounded-full", AppStatusDotClass(app.Status) }></span>
@@ -104,12 +100,10 @@ templ AppRowDesktop(app viewmodels.AppListItem, isAdmin bool, csrfToken string, 
 				</span>
 			</td>
 		}
-		<!-- Sign-on -->
 		<td class="py-3 px-3 text-sm text-muted-foreground">
 			{ HumanizeSignOnMode(app.SignOnMode) }
 		</td>
 		if showIntegration {
-			<!-- Integration -->
 			<td class="py-3 px-3">
 				if app.IntegratedHref != "" {
 					<a class="text-sm underline-offset-4 hover:underline" href={ app.IntegratedHref }>View { app.IntegrationName } users</a>

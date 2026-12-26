@@ -158,7 +158,7 @@ func TestHandleDashboardUsesGenericInventoryMetrics(t *testing.T) {
 		assertContains(t, body, "Needs attention")
 		assertContains(t, body, "Critical or high credentials")
 		assertContains(t, body, "/discovery/apps?review_state=unreviewed")
-		assertContains(t, body, "/identities?identity_type=human&amp;status=suspended")
+		assertContains(t, body, "/identities?status=suspended")
 		assertNotContains(t, body, "/settings/connector-health")
 
 		fragment := renderDashboardFragment(t, h, "http://example.com/")

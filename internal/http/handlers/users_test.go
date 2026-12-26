@@ -22,7 +22,6 @@ func TestOktaGroupBadgesFromEntitlementsUsesGenericMemberships(t *testing.T) {
 		{
 			Kind:     "group_membership",
 			Resource: "group:00g-it",
-			RawJson:  []byte(`{"id":"00g-it","profile":{"name":"IT Admins"}}`),
 		},
 	}
 
@@ -30,13 +29,13 @@ func TestOktaGroupBadgesFromEntitlementsUsesGenericMemberships(t *testing.T) {
 	if len(badges) != 2 {
 		t.Fatalf("badges len = %d, want 2: %+v", len(badges), badges)
 	}
-	if badges[0].Name != "Engineering" || badges[0].ExternalID != "00g-eng" {
-		t.Fatalf("first badge = %+v, want Engineering/00g-eng", badges[0])
+	if badges[0].Name != "00g-it" || badges[0].ExternalID != "00g-it" {
+		t.Fatalf("first badge = %+v, want 00g-it/00g-it", badges[0])
 	}
-	if badges[1].Name != "IT Admins" || badges[1].ExternalID != "00g-it" {
-		t.Fatalf("second badge = %+v, want IT Admins/00g-it", badges[1])
+	if badges[1].Name != "Engineering" || badges[1].ExternalID != "00g-eng" {
+		t.Fatalf("second badge = %+v, want Engineering/00g-eng", badges[1])
 	}
-	if names["00g-eng"] != "Engineering" || names["00g-it"] != "IT Admins" {
+	if names["00g-eng"] != "Engineering" || names["00g-it"] != "00g-it" {
 		t.Fatalf("names = %+v, want generic group membership names", names)
 	}
 }

@@ -177,12 +177,12 @@ const init = (el) => {
   // Listen for programmatic toast events
   const onToast = (event) => {
     const detail = event.detail || {};
-    const config = detail.config || detail.value || detail;
-    if (!config || (!config.title && !config.Title && !config.description && !config.Description)) return;
+    const config = detail.config || detail;
+    if (!config || (!config.title && !config.description)) return;
     const toast = buildToast({
-      category: config.category || config.Category || "info",
-      title: config.title || config.Title || "",
-      description: config.description || config.Description || "",
+      category: config.category || "info",
+      title: config.title || "",
+      description: config.description || "",
     });
     el.append(toast);
   };

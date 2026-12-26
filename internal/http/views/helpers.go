@@ -1030,9 +1030,6 @@ func nonHumanShouldShowGovernance(state string) bool {
 	}
 }
 
-// nonHumanShouldShowActivity hides the activity/freshness sub-line when both
-// are in their healthy default state ("recent" activity with "current"
-// evidence), so rows with nothing interesting stay calm.
 func HumanizeCredentialKind(kind string) string {
 	switch strings.ToLower(strings.TrimSpace(kind)) {
 	case "entra_client_secret":
@@ -1190,7 +1187,7 @@ func AriaCurrentInventorySurface(activePath string) string {
 }
 
 func AriaCurrentAppsSurface(activePath string) string {
-	if IsActivePath(activePath, "/discovery") || IsActivePath(activePath, "/assigned-apps") || IsActivePath(activePath, "/oauth-apps") {
+	if IsActivePath(activePath, "/discovery") || IsActivePath(activePath, "/assigned-apps") {
 		return "page"
 	}
 	return ""

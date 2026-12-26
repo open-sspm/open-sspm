@@ -29,11 +29,20 @@ func TestGoogleWorkspaceClientExternalIDFallsBackToSynthetic(t *testing.T) {
 		Scopes:      []string{"scope.a", "scope.b"},
 	}
 	got := googleWorkspaceClientExternalID(grant)
-	if got == "" {
-		t.Fatalf("expected synthetic client id")
+	if !strings.HasPrefix(got, "google_oauth_client:") || len(got) <= len("google_oauth_client:") {
+		t.Fatalf("googleWorkspaceClientExternalID() = %q, want non-empty google_oauth_client: prefix", got)
 	}
-	if got == grant.ClientID {
-		t.Fatalf("synthetic client id should not match empty client id")
+
+	normalized := grant
+	normalized.Scopes = []string{" SCOPE.A ", "scope.b", "scope.a"}
+	if again := googleWorkspaceClientExternalID(normalized); again != got {
+		t.Fatalf("normalized duplicate scopes changed synthetic client id: %q vs %q", again, got)
+	}
+
+	explicit := grant
+	explicit.ClientID = " 12345.apps.googleusercontent.com "
+	if gotExplicit := googleWorkspaceClientExternalID(explicit); gotExplicit != "12345.apps.googleusercontent.com" {
+		t.Fatalf("explicit ClientID = %q, want trimmed client id", gotExplicit)
 	}
 }
 

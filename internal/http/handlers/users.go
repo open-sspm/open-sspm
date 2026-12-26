@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
-	"path"
 	"sort"
 	"strconv"
 	"strings"
@@ -20,7 +19,6 @@ import (
 	identitydomain "github.com/open-sspm/open-sspm/internal/identity"
 )
 
-// HandleOktaAccounts renders the Okta accounts list page.
 func (h *Handlers) HandleOktaAccounts(c *echo.Context) error {
 	ctx := c.Request().Context()
 	layout, stateView, err := h.LayoutData(ctx, c, "Okta Accounts")
@@ -84,16 +82,12 @@ func (h *Handlers) HandleOktaAccounts(c *echo.Context) error {
 	return h.renderListWithHX(c, "okta-accounts-results", views.OktaAccountsPageResults(data), views.OktaAccountsPage(data))
 }
 
-// HandleOktaAccountShow renders the Okta account detail page.
 func (h *Handlers) HandleOktaAccountShow(c *echo.Context) error {
 	idStr := strings.TrimSpace(c.Param("id"))
 	if idStr == "" {
-		idStr = strings.Trim(c.Param("*"), "/")
-	}
-	if idStr == "" {
 		return h.RenderPageNotFound(c)
 	}
-	id, err := strconv.ParseInt(path.Clean("/" + idStr)[1:], 10, 64)
+	id, err := strconv.ParseInt(idStr, 10, 64)
 	if err != nil {
 		return h.RenderPageNotFound(c)
 	}
@@ -295,28 +289,9 @@ func oktaGroupDetailsFromEntitlementRaw(raw []byte) (string, string) {
 		} `json:"attributes"`
 	}
 	if err := json.Unmarshal(raw, &envelope); err == nil {
-		name := strings.TrimSpace(envelope.Attributes.Target.DisplayName)
-		externalID := strings.TrimSpace(envelope.Attributes.Target.ExternalID)
-		if name != "" || externalID != "" {
-			return name, externalID
-		}
+		return strings.TrimSpace(envelope.Attributes.Target.DisplayName), strings.TrimSpace(envelope.Attributes.Target.ExternalID)
 	}
-
-	var oktaGroup struct {
-		ID      string `json:"id"`
-		Name    string `json:"name"`
-		Profile struct {
-			Name string `json:"name"`
-		} `json:"profile"`
-	}
-	if err := json.Unmarshal(raw, &oktaGroup); err != nil {
-		return "", ""
-	}
-	name := strings.TrimSpace(oktaGroup.Profile.Name)
-	if name == "" {
-		name = strings.TrimSpace(oktaGroup.Name)
-	}
-	return name, strings.TrimSpace(oktaGroup.ID)
+	return "", ""
 }
 
 // identityBacklinkForAccount resolves the identity that owns the given source
@@ -346,7 +321,6 @@ func (h *Handlers) identityBacklinkForAccount(ctx context.Context, accountID int
 		identityNamePrimary(summary.DisplayName, summary.PrimaryEmail, summary.ID)
 }
 
-// HandleGitHubUsers renders the GitHub users page.
 func (h *Handlers) HandleGitHubUsers(c *echo.Context) error {
 	inventory, err := h.buildSourceAccountInventoryPage(c, sourceAccountInventoryOptions{
 		Title:              "GitHub Users",
@@ -408,7 +382,6 @@ func (h *Handlers) HandleGitHubUsers(c *echo.Context) error {
 	return h.renderListWithHX(c, "github-users-results", views.GitHubUsersPageResults(data), views.GitHubUsersPage(data))
 }
 
-// HandleDatadogUsers renders the Datadog users page.
 func (h *Handlers) HandleDatadogUsers(c *echo.Context) error {
 	ctx := c.Request().Context()
 	layout, stateView, err := h.LayoutData(ctx, c, "Datadog Users")
@@ -524,7 +497,7 @@ func (h *Handlers) HandleDatadogUsers(c *echo.Context) error {
 func (h *Handlers) HandleGitHubAccountsNeedingAnchor(c *echo.Context) error {
 	return h.renderSourceAccountsNeedingAnchor(c, sourceAccountsNeedingAnchorOptions{
 		Title:              "Unlinked GitHub Accounts",
-		BasePath:           "/accounts/needs-anchor/github/" + routeParamOrWildcard(c, "org"),
+		BasePath:           "/accounts/needs-anchor/github/" + strings.TrimSpace(c.Param("org")),
 		ConnectorName:      "GitHub",
 		ConnectorKind:      "github",
 		SourceKind:         "github",
@@ -532,7 +505,7 @@ func (h *Handlers) HandleGitHubAccountsNeedingAnchor(c *echo.Context) error {
 		SyncedEmptyState:   "All GitHub accounts are linked to an identity.",
 		FilteredEmptyState: "No unlinked GitHub accounts match the current search.",
 		ResolveSourceName: func(c *echo.Context, configuredSourceName string) (string, error) {
-			org := routeParamOrWildcard(c, "org")
+			org := strings.TrimSpace(c.Param("org"))
 			if org == "" {
 				return "", errSourceAccountNeedsAnchorNotFound
 			}
@@ -548,7 +521,7 @@ func (h *Handlers) HandleGitHubAccountsNeedingAnchor(c *echo.Context) error {
 func (h *Handlers) HandleDatadogAccountsNeedingAnchor(c *echo.Context) error {
 	return h.renderSourceAccountsNeedingAnchor(c, sourceAccountsNeedingAnchorOptions{
 		Title:              "Unlinked Datadog Accounts",
-		BasePath:           "/accounts/needs-anchor/datadog/" + routeParamOrWildcard(c, "site"),
+		BasePath:           "/accounts/needs-anchor/datadog/" + strings.TrimSpace(c.Param("site")),
 		ConnectorName:      "Datadog",
 		ConnectorKind:      "datadog",
 		SourceKind:         "datadog",
@@ -556,7 +529,7 @@ func (h *Handlers) HandleDatadogAccountsNeedingAnchor(c *echo.Context) error {
 		SyncedEmptyState:   "All Datadog accounts are linked to an identity.",
 		FilteredEmptyState: "No unlinked Datadog accounts match the current search.",
 		ResolveSourceName: func(c *echo.Context, configuredSourceName string) (string, error) {
-			site := routeParamOrWildcard(c, "site")
+			site := strings.TrimSpace(c.Param("site"))
 			if site == "" {
 				return "", errSourceAccountNeedsAnchorNotFound
 			}

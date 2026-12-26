@@ -352,11 +352,6 @@ func (r *DBRunner) integrationSupportsRunMode(integration registry.Integration) 
 		return supported
 	}
 
-	modeAware, ok := integration.(registry.ModeAwareIntegration)
-	if ok {
-		return modeAware.SupportsRunMode(mode)
-	}
-
 	// Existing integrations default to full-only.
 	return mode == registry.RunModeFull
 }
