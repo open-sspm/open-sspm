@@ -66,33 +66,35 @@ func TestGenericAccountQueriesFilterEntityCategory(t *testing.T) {
 		if got, err := q.GetSourceAccountMetricsBySource(ctx, GetSourceAccountMetricsBySourceParams{ConfiguredSourceKinds: configuredKinds, ConfiguredSourceNames: configuredNames, SourceKind: "datadog", SourceName: "datadoghq.com"}); err != nil || got.Total != 4 || got.Anchored != 1 || got.NeedsAnchor != 3 {
 			t.Fatalf("GetSourceAccountMetricsBySource(all) = (%+v, %v), want (Total:4 Anchored:1 NeedsAnchor:3, nil)", got, err)
 		}
-		if got, err := q.CountSourceAccountsNeedingAnchorBySourceAndQuery(ctx, CountSourceAccountsNeedingAnchorBySourceAndQueryParams{ConfiguredSourceKinds: configuredKinds, ConfiguredSourceNames: configuredNames, SourceKind: "datadog", SourceName: "datadoghq.com", EntityCategory: "user"}); err != nil || got != 1 {
-			t.Fatalf("CountSourceAccountsNeedingAnchorBySourceAndQuery(user) = (%d, %v), want (1, nil)", got, err)
-		}
 		needsAnchorRows, err := q.ListSourceAccountsNeedingAnchorPageBySourceAndQuery(ctx, ListSourceAccountsNeedingAnchorPageBySourceAndQueryParams{
 			ConfiguredSourceKinds: configuredKinds, ConfiguredSourceNames: configuredNames,
 			SourceKind: "datadog", SourceName: "datadoghq.com", EntityCategory: "user", PageLimit: 20,
 		})
-		if err != nil || len(needsAnchorRows) != 1 || needsAnchorRows[0].ExternalID != "dd-user-2" {
-			t.Fatalf("ListSourceAccountsNeedingAnchorPageBySourceAndQuery(user) = (%v, %v), want [dd-user-2]", accountExternalIDs(needsAnchorRows), err)
+		if err != nil || len(needsAnchorRows) != 1 || needsAnchorRows[0].ExternalID != "dd-user-2" || needsAnchorRows[0].TotalCount != 1 {
+			t.Fatalf("ListSourceAccountsNeedingAnchorPageBySourceAndQuery(user) = (%v, %v), want [dd-user-2]", needsAnchorRows, err)
 		}
 
 		// Provisional identity link still needs an authoritative anchor until linked to an authoritative source.
-		if got, err := q.CountSourceAccountsNeedingAnchorBySourceAndQuery(ctx, CountSourceAccountsNeedingAnchorBySourceAndQueryParams{ConfiguredSourceKinds: configuredKinds, ConfiguredSourceNames: configuredNames, SourceKind: "github", SourceName: "acme", Query: "github-provisional"}); err != nil || got != 1 {
-			t.Fatalf("CountSourceAccountsNeedingAnchorBySourceAndQuery(provisional github) = (%d, %v), want (1, nil)", got, err)
+		githubPage := ListSourceAccountsNeedingAnchorPageBySourceAndQueryParams{
+			ConfiguredSourceKinds: configuredKinds, ConfiguredSourceNames: configuredNames,
+			SourceKind: "github", SourceName: "acme", Query: "github-provisional", PageLimit: 20,
+		}
+		if got, err := q.ListSourceAccountsNeedingAnchorPageBySourceAndQuery(ctx, githubPage); err != nil || len(got) != 1 || got[0].ID != githubProvisionalID || got[0].TotalCount != 1 {
+			t.Fatalf("provisional GitHub page = (%v, %v), want one provisional account", got, err)
 		}
 		oktaRunID := insertSyncRun(t, ctx, pool, "okta", "acme.okta.com")
 		oktaAnchorID := insertAccount(t, ctx, pool, oktaRunID, accountSeed{SourceKind: "okta", SourceName: "acme.okta.com", ExternalID: "okta-anchor", Email: "provisional@example.com", DisplayName: "GitHub Provisional", Status: "active", AccountKind: "human", EntityCategory: "user", RawJSON: `{"status":"active"}`})
 		insertIdentitySourceSetting(t, ctx, pool, "okta", "acme.okta.com", true)
 		insertIdentityAccountLink(t, ctx, pool, provisionalIdentityID, oktaAnchorID)
-		if got, err := q.CountSourceAccountsNeedingAnchorBySourceAndQuery(ctx, CountSourceAccountsNeedingAnchorBySourceAndQueryParams{ConfiguredSourceKinds: configuredKinds, ConfiguredSourceNames: configuredNames, SourceKind: "github", SourceName: "acme", Query: "github-provisional"}); err != nil || got != 0 {
-			t.Fatalf("CountSourceAccountsNeedingAnchorBySourceAndQuery(anchored github) = (%d, %v), want (0, nil)", got, err)
+		if got, err := q.ListSourceAccountsNeedingAnchorPageBySourceAndQuery(ctx, githubPage); err != nil || len(got) != 0 {
+			t.Fatalf("anchored GitHub page = (%v, %v), want no accounts", got, err)
 		}
 		// Unconfigured/retired authoritative source must not count as a valid anchor (BUG151/BUG152).
 		retiredKinds := []string{"datadog", "github"}
 		retiredNames := []string{"datadoghq.com", "acme"}
-		if got, err := q.CountSourceAccountsNeedingAnchorBySourceAndQuery(ctx, CountSourceAccountsNeedingAnchorBySourceAndQueryParams{ConfiguredSourceKinds: retiredKinds, ConfiguredSourceNames: retiredNames, SourceKind: "github", SourceName: "acme", Query: "github-provisional"}); err != nil || got != 1 {
-			t.Fatalf("CountSourceAccountsNeedingAnchorBySourceAndQuery(retired anchor) = (%d, %v), want (1, nil)", got, err)
+		githubPage.ConfiguredSourceKinds, githubPage.ConfiguredSourceNames = retiredKinds, retiredNames
+		if got, err := q.ListSourceAccountsNeedingAnchorPageBySourceAndQuery(ctx, githubPage); err != nil || len(got) != 1 || got[0].ID != githubProvisionalID || got[0].TotalCount != 1 {
+			t.Fatalf("GitHub page with retired anchor = (%v, %v), want one provisional account", got, err)
 		}
 		if got, err := q.GetSourceAccountMetricsBySource(ctx, GetSourceAccountMetricsBySourceParams{ConfiguredSourceKinds: retiredKinds, ConfiguredSourceNames: retiredNames, SourceKind: "github", SourceName: "acme", EntityCategory: "user"}); err != nil || got.Anchored != 0 || got.NeedsAnchor != 1 {
 			t.Fatalf("GetSourceAccountMetricsBySource(retired anchor) = (%+v, %v), want (Anchored:0 NeedsAnchor:1, nil)", got, err)
@@ -112,6 +114,37 @@ func TestGenericAccountQueriesFilterEntityCategory(t *testing.T) {
 		}
 		if got, err := q.CountSourceAccountsBySourceAndQueryAndState(ctx, CountSourceAccountsBySourceAndQueryAndStateParams{SourceKind: "datadog", SourceName: "datadoghq.com", State: "active"}); err != nil || got != 3 {
 			t.Fatalf("CountSourceAccountsBySourceAndQueryAndState(all active) = (%d, %v), want (3, nil)", got, err)
+		}
+	})
+}
+
+func TestSourceAccountsNeedingAnchorOrderAndLimit(t *testing.T) {
+	t.Parallel()
+
+	withEntityCategoryTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, q *Queries) {
+		runID := insertSyncRun(t, ctx, pool, "github", "acme")
+		add := func(externalID, displayName, email string) ListSourceAccountsNeedingAnchorPageBySourceAndQueryRow {
+			t.Helper()
+			id := insertAccount(t, ctx, pool, runID, accountSeed{
+				SourceKind: "github", SourceName: "acme", ExternalID: externalID, DisplayName: displayName, Email: email,
+				Status: "active", AccountKind: "human", EntityCategory: "user", RawJSON: "{}",
+			})
+			return ListSourceAccountsNeedingAnchorPageBySourceAndQueryRow{ID: id, DisplayName: displayName, Email: email, ExternalID: externalID, TotalCount: 3}
+		}
+		last := add("a", "Zoe", "a@example.com")
+		second := add("b", "Alice", "z@example.com")
+		first := add("c", "Alice", "b@example.com")
+		params := ListSourceAccountsNeedingAnchorPageBySourceAndQueryParams{
+			ConfiguredSourceKinds: []string{"github"}, ConfiguredSourceNames: []string{"acme"},
+			SourceKind: "github", SourceName: "acme", EntityCategory: "user", PageLimit: 3, RequestedPage: 1,
+		}
+		want := []ListSourceAccountsNeedingAnchorPageBySourceAndQueryRow{first, second, last}
+		if got, err := q.ListSourceAccountsNeedingAnchorPageBySourceAndQuery(ctx, params); err != nil || !slices.Equal(got, want) {
+			t.Fatalf("ordered unlinked accounts = (%v, %v), want %v", got, err, want)
+		}
+		params.PageLimit = 0
+		if got, err := q.ListSourceAccountsNeedingAnchorPageBySourceAndQuery(ctx, params); err != nil || len(got) != 0 {
+			t.Fatalf("zero limit = (%v, %v), want no accounts", got, err)
 		}
 	})
 }

@@ -64,20 +64,7 @@ func (h *Handlers) renderSourceAccountsNeedingAnchor(c *echo.Context, opts sourc
 	}
 
 	configuredKinds, configuredNames := configuredIdentitySourcePairsFromView(stateView)
-	totalCount, err := h.Q.CountSourceAccountsNeedingAnchorBySourceAndQuery(ctx, gen.CountSourceAccountsNeedingAnchorBySourceAndQueryParams{
-		ConfiguredSourceKinds: configuredKinds,
-		ConfiguredSourceNames: configuredNames,
-		SourceKind:            opts.SourceKind,
-		SourceName:            sourceName,
-		EntityCategory:        opts.EntityCategory,
-		Query:                 query.Q,
-	})
-	if err != nil {
-		return h.renderSourceAccountsNeedingAnchorError(c, err)
-	}
-
-	pagination = newPaginatedListState(totalCount, query.Page, sourceAccountsNeedingAnchorPerPage)
-	users, err := listPageIfMatches(ctx, totalCount, h.Q.ListSourceAccountsNeedingAnchorPageBySourceAndQuery, gen.ListSourceAccountsNeedingAnchorPageBySourceAndQueryParams{
+	users, err := h.Q.ListSourceAccountsNeedingAnchorPageBySourceAndQuery(ctx, gen.ListSourceAccountsNeedingAnchorPageBySourceAndQueryParams{
 		ConfiguredSourceKinds: configuredKinds,
 		ConfiguredSourceNames: configuredNames,
 		SourceKind:            opts.SourceKind,
@@ -85,12 +72,17 @@ func (h *Handlers) renderSourceAccountsNeedingAnchor(c *echo.Context, opts sourc
 		EntityCategory:        opts.EntityCategory,
 		Query:                 query.Q,
 		PageLimit:             int32(sourceAccountsNeedingAnchorPerPage),
-		PageOffset:            int32(pagination.Offset()),
+		RequestedPage:         int64(query.Page),
 	})
 	if err != nil {
 		return h.renderSourceAccountsNeedingAnchorError(c, err)
 	}
 
+	var totalCount int64
+	if len(users) > 0 {
+		totalCount = users[0].TotalCount
+	}
+	pagination = newPaginatedListState(totalCount, query.Page, sourceAccountsNeedingAnchorPerPage)
 	emptyState := opts.SyncedEmptyState
 	if query.HasFilters() {
 		emptyState = opts.FilteredEmptyState

@@ -21,7 +21,7 @@ type SourceAccountsNeedingAnchorPageData struct {
 	SourceName    string
 	ResultsID     string
 	PaginatedListPageData
-	Users    []gen.Account
+	Users    []gen.ListSourceAccountsNeedingAnchorPageBySourceAndQueryRow
 	Query    querystate.BasicListQuery
 	HasUsers bool
 }
