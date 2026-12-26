@@ -123,16 +123,41 @@ func (q *Queries) ExpireAppAssetsNotSeenInRunBySource(ctx context.Context, arg E
 }
 
 const getAppAssetByID = `-- name: GetAppAssetByID :one
-SELECT id, source_kind, source_name, asset_kind, external_id, parent_external_id, display_name, status, created_at_source, updated_at_source, raw_json, seen_in_run_id, seen_at, last_observed_run_id, last_observed_at, expired_at, expired_run_id, created_at, updated_at, owner_count, grant_count, actor_count, discovery_source_count, discovery_event_count_30d, evidence_last_seen_at, projection_refreshed_at
+SELECT
+  id,
+  source_kind,
+  source_name,
+  asset_kind,
+  external_id,
+  parent_external_id,
+  display_name,
+  status,
+  created_at_source,
+  updated_at_source,
+  last_observed_at
 FROM app_assets
 WHERE id = $1
   AND expired_at IS NULL
   AND last_observed_run_id IS NOT NULL
 `
 
-func (q *Queries) GetAppAssetByID(ctx context.Context, id int64) (AppAsset, error) {
+type GetAppAssetByIDRow struct {
+	ID               int64              `json:"id"`
+	SourceKind       string             `json:"source_kind"`
+	SourceName       string             `json:"source_name"`
+	AssetKind        string             `json:"asset_kind"`
+	ExternalID       string             `json:"external_id"`
+	ParentExternalID string             `json:"parent_external_id"`
+	DisplayName      string             `json:"display_name"`
+	Status           string             `json:"status"`
+	CreatedAtSource  pgtype.Timestamptz `json:"created_at_source"`
+	UpdatedAtSource  pgtype.Timestamptz `json:"updated_at_source"`
+	LastObservedAt   pgtype.Timestamptz `json:"last_observed_at"`
+}
+
+func (q *Queries) GetAppAssetByID(ctx context.Context, id int64) (GetAppAssetByIDRow, error) {
 	row := q.db.QueryRow(ctx, getAppAssetByID, id)
-	var i AppAsset
+	var i GetAppAssetByIDRow
 	err := row.Scan(
 		&i.ID,
 		&i.SourceKind,
@@ -144,22 +169,7 @@ func (q *Queries) GetAppAssetByID(ctx context.Context, id int64) (AppAsset, erro
 		&i.Status,
 		&i.CreatedAtSource,
 		&i.UpdatedAtSource,
-		&i.RawJson,
-		&i.SeenInRunID,
-		&i.SeenAt,
-		&i.LastObservedRunID,
 		&i.LastObservedAt,
-		&i.ExpiredAt,
-		&i.ExpiredRunID,
-		&i.CreatedAt,
-		&i.UpdatedAt,
-		&i.OwnerCount,
-		&i.GrantCount,
-		&i.ActorCount,
-		&i.DiscoverySourceCount,
-		&i.DiscoveryEventCount30d,
-		&i.EvidenceLastSeenAt,
-		&i.ProjectionRefreshedAt,
 	)
 	return i, err
 }
