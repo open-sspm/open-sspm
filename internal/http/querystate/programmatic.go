@@ -78,8 +78,8 @@ func ParseCredentialsQuery(values url.Values, sources []SourceSelection) Credent
 		RiskLevel:      NormalizeCredentialRiskLevel(values.Get("risk_level")),
 		ExpiryState:    normalizeExpiryState(values.Get("expiry_state")),
 		ExpiresInDays:  parseNonNegativeInt(values.Get("expires_in_days"), 3650),
-		Owner:          normalizeCredentialFreeText(values.Get("owner")),
-		Asset:          normalizeCredentialFreeText(values.Get("asset")),
+		Owner:          strings.TrimSpace(values.Get("owner")),
+		Asset:          strings.TrimSpace(values.Get("asset")),
 		NewerThanDays:  parseNonNegativeInt(strings.TrimSuffix(strings.TrimSpace(values.Get("newer_days")), "d"), 3650),
 		SortBy:         normalizeCredentialsSortBy(values.Get("sort_by")),
 		Page:           parsePage(values.Get("page")),
@@ -163,10 +163,6 @@ func NormalizeCredentialKindFilter(raw string) string {
 	return strings.Join(out, ",")
 }
 
-func normalizeCredentialFreeText(raw string) string {
-	return strings.TrimSpace(raw)
-}
-
 func normalizeCredentialsSortBy(raw string) string {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
 	case "", "expires_soonest":
@@ -232,13 +228,13 @@ func (q CredentialsQuery) WithCredentialKind(kind string) CredentialsQuery {
 }
 
 func (q CredentialsQuery) WithOwner(owner string) CredentialsQuery {
-	q.Owner = normalizeCredentialFreeText(owner)
+	q.Owner = strings.TrimSpace(owner)
 	q.Page = 1
 	return q
 }
 
 func (q CredentialsQuery) WithAsset(asset string) CredentialsQuery {
-	q.Asset = normalizeCredentialFreeText(asset)
+	q.Asset = strings.TrimSpace(asset)
 	q.Page = 1
 	return q
 }

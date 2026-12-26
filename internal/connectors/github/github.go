@@ -732,21 +732,11 @@ func firstNonZeroInt64(values ...int64) int64 {
 
 func firstMap(values ...any) map[string]any {
 	for _, value := range values {
-		m := asMap(value)
-		if len(m) > 0 {
+		if m, ok := value.(map[string]any); ok && len(m) > 0 {
 			return m
 		}
 	}
 	return map[string]any{}
-}
-
-func asMap(value any) map[string]any {
-	switch v := value.(type) {
-	case map[string]any:
-		return v
-	default:
-		return map[string]any{}
-	}
 }
 
 func asStringMap(value any) map[string]string {

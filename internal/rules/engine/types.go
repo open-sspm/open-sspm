@@ -1,10 +1,9 @@
 package engine
 
 import (
-	"context"
 	"time"
 
-	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 	runtimev2 "github.com/open-sspm/open-sspm-spec/gen/go/opensspm/runtime/v2"
 	"github.com/open-sspm/open-sspm/internal/db/gen"
 )
@@ -19,11 +18,7 @@ type Context struct {
 
 type Engine struct {
 	Q        *gen.Queries
-	DB       TxBeginner
+	DB       *pgxpool.Pool
 	Datasets runtimev2.DatasetProvider
 	Now      func() time.Time
-}
-
-type TxBeginner interface {
-	Begin(context.Context) (pgx.Tx, error)
 }

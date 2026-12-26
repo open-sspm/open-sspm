@@ -164,20 +164,6 @@ SELECT
   count(*) FILTER (WHERE resolution_state = 'needs_review')::bigint AS needs_review_count
 FROM email_claims;
 
--- name: UpdateIdentityAttributes :exec
-UPDATE identities
-SET
-  display_name = COALESCE(NULLIF(trim(sqlc.arg(display_name)::text), ''), identities.display_name),
-  primary_email = lower(trim(COALESCE(NULLIF(trim(sqlc.arg(primary_email)::text), ''), identities.primary_email))),
-  kind = COALESCE(NULLIF(trim(sqlc.arg(kind)::text), ''), identities.kind),
-  updated_at = now()
-WHERE id = sqlc.arg(id)::bigint
-  AND (
-    identities.display_name IS DISTINCT FROM COALESCE(NULLIF(trim(sqlc.arg(display_name)::text), ''), identities.display_name)
-    OR identities.primary_email IS DISTINCT FROM lower(trim(COALESCE(NULLIF(trim(sqlc.arg(primary_email)::text), ''), identities.primary_email)))
-    OR identities.kind IS DISTINCT FROM COALESCE(NULLIF(trim(sqlc.arg(kind)::text), ''), identities.kind)
-  );
-
 -- name: UpdateIdentityAttributesBulk :execrows
 WITH input AS (
   SELECT

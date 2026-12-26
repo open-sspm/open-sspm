@@ -5,7 +5,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/golang-migrate/migrate/v4"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -13,8 +12,7 @@ import (
 func TestNonHumanAccessWeeklyAdminReviewSessions(t *testing.T) {
 	t.Parallel()
 
-	withEntityCategoryTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, q *Queries, migrator *migrate.Migrate) {
-		migrateUp(t, migrator)
+	withEntityCategoryTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, q *Queries) {
 
 		now := time.Now().UTC().Truncate(time.Second)
 		adminUser := createNonHumanAccessAuthUser(t, ctx, q, "admin@example.com", "admin")
@@ -67,8 +65,7 @@ func TestNonHumanAccessWeeklyAdminReviewSessions(t *testing.T) {
 func TestDiscoveryWatermarkFiltersSignalKindAndInventoryGrants(t *testing.T) {
 	t.Parallel()
 
-	withEntityCategoryTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, q *Queries, migrator *migrate.Migrate) {
-		migrateUp(t, migrator)
+	withEntityCategoryTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, q *Queries) {
 
 		now := time.Now().UTC().Truncate(time.Second)
 		signInAt := now.Add(-3 * time.Hour)

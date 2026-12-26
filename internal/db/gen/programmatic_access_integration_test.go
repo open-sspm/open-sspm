@@ -5,7 +5,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/golang-migrate/migrate/v4"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -13,8 +12,7 @@ import (
 func TestListAppAssetsPageBySourcesAndQueryAndKindPaginatesGlobally(t *testing.T) {
 	t.Parallel()
 
-	withEntityCategoryTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, q *Queries, migrator *migrate.Migrate) {
-		migrateUp(t, migrator)
+	withEntityCategoryTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, q *Queries) {
 
 		githubRunID := insertSyncRun(t, ctx, pool, "github", "acme")
 		vaultRunID := insertSyncRun(t, ctx, pool, "vault", "prod")
@@ -53,8 +51,7 @@ func TestListAppAssetsPageBySourcesAndQueryAndKindPaginatesGlobally(t *testing.T
 func TestListCredentialArtifactsPageBySourcesAndQueryAndFiltersPaginatesGlobally(t *testing.T) {
 	t.Parallel()
 
-	withEntityCategoryTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, q *Queries, migrator *migrate.Migrate) {
-		migrateUp(t, migrator)
+	withEntityCategoryTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, q *Queries) {
 
 		now := time.Now().UTC().Truncate(time.Second)
 		githubRunID := insertSyncRun(t, ctx, pool, "github", "acme")
@@ -95,8 +92,7 @@ func TestListCredentialArtifactsPageBySourcesAndQueryAndFiltersPaginatesGlobally
 func TestCredentialArtifactCountUsesSameLineageRepresentativeAsList(t *testing.T) {
 	t.Parallel()
 
-	withEntityCategoryTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, q *Queries, migrator *migrate.Migrate) {
-		migrateUp(t, migrator)
+	withEntityCategoryTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, q *Queries) {
 
 		now := time.Date(2026, 5, 15, 12, 0, 0, 0, time.UTC)
 		evaluatedAt := validTimestamptz(now)
@@ -164,8 +160,7 @@ func TestCredentialArtifactCountUsesSameLineageRepresentativeAsList(t *testing.T
 func TestConnectedAppReadModelDerivesEvidenceBuckets(t *testing.T) {
 	t.Parallel()
 
-	withEntityCategoryTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, q *Queries, migrator *migrate.Migrate) {
-		migrateUp(t, migrator)
+	withEntityCategoryTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, q *Queries) {
 
 		evaluatedAtTime := time.Now().UTC().Truncate(time.Second)
 		runID := insertSyncRun(t, ctx, pool, "google_workspace", "C0123")
@@ -239,8 +234,7 @@ func TestConnectedAppReadModelDerivesEvidenceBuckets(t *testing.T) {
 func TestListSaaSAppHotspotsUsesStoredPolicyRiskLevel(t *testing.T) {
 	t.Parallel()
 
-	withEntityCategoryTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, q *Queries, migrator *migrate.Migrate) {
-		migrateUp(t, migrator)
+	withEntityCategoryTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, q *Queries) {
 
 		evaluatedAt := time.Date(2026, 4, 1, 12, 0, 0, 0, time.UTC)
 		runID := insertSyncRun(t, ctx, pool, "github", "acme")
@@ -286,8 +280,7 @@ func TestListSaaSAppHotspotsUsesStoredPolicyRiskLevel(t *testing.T) {
 func TestUpsertSaaSAppReviewGovernanceSyncsGovernanceState(t *testing.T) {
 	t.Parallel()
 
-	withEntityCategoryTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, q *Queries, migrator *migrate.Migrate) {
-		migrateUp(t, migrator)
+	withEntityCategoryTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, q *Queries) {
 
 		evaluatedAt := time.Date(2026, 4, 1, 12, 0, 0, 0, time.UTC)
 		tests := []struct {

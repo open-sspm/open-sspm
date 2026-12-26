@@ -70,8 +70,5 @@ func (h *Handlers) HandleEntraAccountsNeedingAnchor(c *echo.Context) error {
 			}
 			return "Microsoft Entra ID is not configured yet. Add settings in Connectors."
 		},
-		ResolveSourceName: func(_ *echo.Context, configuredSourceName string) (string, error) {
-			return configuredSourceName, nil
-		},
 	})
 }

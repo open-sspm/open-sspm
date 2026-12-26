@@ -40,7 +40,7 @@ func startOktaEventInboxSyncRun(ctx context.Context, q *gen.Queries, sourceName 
 func finalizeOktaEventInboxRun(ctx context.Context, q *gen.Queries, pool *pgxpool.Pool, runID int64, sourceName string, duration time.Duration, hasDiscoveryRows bool, refreshCounts map[string]int64) error {
 	counts := oktaStateRefreshRunCounts(refreshCounts)
 	if hasDiscoveryRows {
-		return registry.FinalizeDiscoveryRunWithCounts(ctx, q, pool, runID, configstore.KindOkta, sourceName, duration, counts)
+		return registry.FinalizeDiscoveryRunWithHooks(ctx, q, pool, runID, configstore.KindOkta, sourceName, duration, counts, nil)
 	}
 	stats := registry.MarshalJSON(map[string]any{
 		"counts":      counts,

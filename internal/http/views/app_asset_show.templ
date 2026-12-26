@@ -38,7 +38,7 @@ templ appAssetShowHeader(a viewmodels.AppAssetSummaryView) {
 				@ProductIcon(a.DisplayName, a.SourceKind, a.AssetKind, "size-12")
 				<div class="min-w-0 space-y-2">
 					<p class="text-sm text-muted-foreground">
-						<span>{ HumanizeProgrammaticKind(a.AssetKind) }</span>
+						<span>{ humanizeToken(a.AssetKind) }</span>
 						<span class="px-1.5 text-muted-foreground/50">·</span>
 						<span>{ HumanizeConnectorKind(a.SourceKind) }</span>
 						if a.SourceName != "" {

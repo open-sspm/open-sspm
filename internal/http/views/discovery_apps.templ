@@ -47,7 +47,7 @@ templ discoveryAppName(item viewmodels.DiscoveryAppListItem) {
 }
 
 templ discoveryRisk(item viewmodels.DiscoveryAppListItem) {
-	<span class={ "font-medium", CredentialRiskTextClass(item.RiskLevel) }>{ HumanizeCredentialRisk(item.RiskLevel) }</span>
+	<span class={ "font-medium", SeverityTextClass(item.RiskLevel) }>{ HumanizeCredentialRisk(item.RiskLevel) }</span>
 	<span class="text-xs tabular-nums text-muted-foreground"><span class="sr-only">Risk score </span>{ FormatInt(int(item.RiskScore)) }</span>
 }
 

@@ -5,6 +5,7 @@ import (
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/rand"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -360,7 +361,7 @@ func (s *Store) SaveConnectorConfigTx(ctx context.Context, qtx *gen.Queries, kin
 	if err != nil {
 		return err
 	}
-	publicRaw, err := EncodeConfig(publicCfg)
+	publicRaw, err := json.Marshal(publicCfg)
 	if err != nil {
 		return err
 	}
@@ -460,7 +461,7 @@ func SplitRawConfig(kind string, raw []byte) ([]byte, SecretValues, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	publicRaw, err := EncodeConfig(publicCfg)
+	publicRaw, err := json.Marshal(publicCfg)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -595,14 +596,14 @@ func ResolveConfig(kind string, publicRaw []byte, secretValues SecretValues) ([]
 		cfg.Token = strings.TrimSpace(secretValues[secretNameToken])
 		cfg.EventHookSecret = strings.TrimSpace(secretValues[secretNameEventHookSecret])
 		cfg.EventBridgeSecret = strings.TrimSpace(secretValues[secretNameEventBridgeSecret])
-		return EncodeConfig(cfg.Normalized())
+		return json.Marshal(cfg.Normalized())
 	case KindGitHub:
 		cfg, err := DecodeGitHubConfig(publicRaw)
 		if err != nil {
 			return nil, err
 		}
 		cfg.Token = strings.TrimSpace(secretValues[secretNameToken])
-		return EncodeConfig(cfg.Normalized())
+		return json.Marshal(cfg.Normalized())
 	case KindDatadog:
 		cfg, err := DecodeDatadogConfig(publicRaw)
 		if err != nil {
@@ -610,7 +611,7 @@ func ResolveConfig(kind string, publicRaw []byte, secretValues SecretValues) ([]
 		}
 		cfg.APIKey = strings.TrimSpace(secretValues[secretNameAPIKey])
 		cfg.AppKey = strings.TrimSpace(secretValues[secretNameAppKey])
-		return EncodeConfig(cfg.Normalized())
+		return json.Marshal(cfg.Normalized())
 	case KindAWSIdentityCenter:
 		cfg, err := DecodeAWSIdentityCenterConfig(publicRaw)
 		if err != nil {
@@ -621,14 +622,14 @@ func ResolveConfig(kind string, publicRaw []byte, secretValues SecretValues) ([]
 			cfg.SecretAccessKey = strings.TrimSpace(secretValues[secretNameSecretAccessKey])
 			cfg.SessionToken = strings.TrimSpace(secretValues[secretNameSessionToken])
 		}
-		return EncodeConfig(cfg.Normalized())
+		return json.Marshal(cfg.Normalized())
 	case KindEntra:
 		cfg, err := DecodeEntraConfig(publicRaw)
 		if err != nil {
 			return nil, err
 		}
 		cfg.ClientSecret = strings.TrimSpace(secretValues[secretNameClientSecret])
-		return EncodeConfig(cfg.Normalized())
+		return json.Marshal(cfg.Normalized())
 	case KindGoogleWorkspace:
 		cfg, err := DecodeGoogleWorkspaceConfig(publicRaw)
 		if err != nil {
@@ -638,7 +639,7 @@ func ResolveConfig(kind string, publicRaw []byte, secretValues SecretValues) ([]
 		if cfg.AuthType == GoogleWorkspaceAuthTypeServiceAccountJSON {
 			cfg.ServiceAccountJSON = strings.TrimSpace(secretValues[secretNameServiceAccountJSON])
 		}
-		return EncodeConfig(cfg.Normalized())
+		return json.Marshal(cfg.Normalized())
 	case KindVault:
 		cfg, err := DecodeVaultConfig(publicRaw)
 		if err != nil {
@@ -653,7 +654,7 @@ func ResolveConfig(kind string, publicRaw []byte, secretValues SecretValues) ([]
 			cfg.Token = ""
 			cfg.AppRoleSecretID = strings.TrimSpace(secretValues[secretNameAppRoleSecretID])
 		}
-		return EncodeConfig(cfg.Normalized())
+		return json.Marshal(cfg.Normalized())
 	default:
 		return nil, fmt.Errorf("unknown connector kind %q", kind)
 	}
@@ -707,7 +708,7 @@ func placeholderSecretValues(presence map[string]bool) SecretValues {
 		}
 		switch secretName {
 		case secretNameServiceAccountJSON:
-			out[secretName] = placeholderServiceAccountJSON()
+			out[secretName] = placeholderServiceAccountJSONLiteral
 		default:
 			out[secretName] = "placeholder-secret"
 		}
@@ -716,10 +717,6 @@ func placeholderSecretValues(presence map[string]bool) SecretValues {
 }
 
 const placeholderServiceAccountJSONLiteral = `{"client_email":"placeholder@example.iam.gserviceaccount.com","private_key":"-----BEGIN PRIVATE KEY-----\nplaceholder\n-----END PRIVATE KEY-----","project_id":"placeholder-project","token_uri":"https://oauth2.googleapis.com/token","type":"service_account"}`
-
-func placeholderServiceAccountJSON() string {
-	return placeholderServiceAccountJSONLiteral
-}
 
 func groupConnectorSecretsByKind(rows []gen.ConnectorSecret) map[string][]gen.ConnectorSecret {
 	out := make(map[string][]gen.ConnectorSecret)

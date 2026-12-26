@@ -177,8 +177,5 @@ func (h *Handlers) HandleGoogleWorkspaceAccountsNeedingAnchor(c *echo.Context) e
 		EntityCategory:     registry.EntityCategoryUser,
 		SyncedEmptyState:   "All Google Workspace users are linked to an identity.",
 		FilteredEmptyState: "No unlinked Google Workspace users match the current search.",
-		ResolveSourceName: func(_ *echo.Context, configuredSourceName string) (string, error) {
-			return configuredSourceName, nil
-		},
 	})
 }

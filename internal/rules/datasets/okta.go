@@ -108,56 +108,63 @@ func (p *OktaProvider) getDatasetRows(ctx context.Context, datasetKey string, da
 		return nil, err
 	}
 
+	var (
+		rows []any
+		err  error
+	)
 	switch datasetKey {
 	case "okta:policies/sign-on":
 		p.signOnOnce.Do(func() {
 			p.signOnRows, p.signOnErr = p.loadSignOnPolicies(ctx)
 		})
-		return p.signOnRowsOrErr("okta:policies/sign-on", p.signOnRows, p.signOnErr)
+		rows, err = p.signOnRows, p.signOnErr
 
 	case "okta:policies/password":
 		p.passwordOnce.Do(func() {
 			p.passwordRows, p.passwordErr = p.loadPasswordPolicies(ctx)
 		})
-		return p.signOnRowsOrErr("okta:policies/password", p.passwordRows, p.passwordErr)
+		rows, err = p.passwordRows, p.passwordErr
 
 	case "okta:policies/app-signin":
 		p.appSignInOnce.Do(func() {
 			p.appSignInRows, p.appSignInErr = p.loadAppSignInPolicies(ctx)
 		})
-		return p.signOnRowsOrErr("okta:policies/app-signin", p.appSignInRows, p.appSignInErr)
+		rows, err = p.appSignInRows, p.appSignInErr
 
 	case "okta:apps":
-		rows, err := p.cachedApps(ctx)
-		return p.signOnRowsOrErr("okta:apps", rows, err)
+		rows, err = p.cachedApps(ctx)
 
 	case "okta:authenticators":
 		p.authenticatorsOnce.Do(func() {
 			p.authenticatorsRows, p.authenticatorsErr = p.loadAuthenticators(ctx)
 		})
-		return p.signOnRowsOrErr("okta:authenticators", p.authenticatorsRows, p.authenticatorsErr)
+		rows, err = p.authenticatorsRows, p.authenticatorsErr
 
 	case "okta:apps/admin-console-settings":
 		p.adminConsoleOnce.Do(func() {
 			p.adminConsoleRows, p.adminConsoleErr = p.loadAdminConsoleSettings(ctx)
 		})
-		return p.signOnRowsOrErr("okta:apps/admin-console-settings", p.adminConsoleRows, p.adminConsoleErr)
+		rows, err = p.adminConsoleRows, p.adminConsoleErr
 
 	case "okta:brands/signin-page":
 		p.brandsOnce.Do(func() {
 			p.brandsRows, p.brandsErr = p.loadBrandSignInPages(ctx)
 		})
-		return p.signOnRowsOrErr("okta:brands/signin-page", p.brandsRows, p.brandsErr)
+		rows, err = p.brandsRows, p.brandsErr
 
 	case "okta:log-streams":
 		p.logStreamsOnce.Do(func() {
 			p.logStreamsRows, p.logStreamsErr = p.loadLogStreams(ctx)
 		})
-		return p.signOnRowsOrErr("okta:log-streams", p.logStreamsRows, p.logStreamsErr)
+		rows, err = p.logStreamsRows, p.logStreamsErr
 
 	default:
 		return nil, engine.DatasetError{Kind: engine.DatasetErrorMissingDataset, Err: fmt.Errorf("unsupported dataset key %q", datasetKey)}
 	}
+	if err != nil {
+		return nil, p.asDatasetError(datasetKey, err)
+	}
+	return rows, nil
 }
 
 func (p *OktaProvider) requireVersion(datasetKey string, datasetVersion int) error {
@@ -168,16 +175,6 @@ func (p *OktaProvider) requireVersion(datasetKey string, datasetVersion int) err
 		Kind: engine.DatasetErrorMissingDataset,
 		Err:  fmt.Errorf("%s: unsupported dataset_version %d", datasetKey, datasetVersion),
 	}
-}
-
-func (p *OktaProvider) signOnRowsOrErr(datasetKey string, rows []any, err error) ([]any, error) {
-	if err == nil {
-		if rows == nil {
-			return []any{}, nil
-		}
-		return rows, nil
-	}
-	return nil, p.asDatasetError(datasetKey, err)
 }
 
 func (p *OktaProvider) asDatasetError(datasetKey string, err error) error {

@@ -70,8 +70,5 @@ func (h *Handlers) HandleAWSAccountsNeedingAnchor(c *echo.Context) error {
 			}
 			return "AWS Identity Center is not configured yet. Add settings in Connectors."
 		},
-		ResolveSourceName: func(_ *echo.Context, configuredSourceName string) (string, error) {
-			return configuredSourceName, nil
-		},
 	})
 }

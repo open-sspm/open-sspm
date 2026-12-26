@@ -1,6 +1,7 @@
 package readmodels
 
 import (
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -61,9 +62,9 @@ func TestBuildSourceState(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			raw, err := configstore.EncodeConfig(tc.cfg)
+			raw, err := json.Marshal(tc.cfg)
 			if err != nil {
-				t.Fatalf("EncodeConfig(): %v", err)
+				t.Fatalf("json.Marshal(): %v", err)
 			}
 			got, ok, err := buildSourceState(gen.ConnectorConfig{
 				Kind:    tc.kind,

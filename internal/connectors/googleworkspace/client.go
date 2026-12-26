@@ -289,7 +289,7 @@ func (c *Client) ListUsers(ctx context.Context, customerID string) ([]WorkspaceU
 		return nil, errors.New("google workspace customer id is required")
 	}
 	endpoint := c.directoryBaseURL + "/users"
-	items, err := c.listDirectoryPaged(ctx, endpoint, "users", url.Values{
+	items, err := c.listPaged(ctx, endpoint, "users", url.Values{
 		"customer":   []string{customerID},
 		"maxResults": []string{"500"},
 		"orderBy":    []string{"email"},
@@ -316,7 +316,7 @@ func (c *Client) ListGroups(ctx context.Context, customerID string) ([]Workspace
 		return nil, errors.New("google workspace customer id is required")
 	}
 	endpoint := c.directoryBaseURL + "/groups"
-	items, err := c.listDirectoryPaged(ctx, endpoint, "groups", url.Values{
+	items, err := c.listPaged(ctx, endpoint, "groups", url.Values{
 		"customer":   []string{customerID},
 		"maxResults": []string{"200"},
 	})
@@ -342,7 +342,7 @@ func (c *Client) ListGroupMembers(ctx context.Context, groupID string) ([]Worksp
 		return nil, errors.New("google workspace group id is required")
 	}
 	endpoint := c.directoryBaseURL + "/groups/" + url.PathEscape(groupID) + "/members"
-	items, err := c.listDirectoryPaged(ctx, endpoint, "members", url.Values{
+	items, err := c.listPaged(ctx, endpoint, "members", url.Values{
 		"maxResults": []string{"200"},
 	})
 	if err != nil {
@@ -370,7 +370,7 @@ func (c *Client) ListAdminRoles(ctx context.Context, customerID string) ([]Works
 		return nil, errors.New("google workspace customer id is required")
 	}
 	endpoint := c.directoryBaseURL + "/customer/" + url.PathEscape(customerID) + "/roles"
-	items, err := c.listDirectoryPaged(ctx, endpoint, "items", url.Values{
+	items, err := c.listPaged(ctx, endpoint, "items", url.Values{
 		"maxResults": []string{"200"},
 	})
 	if err != nil {
@@ -395,7 +395,7 @@ func (c *Client) ListAdminRoleAssignments(ctx context.Context, customerID string
 		return nil, errors.New("google workspace customer id is required")
 	}
 	endpoint := c.directoryBaseURL + "/customer/" + url.PathEscape(customerID) + "/roleassignments"
-	items, err := c.listDirectoryPaged(ctx, endpoint, "items", url.Values{
+	items, err := c.listPaged(ctx, endpoint, "items", url.Values{
 		"maxResults": []string{"200"},
 	})
 	if err != nil {
@@ -416,7 +416,7 @@ func (c *Client) ListAdminRoleAssignments(ctx context.Context, customerID string
 
 func (c *Client) ListOAuthTokenGrants(ctx context.Context) ([]WorkspaceOAuthTokenGrant, error) {
 	endpoint := c.directoryBaseURL + "/users/all/tokens"
-	items, err := c.listDirectoryPaged(ctx, endpoint, "items", url.Values{
+	items, err := c.listPaged(ctx, endpoint, "items", url.Values{
 		"maxResults": []string{"500"},
 	})
 	if err != nil {
@@ -474,7 +474,7 @@ func (c *Client) listActivities(ctx context.Context, applicationName string, sin
 		values.Set("startTime", since.UTC().Format(time.RFC3339))
 	}
 	endpoint := c.reportsBaseURL + "/activity/users/all/applications/" + url.PathEscape(applicationName)
-	items, err := c.listReportsPaged(ctx, endpoint, "items", values)
+	items, err := c.listPaged(ctx, endpoint, "items", values)
 	if err != nil {
 		if errors.Is(err, errNotFound) {
 			return nil, nil
@@ -548,14 +548,6 @@ func (a WorkspaceActivity) ParameterValues(name string) []string {
 		}
 	}
 	return values
-}
-
-func (c *Client) listDirectoryPaged(ctx context.Context, endpoint, key string, values url.Values) ([]json.RawMessage, error) {
-	return c.listPaged(ctx, endpoint, key, values)
-}
-
-func (c *Client) listReportsPaged(ctx context.Context, endpoint, key string, values url.Values) ([]json.RawMessage, error) {
-	return c.listPaged(ctx, endpoint, key, values)
 }
 
 func (c *Client) listPaged(ctx context.Context, endpoint, key string, values url.Values) ([]json.RawMessage, error) {

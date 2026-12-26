@@ -99,7 +99,7 @@ func (h *Handlers) HandleNonHumanIdentities(c *echo.Context) error {
 
 	render := func() error {
 		if isNonHumanIdentitiesInventoryTarget(c) {
-			return h.RenderComponent(c, views.NonHumanIdentitiesInventorySwap(data))
+			return h.RenderComponent(c, views.NonHumanIdentitiesInventoryResults(data))
 		}
 		if isNonHumanIdentitiesResultsTarget(c) {
 			return h.RenderComponent(c, views.NonHumanIdentitiesPageResults(data))

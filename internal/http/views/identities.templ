@@ -178,7 +178,7 @@ templ identityCardMobile(item viewmodels.IdentityListItem) {
 }
 
 templ identityRowDesktop(item viewmodels.IdentityListItem) {
-	<tr data-row-href={ fmt.Sprintf("/identities/%d", item.ID) } class={ IdentityRowClass(item.RowState) }>
+	<tr data-row-href={ fmt.Sprintf("/identities/%d", item.ID) } class="cursor-pointer hover:bg-muted/50">
 		<td>
 			<a class="osspm-identity-link" href={ templ.SafeURL(fmt.Sprintf("/identities/%d", item.ID)) }>
 				<span class="osspm-identity-name">

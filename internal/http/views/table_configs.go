@@ -25,7 +25,6 @@ func ResourceAccessTableConfig(data viewmodels.ResourceShowViewData) TableFrameC
 		HasRows:          data.HasRows,
 		HasFilters:       hasFilters,
 		ClearHref:        data.Query.BasePath,
-		ClearLabel:       "Clear filters",
 		ClearTarget:      "resource-access-frame",
 		EmptyTitle:       "No access found",
 		EmptyDescription: emptyDescription,
@@ -44,14 +43,12 @@ func FindingsRulesTableConfig(data viewmodels.FindingsRulesetViewData) TableFram
 	return TableFrameConfig{
 		ID:               "rules-card",
 		ResultsID:        "rules-results",
-		Variant:          TableVariantInventory,
 		Caption:          "Rules in this ruleset with severity, monitoring, and current status.",
 		ResultNoun:       "rules",
 		Total:            int64(len(data.Rules)),
 		HasRows:          data.HasRules,
 		HasFilters:       hasFilters,
 		ClearHref:        data.Query.BasePath,
-		ClearLabel:       "Clear filters",
 		ClearTarget:      "rules-card",
 		EmptyTitle:       "No rules found",
 		EmptyDescription: emptyDescription,
@@ -62,7 +59,6 @@ func AppAssetsTableConfig(data viewmodels.AppAssetsViewData) TableFrameConfig {
 	hasFilters := data.Query.HasFilters()
 	cfg := TableFrameConfig{
 		ResultsID:        "app-assets-results",
-		Variant:          TableVariantInventory,
 		Caption:          "Programmatic app assets with type, source, owner counts, credential counts, and last-seen time.",
 		ResultNoun:       "app assets",
 		Total:            data.TotalCount,
@@ -95,7 +91,6 @@ func NonHumanIdentitiesTableConfig(data viewmodels.NonHumanIdentitiesViewData) T
 	hasFilters := data.Query.HasFilters()
 	return TableFrameConfig{
 		ResultsID:        "non-human-identities-inventory",
-		Variant:          TableVariantInventory,
 		Caption:          "Non-human principals with ownership, credential risk, and activity.",
 		ResultNoun:       "non-human identities",
 		Total:            data.TotalCount,
@@ -116,7 +111,6 @@ func NonHumanIdentitiesTableConfig(data viewmodels.NonHumanIdentitiesViewData) T
 func ConnectorsTableConfig(total int) TableFrameConfig {
 	return TableFrameConfig{
 		ResultsID:  "connectors-table-results",
-		Variant:    TableVariantOperational,
 		Caption:    "Available connectors, configuration status, enabled state, and identity source settings.",
 		ResultNoun: "connectors",
 		Total:      int64(total),
@@ -129,7 +123,6 @@ func ConnectorHealthTableConfig(data viewmodels.ConnectorHealthViewData) TableFr
 		ID:               "connector-health-frame",
 		ResultsID:        "connector-health-results",
 		ResultSummary:    data.SummaryLabel,
-		Variant:          TableVariantOperational,
 		Caption:          "Connector health, recent successful runs, success rates, durations, and actions.",
 		ResultNoun:       "connectors",
 		Total:            int64(len(data.Items)),

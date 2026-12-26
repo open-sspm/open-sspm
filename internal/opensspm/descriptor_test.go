@@ -14,10 +14,7 @@ import (
 func TestDescriptorV2_Loads(t *testing.T) {
 	t.Parallel()
 
-	desc, err := DescriptorV2()
-	if err != nil {
-		t.Fatalf("load generated descriptor: %v", err)
-	}
+	desc := specv2.GeneratedDescriptor
 	if len(desc.Rulesets) == 0 {
 		t.Fatal("generated descriptor has no rulesets")
 	}

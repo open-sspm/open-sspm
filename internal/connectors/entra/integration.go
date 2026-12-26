@@ -166,13 +166,6 @@ func (i *EntraIntegration) Run(ctx context.Context, q *gen.Queries, pool *pgxpoo
 	}
 }
 
-func (i *EntraIntegration) runFull(ctx context.Context, q *gen.Queries, pool *pgxpool.Pool, report func(registry.Event)) error {
-	// "Full" is the scheduler-facing inventory mode. Entra implements it with
-	// Graph delta bootstrap/incremental semantics so unchanged objects are not
-	// re-read on every run.
-	return i.runDeltaFull(ctx, q, pool, report)
-}
-
 func (i *EntraIntegration) runDiscovery(ctx context.Context, q *gen.Queries, pool *pgxpool.Pool, report func(registry.Event)) error {
 	started := time.Now()
 	slog.Info("syncing Microsoft Entra ID discovery")
@@ -319,7 +312,7 @@ func (i *EntraIntegration) writeGroups(ctx context.Context, q *gen.Queries, repo
 		externalIDs = append(externalIDs, externalID)
 		emails = append(emails, normalizeEmail(stringValue(group.GetMail())))
 		displayNames = append(displayNames, display)
-		accountKinds = append(accountKinds, entraGroupAccountKind(group))
+		accountKinds = append(accountKinds, registry.AccountKindService)
 		entityCategories = append(entityCategories, registry.EntityCategoryGroup)
 		raw, err := mergeSerializedSDKModel(group, map[string]any{
 			"status": "",
@@ -406,7 +399,7 @@ func (i *EntraIntegration) writeServicePrincipalAccounts(ctx context.Context, q 
 		externalIDs = append(externalIDs, externalID)
 		emails = append(emails, "")
 		displayNames = append(displayNames, display)
-		accountKinds = append(accountKinds, entraServicePrincipalAccountKind(sp))
+		accountKinds = append(accountKinds, registry.AccountKindService)
 		entityCategories = append(entityCategories, registry.EntityCategoryServicePrincipal)
 		raw, err := mergeSerializedSDKModel(sp, map[string]any{
 			"status": entraAccountStatus(sp.GetAccountEnabled()),
@@ -521,7 +514,7 @@ func buildEntraAssetAndCredentialRows(applications []Application, servicePrincip
 			ParentExternalID: stringValue(sp.GetAppId()),
 			DisplayName:      displayName,
 			Status:           entraAccountStatus(sp.GetAccountEnabled()),
-			CreatedAtSource:  parseGraphTime(servicePrincipalCreatedDateTime(sp)),
+			CreatedAtSource:  parseGraphTime(entityAdditionalTimeString(sp, "createdDateTime")),
 			UpdatedAtSource:  pgtype.Timestamptz{},
 			RawJSON:          registry.NormalizeJSON(rawJSON),
 		})
@@ -1261,7 +1254,14 @@ func (i *EntraIntegration) syncDiscovery(ctx context.Context, q *gen.Queries, re
 		Message: fmt.Sprintf("normalized %d source rows and %d events", len(sources), len(events)),
 	})
 
-	if err := i.writeDiscoveryRows(ctx, q, report, runID, sources, events); err != nil {
+	if err := discovery.WriteRows(ctx, q, discovery.WriteRowsParams{
+		SourceKind: "entra",
+		SourceName: i.tenantID,
+		RunID:      runID,
+		Sources:    sources,
+		Events:     events,
+		Report:     registry.DiscoveryProgressReporter(report),
+	}); err != nil {
 		metrics.DiscoveryIngestFailuresTotal.WithLabelValues("entra", "idp_sso", "db_error").Inc()
 		return err
 	}
@@ -1561,17 +1561,6 @@ func normalizeEntraDiscovery(signIns []SignInEvent, grants []OAuth2PermissionGra
 	return sourceRows, events, nil
 }
 
-func (i *EntraIntegration) writeDiscoveryRows(ctx context.Context, q *gen.Queries, report func(registry.Event), runID int64, sources []discovery.SourceRow, events []discovery.EventRow) error {
-	return discovery.WriteRows(ctx, q, discovery.WriteRowsParams{
-		SourceKind: "entra",
-		SourceName: i.tenantID,
-		RunID:      runID,
-		Sources:    sources,
-		Events:     events,
-		Report:     registry.DiscoveryProgressReporter(report),
-	})
-}
-
 func (i *EntraIntegration) seedEntraAutoBindings(ctx context.Context, q *gen.Queries) error {
 	appIDs, err := q.ListEntraDiscoveryAppIDsWithManagedAssetsBySource(ctx, i.tenantID)
 	if err != nil {
@@ -1667,10 +1656,6 @@ func servicePrincipalVendorName(servicePrincipal ServicePrincipal) string {
 	return firstNonEmptyTrimmed(verifiedPublisherName, entityAdditionalString(servicePrincipal, "publisherName"))
 }
 
-func servicePrincipalCreatedDateTime(servicePrincipal ServicePrincipal) string {
-	return entityAdditionalTimeString(servicePrincipal, "createdDateTime")
-}
-
 func entityAdditionalString(entity msgraphmodels.Entityable, key string) string {
 	if entity == nil {
 		return ""
@@ -1746,12 +1731,10 @@ func entraOwnerExternalID(owner DirectoryOwner) string {
 		if id := entityID(typed); id != "" {
 			return entraServicePrincipalExternalID(id)
 		}
+		return stringValue(typed.GetAppId())
 	default:
-		if id := entityID(owner); id != "" {
-			return id
-		}
+		return entityID(owner)
 	}
-	return entraOwnerAppID(owner)
 }
 
 func entraOwnerMail(owner DirectoryOwner) string {
@@ -1764,13 +1747,6 @@ func entraOwnerMail(owner DirectoryOwner) string {
 func entraOwnerUserPrincipalName(owner DirectoryOwner) string {
 	if typed, ok := owner.(User); ok {
 		return stringValue(typed.GetUserPrincipalName())
-	}
-	return ""
-}
-
-func entraOwnerAppID(owner DirectoryOwner) string {
-	if typed, ok := owner.(ServicePrincipal); ok {
-		return stringValue(typed.GetAppId())
 	}
 	return ""
 }

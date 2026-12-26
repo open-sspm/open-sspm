@@ -130,12 +130,12 @@ func TestEvalCheck(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			e := &Engine{Datasets: tc.datasets}
-			ev, err := e.evalCheck(context.Background(), tc.rulesetDefinition, "rs", "rule", tc.rule, map[string]any{})
+			ev, err := e.evalCheckWithCache(context.Background(), tc.rulesetDefinition, "rs", "rule", tc.rule, map[string]any{}, nil)
 			if err != nil {
-				t.Fatalf("evalCheck error: %v", err)
+				t.Fatalf("evalCheckWithCache error: %v", err)
 			}
 			if ev == nil || ev.Status != tc.wantStatus || ev.ErrorKind != tc.wantErrorKind {
-				t.Fatalf("evalCheck() = %+v, want status=%q errorKind=%q", ev, tc.wantStatus, tc.wantErrorKind)
+				t.Fatalf("evalCheckWithCache() = %+v, want status=%q errorKind=%q", ev, tc.wantStatus, tc.wantErrorKind)
 			}
 		})
 	}

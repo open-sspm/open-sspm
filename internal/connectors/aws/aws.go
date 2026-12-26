@@ -139,25 +139,13 @@ func New(ctx context.Context, opts Options) (*Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	return NewWithConfig(cfg, opts)
-}
-
-func NewWithConfig(cfg aws.Config, opts Options) (*Client, error) {
-	return NewWithClientsAndCloudTrail(opts, ssoadmin.NewFromConfig(cfg), identitystore.NewFromConfig(cfg), cloudtrail.NewFromConfig(cfg))
-}
-
-func NewWithClientsAndCloudTrail(opts Options, sso ssoAdminAPI, identity identityStoreAPI, trail cloudTrailAPI) (*Client, error) {
-	region := strings.TrimSpace(opts.Region)
-	if region == "" {
-		return nil, errors.New("aws identity center region is required")
-	}
 	return &Client{
 		region:          region,
 		instanceArn:     strings.TrimSpace(opts.InstanceArn),
 		identityStoreID: strings.TrimSpace(opts.IdentityStoreID),
-		ssoadmin:        sso,
-		identitystore:   identity,
-		cloudtrail:      trail,
+		ssoadmin:        ssoadmin.NewFromConfig(cfg),
+		identitystore:   identitystore.NewFromConfig(cfg),
+		cloudtrail:      cloudtrail.NewFromConfig(cfg),
 	}, nil
 }
 

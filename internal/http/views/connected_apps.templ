@@ -254,7 +254,7 @@ templ ConnectedAppShowBody(data viewmodels.ConnectedAppShowViewData) {
 								</div>
 								@scopeValues(grant.Scopes)
 								<div>
-									<span class={ CredentialRiskTextClass(grant.RiskLevel) }>{ HumanizeCredentialRisk(grant.RiskLevel) } risk</span> · { humanizeToken(grant.Status) }
+									<span class={ SeverityTextClass(grant.RiskLevel) }>{ HumanizeCredentialRisk(grant.RiskLevel) } risk</span> · { humanizeToken(grant.Status) }
 									<div class="text-xs text-muted-foreground">Last seen { grant.LastUsedAt.Label }</div>
 								</div>
 								<div class="col-span-2 lg:col-span-1">
@@ -313,7 +313,7 @@ templ ConnectedAppShowBody(data viewmodels.ConnectedAppShowViewData) {
 									<div class="text-xs text-muted-foreground">{ source.VendorName }</div>
 								</div>
 								@DiscoveryManagedState(source.ManagedState)
-								<span class={ CredentialRiskTextClass(source.RiskLevel) }>{ HumanizeCredentialRisk(source.RiskLevel) } risk</span>
+								<span class={ SeverityTextClass(source.RiskLevel) }>{ HumanizeCredentialRisk(source.RiskLevel) } risk</span>
 								<div class="text-xs text-muted-foreground">Last observed { source.LastObservedAt.Label }</div>
 							</li>
 						}

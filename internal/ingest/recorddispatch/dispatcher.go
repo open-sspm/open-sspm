@@ -18,23 +18,12 @@ type BatchEventWriter interface {
 	WriteEvents(context.Context, []records.EventRecord, canonevents.WriteOptions) ([]canonevents.WriteResult, error)
 }
 
-type StateProjector interface {
-	UpsertState(context.Context, records.StateUpsert) error
-	DeleteState(context.Context, records.StateDelete) error
-	BeginSnapshot(context.Context, records.SnapshotBegin) error
-	CompleteSnapshot(context.Context, records.SnapshotComplete) error
-}
-
-type BatchStateProjector interface {
-	UpsertStates(context.Context, []records.StateUpsert) error
-}
-
 type Dispatcher struct {
 	eventWriter EventWriter
-	projector   StateProjector
+	projector   *OktaStateProjector
 }
 
-func NewDispatcher(eventWriter EventWriter, projector StateProjector) *Dispatcher {
+func NewDispatcher(eventWriter EventWriter, projector *OktaStateProjector) *Dispatcher {
 	return &Dispatcher{
 		eventWriter: eventWriter,
 		projector:   projector,
@@ -122,15 +111,7 @@ func (d *Dispatcher) UpsertStates(ctx context.Context, batch []records.StateUpse
 			return err
 		}
 	}
-	if bp, ok := d.projector.(BatchStateProjector); ok {
-		return bp.UpsertStates(ctx, batch)
-	}
-	for _, record := range batch {
-		if err := d.projector.UpsertState(ctx, record); err != nil {
-			return err
-		}
-	}
-	return nil
+	return d.projector.UpsertStates(ctx, batch)
 }
 
 func (d *Dispatcher) DeleteState(ctx context.Context, record records.StateDelete) error {

@@ -164,11 +164,11 @@ func dropOldestExpiredDay(ctx context.Context, tx pgx.Tx, cutoff time.Time) (int
 func createDailyPartition(ctx context.Context, tx pgx.Tx, parent string, start, end time.Time) error {
 	name := fmt.Sprintf("%s_%s", parent, start.Format("20060102"))
 	stmt := fmt.Sprintf(
-		"CREATE TABLE IF NOT EXISTS %s PARTITION OF %s FOR VALUES FROM (TIMESTAMPTZ %s) TO (TIMESTAMPTZ %s)",
+		"CREATE TABLE IF NOT EXISTS %s PARTITION OF %s FOR VALUES FROM (TIMESTAMPTZ '%s') TO (TIMESTAMPTZ '%s')",
 		pgx.Identifier{name}.Sanitize(),
 		pgx.Identifier{parent}.Sanitize(),
-		quoteSQLString(start.Format("2006-01-02 15:04:05-07")),
-		quoteSQLString(end.Format("2006-01-02 15:04:05-07")),
+		start.Format("2006-01-02 15:04:05-07"),
+		end.Format("2006-01-02 15:04:05-07"),
 	)
 	if _, err := tx.Exec(ctx, stmt); err != nil {
 		return fmt.Errorf("create %s partition for %s: %w", parent, start.Format(time.DateOnly), err)
@@ -241,8 +241,4 @@ func utcDay(t time.Time) time.Time {
 	}
 	year, month, day := t.UTC().Date()
 	return time.Date(year, month, day, 0, 0, 0, 0, time.UTC)
-}
-
-func quoteSQLString(value string) string {
-	return "'" + value + "'"
 }

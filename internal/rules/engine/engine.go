@@ -560,10 +560,6 @@ type selectionCounts struct {
 	Passed   int `json:"passed"`
 }
 
-func (e *Engine) evalCheck(ctx context.Context, rulesetDefinition []byte, rulesetKey, ruleKey string, rule osspecv2.Rule, params map[string]any) (*Evaluation, error) {
-	return e.evalCheckWithCache(ctx, rulesetDefinition, rulesetKey, ruleKey, rule, params, nil)
-}
-
 func (e *Engine) evalCheckWithCache(ctx context.Context, rulesetDefinition []byte, rulesetKey, ruleKey string, rule osspecv2.Rule, params map[string]any, rc *runCache) (*Evaluation, error) {
 	datasetTerms, err := e.buildEvaluateDatasetTerms(ctx, rule, rc)
 	if err != nil {

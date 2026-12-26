@@ -42,7 +42,7 @@ templ DiscoveryAppShowBody(data viewmodels.DiscoveryAppShowViewData) {
 					<div class="flex flex-col items-start gap-3 sm:items-end">
 						<div class="flex flex-wrap items-center gap-x-4 gap-y-1">
 							<span class="text-sm text-muted-foreground">{ HumanizeDiscoveryManagedState(data.App.ManagedState) }</span>
-							<span class={ templ.Classes("text-sm font-medium", CredentialRiskTextClass(data.App.RiskLevel)) }>{ HumanizeCredentialRisk(data.App.RiskLevel) } risk</span>
+							<span class={ templ.Classes("text-sm font-medium", SeverityTextClass(data.App.RiskLevel)) }>{ HumanizeCredentialRisk(data.App.RiskLevel) } risk</span>
 							<span class={ templ.Classes("text-sm font-medium", DiscoveryReviewDispositionTextClass(data.App.ReviewDisposition)) }>{ HumanizeDiscoveryReviewDisposition(data.App.ReviewDisposition) }</span>
 						</div>
 					</div>
@@ -112,7 +112,7 @@ templ DiscoveryAppShowBody(data viewmodels.DiscoveryAppShowViewData) {
 									<li class="flex flex-col gap-1.5 py-2 first:pt-0 last:pb-0 sm:flex-row sm:items-start sm:gap-4">
 										<div class="flex min-w-[7rem] items-center gap-2 pt-0.5">
 											<span aria-hidden="true" class={ "inline-block size-1.5 rounded-full", RiskSeverityDotClass(signal.Severity) }></span>
-											<span class={ "text-xs font-medium", CredentialRiskTextClass(signal.Severity) }>{ HumanizeRiskSeverity(signal.Severity) }</span>
+											<span class={ "text-xs font-medium", SeverityTextClass(signal.Severity) }>{ HumanizeRiskSeverity(signal.Severity) }</span>
 										</div>
 										<p class="text-sm font-medium">{ signal.Title }</p>
 									</li>

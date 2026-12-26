@@ -5,11 +5,7 @@ import (
 	"strings"
 )
 
-const nonHumanIdentitiesBasePath = "/non-human-identities"
-
-func NonHumanIdentitiesBasePath() string {
-	return nonHumanIdentitiesBasePath
-}
+const NonHumanIdentitiesBasePath = "/non-human-identities"
 
 type NonHumanIdentitiesQuery struct {
 	Source          SourceSelection
@@ -62,7 +58,7 @@ func (q NonHumanIdentitiesQuery) Values() url.Values {
 }
 
 func (q NonHumanIdentitiesQuery) Href() string {
-	return encodeURL(nonHumanIdentitiesBasePath, q.Values())
+	return encodeURL(NonHumanIdentitiesBasePath, q.Values())
 }
 
 func (q NonHumanIdentitiesQuery) TrackingSignature() string {

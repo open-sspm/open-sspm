@@ -510,7 +510,7 @@ func (h *Handlers) HandleGitHubAccountsNeedingAnchor(c *echo.Context) error {
 				return "", errSourceAccountNeedsAnchorNotFound
 			}
 			if org != configuredSourceName {
-				return "", sourceAccountNeedsAnchorNameError("unknown org")
+				return "", errSourceAccountNeedsAnchorNotFound
 			}
 			return org, nil
 		},
@@ -534,7 +534,7 @@ func (h *Handlers) HandleDatadogAccountsNeedingAnchor(c *echo.Context) error {
 				return "", errSourceAccountNeedsAnchorNotFound
 			}
 			if site != configuredSourceName {
-				return "", sourceAccountNeedsAnchorNameError("unknown site")
+				return "", errSourceAccountNeedsAnchorNotFound
 			}
 			return site, nil
 		},

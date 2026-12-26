@@ -222,7 +222,7 @@ func (c *SyncJobConsumer) processJob(ctx context.Context, job syncJobRecord) err
 		execCtx = WithConnectorScope(execCtx, runningJob.ConnectorKind, runningJob.SourceName)
 	}
 	if runningJob.Resource != "" {
-		execCtx = WithResourceScope(execCtx, runningJob.Resource)
+		execCtx = registry.WithResourceScope(execCtx, runningJob.Resource)
 	}
 
 	runErr := c.runner.RunOnce(execCtx)

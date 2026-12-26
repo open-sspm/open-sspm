@@ -461,22 +461,132 @@ func (s *resolverStub) ListIdentityAccountAttributesByConfiguredSources(_ contex
 	return out, nil
 }
 
-func (s *resolverStub) UpdateIdentityAttributes(_ context.Context, p gen.UpdateIdentityAttributesParams) error {
-	row, ok := s.identities[p.ID]
-	if !ok {
-		return nil
+func (s *resolverStub) UpsertAccountAnchorsBulk(ctx context.Context, p gen.UpsertAccountAnchorsBulkParams) (int64, error) {
+	var count int64
+	for i := range p.AccountIds {
+		if _, err := s.UpsertAccountAnchor(ctx, gen.UpsertAccountAnchorParams{
+			AccountID:             p.AccountIds[i],
+			SourceKind:            p.SourceKinds[i],
+			SourceName:            p.SourceNames[i],
+			AnchorKind:            p.AnchorKinds[i],
+			Issuer:                p.Issuers[i],
+			AnchorValue:           p.AnchorValues[i],
+			NormalizedAnchorValue: p.NormalizedAnchorValues[i],
+			ExtractionMethod:      p.ExtractionMethods[i],
+		}); err != nil {
+			return count, err
+		}
+		count++
 	}
-	if v := strings.TrimSpace(p.DisplayName); v != "" {
-		row.DisplayName = v
+	return count, nil
+}
+
+func (s *resolverStub) UpsertIdentityAnchorsBulk(ctx context.Context, p gen.UpsertIdentityAnchorsBulkParams) (int64, error) {
+	type anchorKey struct{ kind, issuer, norm string }
+	type candidate struct {
+		idx             int
+		identityID      int64
+		sourceAccountID int64
 	}
-	if v := normalizeTestEmail(p.PrimaryEmail); v != "" {
-		row.PrimaryEmail = v
+	best := make(map[anchorKey]candidate, len(p.IdentityIds))
+	for i := range p.IdentityIds {
+		key := anchorKey{
+			kind:   p.AnchorKinds[i],
+			issuer: p.Issuers[i],
+			norm:   strings.ToLower(strings.TrimSpace(p.NormalizedAnchorValues[i])),
+		}
+		cand := candidate{idx: i, identityID: p.IdentityIds[i], sourceAccountID: p.SourceAccountIds[i]}
+		prev, ok := best[key]
+		if !ok ||
+			cand.identityID < prev.identityID ||
+			(cand.identityID == prev.identityID && cand.sourceAccountID > prev.sourceAccountID) ||
+			(cand.identityID == prev.identityID && cand.sourceAccountID == prev.sourceAccountID && cand.idx > prev.idx) {
+			best[key] = cand
+		}
 	}
-	if v := strings.TrimSpace(p.Kind); v != "" {
-		row.Kind = v
+	indices := make([]int, 0, len(best))
+	for _, cand := range best {
+		indices = append(indices, cand.idx)
 	}
-	s.identities[p.ID] = row
-	return nil
+	slices.Sort(indices)
+
+	var affected int64
+	for _, i := range indices {
+		sourceKind := strings.TrimSpace(p.SourceKinds[i])
+		sourceName := strings.TrimSpace(p.SourceNames[i])
+		row, err := s.UpsertIdentityAnchor(ctx, gen.UpsertIdentityAnchorParams{
+			IdentityID:            p.IdentityIds[i],
+			AnchorKind:            p.AnchorKinds[i],
+			Issuer:                p.Issuers[i],
+			AnchorValue:           p.AnchorValues[i],
+			NormalizedAnchorValue: p.NormalizedAnchorValues[i],
+			SourceKind:            pgtype.Text{String: sourceKind, Valid: sourceKind != ""},
+			SourceName:            pgtype.Text{String: sourceName, Valid: sourceName != ""},
+			SourceAccountID:       pgtype.Int8{Int64: p.SourceAccountIds[i], Valid: p.SourceAccountIds[i] > 0},
+			TrustLevel:            firstNonEmpty(strings.TrimSpace(p.TrustLevels[i]), "source_observed"),
+			LifecycleState:        firstNonEmpty(strings.TrimSpace(p.LifecycleStates[i]), "active"),
+		})
+		if err != nil {
+			return affected, err
+		}
+		if row.IdentityID == p.IdentityIds[i] {
+			affected++
+		}
+	}
+	return affected, nil
+}
+
+func (s *resolverStub) ListIdentityAccountAttributesLightByConfiguredSources(ctx context.Context, p gen.ListIdentityAccountAttributesLightByConfiguredSourcesParams) ([]gen.ListIdentityAccountAttributesLightByConfiguredSourcesRow, error) {
+	full, err := s.ListIdentityAccountAttributesByConfiguredSources(ctx, gen.ListIdentityAccountAttributesByConfiguredSourcesParams{
+		ConfiguredSourceKinds: p.ConfiguredSourceKinds,
+		ConfiguredSourceNames: p.ConfiguredSourceNames,
+	})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]gen.ListIdentityAccountAttributesLightByConfiguredSourcesRow, len(full))
+	for i, row := range full {
+		out[i] = gen.ListIdentityAccountAttributesLightByConfiguredSourcesRow{
+			IdentityID:     row.IdentityID,
+			LinkState:      row.LinkState,
+			LinkReason:     row.LinkReason,
+			IdentityKind:   row.IdentityKind,
+			AccountID:      row.AccountID,
+			SourceKind:     row.SourceKind,
+			SourceName:     row.SourceName,
+			ExternalID:     row.ExternalID,
+			AccountKind:    row.AccountKind,
+			EntityCategory: row.EntityCategory,
+			Email:          row.Email,
+			DisplayName:    row.DisplayName,
+		}
+	}
+	return out, nil
+}
+
+func (s *resolverStub) UpdateIdentityAttributesBulk(_ context.Context, p gen.UpdateIdentityAttributesBulkParams) (int64, error) {
+	var affected int64
+	for i, id := range p.Ids {
+		row, ok := s.identities[id]
+		if !ok {
+			continue
+		}
+		updated := row
+		if v := strings.TrimSpace(p.DisplayNames[i]); v != "" {
+			updated.DisplayName = v
+		}
+		if v := normalizeTestEmail(p.PrimaryEmails[i]); v != "" {
+			updated.PrimaryEmail = v
+		}
+		if v := strings.TrimSpace(p.Kinds[i]); v != "" {
+			updated.Kind = v
+		}
+		if updated.DisplayName != row.DisplayName || updated.PrimaryEmail != row.PrimaryEmail || updated.Kind != row.Kind {
+			s.identities[id] = updated
+			affected++
+		}
+	}
+	return affected, nil
 }
 
 func (s *resolverStub) CountActiveAccountsForIdentity(_ context.Context, identityID int64) (int64, error) {
@@ -587,14 +697,14 @@ func TestResolverPersistIdentityEmailReportsOnlySemanticChanges(t *testing.T) {
 	resolver := resolverForStub(stub)
 	account := makeActiveAccount(10, "github", "acme", "alice@example.com", "Alice")
 
-	if updated, err := resolver.persistIdentityEmailForAccount(context.Background(), 1, account, "observed"); err != nil || !updated {
-		t.Fatalf("persistIdentityEmailForAccount(insert) = (%v, %v), want (true, nil)", updated, err)
+	if updated, err := resolver.persistIdentityEmailForAccountWithHint(context.Background(), 1, account, "observed", false); err != nil || !updated {
+		t.Fatalf("persistIdentityEmailForAccountWithHint(insert) = (%v, %v), want (true, nil)", updated, err)
 	}
-	if updated, err := resolver.persistIdentityEmailForAccount(context.Background(), 1, account, "observed"); err != nil || updated {
-		t.Fatalf("persistIdentityEmailForAccount(no-op) = (%v, %v), want (false, nil)", updated, err)
+	if updated, err := resolver.persistIdentityEmailForAccountWithHint(context.Background(), 1, account, "observed", false); err != nil || updated {
+		t.Fatalf("persistIdentityEmailForAccountWithHint(no-op) = (%v, %v), want (false, nil)", updated, err)
 	}
-	if updated, err := resolver.persistIdentityEmailForAccount(context.Background(), 1, account, "verified_authoritative"); err != nil || !updated {
-		t.Fatalf("persistIdentityEmailForAccount(trust upgrade) = (%v, %v), want (true, nil)", updated, err)
+	if updated, err := resolver.persistIdentityEmailForAccountWithHint(context.Background(), 1, account, "verified_authoritative", false); err != nil || !updated {
+		t.Fatalf("persistIdentityEmailForAccountWithHint(trust upgrade) = (%v, %v), want (true, nil)", updated, err)
 	}
 }
 
@@ -680,9 +790,10 @@ func TestResolverResolveManualLinkIsNotOverridden(t *testing.T) {
 	stub.accounts[account.ID] = account
 	stub.putLink(gen.IdentityAccount{ID: 9, IdentityID: 7, AccountID: account.ID, LinkReason: "manual", Confidence: 1})
 
-	identityID, reason, created, err := resolverForStub(stub).resolveIdentityIDForAccount(context.Background(), account)
+	anchors := extractAccountAnchors(account.SourceKind, account.SourceName, account.ExternalID, account.AccountKind, account.EntityCategory, account.RawJson)
+	identityID, reason, created, _, err := resolverForStub(stub).resolveIdentityIDForAccountWithAnchors(context.Background(), account, anchors, false)
 	if err != nil || identityID != 7 || reason != "manual" || created {
-		t.Fatalf("resolveIdentityIDForAccount() = (%d, %q, %v, %v), want (7, manual, false, nil)", identityID, reason, created, err)
+		t.Fatalf("resolveIdentityIDForAccountWithAnchors() = (%d, %q, %v, %v), want (7, manual, false, nil)", identityID, reason, created, err)
 	}
 }
 

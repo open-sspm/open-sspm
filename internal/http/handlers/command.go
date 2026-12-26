@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/labstack/echo/v5"
+	"github.com/open-sspm/open-sspm/internal/connectordisplay"
 	"github.com/open-sspm/open-sspm/internal/db/gen"
 	"github.com/open-sspm/open-sspm/internal/http/viewmodels"
 	"github.com/open-sspm/open-sspm/internal/http/views"
@@ -264,7 +265,7 @@ func commandAppAssetItems(rows []gen.SearchAppAssetsForCommandRow) []viewmodels.
 					Class: "badge-outline shrink-0",
 				},
 				{
-					Label: views.HumanizeProgrammaticKind(row.AssetKind),
+					Label: connectordisplay.HumanizeToken(row.AssetKind),
 					Class: "badge-outline shrink-0",
 				},
 			},

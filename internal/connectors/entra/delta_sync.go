@@ -50,7 +50,9 @@ type entraInventoryDelta struct {
 	GraphDeltaCursors         []registry.ConnectorGraphDeltaCursorUpdate
 }
 
-func (i *EntraIntegration) runDeltaFull(ctx context.Context, q *gen.Queries, pool *pgxpool.Pool, report func(registry.Event)) error {
+// runFull implements the scheduler-facing full inventory mode using Graph delta
+// bootstrap/incremental semantics so unchanged objects are not re-read on every run.
+func (i *EntraIntegration) runFull(ctx context.Context, q *gen.Queries, pool *pgxpool.Pool, report func(registry.Event)) error {
 	started := time.Now()
 	slog.Info("syncing Microsoft Entra ID with delta", "tenant", i.tenantID)
 

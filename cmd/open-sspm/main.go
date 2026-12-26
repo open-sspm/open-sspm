@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -28,7 +29,7 @@ func runMain(execute func() error, stderr io.Writer) int {
 func exitCodeForError(err error, stderr io.Writer) int {
 	if ee, ok := errors.AsType[*exitError](err); ok {
 		if !ee.silent {
-			emitCommandError(resolveErrorForExitError(ee, err), "command failed", ee.code, stderr)
+			emitCommandError(cmp.Or(ee.err, err), "command failed", ee.code, stderr)
 		}
 		return ee.code
 	}
@@ -63,11 +64,4 @@ func loggerForFatalPath(ctx commandExecutionContext, stderr io.Writer) *slog.Log
 		cfg = logging.DefaultConfig()
 	}
 	return logging.NewLogger(cfg, stderr, ctx.CommandPath)
-}
-
-func resolveErrorForExitError(ee *exitError, fallback error) error {
-	if ee != nil && ee.err != nil {
-		return ee.err
-	}
-	return fallback
 }

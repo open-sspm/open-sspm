@@ -1,7 +1,6 @@
 package handlers
 
 import (
-	"context"
 	"errors"
 	"strings"
 
@@ -15,12 +14,6 @@ import (
 const sourceAccountsNeedingAnchorPerPage = 20
 
 var errSourceAccountNeedsAnchorNotFound = errors.New("source account needing anchor not found")
-
-type sourceAccountNeedsAnchorNameError string
-
-func (e sourceAccountNeedsAnchorNameError) Error() string {
-	return string(e)
-}
 
 type sourceAccountsNeedingAnchorOptions struct {
 	Title                string
@@ -70,13 +63,25 @@ func (h *Handlers) renderSourceAccountsNeedingAnchor(c *echo.Context, opts sourc
 		return h.renderSourceAccountsNeedingAnchorError(c, err)
 	}
 
-	totalCount, err := h.countSourceAccountsNeedingAnchor(ctx, opts, sourceName, query.Q)
+	totalCount, err := h.Q.CountSourceAccountsNeedingAnchorBySourceAndQuery(ctx, gen.CountSourceAccountsNeedingAnchorBySourceAndQueryParams{
+		SourceKind:     opts.SourceKind,
+		SourceName:     sourceName,
+		EntityCategory: opts.EntityCategory,
+		Query:          query.Q,
+	})
 	if err != nil {
 		return h.renderSourceAccountsNeedingAnchorError(c, err)
 	}
 
 	pagination = newPaginatedListState(totalCount, query.Page, sourceAccountsNeedingAnchorPerPage)
-	users, err := h.listSourceAccountsNeedingAnchor(ctx, opts, sourceName, query.Q, pagination.Offset(), sourceAccountsNeedingAnchorPerPage)
+	users, err := h.Q.ListSourceAccountsNeedingAnchorPageBySourceAndQuery(ctx, gen.ListSourceAccountsNeedingAnchorPageBySourceAndQueryParams{
+		SourceKind:     opts.SourceKind,
+		SourceName:     sourceName,
+		EntityCategory: opts.EntityCategory,
+		Query:          query.Q,
+		PageLimit:      int32(sourceAccountsNeedingAnchorPerPage),
+		PageOffset:     int32(pagination.Offset()),
+	})
 	if err != nil {
 		return h.renderSourceAccountsNeedingAnchorError(c, err)
 	}
@@ -93,32 +98,8 @@ func (h *Handlers) renderSourceAccountsNeedingAnchor(c *echo.Context, opts sourc
 	return render()
 }
 
-func (h *Handlers) countSourceAccountsNeedingAnchor(ctx context.Context, opts sourceAccountsNeedingAnchorOptions, sourceName, query string) (int64, error) {
-	return h.Q.CountSourceAccountsNeedingAnchorBySourceAndQuery(ctx, gen.CountSourceAccountsNeedingAnchorBySourceAndQueryParams{
-		SourceKind:     opts.SourceKind,
-		SourceName:     sourceName,
-		EntityCategory: opts.EntityCategory,
-		Query:          query,
-	})
-}
-
-func (h *Handlers) listSourceAccountsNeedingAnchor(ctx context.Context, opts sourceAccountsNeedingAnchorOptions, sourceName, query string, offset, limit int) ([]gen.Account, error) {
-	return h.Q.ListSourceAccountsNeedingAnchorPageBySourceAndQuery(ctx, gen.ListSourceAccountsNeedingAnchorPageBySourceAndQueryParams{
-		SourceKind:     opts.SourceKind,
-		SourceName:     sourceName,
-		EntityCategory: opts.EntityCategory,
-		Query:          query,
-		PageLimit:      int32(limit),
-		PageOffset:     int32(offset),
-	})
-}
-
 func (h *Handlers) renderSourceAccountsNeedingAnchorError(c *echo.Context, err error) error {
 	if errors.Is(err, errSourceAccountNeedsAnchorNotFound) {
-		return h.RenderPageNotFound(c)
-	}
-
-	if _, ok := errors.AsType[sourceAccountNeedsAnchorNameError](err); ok {
 		return h.RenderPageNotFound(c)
 	}
 

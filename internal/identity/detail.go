@@ -217,7 +217,7 @@ func resourceSubtitle(fields EntitlementGroupFields, showSourceScope bool) strin
 	}
 	sourceName := strings.TrimSpace(fields.AccountSourceName)
 	if sourceName != "" {
-		if scope := ConnectorScopeLabel(fields.AccountSourceKind); scope != "" {
+		if scope := connectordisplay.ScopeLabel(fields.AccountSourceKind); scope != "" {
 			parts = append(parts, scope+": "+sourceName)
 		} else {
 			parts = append(parts, sourceName)
@@ -318,7 +318,7 @@ func summarizeDistinctSources(sources []string) string {
 	}
 	humanized := make([]string, 0, len(sources))
 	for _, source := range sources {
-		label := ConnectorKindLabel(source)
+		label := connectordisplay.KindLabel(source)
 		if label == "" {
 			continue
 		}
@@ -393,14 +393,6 @@ func shortKindLabel(kind string, count int) string {
 	}
 }
 
-func ConnectorKindLabel(kind string) string {
-	return connectordisplay.KindLabel(kind)
-}
-
-func ConnectorScopeLabel(kind string) string {
-	return connectordisplay.ScopeLabel(kind)
-}
-
 func IsDormantAt(now, observedAt time.Time, threshold time.Duration) bool {
 	if observedAt.IsZero() {
 		return false
@@ -411,12 +403,8 @@ func IsDormantAt(now, observedAt time.Time, threshold time.Duration) bool {
 	return now.UTC().Sub(observedAt.UTC()) >= threshold
 }
 
-func IsPrivilegedPermission(rawPermission string) bool {
-	return hasPrivilegedRoleText(rawPermission)
-}
-
 func IsPrivilegedEntitlement(permission string, rawJSON []byte) bool {
-	if IsPrivilegedPermission(permission) {
+	if hasPrivilegedRoleText(permission) {
 		return true
 	}
 	raw := decodeRawJSONObject(rawJSON)
@@ -456,7 +444,7 @@ func hasPrivilegedRoleText(raw string) bool {
 	if hasAdjacentTokens(tokens, "super", "user") || hasAdjacentTokens(tokens, "power", "user") {
 		return true
 	}
-	return hasToken(tokens, "full") && hasToken(tokens, "access")
+	return slices.Contains(tokens, "full") && slices.Contains(tokens, "access")
 }
 
 func hasAdjacentTokens(tokens []string, first, second string) bool {
@@ -492,13 +480,9 @@ func normalizedRoleText(raw string) string {
 	return strings.Join(strings.Fields(b.String()), " ")
 }
 
-func hasToken(tokens []string, want string) bool {
-	return slices.Contains(tokens, want)
-}
-
 func hasAnyToken(tokens []string, wants ...string) bool {
 	for _, want := range wants {
-		if hasToken(tokens, want) {
+		if slices.Contains(tokens, want) {
 			return true
 		}
 	}
