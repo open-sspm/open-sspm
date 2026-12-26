@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"testing"
@@ -170,7 +171,14 @@ func TestHandleCommandSearchShellAndShortQuery(t *testing.T) {
 	withCommandSearchTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, q *gen.Queries, h *Handlers) {
 		upsertCommandSearchConnectorConfig(t, ctx, pool, configstore.KindGitHub, true, configstore.GitHubConfig{Org: "acme"})
 
+		before := pool.Stat().AcquireCount()
 		body := renderCommandSearch(t, h, "http://example.com/command/search?q=")
+		if got := renderCommandSearch(t, h, "http://example.com/command/search?q="+url.QueryEscape(" \t\u2003")); got != body {
+			t.Fatal("whitespace-only query did not render the empty search shell")
+		}
+		if got := pool.Stat().AcquireCount() - before; got != 0 {
+			t.Fatalf("empty searches acquired %d database connections, want 0", got)
+		}
 		if !strings.Contains(body, `id="command-search-input"`) {
 			t.Fatalf("empty-query body missing command input: %s", body)
 		}
