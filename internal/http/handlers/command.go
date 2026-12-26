@@ -25,6 +25,10 @@ const (
 
 func (h *Handlers) HandleCommandSearch(c *echo.Context) error {
 	query := strings.TrimSpace(c.QueryParam("q"))
+	data := commandSearchShellData(query)
+	if query == "" {
+		return h.RenderComponent(c, views.CommandSearch(data))
+	}
 
 	ctx := c.Request().Context()
 	stateView, err := h.LoadConnectorStateView(ctx)
@@ -36,13 +40,7 @@ func (h *Handlers) HandleCommandSearch(c *echo.Context) error {
 		return h.RenderComponent(c, views.CommandSearch(commandSearchErrorData(query, connectorStateView{})))
 	}
 
-	data := commandSearchShellData(query)
-	queryLen := utf8.RuneCountInString(query)
-	if queryLen == 0 {
-		return h.RenderComponent(c, views.CommandSearch(data))
-	}
-
-	if queryLen < commandSearchMinQueryRunes {
+	if utf8.RuneCountInString(query) < commandSearchMinQueryRunes {
 		data.Notices = append(data.Notices, commandNoticeItem(
 			"cmd-notice-min-query",
 			"Type at least 2 characters for direct matches.",
