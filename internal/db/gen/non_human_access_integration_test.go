@@ -14,6 +14,7 @@ func TestNonHumanAccessWeeklyAdminReviewSessions(t *testing.T) {
 
 	withEntityCategoryTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, q *Queries) {
 		now := time.Now().UTC().Truncate(time.Second)
+		cutoff := now.Add(-7 * 24 * time.Hour)
 		adminUser := createNonHumanAccessAuthUser(t, ctx, q, "admin@example.com", "admin")
 		oldAdminUser := createNonHumanAccessAuthUser(t, ctx, q, "old-admin@example.com", "admin")
 		viewerUser := createNonHumanAccessAuthUser(t, ctx, q, "viewer@example.com", "viewer")
@@ -46,17 +47,25 @@ func TestNonHumanAccessWeeklyAdminReviewSessions(t *testing.T) {
 			AuthUserID:   oldAdminUser,
 			AuthUserRole: "admin",
 			EventKind:    "inventory_view",
-			OccurredAt:   validTimestamptz(now.Add(-9 * 24 * time.Hour)),
+			OccurredAt:   validTimestamptz(cutoff.Add(-time.Microsecond)),
 		}); err != nil {
 			t.Fatalf("InsertNonHumanAccessEvent(admin old): %v", err)
 		}
 
-		weeklySessions, err := q.CountNonHumanAccessWeeklyAdminReviewSessions(ctx, validTimestamptz(now.Add(-7*24*time.Hour)))
-		if err != nil {
-			t.Fatalf("CountNonHumanAccessWeeklyAdminReviewSessions(): %v", err)
-		}
-		if weeklySessions != 1 {
-			t.Fatalf("weekly sessions = %d want 1", weeklySessions)
+		for _, tc := range []struct {
+			since time.Time
+			want  int64
+		}{
+			{cutoff, 1},
+			{cutoff.Add(-time.Microsecond), 2},
+		} {
+			got, err := q.GetNonHumanAccessMetrics(ctx, validTimestamptz(tc.since))
+			if err != nil {
+				t.Fatalf("GetNonHumanAccessMetrics(): %v", err)
+			}
+			if got != (GetNonHumanAccessMetricsRow{WeeklyAdminReviewSessions: tc.want}) {
+				t.Fatalf("metrics since %v = %+v, want %d weekly sessions and zero inventory counts", tc.since, got, tc.want)
+			}
 		}
 	})
 }

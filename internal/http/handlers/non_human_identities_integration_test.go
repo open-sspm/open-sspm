@@ -301,6 +301,17 @@ func TestHandleNonHumanIdentityRelationshipCreate(t *testing.T) {
 		insertCommandSearchIdentity(t, ctx, pool, "human", "ambiguous@example.com", "Owner A")
 		insertCommandSearchIdentity(t, ctx, pool, "human", "ambiguous@example.com", "Owner B")
 		ownerID := insertCommandSearchIdentity(t, ctx, pool, "human", "owner@example.com", "Service Owner")
+		credentialID := insertNonHumanCredentialArtifact(t, ctx, pool, entra.runID, nonHumanCredentialArtifactSeed{
+			SourceKind: configstore.KindEntra, SourceName: "tenant-1",
+			AssetRefKind: "app_asset", AssetRefExternalID: "entra_service_principal:svc-123",
+			CredentialKind: "entra_client_secret", ExternalID: "unattributed", Status: "active",
+		})
+		if _, err := pool.Exec(ctx, `
+			INSERT INTO credential_artifact_risk_read_models (credential_artifact_id, risk_level, risk_rank)
+			VALUES ($1, 'high', 3)
+		`, credentialID); err != nil {
+			t.Fatalf("seed credential risk: %v", err)
+		}
 		refreshCommandSearchSourceReadModels(t, ctx, q, configstore.KindEntra, "tenant-1")
 
 		ref := "identity-" + fmt.Sprint(entra.serviceIdentityID)
@@ -369,12 +380,15 @@ func TestHandleNonHumanIdentityRelationshipCreate(t *testing.T) {
 			if len(unknownRows) != 0 {
 				t.Fatalf("unknown rows = %+v, want empty", unknownRows)
 			}
-			coverage, err := q.CountConfiguredNonHumanPrincipalOwnerCoverage(ctx)
+			coverage, err := q.GetNonHumanAccessMetrics(ctx, validTimestamptz(time.Now().Add(-7*24*time.Hour)))
 			if err != nil {
-				t.Fatalf("CountConfiguredNonHumanPrincipalOwnerCoverage(): %v", err)
+				t.Fatalf("GetNonHumanAccessMetrics(): %v", err)
 			}
 			if coverage.PrincipalCount != 1 || coverage.WithOwnerCount != 1 {
 				t.Fatalf("coverage = %+v, want 1/1", coverage)
+			}
+			if coverage.HighRiskCredentialCount != 1 || coverage.HighRiskWithAttributionCount != 1 {
+				t.Fatalf("coverage = %+v, want one high-risk credential attributed by relationship", coverage)
 			}
 		})
 	})
