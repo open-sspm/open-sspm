@@ -215,6 +215,66 @@ func TestClient_ListSystemLogEventsSince_ErrorsOnRepeatedNextLink(t *testing.T) 
 	}
 }
 
+func TestClient_ListSystemLogEventsSince_StopsOnBusyTenantAtStopAt(t *testing.T) {
+	t.Parallel()
+
+	stopAt := time.Date(2026, time.May, 1, 10, 0, 0, 0, time.UTC)
+	var requests atomic.Int32
+	var baseURL string
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n := requests.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		// Busy tenant: always returns a new event and a unique next cursor.
+		w.Header().Set("Link", fmt.Sprintf(`<%s/api/v1/logs?after=cursor-%d>; rel="next"`, baseURL, n+1))
+		published := stopAt.Add(-2 * time.Minute)
+		if n == 2 {
+			published = stopAt.Add(time.Second)
+		}
+		_, _ = fmt.Fprintf(w, `[{"uuid":"evt-%d","eventType":"user.authentication.sso","published":"%s"}]`, n, published.Format(time.RFC3339))
+	}))
+	defer srv.Close()
+	baseURL = srv.URL
+
+	client := newTestOktaSDKClient(t, srv)
+	events, err := client.listSystemLogEventsSince(context.Background(), stopAt.Add(-10*time.Minute), stopAt, 10)
+	if err != nil {
+		t.Fatalf("listSystemLogEventsSince(): %v", err)
+	}
+	if got := requests.Load(); got != 2 {
+		t.Fatalf("requests = %d, want 2 (stopped once published >= stopAt)", got)
+	}
+	if len(events) != 2 || events[0].ID != "evt-1" || events[1].ID != "evt-2" {
+		t.Fatalf("events = %+v, want [evt-1 evt-2]", events)
+	}
+}
+
+func TestClient_ListSystemLogEventsSince_ErrorsOnPageCapExceeded(t *testing.T) {
+	t.Parallel()
+
+	stopAt := time.Date(2026, time.May, 1, 10, 0, 0, 0, time.UTC)
+	var requests atomic.Int32
+	var baseURL string
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n := requests.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Link", fmt.Sprintf(`<%s/api/v1/logs?after=cursor-%d>; rel="next"`, baseURL, n+1))
+		_, _ = fmt.Fprintf(w, `[{"uuid":"evt-%d","eventType":"user.authentication.sso","published":"%s"}]`, n, stopAt.Add(-time.Hour).Format(time.RFC3339))
+	}))
+	defer srv.Close()
+	baseURL = srv.URL
+
+	client := newTestOktaSDKClient(t, srv)
+	_, err := client.listSystemLogEventsSince(context.Background(), stopAt.Add(-2*time.Hour), stopAt, 3)
+	if err == nil || !strings.Contains(err.Error(), "exceeded 3 pages") {
+		t.Fatalf("listSystemLogEventsSince() err = %v, want page cap error", err)
+	}
+	if got := requests.Load(); got != 3 {
+		t.Fatalf("requests = %d, want 3", got)
+	}
+}
+
 func newTestOktaSDKClient(t *testing.T, srv *httptest.Server) *Client {
 	t.Helper()
 	targetURL, err := url.Parse(srv.URL)

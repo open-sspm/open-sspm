@@ -5,6 +5,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/open-sspm/open-sspm/internal/connectors/configstore"
+	"github.com/open-sspm/open-sspm/internal/connectors/registry"
 	"github.com/open-sspm/open-sspm/internal/db/gen"
 )
 
@@ -57,7 +59,7 @@ func TestIdentityEntitlementDormancyUsesAccountLastLogin(t *testing.T) {
 				LastObservedAt: tt.entObservedAt,
 			}
 
-			view := identityEntitlementView(account, entitlement, now)
+			view := identityEntitlementView(account, entitlement, now, connectorStateView{})
 			if view.Dormant != tt.wantDormant {
 				t.Fatalf("Dormant = %v, want %v", view.Dormant, tt.wantDormant)
 			}
@@ -98,5 +100,39 @@ func TestMaxIdentityActivityIgnoresSyncObservation(t *testing.T) {
 	got = maxIdentityActivity([]gen.Account{{ID: 3, LastObservedAt: validTimestamptz(now)}})
 	if got.Valid {
 		t.Fatalf("maxIdentityActivity() should ignore sync-only observation, got %s", got.Time)
+	}
+}
+
+func TestLinkedAccountDetailHrefScopesOktaLinks(t *testing.T) {
+	t.Parallel()
+
+	oktaDef := commandSearchTestDefinition{kind: configstore.KindOkta, displayName: "Okta", role: registry.RoleIdP}
+	enabledView := newConnectorStateView([]registry.ConnectorState{{
+		Definition: oktaDef,
+		Configured: true,
+		Enabled:    true,
+		SourceName: "acme.okta.com",
+	}})
+	disabledView := newConnectorStateView([]registry.ConnectorState{{
+		Definition: oktaDef,
+		Configured: true,
+		Enabled:    false,
+		SourceName: "acme.okta.com",
+	}})
+
+	activeUser := gen.Account{ID: 7, SourceKind: "okta", SourceName: "acme.okta.com", EntityCategory: registry.EntityCategoryUser}
+	if got := linkedAccountDetailHref(activeUser, enabledView); got != "/accounts/okta/7" {
+		t.Fatalf("active Okta user href = %q, want /accounts/okta/7", got)
+	}
+	if got := linkedAccountDetailHref(activeUser, disabledView); got != "" {
+		t.Fatalf("disabled Okta user href = %q, want empty", got)
+	}
+	retiredUser := gen.Account{ID: 8, SourceKind: "okta", SourceName: "retired.okta.com", EntityCategory: registry.EntityCategoryUser}
+	if got := linkedAccountDetailHref(retiredUser, enabledView); got != "" {
+		t.Fatalf("retired Okta user href = %q, want empty", got)
+	}
+	groupAcct := gen.Account{ID: 9, SourceKind: "okta", SourceName: "acme.okta.com", EntityCategory: registry.EntityCategoryGroup}
+	if got := linkedAccountDetailHref(groupAcct, enabledView); got != "" {
+		t.Fatalf("Okta group href = %q, want empty", got)
 	}
 }

@@ -3,7 +3,6 @@ package tail
 import (
 	"context"
 	"encoding/json"
-	"sync"
 	"testing"
 	"time"
 
@@ -74,7 +73,7 @@ func TestNextWatermarkNeverMovesBackward(t *testing.T) {
 	}
 }
 
-func TestEnsureCursorStateDoesNotOverwriteExistingCursor(t *testing.T) {
+func TestEnsureCursorStateDoesNotOverwriteConcurrentCommit(t *testing.T) {
 	t.Parallel()
 
 	testdb.WithDatabase(t, testdb.Options{NamePrefix: "opensspm_tail_cursor"}, func(ctx context.Context, pool *pgxpool.Pool, migrator *migrate.Migrate) {
@@ -88,60 +87,72 @@ func TestEnsureCursorStateDoesNotOverwriteExistingCursor(t *testing.T) {
 			CursorKind: "watermark_overlap",
 		}
 		watermark := time.Date(2026, 5, 1, 12, 0, 0, 0, time.UTC)
-		if err := q.UpsertConnectorCursorState(ctx, gen.UpsertConnectorCursorStateParams{
+
+		// Deterministic TOCTOU test:
+		// 1. Insert real cursor progress inside an uncommitted transaction so the
+		//    row does not yet exist to READ COMMITTED readers, while Postgres holds
+		//    a unique-key lock on (source_kind, source_name, resource).
+		tx, err := pool.Begin(ctx)
+		if err != nil {
+			t.Fatalf("pool.Begin(): %v", err)
+		}
+		defer func() {
+			_ = tx.Rollback(ctx)
+		}()
+		qtx := gen.New(tx)
+		if err := qtx.UpsertConnectorCursorState(ctx, gen.UpsertConnectorCursorStateParams{
 			SourceKind:          key.SourceKind,
 			SourceName:          key.SourceName,
 			Resource:            key.Resource,
 			CursorKind:          key.CursorKind,
-			CursorJson:          []byte(`{"cursor":"abc"}`),
+			CursorJson:          []byte(`{"cursor":"advanced"}`),
 			Watermark:           pgtype.Timestamptz{Time: watermark, Valid: true},
-			LastProviderEventID: "evt-99",
+			LastProviderEventID: "evt-100",
 			NeedsFullResync:     true,
 		}); err != nil {
-			t.Fatalf("UpsertConnectorCursorState(): %v", err)
+			t.Fatalf("qtx.UpsertConnectorCursorState(): %v", err)
 		}
 
-		// Directly exercise the write path (InitConnectorCursorState via ensureCursorState)
-		// against an already-populated row AND concurrently with WithLockedCursor updates.
-		// Unlike the old SELECT-then-UPSERT implementation, ON CONFLICT DO NOTHING must
-		// never overwrite committed cursor progress.
-		if err := ensureCursorState(ctx, q, key); err != nil {
+		// 2. Run ensureCursorState concurrently. Under the old SELECT+UPSERT code,
+		//    SELECT saw ErrNoRows and UPSERT blocked on tx's lock, then clobbered
+		//    the row once tx committed. With INSERT ... ON CONFLICT DO NOTHING,
+		//    it blocks on tx's lock and becomes a no-op once tx commits.
+		initDone := make(chan error, 1)
+		go func() {
+			initDone <- ensureCursorState(ctx, q, key)
+		}()
+
+		// Wait until ensureCursorState is actively blocked on tx's lock.
+		deadline := time.Now().Add(5 * time.Second)
+		blocked := false
+		for time.Now().Before(deadline) {
+			var waiting int
+			if err := pool.QueryRow(ctx, `
+				SELECT count(*)
+				FROM pg_stat_activity
+				WHERE datname = current_database()
+				  AND pid <> pg_backend_pid()
+				  AND wait_event_type = 'Lock'
+				  AND query ILIKE '%connector_cursor_state%'
+			`).Scan(&waiting); err != nil {
+				t.Fatalf("query pg_stat_activity: %v", err)
+			}
+			if waiting > 0 {
+				blocked = true
+				break
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		if !blocked {
+			t.Fatal("timed out waiting for ensureCursorState to block on uncommitted cursor insert")
+		}
+
+		// 3. Commit the real cursor progress and verify ensureCursorState preserves it.
+		if err := tx.Commit(ctx); err != nil {
+			t.Fatalf("tx.Commit(): %v", err)
+		}
+		if err := <-initDone; err != nil {
 			t.Fatalf("ensureCursorState(): %v", err)
-		}
-
-		store := NewCursorStore(pool)
-		var wg sync.WaitGroup
-		errCh := make(chan error, 16)
-		for range 8 {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				for range 5 {
-					if err := ensureCursorState(ctx, q, key); err != nil {
-						errCh <- err
-						return
-					}
-				}
-			}()
-		}
-		if err := store.WithLockedCursor(ctx, key, func(ctx context.Context, qtx *gen.Queries, state gen.ConnectorCursorState) error {
-			return qtx.UpsertConnectorCursorState(ctx, gen.UpsertConnectorCursorStateParams{
-				SourceKind:          key.SourceKind,
-				SourceName:          key.SourceName,
-				Resource:            key.Resource,
-				CursorKind:          key.CursorKind,
-				CursorJson:          []byte(`{"cursor":"advanced"}`),
-				Watermark:           pgtype.Timestamptz{Time: watermark.Add(time.Minute), Valid: true},
-				LastProviderEventID: "evt-100",
-				NeedsFullResync:     true,
-			})
-		}); err != nil {
-			t.Fatalf("WithLockedCursor(): %v", err)
-		}
-		wg.Wait()
-		close(errCh)
-		for err := range errCh {
-			t.Fatalf("concurrent ensureCursorState(): %v", err)
 		}
 
 		got, err := q.GetConnectorCursorState(ctx, gen.GetConnectorCursorStateParams{
@@ -157,9 +168,9 @@ func TestEnsureCursorStateDoesNotOverwriteExistingCursor(t *testing.T) {
 			t.Fatalf("json.Unmarshal(CursorJson): %v", err)
 		}
 		if cursorPayload["cursor"] != "advanced" ||
-			!got.Watermark.Valid || !got.Watermark.Time.Equal(watermark.Add(time.Minute)) ||
+			!got.Watermark.Valid || !got.Watermark.Time.Equal(watermark) ||
 			got.LastProviderEventID != "evt-100" || !got.NeedsFullResync {
-			t.Fatalf("ensureCursorState overwrote existing cursor: %+v", got)
+			t.Fatalf("ensureCursorState overwrote committed cursor: %+v", got)
 		}
 	})
 }

@@ -1,11 +1,23 @@
 package googleworkspace
 
 import (
+	"context"
 	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/golang-migrate/migrate/v4"
+	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/open-sspm/open-sspm/internal/connectors/configstore"
 	"github.com/open-sspm/open-sspm/internal/connectors/registry"
+	"github.com/open-sspm/open-sspm/internal/db/gen"
+	"github.com/open-sspm/open-sspm/internal/discovery"
+	"github.com/open-sspm/open-sspm/internal/testdb"
 )
 
 func TestGoogleWorkspaceClientExternalIDFallsBackToSynthetic(t *testing.T) {
@@ -279,4 +291,111 @@ func TestNormalizeDiscoverySourceFromActivity(t *testing.T) {
 	if appDomain != "example.com" {
 		t.Fatalf("appDomain = %q, want %q", appDomain, "example.com")
 	}
+}
+
+func TestGoogleWorkspaceSyncDiscoveryUsesSeparateSignalWatermarks(t *testing.T) {
+	t.Parallel()
+
+	testdb.WithDatabase(t, testdb.Options{NamePrefix: "opensspm_gws_discovery"}, func(ctx context.Context, pool *pgxpool.Pool, migrator *migrate.Migrate) {
+		testdb.MigrateUp(t, migrator)
+
+		q := gen.New(pool)
+		now := time.Now().UTC().Truncate(time.Second)
+		loginObservedAt := now.Add(-1 * time.Hour)
+		tokenObservedAt := now.Add(-6 * time.Hour)
+
+		seedRunID, err := registry.StartSyncRunWithMode(ctx, q, configstore.KindGoogleWorkspace, "C0123", registry.RunModeDiscovery)
+		if err != nil {
+			t.Fatalf("StartSyncRunWithMode(seed): %v", err)
+		}
+		if _, err := q.UpsertSaaSAppsBulk(ctx, gen.UpsertSaaSAppsBulkParams{
+			CanonicalKeys:  []string{"app-1"},
+			DisplayNames:   []string{"App One"},
+			PrimaryDomains: []string{"app1.example.com"},
+			VendorNames:    []string{"Vendor"},
+			Categories:     []string{""},
+			FirstSeenAts:   []pgtype.Timestamptz{{Time: tokenObservedAt, Valid: true}},
+			LastSeenAts:    []pgtype.Timestamptz{{Time: now, Valid: true}},
+		}); err != nil {
+			t.Fatalf("UpsertSaaSAppsBulk(): %v", err)
+		}
+		if _, err := q.UpsertSaaSAppEventsBulkBySource(ctx, gen.UpsertSaaSAppEventsBulkBySourceParams{
+			SourceKind:        configstore.KindGoogleWorkspace,
+			SourceName:        "C0123",
+			CanonicalKeys:     []string{"app-1", "app-1", "app-1"},
+			SignalKinds:       []string{discovery.SignalKindIDPSSO, discovery.SignalKindOAuth, discovery.SignalKindOAuth},
+			EventExternalIds:  []string{"login:1", "token:1", "inventory:grant-1"},
+			SourceAppIds:      []string{"client-1", "client-1", "client-1"},
+			SourceAppNames:    []string{"App One", "App One", "App One"},
+			SourceAppDomains:  []string{"app1.example.com", "app1.example.com", "app1.example.com"},
+			ActorExternalIds:  []string{"u1", "u1", "u1"},
+			ActorEmails:       []string{"u1@example.com", "u1@example.com", "u1@example.com"},
+			ActorDisplayNames: []string{"u1@example.com", "u1@example.com", "u1@example.com"},
+			ObservedAts: []pgtype.Timestamptz{
+				{Time: loginObservedAt, Valid: true},
+				{Time: tokenObservedAt, Valid: true},
+				{Time: now, Valid: true},
+			},
+			ScopesJsons: [][]byte{[]byte("[]"), []byte("[]"), []byte("[]")},
+			RawJsons:    [][]byte{[]byte("{}"), []byte("{}"), []byte("{}")},
+			SeenInRunID: seedRunID,
+		}); err != nil {
+			t.Fatalf("UpsertSaaSAppEventsBulkBySource(): %v", err)
+		}
+		if _, err := q.PromoteSaaSAppEventsSeenInRunBySource(ctx, gen.PromoteSaaSAppEventsSeenInRunBySourceParams{
+			LastObservedRunID: seedRunID,
+			SourceKind:        configstore.KindGoogleWorkspace,
+			SourceName:        "C0123",
+		}); err != nil {
+			t.Fatalf("PromoteSaaSAppEventsSeenInRunBySource(): %v", err)
+		}
+
+		var gotLoginStartTime, gotTokenStartTime string
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			switch r.URL.Path {
+			case "/token":
+				_, _ = io.WriteString(w, `{"access_token":"access-token","expires_in":3600}`)
+			case "/admin/reports/v1/activity/users/all/applications/login":
+				gotLoginStartTime = r.URL.Query().Get("startTime")
+				_, _ = io.WriteString(w, `{"items":[]}`)
+			case "/admin/reports/v1/activity/users/all/applications/token":
+				gotTokenStartTime = r.URL.Query().Get("startTime")
+				_, _ = io.WriteString(w, `{"items":[]}`)
+			case "/admin/directory/v1/users":
+				_, _ = io.WriteString(w, `{"users":[]}`)
+			default:
+				http.NotFound(w, r)
+			}
+		}))
+		defer server.Close()
+
+		client, err := NewClientWithOptions(testServiceAccountConfig(t, server.URL+"/token"), ClientOptions{
+			HTTPClient:       server.Client(),
+			DirectoryBaseURL: server.URL + "/admin/directory/v1",
+			ReportsBaseURL:   server.URL + "/admin/reports/v1",
+			TokenURL:         server.URL + "/token",
+		})
+		if err != nil {
+			t.Fatalf("NewClientWithOptions(): %v", err)
+		}
+
+		nextRunID, err := registry.StartSyncRunWithMode(ctx, q, configstore.KindGoogleWorkspace, "C0123", registry.RunModeDiscovery)
+		if err != nil {
+			t.Fatalf("StartSyncRunWithMode(next): %v", err)
+		}
+		integration := NewGoogleWorkspaceIntegration(client, "C0123", "example.com", true)
+		if err := integration.syncDiscovery(ctx, q, func(registry.Event) {}, nextRunID); err != nil {
+			t.Fatalf("syncDiscovery(): %v", err)
+		}
+
+		wantLogin := loginObservedAt.Add(-googleWorkspaceDiscoveryWatermarkSkew).Format(time.RFC3339)
+		wantToken := tokenObservedAt.Add(-googleWorkspaceDiscoveryWatermarkSkew).Format(time.RFC3339)
+		if gotLoginStartTime != wantLogin {
+			t.Fatalf("login startTime = %q, want %q", gotLoginStartTime, wantLogin)
+		}
+		if gotTokenStartTime != wantToken {
+			t.Fatalf("token startTime = %q, want %q", gotTokenStartTime, wantToken)
+		}
+	})
 }

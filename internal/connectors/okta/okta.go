@@ -183,12 +183,22 @@ func MapSystemLogEventJSON(raw []byte) (SystemLogEvent, error) {
 	}, nil
 }
 
+const defaultSystemLogMaxPages = 500
+
 func (c *Client) ListSystemLogEventsSince(ctx context.Context, since time.Time) ([]SystemLogEvent, error) {
+	return c.listSystemLogEventsSince(ctx, since, time.Now().UTC(), defaultSystemLogMaxPages)
+}
+
+func (c *Client) listSystemLogEventsSince(ctx context.Context, since, stopAt time.Time, maxPages int) ([]SystemLogEvent, error) {
 	if err := c.ensureClient(); err != nil {
 		return nil, err
 	}
+	if maxPages < 1 {
+		return nil, errors.New("okta system log max pages must be positive")
+	}
 
 	since = since.UTC()
+	stopAt = stopAt.UTC()
 	req := c.api.SystemLogAPI.ListLogEvents(ctx).
 		Since(since.Format(time.RFC3339)).
 		SortOrder("ASCENDING").
@@ -201,10 +211,11 @@ func (c *Client) ListSystemLogEventsSince(ctx context.Context, since time.Time) 
 
 	out := make([]SystemLogEvent, 0, len(events))
 	seenNextPages := make(map[string]struct{})
-	for {
+	for page := 1; ; page++ {
 		if len(events) == 0 {
 			break
 		}
+		reachedStopAt := false
 		for _, event := range events {
 			mapped, mapErr := mapSystemLogEvent(event)
 			if mapErr != nil {
@@ -213,10 +224,19 @@ func (c *Client) ListSystemLogEventsSince(ctx context.Context, since time.Time) 
 			if mapped.ID == "" {
 				continue
 			}
+			if !stopAt.IsZero() && !mapped.Published.IsZero() && !mapped.Published.Before(stopAt) {
+				reachedStopAt = true
+			}
 			out = append(out, mapped)
+		}
+		if reachedStopAt {
+			break
 		}
 		if resp == nil || !resp.HasNextPage() {
 			break
+		}
+		if page >= maxPages {
+			return nil, fmt.Errorf("okta system log pagination exceeded %d pages", maxPages)
 		}
 		nextPage := strings.TrimSpace(resp.NextPage())
 		if nextPage == "" {

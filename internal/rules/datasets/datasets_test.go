@@ -201,6 +201,38 @@ func TestAccessPolicyRequiresMFA(t *testing.T) {
 			wantMFA:   false,
 			wantKnown: true,
 		},
+		{
+			name: "auth method chain tac then webauthn requires MFA",
+			method: oktaapi.AccessPolicyRuleVerificationMethod{
+				Type: "AUTH_METHOD_CHAIN",
+				Chains: []oktaapi.AuthenticationMethodChain{
+					{
+						AuthenticationMethods: []oktaapi.AuthenticationMethod{{Key: "tac", Method: "tac"}},
+						Next: []oktaapi.AuthenticationMethodChain{
+							{AuthenticationMethods: []oktaapi.AuthenticationMethod{{Key: "webauthn", Method: "webauthn"}}},
+						},
+					},
+				},
+			},
+			wantMFA:   true,
+			wantKnown: true,
+		},
+		{
+			name: "auth method chain password then tac does not require MFA",
+			method: oktaapi.AccessPolicyRuleVerificationMethod{
+				Type: "AUTH_METHOD_CHAIN",
+				Chains: []oktaapi.AuthenticationMethodChain{
+					{
+						AuthenticationMethods: []oktaapi.AuthenticationMethod{{Key: "okta_password", Method: "password"}},
+						Next: []oktaapi.AuthenticationMethodChain{
+							{AuthenticationMethods: []oktaapi.AuthenticationMethod{{Key: "tac", Method: "tac"}}},
+						},
+					},
+				},
+			},
+			wantMFA:   false,
+			wantKnown: true,
+		},
 	}
 
 	for _, tt := range tests {
@@ -223,6 +255,41 @@ func TestAccessPolicyRequiresPhishingResistant(t *testing.T) {
 		wantPR    bool
 		wantKnown bool
 	}{
+		{
+			name: "assurance single REQUIRED constraint satisfies",
+			method: oktaapi.AccessPolicyRuleVerificationMethod{
+				Type: "ASSURANCE",
+				Constraints: []oktaapi.AccessPolicyConstraint{
+					{Possession: &oktaapi.AccessPolicyConstraintPossession{PhishingResistant: "REQUIRED"}},
+				},
+			},
+			wantPR:    true,
+			wantKnown: true,
+		},
+		{
+			name: "assurance REQUIRED OR OPTIONAL constraint fails",
+			method: oktaapi.AccessPolicyRuleVerificationMethod{
+				Type: "ASSURANCE",
+				Constraints: []oktaapi.AccessPolicyConstraint{
+					{Possession: &oktaapi.AccessPolicyConstraintPossession{PhishingResistant: "REQUIRED"}},
+					{Possession: &oktaapi.AccessPolicyConstraintPossession{PhishingResistant: "OPTIONAL"}},
+				},
+			},
+			wantPR:    false,
+			wantKnown: true,
+		},
+		{
+			name: "assurance knowledge-only OR REQUIRED constraint fails",
+			method: oktaapi.AccessPolicyRuleVerificationMethod{
+				Type: "ASSURANCE",
+				Constraints: []oktaapi.AccessPolicyConstraint{
+					{Possession: nil},
+					{Possession: &oktaapi.AccessPolicyConstraintPossession{PhishingResistant: "REQUIRED"}},
+				},
+			},
+			wantPR:    false,
+			wantKnown: true,
+		},
 		{
 			name: "password then webauthn phishing-resistant REQUIRED satisfies",
 			method: oktaapi.AccessPolicyRuleVerificationMethod{

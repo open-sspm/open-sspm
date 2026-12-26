@@ -3,6 +3,7 @@ package sync
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/golang-migrate/migrate/v4"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -59,11 +60,22 @@ func TestAdvisoryLockReleaseClosesConnectionOnUnlockError(t *testing.T) {
 			t.Fatal("expected underlying pgx.Conn to be closed after failed advisory unlock")
 		}
 
-		// Because the failed unlock closed the original session, the independent
-		// session must now be able to acquire the advisory lock immediately.
-		otherAcquired, err = otherQ.TryAcquireAdvisoryLock(ctx, advLock.key)
-		if err != nil || !otherAcquired {
-			t.Fatalf("TryAcquireAdvisoryLock(otherConn after failed unlock) = (%v, %v), want (true, nil)", otherAcquired, err)
+		// Because the failed unlock closed the original session, Postgres releases
+		// the session-scoped advisory lock as soon as the closed backend exits.
+		// Poll briefly to account for asynchronous server-side EOF teardown.
+		deadline := time.Now().Add(2 * time.Second)
+		for {
+			otherAcquired, err = otherQ.TryAcquireAdvisoryLock(ctx, advLock.key)
+			if err != nil {
+				t.Fatalf("TryAcquireAdvisoryLock(otherConn after failed unlock): %v", err)
+			}
+			if otherAcquired {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("TryAcquireAdvisoryLock(otherConn after failed unlock) stayed false after original connection closed")
+			}
+			time.Sleep(10 * time.Millisecond)
 		}
 		if err := otherQ.ReleaseAdvisoryLock(ctx, advLock.key); err != nil {
 			t.Fatalf("ReleaseAdvisoryLock(otherConn): %v", err)

@@ -1143,13 +1143,13 @@ func authMethodChainRequiresMFA(chain oktaapi.AuthenticationMethodChain, accumul
 func oktaAuthMethodFactors(am oktaapi.AuthenticationMethod) uint8 {
 	var factors uint8
 	switch strings.ToLower(strings.TrimSpace(am.Method)) {
-	case "password", "security_question":
+	case "password", "security_question", "tac":
 		factors |= oktaFactorKnowledge
 	case "webauthn", "signed_nonce", "push", "otp", "totp", "sms", "voice", "email", "cert", "smart_card_idp", "idp", "duo", "hardware_token", "possession":
 		factors |= oktaFactorPossession
 	case "":
 		switch strings.ToLower(strings.TrimSpace(am.Key)) {
-		case "okta_password", "security_question":
+		case "okta_password", "security_question", "tac", "okta_tac":
 			factors |= oktaFactorKnowledge
 		case "webauthn", "okta_verify", "okta_verify_fastpass", "okta_verify_push", "okta_verify_totp",
 			"phone_number", "okta_email", "smart_card_idp", "duo", "google_otp", "yubikey_token",
@@ -1170,16 +1170,11 @@ func accessPolicyRequiresPhishingResistant(method oktaapi.AccessPolicyRuleVerifi
 			return false, false
 		}
 		for _, c := range method.Constraints {
-			if c.Possession == nil {
-				continue
+			if c.Possession == nil || !strings.EqualFold(strings.TrimSpace(c.Possession.PhishingResistant), "REQUIRED") {
+				return false, true
 			}
-			v := strings.TrimSpace(c.Possession.PhishingResistant)
-			if v == "" {
-				continue
-			}
-			return strings.EqualFold(v, "REQUIRED"), true
 		}
-		return false, true
+		return true, true
 	case "AUTH_METHOD_CHAIN":
 		if len(method.Chains) == 0 {
 			return false, false

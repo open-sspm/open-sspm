@@ -275,6 +275,14 @@ func TestHandleCommandSearchCrossInventoryResults(t *testing.T) {
 			if !strings.Contains(mappedBody, `href="/accounts/github"`) {
 				t.Fatalf("mapped okta body missing integrated destination link: %s", mappedBody)
 			}
+
+			// Disabled Okta must not emit Okta app results or action links that 404.
+			upsertCommandSearchConnectorConfig(t, ctx, pool, configstore.KindOkta, false, configstore.OktaConfig{Domain: "acme.okta.com"})
+			disabledBody := renderCommandSearch(t, h, "http://example.com/command/search?q=reference")
+			if strings.Contains(disabledBody, `/assigned-apps/`) {
+				t.Fatalf("disabled okta body unexpectedly linked to assigned-apps: %s", disabledBody)
+			}
+			upsertCommandSearchConnectorConfig(t, ctx, pool, configstore.KindOkta, true, configstore.OktaConfig{Domain: "acme.okta.com"})
 		})
 	})
 }

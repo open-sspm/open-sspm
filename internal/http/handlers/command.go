@@ -399,7 +399,7 @@ func commandHasDiscoverySurface(stateView connectorStateView) bool {
 
 func commandOktaAppsAvailable(stateView connectorStateView) bool {
 	okta := stateView.Okta()
-	return okta.Configured() && okta.SourceName() != ""
+	return okta.Configured() && okta.Enabled() && okta.SourceName() != ""
 }
 
 func commandQueryURL(path, query string) string {
