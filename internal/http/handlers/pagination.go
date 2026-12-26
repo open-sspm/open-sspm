@@ -1,5 +1,7 @@
 package handlers
 
+import "context"
+
 func paginate(totalCount int64, page, perPage int) (int, int, int) {
 	if perPage < 1 {
 		perPage = 1
@@ -26,4 +28,12 @@ func showingRange(totalCount int64, offset, showingCount int) (int, int) {
 		showingTo = int(totalCount)
 	}
 	return showingFrom, showingTo
+}
+
+// listPageIfMatches requires a successful count with the same filters as list.
+func listPageIfMatches[Params, Row any](ctx context.Context, count int64, list func(context.Context, Params) ([]Row, error), params Params) ([]Row, error) {
+	if count == 0 {
+		return nil, nil
+	}
+	return list(ctx, params)
 }

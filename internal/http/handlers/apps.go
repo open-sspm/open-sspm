@@ -235,7 +235,7 @@ func (h *Handlers) renderOktaApp(c *echo.Context, showAssignments bool) error {
 	}
 
 	pagination := newPaginatedListState(totalCount, page, perPage)
-	assignments, err := h.Q.ListOktaAppAssignedAccountsFromEntitlementsPageByQuery(ctx, gen.ListOktaAppAssignedAccountsFromEntitlementsPageByQueryParams{
+	assignments, err := listPageIfMatches(ctx, totalCount, h.Q.ListOktaAppAssignedAccountsFromEntitlementsPageByQuery, gen.ListOktaAppAssignedAccountsFromEntitlementsPageByQueryParams{
 		SourceName:    app.SourceName,
 		AppExternalID: app.ExternalID,
 		State:         queryState.State,

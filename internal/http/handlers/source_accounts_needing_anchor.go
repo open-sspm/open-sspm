@@ -77,7 +77,7 @@ func (h *Handlers) renderSourceAccountsNeedingAnchor(c *echo.Context, opts sourc
 	}
 
 	pagination = newPaginatedListState(totalCount, query.Page, sourceAccountsNeedingAnchorPerPage)
-	users, err := h.Q.ListSourceAccountsNeedingAnchorPageBySourceAndQuery(ctx, gen.ListSourceAccountsNeedingAnchorPageBySourceAndQueryParams{
+	users, err := listPageIfMatches(ctx, totalCount, h.Q.ListSourceAccountsNeedingAnchorPageBySourceAndQuery, gen.ListSourceAccountsNeedingAnchorPageBySourceAndQueryParams{
 		ConfiguredSourceKinds: configuredKinds,
 		ConfiguredSourceNames: configuredNames,
 		SourceKind:            opts.SourceKind,

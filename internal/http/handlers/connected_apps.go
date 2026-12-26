@@ -389,7 +389,7 @@ func (h *Handlers) buildConnectedAppsViewData(ctx context.Context, layout viewmo
 	}
 
 	pagination = newPaginatedListState(totalCount, queryState.Page, connectedAppsPerPage)
-	rows, err := h.Q.ListAppAssetGovernancePageBySourceAndQueryAndState(ctx, gen.ListAppAssetGovernancePageBySourceAndQueryAndStateParams{
+	rows, err := listPageIfMatches(ctx, totalCount, h.Q.ListAppAssetGovernancePageBySourceAndQueryAndState, gen.ListAppAssetGovernancePageBySourceAndQueryAndStateParams{
 		SourceKind:      configstore.KindGoogleWorkspace,
 		SourceName:      sourceName,
 		AssetKind:       connectedAppAssetKindGoogle,

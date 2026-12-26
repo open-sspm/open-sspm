@@ -87,7 +87,7 @@ func (h *Handlers) HandleGoogleWorkspaceGroups(c *echo.Context) error {
 	}
 
 	pagination := newPaginatedListState(totalCount, page, perPage)
-	groups, err := h.Q.ListGoogleWorkspaceGroupsPageBySourceAndQuery(ctx, gen.ListGoogleWorkspaceGroupsPageBySourceAndQueryParams{
+	groups, err := listPageIfMatches(ctx, totalCount, h.Q.ListGoogleWorkspaceGroupsPageBySourceAndQuery, gen.ListGoogleWorkspaceGroupsPageBySourceAndQueryParams{
 		SourceKind: configstore.KindGoogleWorkspace,
 		SourceName: sourceName,
 		Query:      queryState.Q,
