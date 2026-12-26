@@ -559,6 +559,7 @@ type ListCredentialArtifactsForAssetRefsRow struct {
 	RiskLevel             string             `json:"risk_level"`
 }
 
+// Unordered. The asset detail handler sorts by normalized display name and ID.
 func (q *Queries) ListCredentialArtifactsForAssetRefs(ctx context.Context, arg ListCredentialArtifactsForAssetRefsParams) ([]ListCredentialArtifactsForAssetRefsRow, error) {
 	rows, err := q.db.Query(ctx, listCredentialArtifactsForAssetRefs,
 		arg.SourceKind,

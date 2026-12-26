@@ -608,6 +608,7 @@ ORDER BY
   ca.id ASC;
 
 -- name: ListCredentialArtifactsForAssetRefs :many
+-- Unordered. The asset detail handler sorts by normalized display name and ID.
 SELECT
   ca.*,
   COALESCE(risk.risk_level, 'low')::text AS risk_level
