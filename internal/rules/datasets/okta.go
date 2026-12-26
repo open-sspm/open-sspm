@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"math/bits"
 	"net/http"
 	"net/url"
 	"sort"
@@ -1086,27 +1087,80 @@ func getInt(m map[string]any, key string) int {
 	}
 }
 
+const (
+	oktaFactorKnowledge uint8 = 1 << iota
+	oktaFactorPossession
+	oktaFactorInherence
+)
+
 func accessPolicyRequiresMFA(method oktaapi.AccessPolicyRuleVerificationMethod) (bool, bool) {
 	switch strings.TrimSpace(method.Type) {
 	case "ASSURANCE":
-		if strings.EqualFold(strings.TrimSpace(method.FactorMode), "ANY") {
+		switch strings.ToUpper(strings.TrimSpace(method.FactorMode)) {
+		case "2FA":
 			return true, true
-		}
-		if strings.EqualFold(strings.TrimSpace(method.FactorMode), "1FA") {
+		case "1FA", "ANY":
 			return false, true
+		default:
+			return false, false
 		}
-		if strings.EqualFold(strings.TrimSpace(method.FactorMode), "2FA") {
-			return true, true
-		}
-		return false, false
 	case "AUTH_METHOD_CHAIN":
 		if len(method.Chains) == 0 {
 			return false, false
+		}
+		for _, chain := range method.Chains {
+			if !authMethodChainRequiresMFA(chain, 0, 0) {
+				return false, true
+			}
 		}
 		return true, true
 	default:
 		return false, false
 	}
+}
+
+func authMethodChainRequiresMFA(chain oktaapi.AuthenticationMethodChain, accumulated uint8, depth int) bool {
+	if depth > 8 || len(chain.AuthenticationMethods) == 0 {
+		return false
+	}
+	for _, am := range chain.AuthenticationMethods {
+		factors := accumulated | oktaAuthMethodFactors(am)
+		if len(chain.Next) == 0 {
+			if bits.OnesCount8(factors) < 2 {
+				return false
+			}
+			continue
+		}
+		for _, next := range chain.Next {
+			if !authMethodChainRequiresMFA(next, factors, depth+1) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func oktaAuthMethodFactors(am oktaapi.AuthenticationMethod) uint8 {
+	var factors uint8
+	switch strings.ToLower(strings.TrimSpace(am.Method)) {
+	case "password", "security_question", "tac":
+		factors |= oktaFactorKnowledge
+	case "webauthn", "signed_nonce", "push", "otp", "totp", "sms", "voice", "email", "cert", "smart_card_idp", "idp", "duo", "hardware_token", "possession":
+		factors |= oktaFactorPossession
+	case "":
+		switch strings.ToLower(strings.TrimSpace(am.Key)) {
+		case "okta_password", "security_question", "tac", "okta_tac":
+			factors |= oktaFactorKnowledge
+		case "webauthn", "okta_verify", "okta_verify_fastpass", "okta_verify_push", "okta_verify_totp",
+			"phone_number", "okta_email", "smart_card_idp", "duo", "google_otp", "yubikey_token",
+			"symantec_vip", "rsa_token", "custom_otp":
+			factors |= oktaFactorPossession
+		}
+	}
+	if factors&oktaFactorPossession != 0 && strings.EqualFold(strings.TrimSpace(am.UserVerification), "REQUIRED") {
+		factors |= oktaFactorInherence
+	}
+	return factors
 }
 
 func accessPolicyRequiresPhishingResistant(method oktaapi.AccessPolicyRuleVerificationMethod) (bool, bool) {
@@ -1116,39 +1170,64 @@ func accessPolicyRequiresPhishingResistant(method oktaapi.AccessPolicyRuleVerifi
 			return false, false
 		}
 		for _, c := range method.Constraints {
-			if c.Possession == nil {
-				continue
+			if c.Possession == nil || !strings.EqualFold(strings.TrimSpace(c.Possession.PhishingResistant), "REQUIRED") {
+				return false, true
 			}
-			v := strings.TrimSpace(c.Possession.PhishingResistant)
-			if v == "" {
-				continue
-			}
-			return strings.EqualFold(v, "REQUIRED"), true
 		}
-		return false, true
+		return true, true
 	case "AUTH_METHOD_CHAIN":
 		if len(method.Chains) == 0 {
 			return false, false
 		}
-		found := false
-		required := false
 		for _, chain := range method.Chains {
-			for _, am := range chain.AuthenticationMethods {
-				v := strings.TrimSpace(am.PhishingResistant)
-				if v == "" {
-					continue
-				}
-				found = true
-				if strings.EqualFold(v, "REQUIRED") {
-					required = true
-				}
+			if !authMethodChainRequiresPhishingResistant(chain, 0) {
+				return false, true
 			}
 		}
-		if !found {
-			return false, true
-		}
-		return required, true
+		return true, true
 	default:
 		return false, false
 	}
+}
+
+func authMethodChainRequiresPhishingResistant(chain oktaapi.AuthenticationMethodChain, depth int) bool {
+	if depth > 8 || len(chain.AuthenticationMethods) == 0 {
+		return false
+	}
+	allRequired := true
+	for _, am := range chain.AuthenticationMethods {
+		if !strings.EqualFold(strings.TrimSpace(am.PhishingResistant), "REQUIRED") {
+			allRequired = false
+			break
+		}
+	}
+	if allRequired {
+		for _, next := range chain.Next {
+			if !authMethodChainHasStep(next, depth+1) {
+				return false
+			}
+		}
+		return true
+	}
+	if len(chain.Next) == 0 {
+		return false
+	}
+	for _, next := range chain.Next {
+		if !authMethodChainRequiresPhishingResistant(next, depth+1) {
+			return false
+		}
+	}
+	return true
+}
+
+func authMethodChainHasStep(chain oktaapi.AuthenticationMethodChain, depth int) bool {
+	if depth > 8 || len(chain.AuthenticationMethods) == 0 {
+		return false
+	}
+	for _, next := range chain.Next {
+		if !authMethodChainHasStep(next, depth+1) {
+			return false
+		}
+	}
+	return true
 }

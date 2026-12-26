@@ -23,7 +23,7 @@ import (
 // HandleOktaAccounts renders the Okta accounts list page.
 func (h *Handlers) HandleOktaAccounts(c *echo.Context) error {
 	ctx := c.Request().Context()
-	layout, _, err := h.LayoutData(ctx, c, "Okta Accounts")
+	layout, stateView, err := h.LayoutData(ctx, c, "Okta Accounts")
 	if err != nil {
 		return h.RenderError(c, err)
 	}
@@ -35,9 +35,23 @@ func (h *Handlers) HandleOktaAccounts(c *echo.Context) error {
 	})
 	page := queryState.Page
 
+	okta := stateView.Okta()
+	sourceName := okta.SourceName()
+	if !okta.Configured() || !okta.Enabled() || sourceName == "" {
+		unavailablePagination := newPaginatedListState(0, page, perPage)
+		message := connectorUnavailableMessage("Okta", okta.Configured(), okta.Enabled())
+		data := viewmodels.OktaAccountsViewData{
+			PaginatedListPageData: unavailablePagination.PageData(layout, 0, message, "/settings/connectors?open=okta"),
+			Query:                 queryState,
+			HasUsers:              false,
+		}
+		return h.renderListWithHX(c, "okta-accounts-results", views.OktaAccountsPageResults(data), views.OktaAccountsPage(data))
+	}
+
 	totalCount, err := h.Q.CountOktaAccountsByQueryAndState(ctx, gen.CountOktaAccountsByQueryAndStateParams{
-		Query: queryState.Q,
-		State: queryState.State,
+		SourceName: sourceName,
+		Query:      queryState.Q,
+		State:      queryState.State,
 	})
 	if err != nil {
 		return h.RenderError(c, err)
@@ -45,6 +59,7 @@ func (h *Handlers) HandleOktaAccounts(c *echo.Context) error {
 
 	pagination := newPaginatedListState(totalCount, page, perPage)
 	users, err := h.Q.ListOktaAccountsPageByQueryAndState(ctx, gen.ListOktaAccountsPageByQueryAndStateParams{
+		SourceName: sourceName,
 		Query:      queryState.Q,
 		State:      queryState.State,
 		PageLimit:  int32(perPage),
@@ -87,8 +102,20 @@ func (h *Handlers) HandleOktaAccountShow(c *echo.Context) error {
 	if err != nil {
 		return h.RenderError(c, err)
 	}
+	okta := stateView.Okta()
+	configuredSourceName := okta.SourceName()
+	if !okta.Configured() || !okta.Enabled() || configuredSourceName == "" {
+		return h.RenderPageNotFound(c)
+	}
 	user, err := h.Q.GetOktaAccount(ctx, id)
 	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return h.RenderPageNotFound(c)
+		}
+		return h.RenderError(c, err)
+	}
+	if !strings.EqualFold(strings.TrimSpace(user.SourceName), configuredSourceName) ||
+		!strings.EqualFold(strings.TrimSpace(user.EntityCategory), registry.EntityCategoryUser) {
 		return h.RenderPageNotFound(c)
 	}
 

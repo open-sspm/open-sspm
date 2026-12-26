@@ -13,7 +13,8 @@ import (
 
 func TestHandleOktaAppShowRedirectsIntegratedApps(t *testing.T) {
 	withCommandSearchTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, q *gen.Queries, h *Handlers) {
-		runID := insertCommandSearchSyncRun(t, ctx, pool, configstore.KindOkta, "acme.okta.com")
+		upsertCommandSearchConnectorConfig(t, ctx, pool, configstore.KindOkta, true, configstore.OktaConfig{Domain: "example.okta.com"})
+		runID := insertCommandSearchSyncRun(t, ctx, pool, configstore.KindOkta, "example.okta.com")
 		insertCommandSearchOktaApp(t, ctx, q, runID, "github-sso", "GitHub SSO", "GitHub SSO", "active")
 
 		if err := q.UpsertIntegrationOktaAppMap(ctx, gen.UpsertIntegrationOktaAppMapParams{
@@ -54,6 +55,7 @@ func TestHandleOktaAppShowRedirectsIntegratedApps(t *testing.T) {
 
 func TestHandleOktaAppShowReadsAssignmentsFromGenericEntitlements(t *testing.T) {
 	withCommandSearchTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, q *gen.Queries, h *Handlers) {
+		upsertCommandSearchConnectorConfig(t, ctx, pool, configstore.KindOkta, true, configstore.OktaConfig{Domain: "example.okta.com"})
 		runID := insertCommandSearchSyncRun(t, ctx, pool, configstore.KindOkta, "example.okta.com")
 		insertCommandSearchOktaApp(t, ctx, q, runID, "payroll-app", "Payroll", "payroll", "active")
 		userID := insertCommandSearchAccount(t, ctx, pool, runID, commandSearchAccountSeed{
@@ -120,4 +122,50 @@ func TestHandleOktaAppShowRejectsNestedExternalIDs(t *testing.T) {
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("status = %d, want %d", rec.Code, http.StatusNotFound)
 	}
+}
+
+func TestHandleAppsScopesToConfiguredOktaSource(t *testing.T) {
+	withCommandSearchTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, q *gen.Queries, h *Handlers) {
+		upsertCommandSearchConnectorConfig(t, ctx, pool, configstore.KindOkta, true, configstore.OktaConfig{Domain: "acme.okta.com"})
+		activeRunID := insertCommandSearchSyncRun(t, ctx, pool, configstore.KindOkta, "acme.okta.com")
+		retiredRunID := insertCommandSearchSyncRun(t, ctx, pool, configstore.KindOkta, "retired.okta.com")
+
+		insertCommandSearchOktaAppForSource(t, ctx, q, activeRunID, "acme.okta.com", "active-app", "Active App", "active_app", "ACTIVE")
+		insertCommandSearchOktaAppForSource(t, ctx, q, retiredRunID, "retired.okta.com", "retired-app", "Retired App", "retired_app", "INACTIVE")
+
+		c, rec := newTestContext(http.MethodGet, "http://example.com/assigned-apps")
+		if err := h.HandleApps(c); err != nil {
+			t.Fatalf("HandleApps(): %v", err)
+		}
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, want %d", rec.Code, http.StatusOK)
+		}
+		body := rec.Body.String()
+		assertContains(t, body, "Active App")
+		assertNotContains(t, body, "Retired App")
+
+		// Direct detail URL for retired Okta app must 404.
+		detailCtx, detailRec := newTestContext(http.MethodGet, "http://example.com/assigned-apps/retired.okta.com/retired-app")
+		detailCtx.SetPath("/assigned-apps/:sourceName/:externalID")
+		detailCtx.SetPathValues(echo.PathValues{
+			{Name: "sourceName", Value: "retired.okta.com"},
+			{Name: "externalID", Value: "retired-app"},
+		})
+		if err := h.HandleOktaAppShow(detailCtx); err != nil {
+			t.Fatalf("HandleOktaAppShow(retired): %v", err)
+		}
+		if detailRec.Code != http.StatusNotFound {
+			t.Fatalf("retired detail status = %d, want 404", detailRec.Code)
+		}
+
+		// Disabling Okta must not leak previously synced rows.
+		upsertCommandSearchConnectorConfig(t, ctx, pool, configstore.KindOkta, false, configstore.OktaConfig{Domain: "acme.okta.com"})
+		c, rec = newTestContext(http.MethodGet, "http://example.com/assigned-apps")
+		if err := h.HandleApps(c); err != nil {
+			t.Fatalf("HandleApps(disabled): %v", err)
+		}
+		body = rec.Body.String()
+		assertNotContains(t, body, "Active App")
+		assertNotContains(t, body, "Retired App")
+	})
 }

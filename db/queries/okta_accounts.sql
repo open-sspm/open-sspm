@@ -20,6 +20,8 @@ SELECT count(*)
 FROM accounts
 WHERE
   source_kind = 'okta'
+  AND source_name = sqlc.arg(source_name)::text
+  AND entity_category = 'user'
   AND expired_at IS NULL
   AND last_observed_run_id IS NOT NULL
   AND (
@@ -39,6 +41,8 @@ SELECT *
 FROM accounts
 WHERE
   source_kind = 'okta'
+  AND source_name = sqlc.arg(source_name)::text
+  AND entity_category = 'user'
   AND expired_at IS NULL
   AND last_observed_run_id IS NOT NULL
   AND (

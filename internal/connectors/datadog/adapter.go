@@ -472,7 +472,7 @@ func mapDatadogAuditEvent(item datadogv2.AuditLogsEvent) (AuditEvent, error) {
 	if err != nil {
 		return AuditEvent{}, err
 	}
-	action := firstDatadogAuditAttr(eventAttrs, "evt.name", "action", "operation", "audit.action")
+	action := firstDatadogAuditAttr(eventAttrs, "action", "operation", "audit.action", "evt.name")
 	if action == "" {
 		action = message
 	}
@@ -494,7 +494,7 @@ func mapDatadogAuditEvent(item datadogv2.AuditLogsEvent) (AuditEvent, error) {
 
 func firstDatadogAuditAttr(attrs map[string]any, keys ...string) string {
 	for _, key := range keys {
-		value, ok := attrs[key]
+		value, ok := lookupDatadogAuditAttr(attrs, key)
 		if !ok {
 			continue
 		}
@@ -516,6 +516,31 @@ func firstDatadogAuditAttr(attrs map[string]any, keys ...string) string {
 		}
 	}
 	return ""
+}
+
+func lookupDatadogAuditAttr(attrs map[string]any, path string) (any, bool) {
+	if len(attrs) == 0 || path == "" {
+		return nil, false
+	}
+	if value, ok := attrs[path]; ok {
+		return value, true
+	}
+	if !strings.Contains(path, ".") {
+		return nil, false
+	}
+	var current any = attrs
+	for segment := range strings.SplitSeq(path, ".") {
+		node, ok := current.(map[string]any)
+		if !ok {
+			return nil, false
+		}
+		next, exists := node[segment]
+		if !exists {
+			return nil, false
+		}
+		current = next
+	}
+	return current, true
 }
 
 func datadogUserDisplayName(id string, attrs *datadogv2.UserAttributes) string {

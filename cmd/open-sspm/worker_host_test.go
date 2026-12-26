@@ -3,8 +3,85 @@ package main
 import (
 	"context"
 	"errors"
+	"slices"
+	"sync"
 	"testing"
+
+	"github.com/open-sspm/open-sspm/internal/config"
+	"github.com/open-sspm/open-sspm/internal/metrics"
 )
+
+type failingStartWorkerLane struct {
+	startErr error
+	onStart  func(context.Context, *workerHostRun) error
+}
+
+func (l failingStartWorkerLane) Name() string                       { return "test-lane" }
+func (l failingStartWorkerLane) ValidateConfig(config.Config) error { return nil }
+func (l failingStartWorkerLane) MetricsRefresh(*runtimeDependencies, config.Config) metrics.RefreshFunc {
+	return nil
+}
+func (l failingStartWorkerLane) Start(ctx context.Context, run *workerHostRun, _ *runtimeDependencies, _ config.Config) error {
+	if l.onStart != nil {
+		if err := l.onStart(ctx, run); err != nil {
+			return err
+		}
+	}
+	return l.startErr
+}
+
+func TestWorkerHostCancelsAndWaitsGoroutinesBeforeClosingDepsWhenLaneStartFails(t *testing.T) {
+	t.Parallel()
+
+	wantErr := errors.New("lane start failed")
+	var (
+		mu     sync.Mutex
+		events []string
+	)
+	record := func(ev string) {
+		mu.Lock()
+		events = append(events, ev)
+		mu.Unlock()
+	}
+	started := make(chan struct{})
+
+	err := runWorkerHostWithOptions(
+		failingStartWorkerLane{
+			startErr: wantErr,
+			onStart: func(_ context.Context, run *workerHostRun) error {
+				run.Go("partial-worker", false, func(ctx context.Context) error {
+					close(started)
+					<-ctx.Done()
+					record("goroutine_exited")
+					return nil
+				})
+				<-started
+				return nil
+			},
+		},
+		workerHostOptions{
+			loadConfig: func() (config.Config, error) {
+				return config.Config{MetricsAddr: "off"}, nil
+			},
+			openDeps: func(context.Context, config.Config) (*runtimeDependencies, error) {
+				return &runtimeDependencies{}, nil
+			},
+			closeDeps: func(*runtimeDependencies) {
+				record("deps_closed")
+			},
+			newContext: func() (context.Context, context.CancelFunc) {
+				return context.WithCancel(context.Background())
+			},
+		},
+	)
+	if !errors.Is(err, wantErr) {
+		t.Fatalf("runWorkerHostWithOptions() err = %v, want %v", err, wantErr)
+	}
+	wantEvents := []string{"goroutine_exited", "deps_closed"}
+	if !slices.Equal(events, wantEvents) {
+		t.Fatalf("shutdown order = %v, want %v", events, wantEvents)
+	}
+}
 
 func TestWorkerHostRunCriticalGoroutineFailureIsObservable(t *testing.T) {
 	t.Parallel()

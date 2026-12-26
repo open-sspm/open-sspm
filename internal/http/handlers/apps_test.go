@@ -25,16 +25,16 @@ func TestOktaAppStatusesCache(t *testing.T) {
 	}
 
 	// Error is not cached.
-	if _, err := cache.get(fetch); !errors.Is(err, wantErr) {
+	if _, err := cache.get("acme.okta.com", fetch); !errors.Is(err, wantErr) {
 		t.Fatalf("cache.get() error = %v, want %v", err, wantErr)
 	}
 
-	// Fresh values are cached and returned as defensive copies.
-	first, err := cache.get(fetch)
+	// Fresh values are cached per source and returned as defensive copies.
+	first, err := cache.get("acme.okta.com", fetch)
 	if err != nil {
 		t.Fatalf("cache.get() first = %v", err)
 	}
-	second, err := cache.get(fetch)
+	second, err := cache.get("acme.okta.com", fetch)
 	if err != nil {
 		t.Fatalf("cache.get() second = %v", err)
 	}
@@ -42,7 +42,7 @@ func TestOktaAppStatusesCache(t *testing.T) {
 		t.Fatalf("fetch calls = %d, want 2", calls)
 	}
 	first[0] = "mutated"
-	third, err := cache.get(fetch)
+	third, err := cache.get("acme.okta.com", fetch)
 	if err != nil {
 		t.Fatalf("cache.get() third = %v", err)
 	}
@@ -50,9 +50,17 @@ func TestOktaAppStatusesCache(t *testing.T) {
 		t.Fatalf("cached status mutated: second=%q third=%q, want active", second[0], third[0])
 	}
 
+	// Different source name does not reuse another source's cached entry.
+	other, err := cache.get("other.okta.com", func() ([]string, error) {
+		return []string{"staged"}, nil
+	})
+	if err != nil || len(other) != 1 || other[0] != "staged" {
+		t.Fatalf("other source statuses = %v (err=%v), want [staged]", other, err)
+	}
+
 	// Entry refreshes after TTL expiry.
 	current = current.Add(oktaAppStatusesCacheTTL)
-	refreshed, err := cache.get(fetch)
+	refreshed, err := cache.get("acme.okta.com", fetch)
 	if err != nil {
 		t.Fatalf("cache.get() after ttl = %v", err)
 	}

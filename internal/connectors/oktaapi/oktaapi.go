@@ -87,12 +87,14 @@ type AccessPolicyConstraintPossession struct {
 
 type AuthenticationMethodChain struct {
 	AuthenticationMethods []AuthenticationMethod
+	Next                  []AuthenticationMethodChain
 }
 
 type AuthenticationMethod struct {
 	Key               string
 	Method            string
 	PhishingResistant string
+	UserVerification  string
 }
 
 type AccessPolicyRule struct {

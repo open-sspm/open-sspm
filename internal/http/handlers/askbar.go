@@ -43,9 +43,18 @@ func (h *Handlers) askBarConfigForSuggestionScope(ctx context.Context, scope str
 	case "state":
 		return views.StateAskBar(querystate.BasicListQuery{}, "", ""), nil
 	case "apps":
-		statuses, err := h.listOktaAppStatuses(ctx)
+		stateView, err := h.LoadConnectorStateView(ctx)
 		if err != nil {
 			return views.AskBarConfig{}, err
+		}
+		okta := stateView.Okta()
+		sourceName := okta.SourceName()
+		var statuses []string
+		if okta.Configured() && okta.Enabled() && sourceName != "" {
+			statuses, err = h.listOktaAppStatuses(ctx, sourceName)
+			if err != nil {
+				return views.AskBarConfig{}, err
+			}
 		}
 		return views.AppsAskBar(viewmodels.AppsViewData{StatusOptions: statuses}), nil
 	case "credentials":

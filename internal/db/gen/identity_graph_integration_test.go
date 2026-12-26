@@ -114,6 +114,65 @@ func TestIdentityGraphCoreMappingInvariants(t *testing.T) {
 		insertEntitlement(t, ctx, pool, runID, githubAccountID, "github_team_repo_permission", "github_repo:acme/api", "admin")
 		insertEntitlement(t, ctx, pool, runID, datadogAccountID, "datadog_role", "datadog_role:admin", "admin")
 
+		for _, src := range []struct {
+			kind, name string
+			configured bool
+		}{
+			{"github", "acme", true},
+			{"datadog", "datadoghq.com", true},
+			{"okta", "retired.okta.com", false},
+		} {
+			if err := q.UpsertConnectorSourceState(ctx, UpsertConnectorSourceStateParams{
+				SourceKind: src.kind,
+				SourceName: src.name,
+				Enabled:    src.configured,
+				Configured: src.configured,
+			}); err != nil {
+				t.Fatalf("UpsertConnectorSourceState(%s/%s): %v", src.kind, src.name, err)
+			}
+		}
+
+		// Merged/disabled identities and accounts from unconfigured sources must be excluded
+		// from normalized compliance datasets.
+		mergedIdentity := insertIdentity(t, ctx, pool, "human", "merged@example.com", "Merged Shell")
+		if _, err := pool.Exec(ctx, `UPDATE identities SET resolution_state = 'merged' WHERE id = $1`, mergedIdentity); err != nil {
+			t.Fatalf("mark merged identity: %v", err)
+		}
+		retiredIdentity := insertIdentity(t, ctx, pool, "human", "retired@example.com", "Retired Only")
+		retiredAccountID := insertAccount(t, ctx, pool, runID, accountSeed{
+			SourceKind:     "okta",
+			SourceName:     "retired.okta.com",
+			ExternalID:     "retired-u1",
+			Email:          "retired@example.com",
+			DisplayName:    "Retired Okta",
+			Status:         "active",
+			AccountKind:    "human",
+			EntityCategory: "user",
+			RawJSON:        `{"status":"active"}`,
+		})
+		if _, err := q.UpsertIdentityAccountLink(ctx, UpsertIdentityAccountLinkParams{
+			IdentityID: retiredIdentity,
+			AccountID:  retiredAccountID,
+			LinkReason: "manual",
+			Confidence: 1,
+		}); err != nil {
+			t.Fatalf("link retired account: %v", err)
+		}
+		insertEntitlement(t, ctx, pool, runID, retiredAccountID, "okta_role", "okta_role:super_admin", "admin")
+
+		identities, err := q.ListNormalizedIdentities(ctx)
+		if err != nil {
+			t.Fatalf("ListNormalizedIdentities(): %v", err)
+		}
+		if len(identities) != 2 {
+			t.Fatalf("normalized identity count = %d, want 2 (got %+v)", len(identities), identities)
+		}
+		for _, row := range identities {
+			if row.IdentityID == mergedIdentity || row.IdentityID == retiredIdentity {
+				t.Fatalf("unexpected merged/retired identity in ListNormalizedIdentities: %+v", row)
+			}
+		}
+
 		assignments, err := q.ListNormalizedEntitlementAssignments(ctx)
 		if err != nil {
 			t.Fatalf("ListNormalizedEntitlementAssignments(): %v", err)

@@ -393,22 +393,24 @@ LEFT JOIN integration_okta_app_map m
   ON m.okta_source_kind = oa.source_kind
  AND m.okta_source_name = oa.source_name
  AND m.okta_app_external_id = oa.external_id
-WHERE oa.expired_at IS NULL
+WHERE oa.source_kind = 'okta'
+  AND oa.source_name = $1::text
+  AND oa.expired_at IS NULL
   AND oa.last_observed_run_id IS NOT NULL
   AND (
-    oa.label ILIKE ('%' || $1::text || '%')
-    OR oa.name ILIKE ('%' || $1::text || '%')
-    OR oa.external_id ILIKE ('%' || $1::text || '%')
+    oa.label ILIKE ('%' || $2::text || '%')
+    OR oa.name ILIKE ('%' || $2::text || '%')
+    OR oa.external_id ILIKE ('%' || $2::text || '%')
   )
 ORDER BY
   CASE
-    WHEN lower(COALESCE(NULLIF(trim(oa.label), ''), oa.external_id)) = lower(trim($1::text))
-      OR lower(COALESCE(oa.name, '')) = lower(trim($1::text))
-      OR lower(oa.external_id) = lower(trim($1::text))
+    WHEN lower(COALESCE(NULLIF(trim(oa.label), ''), oa.external_id)) = lower(trim($2::text))
+      OR lower(COALESCE(oa.name, '')) = lower(trim($2::text))
+      OR lower(oa.external_id) = lower(trim($2::text))
     THEN 0
-    WHEN lower(COALESCE(NULLIF(trim(oa.label), ''), oa.external_id)) LIKE lower(trim($1::text)) || '%'
-      OR lower(COALESCE(oa.name, '')) LIKE lower(trim($1::text)) || '%'
-      OR lower(oa.external_id) LIKE lower(trim($1::text)) || '%'
+    WHEN lower(COALESCE(NULLIF(trim(oa.label), ''), oa.external_id)) LIKE lower(trim($2::text)) || '%'
+      OR lower(COALESCE(oa.name, '')) LIKE lower(trim($2::text)) || '%'
+      OR lower(oa.external_id) LIKE lower(trim($2::text)) || '%'
     THEN 1
     ELSE 2
   END ASC,
@@ -417,12 +419,13 @@ ORDER BY
   lower(COALESCE(NULLIF(trim(oa.name), ''), oa.external_id)) ASC,
   oa.source_name ASC,
   oa.external_id ASC
-LIMIT $2::int
+LIMIT $3::int
 `
 
 type SearchOktaAppsForCommandParams struct {
-	Query     string `json:"query"`
-	LimitRows int32  `json:"limit_rows"`
+	SourceName string `json:"source_name"`
+	Query      string `json:"query"`
+	LimitRows  int32  `json:"limit_rows"`
 }
 
 type SearchOktaAppsForCommandRow struct {
@@ -435,7 +438,7 @@ type SearchOktaAppsForCommandRow struct {
 }
 
 func (q *Queries) SearchOktaAppsForCommand(ctx context.Context, arg SearchOktaAppsForCommandParams) ([]SearchOktaAppsForCommandRow, error) {
-	rows, err := q.db.Query(ctx, searchOktaAppsForCommand, arg.Query, arg.LimitRows)
+	rows, err := q.db.Query(ctx, searchOktaAppsForCommand, arg.SourceName, arg.Query, arg.LimitRows)
 	if err != nil {
 		return nil, err
 	}

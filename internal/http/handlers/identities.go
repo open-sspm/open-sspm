@@ -18,6 +18,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/labstack/echo/v5"
 	"github.com/open-sspm/open-sspm/internal/connectors/configstore"
+	"github.com/open-sspm/open-sspm/internal/connectors/registry"
 	"github.com/open-sspm/open-sspm/internal/db/gen"
 	"github.com/open-sspm/open-sspm/internal/http/querystate"
 	"github.com/open-sspm/open-sspm/internal/http/viewmodels"
@@ -708,7 +709,7 @@ func (h *Handlers) HandleIdentityShow(c *echo.Context) error {
 					continue
 				}
 				if needEntitlementsPanel {
-					view := identityEntitlementView(account, entitlement, now)
+					view := identityEntitlementView(account, entitlement, now, stateView)
 					if view.IsAdmin {
 						adminCount++
 						adminByKind[view.Kind]++
@@ -744,7 +745,7 @@ func (h *Handlers) HandleIdentityShow(c *echo.Context) error {
 				linkedAccounts = append(linkedAccounts, viewmodels.IdentityLinkedAccountView{
 					Account:          account,
 					EntitlementCount: entitlementsByAccountID[account.ID],
-					DetailHref:       linkedAccountDetailHref(account),
+					DetailHref:       linkedAccountDetailHref(account, stateView),
 					LastSignIn:       accountLastSignInByID[account.ID],
 					LastSignInUnix:   accountLastSignInUnixByID[account.ID],
 					Dormant:          dormant,
@@ -1415,12 +1416,18 @@ func entitlementSourceFilterLabel(options []viewmodels.IdentitySourceFilterOptio
 	return strings.TrimSpace(value)
 }
 
-func linkedAccountDetailHref(account gen.Account) string {
+func linkedAccountDetailHref(account gen.Account, stateView connectorStateView) string {
 	sourceKind := strings.ToLower(strings.TrimSpace(account.SourceKind))
 	externalID := strings.TrimSpace(account.ExternalID)
 
 	switch sourceKind {
 	case "okta":
+		okta := stateView.Okta()
+		if !okta.Configured() || !okta.Enabled() || okta.SourceName() == "" ||
+			!strings.EqualFold(strings.TrimSpace(account.SourceName), okta.SourceName()) ||
+			!strings.EqualFold(strings.TrimSpace(account.EntityCategory), registry.EntityCategoryUser) {
+			return ""
+		}
 		return "/accounts/okta/" + strconv.FormatInt(account.ID, 10)
 	case "github":
 		return listAccountHref("/accounts/github", externalID)
@@ -1437,7 +1444,7 @@ func linkedAccountDetailHref(account gen.Account) string {
 	}
 }
 
-func identityEntitlementView(account gen.Account, ent gen.ListEntitlementsForAccountIDsRow, now time.Time) viewmodels.IdentityEntitlementView {
+func identityEntitlementView(account gen.Account, ent gen.ListEntitlementsForAccountIDsRow, now time.Time, stateView connectorStateView) viewmodels.IdentityEntitlementView {
 	resourceKind, resourceID, ok := identitydomain.ParseCanonicalResourceRef(ent.Resource)
 	if !ok {
 		resourceID = strings.TrimSpace(ent.Resource)
@@ -1458,7 +1465,7 @@ func identityEntitlementView(account gen.Account, ent gen.ListEntitlementsForAcc
 
 	return viewmodels.IdentityEntitlementView{
 		AccountLabel:        linkedAccountLabel(account),
-		AccountHref:         linkedAccountDetailHref(account),
+		AccountHref:         linkedAccountDetailHref(account, stateView),
 		AccountSourceKind:   strings.TrimSpace(account.SourceKind),
 		AccountSourceName:   strings.TrimSpace(account.SourceName),
 		Kind:                strings.TrimSpace(ent.Kind),

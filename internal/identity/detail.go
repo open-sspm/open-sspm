@@ -420,7 +420,7 @@ func IsPrivilegedEntitlement(permission string, rawJSON []byte) bool {
 		return true
 	}
 	raw := decodeRawJSONObject(rawJSON)
-	rawLabel := strings.ToLower(firstJSONText(raw,
+	rawLabel := firstJSONText(raw,
 		"role_name",
 		"roleName",
 		"name",
@@ -430,7 +430,7 @@ func IsPrivilegedEntitlement(permission string, rawJSON []byte) bool {
 		"permission_set",
 		"permissionSetName",
 		"permission_set_name",
-	))
+	)
 	return hasPrivilegedRoleText(rawLabel)
 }
 
@@ -442,7 +442,7 @@ func hasPrivilegedRoleText(raw string) bool {
 	switch normalized {
 	case "admin", "administrator", "owner", "root", "superuser", "poweruser", "maintain", "manage":
 		return true
-	case "full access", "fullaccess", "administrator access", "administratoraccess", "power user", "poweruser access", "poweruseraccess":
+	case "full access", "fullaccess", "administrator access", "administratoraccess", "power user", "power user access", "poweruser access", "poweruseraccess":
 		return true
 	}
 
@@ -453,7 +453,19 @@ func hasPrivilegedRoleText(raw string) bool {
 	if hasAnyToken(tokens, "admin", "administrator", "owner", "root", "superuser", "poweruser") {
 		return true
 	}
+	if hasAdjacentTokens(tokens, "super", "user") || hasAdjacentTokens(tokens, "power", "user") {
+		return true
+	}
 	return hasToken(tokens, "full") && hasToken(tokens, "access")
+}
+
+func hasAdjacentTokens(tokens []string, first, second string) bool {
+	for i := 0; i+1 < len(tokens); i++ {
+		if tokens[i] == first && tokens[i+1] == second {
+			return true
+		}
+	}
+	return false
 }
 
 func normalizedRoleText(raw string) string {
@@ -461,18 +473,21 @@ func normalizedRoleText(raw string) string {
 	if raw == "" {
 		return ""
 	}
+	runes := []rune(raw)
 	var b strings.Builder
-	var prev rune
-	for _, r := range raw {
-		if unicode.IsUpper(r) && prev != 0 && (unicode.IsLower(prev) || unicode.IsDigit(prev)) {
-			b.WriteRune(' ')
+	for i, r := range runes {
+		if i > 0 && unicode.IsUpper(r) {
+			prev := runes[i-1]
+			nextIsLower := i+1 < len(runes) && unicode.IsLower(runes[i+1])
+			if unicode.IsLower(prev) || unicode.IsDigit(prev) || (unicode.IsUpper(prev) && nextIsLower) {
+				b.WriteRune(' ')
+			}
 		}
 		if unicode.IsLetter(r) || unicode.IsDigit(r) {
 			b.WriteRune(unicode.ToLower(r))
 		} else {
 			b.WriteRune(' ')
 		}
-		prev = r
 	}
 	return strings.Join(strings.Fields(b.String()), " ")
 }

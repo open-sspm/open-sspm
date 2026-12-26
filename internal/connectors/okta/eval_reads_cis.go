@@ -143,30 +143,48 @@ func oktaParseAccessPolicyRuleVerificationMethod(raw json.RawMessage) oktaapi.Ac
 
 	case "AUTH_METHOD_CHAIN":
 		var m struct {
-			Chains []struct {
-				AuthenticationMethods []struct {
-					Key               string `json:"key"`
-					Method            string `json:"method"`
-					PhishingResistant string `json:"phishingResistant"`
-				} `json:"authenticationMethods"`
-			} `json:"chains"`
+			Chains []rawOktaAuthMethodChain `json:"chains"`
 		}
 		if err := json.Unmarshal(raw, &m); err != nil {
 			return out
 		}
-		for _, c := range m.Chains {
-			var chain oktaapi.AuthenticationMethodChain
-			for _, am := range c.AuthenticationMethods {
-				chain.AuthenticationMethods = append(chain.AuthenticationMethods, oktaapi.AuthenticationMethod{
-					Key:               strings.TrimSpace(am.Key),
-					Method:            strings.TrimSpace(am.Method),
-					PhishingResistant: strings.TrimSpace(am.PhishingResistant),
-				})
-			}
-			out.Chains = append(out.Chains, chain)
-		}
+		out.Chains = parseOktaAuthMethodChains(m.Chains, 0)
 	}
 
+	return out
+}
+
+type rawOktaAuthMethodChain struct {
+	AuthenticationMethods []struct {
+		Key               string `json:"key"`
+		Method            string `json:"method"`
+		PhishingResistant string `json:"phishingResistant"`
+		UserVerification  string `json:"userVerification"`
+	} `json:"authenticationMethods"`
+	Next []rawOktaAuthMethodChain `json:"next"`
+}
+
+const maxOktaAuthMethodChainDepth = 8
+
+func parseOktaAuthMethodChains(rawChains []rawOktaAuthMethodChain, depth int) []oktaapi.AuthenticationMethodChain {
+	if len(rawChains) == 0 || depth >= maxOktaAuthMethodChainDepth {
+		return nil
+	}
+	out := make([]oktaapi.AuthenticationMethodChain, 0, len(rawChains))
+	for _, c := range rawChains {
+		chain := oktaapi.AuthenticationMethodChain{
+			Next: parseOktaAuthMethodChains(c.Next, depth+1),
+		}
+		for _, am := range c.AuthenticationMethods {
+			chain.AuthenticationMethods = append(chain.AuthenticationMethods, oktaapi.AuthenticationMethod{
+				Key:               strings.TrimSpace(am.Key),
+				Method:            strings.TrimSpace(am.Method),
+				PhishingResistant: strings.TrimSpace(am.PhishingResistant),
+				UserVerification:  strings.TrimSpace(am.UserVerification),
+			})
+		}
+		out = append(out, chain)
+	}
 	return out
 }
 
