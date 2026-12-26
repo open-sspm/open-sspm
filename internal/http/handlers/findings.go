@@ -563,36 +563,7 @@ func (h *Handlers) HandleFindingsRuleAttestation(c *echo.Context) error {
 	return redirectWithFlash(c, "/findings/rulesets/"+rc.rulesetKey+"/rules/"+rc.ruleKey, toast)
 }
 
-func (h *Handlers) getRuleOverride(ctx context.Context, ruleID int64, scope findingsScope) (*gen.RuleOverride, error) {
-	row, err := h.Q.GetRuleOverride(ctx, gen.GetRuleOverrideParams{
-		RuleID:     ruleID,
-		ScopeKind:  scope.ScopeKind,
-		SourceKind: scope.SourceKind,
-		SourceName: scope.SourceName,
-	})
-	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, nil
-		}
-		return nil, err
-	}
-	return &row, nil
-}
-
-func (h *Handlers) getRuleAttestation(ctx context.Context, ruleID int64, scope findingsScope) (viewmodels.FindingsRuleAttestationViewData, error) {
-	row, err := h.Q.GetRuleAttestation(ctx, gen.GetRuleAttestationParams{
-		RuleID:     ruleID,
-		ScopeKind:  scope.ScopeKind,
-		SourceKind: scope.SourceKind,
-		SourceName: scope.SourceName,
-	})
-	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return viewmodels.FindingsRuleAttestationViewData{}, nil
-		}
-		return viewmodels.FindingsRuleAttestationViewData{}, err
-	}
-
+func buildRuleAttestationView(row gen.GetFindingRuleSettingsRow) viewmodels.FindingsRuleAttestationViewData {
 	expiresInput := ""
 	expiresDisplay := viewmodels.TimeDisplay{}
 	if row.ExpiresAt.Valid {
@@ -601,11 +572,11 @@ func (h *Handlers) getRuleAttestation(ctx context.Context, ruleID int64, scope f
 	}
 
 	return viewmodels.FindingsRuleAttestationViewData{
-		Status:         strings.ToLower(strings.TrimSpace(row.Status)),
-		Notes:          strings.TrimSpace(row.Notes),
+		Status:         strings.ToLower(strings.TrimSpace(row.AttestationStatus)),
+		Notes:          strings.TrimSpace(row.AttestationNotes),
 		ExpiresAtInput: expiresInput,
 		ExpiresAt:      expiresDisplay,
-	}, nil
+	}
 }
 
 func parseRuleParameters(definitionJSON []byte) map[string]any {
@@ -838,19 +809,21 @@ func (h *Handlers) buildFindingsRuleViewData(ctx context.Context, c *echo.Contex
 		return viewmodels.FindingsRuleViewData{}, err
 	}
 
-	rulesetOverrideEnabled, err := h.getRulesetOverride(ctx, rs.ID, scope)
+	settings, err := h.Q.GetFindingRuleSettings(ctx, gen.GetFindingRuleSettingsParams{
+		RulesetID:  rs.ID,
+		RuleID:     r.ID,
+		ScopeKind:  scope.ScopeKind,
+		SourceKind: scope.SourceKind,
+		SourceName: scope.SourceName,
+	})
 	if err != nil {
 		return viewmodels.FindingsRuleViewData{}, err
 	}
 
-	ruleOverride, err := h.getRuleOverride(ctx, r.ID, scope)
-	if err != nil {
-		return viewmodels.FindingsRuleViewData{}, err
-	}
-
-	attestation, err := h.getRuleAttestation(ctx, r.ID, scope)
-	if err != nil {
-		return viewmodels.FindingsRuleViewData{}, err
+	var ruleOverride *gen.RuleOverride
+	// params is NOT NULL on stored overrides, including an explicit empty object.
+	if settings.RuleParams != nil {
+		ruleOverride = &gen.RuleOverride{Enabled: settings.RuleEnabled, Params: settings.RuleParams}
 	}
 
 	defaults := parseRuleParameters(r.DefinitionJson)
@@ -885,9 +858,9 @@ func (h *Handlers) buildFindingsRuleViewData(ctx context.Context, c *echo.Contex
 		EvidenceSummary:        strings.TrimSpace(r.CurrentEvidenceSummary),
 		Evidence:               evidence,
 		CurrentEvaluatedAt:     calendarDateDisplayWithFallback(r.CurrentEvaluatedAt, ""),
-		RulesetOverrideEnabled: rulesetOverrideEnabled,
+		RulesetOverrideEnabled: settings.RulesetEnabled,
 		RuleOverride:           buildRuleOverrideView(defaults, ruleOverride),
-		Attestation:            attestation,
+		Attestation:            buildRuleAttestationView(settings),
 		Alert:                  alert,
 	}, nil
 }

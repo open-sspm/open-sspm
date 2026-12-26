@@ -335,6 +335,51 @@ FROM finding_ruleset_rule_current(
   true
 ) rc;
 
+-- name: GetFindingRuleSettings :one
+-- The scope always yields one row. Each setting can fall back independently.
+SELECT
+  COALESCE(rso.enabled, true) AS ruleset_enabled,
+  COALESCE(ro.enabled, true) AS rule_enabled,
+  ro.params AS rule_params,
+  COALESCE(a.status, '') AS attestation_status,
+  COALESCE(a.notes, '') AS attestation_notes,
+  a.expires_at
+FROM (
+  SELECT sqlc.arg(scope_kind)::text AS scope_kind,
+         sqlc.arg(source_kind)::text AS source_kind,
+         sqlc.arg(source_name)::text AS source_name
+) s
+LEFT JOIN LATERAL (
+  SELECT o.enabled
+  FROM ruleset_overrides o
+  WHERE o.ruleset_id = sqlc.arg(ruleset_id)::bigint
+    AND o.scope_kind = s.scope_kind
+    AND o.source_kind = s.source_kind
+    AND o.source_name IN (s.source_name, '')
+  ORDER BY (o.source_name = s.source_name) DESC
+  LIMIT 1
+) rso ON true
+LEFT JOIN LATERAL (
+  SELECT o.enabled, o.params
+  FROM rule_overrides o
+  WHERE o.rule_id = sqlc.arg(rule_id)::bigint
+    AND o.scope_kind = s.scope_kind
+    AND o.source_kind = s.source_kind
+    AND o.source_name IN (s.source_name, '')
+  ORDER BY (o.source_name = s.source_name) DESC
+  LIMIT 1
+) ro ON true
+LEFT JOIN LATERAL (
+  SELECT att.status, att.notes, att.expires_at
+  FROM rule_attestations att
+  WHERE att.rule_id = sqlc.arg(rule_id)::bigint
+    AND att.scope_kind = s.scope_kind
+    AND att.source_kind = s.source_kind
+    AND att.source_name IN (s.source_name, '')
+  ORDER BY (att.source_name = s.source_name) DESC
+  LIMIT 1
+) a ON true;
+
 -- name: ListFindingRulesetSummaries :many
 -- Single-query posture and findings summary across all active rulesets, avoiding N+1
 -- per-ruleset queries and avoiding transferring rules.definition_json blobs.

@@ -14,6 +14,7 @@ import (
 	"github.com/open-sspm/open-sspm/internal/connectors/configstore"
 	"github.com/open-sspm/open-sspm/internal/db/gen"
 	"github.com/open-sspm/open-sspm/internal/findings"
+	"github.com/open-sspm/open-sspm/internal/http/viewmodels"
 )
 
 func TestHandleFindingsRulesetAggregatesAllConfiguredSources(t *testing.T) {
@@ -149,6 +150,76 @@ func TestHandleFindingsRuleUsesConcreteConnectorSourceScope(t *testing.T) {
 		if strings.Contains(body, "Unknown") {
 			t.Fatalf("rule detail fell back to unknown status:\n%s", body)
 		}
+	})
+}
+
+func TestFindingsRuleSettingsResolveIndependently(t *testing.T) {
+	withCommandSearchTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, q *gen.Queries, h *Handlers) {
+		rs := seedRulesetForFindingsHandler(t, ctx, q)
+		seedRuleForFindingsHandler(t, ctx, q, rs.ID, "other")
+		rule := seedRuleForFindingsHandler(t, ctx, q, rs.ID, "settings")
+		current := gen.GetFindingRuleCurrentByRulesetKeyAndRuleKeyRow{
+			ID: rule.ID, DefinitionJson: []byte(`{"parameters":{"limit":5}}`),
+		}
+		view := func(scope findingsScope) viewmodels.FindingsRuleViewData {
+			t.Helper()
+			c, _ := newTestContext(http.MethodGet, "http://example.com/findings/rulesets/"+rs.Key+"/rules/"+rule.Key)
+			data, err := h.buildFindingsRuleViewData(ctx, c, rs, current, scope, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return data
+		}
+		checkDefaults := func(scope findingsScope) {
+			t.Helper()
+			data := view(scope)
+			o := data.RuleOverride
+			if !data.RulesetOverrideEnabled || !o.Enabled || o.CurrentParamsPretty != "" ||
+				len(o.Fields) != 1 || o.Fields[0].DefaultValue != "5" || o.Fields[0].OverrideValue != "" ||
+				data.Attestation != (viewmodels.FindingsRuleAttestationViewData{}) {
+				t.Fatalf("unexpected settings for %+v: ruleset=%t override=%+v attestation=%+v", scope, data.RulesetOverrideEnabled, o, data.Attestation)
+			}
+		}
+
+		alpha := findingsScope{ScopeKind: "connector_instance", SourceKind: "okta", SourceName: "alpha"}
+		checkDefaults(alpha)
+		if _, err := pool.Exec(ctx, `
+			INSERT INTO ruleset_overrides (ruleset_id, scope_kind, source_kind, source_name, enabled)
+			VALUES ($1, 'connector_instance', 'okta', '', false),
+			       ($1, 'connector_instance', 'okta', 'alpha', true)`, rs.ID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pool.Exec(ctx, `
+			INSERT INTO rule_overrides (rule_id, scope_kind, source_kind, source_name, enabled, params)
+			VALUES ($1, 'connector_instance', 'okta', '', false, '{"limit":10}'),
+			       ($1, 'connector_instance', 'okta', 'beta', true, '{}')`, rule.ID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pool.Exec(ctx, `
+			INSERT INTO rule_attestations (rule_id, scope_kind, source_kind, source_name, status, notes, expires_at)
+			VALUES ($1, 'connector_instance', 'okta', '', 'pass', 'fallback', NULL),
+			       ($1, 'connector_instance', 'okta', 'alpha', 'fail', ' expired ', '2020-01-02 04:05+02')`, rule.ID); err != nil {
+			t.Fatal(err)
+		}
+
+		a := view(alpha)
+		if !a.RulesetOverrideEnabled || a.RuleOverride.Enabled || len(a.RuleOverride.Fields) != 1 || a.RuleOverride.Fields[0].OverrideValue != "10" {
+			t.Fatalf("alpha should inherit only the rule override: ruleset=%t override=%+v", a.RulesetOverrideEnabled, a.RuleOverride)
+		}
+		if att := a.Attestation; att.Status != "fail" || att.Notes != "expired" || att.ExpiresAtInput != "2020-01-02T02:05" || att.ExpiresAt.Label != "Jan 2, 2020 02:05 UTC" {
+			t.Fatalf("expected expired exact attestation in UTC, got %+v", att)
+		}
+		b := view(findingsScope{ScopeKind: "connector_instance", SourceKind: "okta", SourceName: "beta"})
+		if b.RulesetOverrideEnabled || !b.RuleOverride.Enabled || b.RuleOverride.CurrentParamsPretty != "{}" ||
+			b.Attestation != (viewmodels.FindingsRuleAttestationViewData{Status: "pass", Notes: "fallback"}) {
+			t.Fatalf("beta should inherit ruleset and attestation: ruleset=%t override=%+v attestation=%+v", b.RulesetOverrideEnabled, b.RuleOverride, b.Attestation)
+		}
+		unnamed := view(findingsScope{ScopeKind: "connector_instance", SourceKind: "okta"})
+		if unnamed.RulesetOverrideEnabled || unnamed.RuleOverride.Enabled || unnamed.Attestation != b.Attestation {
+			t.Fatal("unnamed scope inherited a named source's settings")
+		}
+		checkDefaults(findingsScope{ScopeKind: "connector_instance", SourceKind: "github", SourceName: "beta"})
+		checkDefaults(findingsScope{ScopeKind: "global", SourceKind: "okta", SourceName: "beta"})
 	})
 }
 
@@ -299,14 +370,17 @@ func TestFindingsNeverInfersAnAttestation(t *testing.T) {
 		upsertCommandSearchConnectorConfig(t, ctx, pool, configstore.KindOkta, true, configstore.OktaConfig{Domain: "example.okta.com", Token: "demo"})
 		rs := seedRulesetForFindingsHandler(t, ctx, q)
 		rule := seedRuleForFindingsHandler(t, ctx, q, rs.ID, "explicit")
-		scope := findingsScope{ScopeKind: "connector_instance", SourceKind: "okta", SourceName: "example.okta.com"}
+		settings := gen.GetFindingRuleSettingsParams{
+			RulesetID: rs.ID, RuleID: rule.ID,
+			ScopeKind: "connector_instance", SourceKind: "okta", SourceName: "example.okta.com",
+		}
 		current := func() string {
 			t.Helper()
-			row, err := h.getRuleAttestation(ctx, rule.ID, scope)
+			row, err := q.GetFindingRuleSettings(ctx, settings)
 			if err != nil {
 				t.Fatal(err)
 			}
-			return row.Status
+			return row.AttestationStatus
 		}
 		if current() != "" {
 			t.Fatal("expected no attestation before review")
