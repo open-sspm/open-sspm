@@ -76,6 +76,19 @@ WHERE app_user_id = ANY(sqlc.arg(account_ids)::bigint[])
   AND last_observed_run_id IS NOT NULL
 ORDER BY app_user_id, id;
 
+-- name: ListEntitlementLabelsForAccountIDs :many
+SELECT app_user_id AS account_id, resource, raw_json
+FROM entitlements
+WHERE app_user_id = ANY(sqlc.arg(account_ids)::bigint[])
+  AND expired_at IS NULL
+  AND last_observed_run_id IS NOT NULL
+  -- Match the case-sensitive strings.TrimSpace comparison for legacy kinds.
+  AND btrim(kind,
+    E' \t\n\r\f\013\u0085\u00A0\u1680\u2000\u2001\u2002\u2003\u2004' ||
+    E'\u2005\u2006\u2007\u2008\u2009\u200A\u2028\u2029\u202F\u205F\u3000'
+  ) = sqlc.arg(kind)::text
+ORDER BY app_user_id, id;
+
 -- name: GetEntitlementAccessResourceSummary :one
 SELECT
   count(*)::bigint AS entitlement_count,
