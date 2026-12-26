@@ -23,8 +23,26 @@ func ParseDiscoveryAppsQuery(values url.Values, sources []SourceSelection) Disco
 		Q:                 strings.TrimSpace(values.Get("q")),
 		ManagedState:      normalizeAllowed(values.Get("managed_state"), discoverypkg.ManagedStateManaged, discoverypkg.ManagedStateUnmanaged),
 		RiskLevel:         normalizeAllowed(values.Get("risk_level"), "low", "medium", "high", "critical"),
-		ReviewDisposition: normalizeAllowed(values.Get("review_state"), "unreviewed", "under_review", "sanctioned", "tolerated", "replace"),
+		ReviewDisposition: NormalizeDiscoveryReviewDisposition(values.Get("review_state")),
 		Page:              parsePage(values.Get("page")),
+	}
+}
+
+// NormalizeDiscoveryReviewDisposition normalizes a discovery review disposition value or alias.
+func NormalizeDiscoveryReviewDisposition(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "unreviewed":
+		return "unreviewed"
+	case "under_review", "under review":
+		return "under_review"
+	case "sanctioned":
+		return "sanctioned"
+	case "tolerated":
+		return "tolerated"
+	case "replace":
+		return "replace"
+	default:
+		return ""
 	}
 }
 

@@ -430,38 +430,58 @@ type credentialArtifactSeed struct {
 func insertCredentialArtifact(t *testing.T, ctx context.Context, pool *pgxpool.Pool, runID int64, seed credentialArtifactSeed) int64 {
 	t.Helper()
 
+	q := New(pool)
+	expiresAt := pgtype.Timestamptz{}
+	if !seed.ExpiresAtSource.IsZero() {
+		expiresAt = validTimestamptz(seed.ExpiresAtSource)
+	}
+	if _, err := q.UpsertCredentialArtifactsBulkBySource(ctx, UpsertCredentialArtifactsBulkBySourceParams{
+		SourceKind:             seed.SourceKind,
+		SourceName:             seed.SourceName,
+		SeenInRunID:            runID,
+		AssetRefKinds:          []string{seed.AssetRefKind},
+		AssetRefExternalIds:    []string{seed.AssetRefExternalID},
+		CredentialKinds:        []string{seed.CredentialKind},
+		ExternalIds:            []string{seed.ExternalID},
+		DisplayNames:           []string{seed.DisplayName},
+		Fingerprints:           []string{""},
+		ScopeJsons:             [][]byte{[]byte("{}")},
+		Statuses:               []string{seed.Status},
+		CreatedAtSources:       []pgtype.Timestamptz{{}},
+		ExpiresAtSources:       []pgtype.Timestamptz{expiresAt},
+		LastUsedAtSources:      []pgtype.Timestamptz{{}},
+		CreatedByKinds:         []string{""},
+		CreatedByExternalIds:   []string{""},
+		CreatedByDisplayNames:  []string{""},
+		ApprovedByKinds:        []string{""},
+		ApprovedByExternalIds:  []string{""},
+		ApprovedByDisplayNames: []string{""},
+		RawJsons:               [][]byte{[]byte("{}")},
+	}); err != nil {
+		t.Fatalf("upsert credential artifact %s/%s: %v", seed.SourceKind, seed.ExternalID, err)
+	}
+	if _, err := q.PromoteCredentialArtifactsSeenInRunBySource(ctx, PromoteCredentialArtifactsSeenInRunBySourceParams{
+		SourceKind:        seed.SourceKind,
+		SourceName:        seed.SourceName,
+		LastObservedRunID: runID,
+	}); err != nil {
+		t.Fatalf("promote credential artifact %s/%s: %v", seed.SourceKind, seed.ExternalID, err)
+	}
+
 	var id int64
 	if err := pool.QueryRow(ctx, `
-		INSERT INTO credential_artifacts (
-			source_kind, source_name, asset_ref_kind, asset_ref_external_id, credential_kind,
-			external_id, display_name, scope_json, raw_json, lineage_key, status,
-			seen_in_run_id, seen_at, last_observed_run_id, last_observed_at,
-			expires_at_source, updated_at
-		)
-		VALUES (
-			$1, $2, $3, $4, $5, $6, $7, '{}'::jsonb, '{}'::jsonb,
-			md5(
-				coalesce($1, '') || '|' || coalesce($2, '') || '|' || coalesce($3, '') || '|' ||
-				coalesce($4, '') || '|' || coalesce($5, '') || '|' ||
-				CASE
-					WHEN coalesce($7, '') ~ '\s*\[\d{4}\]\s*$' THEN 'cohort:' || lower(trim(regexp_replace(coalesce($7, ''), '\s*\[\d{4}\]\s*$', '')))
-					ELSE 'id:' || coalesce($6, '') || '|' || lower(trim(coalesce($7, '')))
-				END
-			),
-			$8, $9, now(), $9, now(), $10, now()
-		)
-		RETURNING id
-	`, seed.SourceKind, seed.SourceName, seed.AssetRefKind, seed.AssetRefExternalID, seed.CredentialKind, seed.ExternalID, seed.DisplayName, seed.Status, runID, nullableTime(seed.ExpiresAtSource)).Scan(&id); err != nil {
-		t.Fatalf("insert credential artifact %s/%s: %v", seed.SourceKind, seed.ExternalID, err)
+		SELECT id
+		FROM credential_artifacts
+		WHERE source_kind = $1
+		  AND source_name = $2
+		  AND credential_kind = $3
+		  AND external_id = $4
+		  AND asset_ref_kind = $5
+		  AND asset_ref_external_id = $6
+	`, seed.SourceKind, seed.SourceName, seed.CredentialKind, seed.ExternalID, seed.AssetRefKind, seed.AssetRefExternalID).Scan(&id); err != nil {
+		t.Fatalf("lookup credential artifact %s/%s: %v", seed.SourceKind, seed.ExternalID, err)
 	}
 	return id
-}
-
-func nullableTime(value time.Time) any {
-	if value.IsZero() {
-		return nil
-	}
-	return value.UTC()
 }
 
 func validTimestamptz(value time.Time) pgtype.Timestamptz {

@@ -232,7 +232,7 @@ func (s *dbSyncJobStore) CompleteScheduledSyncJobFailure(ctx context.Context, jo
 		return false, errors.New("sync job store is not configured")
 	}
 	rows, err := s.q.CompleteScheduledSyncJobFailure(ctx, gen.CompleteScheduledSyncJobFailureParams{
-		AvailableAt: timestamptz(nextAvailableAt),
+		AvailableAt: db.TimestamptzOrNow(nextAvailableAt),
 		LastError:   db.NullableText(lastError),
 		ID:          jobID,
 		ClaimedBy:   db.NullableText(claimedBy),
@@ -264,7 +264,7 @@ func (s *dbSyncJobStore) createSyncJob(ctx context.Context, lane, connectorKind,
 		TriggerKind:    strings.TrimSpace(triggerKind),
 		Status:         syncJobStatusPending,
 		AttemptCount:   attemptCount,
-		AvailableAt:    timestamptz(availableAt),
+		AvailableAt:    db.TimestamptzOrNow(availableAt),
 		RerunRequested: rerunRequested,
 	})
 	if err == nil {
@@ -303,11 +303,4 @@ func syncJobRecordFromRow(row gen.SyncJob) syncJobRecord {
 
 func normalizedSyncJobScope(lane, connectorKind, sourceName string) (string, string, string) {
 	return strings.ToLower(strings.TrimSpace(lane)), strings.ToLower(strings.TrimSpace(connectorKind)), strings.TrimSpace(sourceName)
-}
-
-func timestamptz(ts time.Time) pgtype.Timestamptz {
-	if ts.IsZero() {
-		ts = time.Now()
-	}
-	return pgtype.Timestamptz{Time: ts.UTC(), Valid: true}
 }

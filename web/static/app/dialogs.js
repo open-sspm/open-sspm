@@ -33,12 +33,8 @@ const isDialogOpen = (dialog) => {
   return dialog.open === true;
 };
 
-const openDialog = (dialog) => {
-  if (!(dialog instanceof HTMLElement)) return;
-  if (isDialogOpen(dialog)) return;
-
-  rememberDialogFocus(dialog);
-
+export const showDialogModal = (dialog) => {
+  if (!dialog) return;
   const showModal = dialog.showModal;
   if (typeof showModal === "function") {
     try {
@@ -52,18 +48,12 @@ const openDialog = (dialog) => {
   dialog.setAttribute("open", "");
 };
 
-const closeDialog = (dialog) => {
-  if (!(dialog instanceof HTMLElement)) return;
-  if (!isDialogOpen(dialog)) return;
-
-  const shouldRestoreFocus = !dialog.hasAttribute("data-close-href");
+export const closeDialogModal = (dialog, { dispatchCloseOnFallback = false } = {}) => {
+  if (!dialog) return;
   const close = dialog.close;
   if (typeof close === "function") {
     try {
       close.call(dialog);
-      if (shouldRestoreFocus) {
-        restoreDialogFocus(dialog);
-      }
       return;
     } catch {
       // Fall back to removing the open attribute.
@@ -71,7 +61,25 @@ const closeDialog = (dialog) => {
   }
 
   dialog.removeAttribute("open");
-  dialog.dispatchEvent(new Event("close"));
+  if (dispatchCloseOnFallback) {
+    dialog.dispatchEvent(new Event("close"));
+  }
+};
+
+const openDialog = (dialog) => {
+  if (!(dialog instanceof HTMLElement)) return;
+  if (isDialogOpen(dialog)) return;
+
+  rememberDialogFocus(dialog);
+  showDialogModal(dialog);
+};
+
+const closeDialog = (dialog) => {
+  if (!(dialog instanceof HTMLElement)) return;
+  if (!isDialogOpen(dialog)) return;
+
+  const shouldRestoreFocus = !dialog.hasAttribute("data-close-href");
+  closeDialogModal(dialog, { dispatchCloseOnFallback: true });
   if (shouldRestoreFocus) {
     restoreDialogFocus(dialog);
   }

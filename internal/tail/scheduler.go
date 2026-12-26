@@ -9,7 +9,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/open-sspm/open-sspm/internal/db"
 	"github.com/open-sspm/open-sspm/internal/db/gen"
 )
@@ -61,7 +60,7 @@ func (s *Scheduler) Wake(ctx context.Context, wakeup Wakeup) (bool, error) {
 		ConnectorKind: wakeup.SourceKind,
 		SourceName:    wakeup.SourceName,
 		Resource:      wakeup.Resource,
-		AvailableAt:   pgTimestamptz(wakeup.RunAfter),
+		AvailableAt:   db.TimestamptzOrNow(wakeup.RunAfter),
 		Payload:       db.MustJSON(wakeup.Payload),
 		Priority:      wakeup.Priority,
 		CreatedReason: wakeup.Reason,
@@ -104,11 +103,4 @@ func validateWakeup(w Wakeup) error {
 		return errors.New("tail wakeup resource is required")
 	}
 	return nil
-}
-
-func pgTimestamptz(t time.Time) pgtype.Timestamptz {
-	if t.IsZero() {
-		t = time.Now()
-	}
-	return pgtype.Timestamptz{Time: t.UTC(), Valid: true}
 }

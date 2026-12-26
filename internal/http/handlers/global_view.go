@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/labstack/echo/v5"
+	"github.com/open-sspm/open-sspm/internal/connectors/configstore"
 	"github.com/open-sspm/open-sspm/internal/connectors/registry"
 	"github.com/open-sspm/open-sspm/internal/http/connectorui"
 	"github.com/open-sspm/open-sspm/internal/http/viewmodels"
@@ -37,7 +38,7 @@ func (h *Handlers) HandleGlobalView(c *echo.Context) error {
 	for _, state := range states {
 		card := h.buildGlobalViewCard(state)
 		if card.IsActive {
-			card.LastSync = latest[identity.SourceKey(querySourceKind(card.Kind), state.SourceName)]
+			card.LastSync = latest[identity.SourceKey(configstore.NormalizeSourceKind(card.Kind), state.SourceName)]
 			if card.LastSync.Label == "" {
 				card.LastSync.Label = "Never"
 			}

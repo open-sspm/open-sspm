@@ -102,7 +102,7 @@ func (w *Writer) writeEventsChunk(ctx context.Context, chunk []records.EventReco
 		}
 		sourceNames[i] = norm.SourceName()
 		dedupeKeys[i] = norm.DedupeKeyValue
-		receivedAts[i] = pgTimestamptz(norm.ReceivedAt)
+		receivedAts[i] = db.Timestamptz(norm.ReceivedAt)
 		pgEventIDs[i] = db.UUIDFromGoogle(id)
 	}
 
@@ -220,8 +220,8 @@ func (w *Writer) writeEventsChunk(ctx context.Context, chunk []records.EventReco
 
 			evParams.Ids = append(evParams.Ids, evID)
 			evParams.ReceivedAts = append(evParams.ReceivedAts, recvAt)
-			evParams.OccurredAts = append(evParams.OccurredAts, pgTimestamptz(rec.OccurredAt))
-			evParams.ObservedAts = append(evParams.ObservedAts, pgOptionalTimestamptz(rec.ObservedAt))
+			evParams.OccurredAts = append(evParams.OccurredAts, db.Timestamptz(rec.OccurredAt))
+			evParams.ObservedAts = append(evParams.ObservedAts, db.OptionalTimestamptz(rec.ObservedAt))
 			evParams.IngestIds = append(evParams.IngestIds, ingestIDVal)
 			evParams.SourceKinds = append(evParams.SourceKinds, rec.SourceKind())
 			evParams.SourceIds = append(evParams.SourceIds, srcIDVal)
@@ -329,7 +329,7 @@ func (w *Writer) WriteEvent(ctx context.Context, record records.EventRecord, opt
 		SourceName:      normalized.SourceName(),
 		DedupeHash:      dedupeHash,
 		DedupeKey:       normalized.DedupeKeyValue,
-		EventReceivedAt: pgTimestamptz(normalized.ReceivedAt),
+		EventReceivedAt: db.Timestamptz(normalized.ReceivedAt),
 		EventID:         db.UUIDFromGoogle(eventID),
 	})
 	if err != nil {
@@ -351,7 +351,7 @@ func (w *Writer) WriteEvent(ctx context.Context, record records.EventRecord, opt
 		}
 	}
 	if err := q.EnqueueEventEvaluationsBulk(ctx, gen.EnqueueEventEvaluationsBulkParams{
-		EventReceivedAts: []pgtype.Timestamptz{pgTimestamptz(normalized.ReceivedAt)},
+		EventReceivedAts: []pgtype.Timestamptz{db.Timestamptz(normalized.ReceivedAt)},
 		EventIds:         []pgtype.UUID{db.UUIDFromGoogle(eventID)},
 	}); err != nil {
 		return WriteResult{}, fmt.Errorf("enqueue event evaluation: %w", err)
@@ -443,9 +443,9 @@ func insertEventParams(eventID uuid.UUID, dedupeHash []byte, record normalizedEv
 	}
 	return gen.InsertEventParams{
 		ID:               db.UUIDFromGoogle(eventID),
-		ReceivedAt:       pgTimestamptz(record.ReceivedAt),
-		OccurredAt:       pgTimestamptz(record.OccurredAt),
-		ObservedAt:       pgOptionalTimestamptz(record.ObservedAt),
+		ReceivedAt:       db.Timestamptz(record.ReceivedAt),
+		OccurredAt:       db.Timestamptz(record.OccurredAt),
+		ObservedAt:       db.OptionalTimestamptz(record.ObservedAt),
 		IngestID:         db.Int8FromPtr(opts.IngestID),
 		SourceKind:       record.SourceKind(),
 		SourceID:         db.Int8FromPtr(record.Source.ID),
@@ -483,7 +483,7 @@ func insertTargetParams(eventID uuid.UUID, receivedAt time.Time, idx int, target
 		role = "target"
 	}
 	return gen.InsertEventTargetParams{
-		EventReceivedAt: pgTimestamptz(receivedAt),
+		EventReceivedAt: db.Timestamptz(receivedAt),
 		EventID:         db.UUIDFromGoogle(eventID),
 		Ordinal:         int32(idx),
 		Role:            role,
@@ -536,15 +536,4 @@ func uuidFromPG(id pgtype.UUID) uuid.UUID {
 		return uuid.Nil
 	}
 	return uuid.UUID(id.Bytes)
-}
-
-func pgTimestamptz(t time.Time) pgtype.Timestamptz {
-	return pgtype.Timestamptz{Time: t.UTC(), Valid: true}
-}
-
-func pgOptionalTimestamptz(t time.Time) pgtype.Timestamptz {
-	if t.IsZero() {
-		return pgtype.Timestamptz{}
-	}
-	return pgTimestamptz(t)
 }

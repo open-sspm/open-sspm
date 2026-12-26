@@ -31,199 +31,6 @@ func (q *Queries) CountIdentitiesByPrimaryEmail(ctx context.Context, primaryEmai
 	return count, err
 }
 
-const countIdentitiesInventoryByFilters = `-- name: CountIdentitiesInventoryByFilters :one
-WITH configured_sources AS (
-  SELECT
-    k.kind AS source_kind,
-    n.name AS source_name
-  FROM unnest($1::text[]) WITH ORDINALITY AS k(kind, ord)
-  JOIN unnest($2::text[]) WITH ORDINALITY AS n(name, ord) USING (ord)
-),
-account_rollups AS (
-  SELECT
-    ia.identity_id,
-    MAX(a.last_observed_at) AS last_seen_at,
-    COUNT(*)::bigint AS account_count,
-    BOOL_OR(lower(trim(COALESCE(NULLIF(a.status, ''), NULLIF(a.raw_json->>'status', ''), 'unknown'))) IN ('active', 'enabled')) AS has_active,
-    BOOL_OR(lower(trim(COALESCE(NULLIF(a.status, ''), NULLIF(a.raw_json->>'status', ''), 'unknown'))) IN ('suspended', 'disabled', 'inactive', 'locked')) AS has_suspended,
-    BOOL_AND(lower(trim(COALESCE(NULLIF(a.status, ''), NULLIF(a.raw_json->>'status', ''), 'unknown'))) IN ('deleted', 'deprovisioned', 'terminated')) AS all_deleted,
-    BOOL_OR(COALESCE(iss.is_authoritative, FALSE)) AS has_authoritative_anchor,
-    BOOL_OR(
-      ($3::text = '' OR a.source_kind = $3::text)
-      AND ($4::text = '' OR a.source_name = $4::text)
-    ) AS matches_source_filter,
-    BOOL_OR(
-      $5::text <> ''
-      AND a.external_id ILIKE ('%' || $5::text || '%')
-    ) AS matches_external_id_query
-  FROM identity_accounts ia
-  JOIN accounts a ON a.id = ia.account_id
-  JOIN configured_sources cs
-    ON cs.source_kind = a.source_kind
-   AND cs.source_name = a.source_name
-  LEFT JOIN identity_source_settings iss
-    ON iss.source_kind = a.source_kind
-   AND iss.source_name = a.source_name
-   AND iss.is_authoritative
-  WHERE a.expired_at IS NULL
-    AND a.last_observed_run_id IS NOT NULL
-  GROUP BY ia.identity_id
-),
-privileged_counts AS (
-  SELECT
-    ia.identity_id,
-    COUNT(DISTINCT e.id)::bigint AS privileged_roles
-  FROM entitlements e
-  JOIN accounts a ON a.id = e.app_user_id
-  JOIN configured_sources cs
-    ON cs.source_kind = a.source_kind
-   AND cs.source_name = a.source_name
-  JOIN identity_accounts ia ON ia.account_id = a.id
-  WHERE ($6::bool OR $7::text <> '')
-    AND e.expired_at IS NULL
-    AND e.last_observed_run_id IS NOT NULL
-    AND a.expired_at IS NULL
-    AND a.last_observed_run_id IS NOT NULL
-    AND e.kind IN ('github_team_repo_permission', 'datadog_role', 'aws_permission_set')
-    AND (
-      (
-        e.kind = 'github_team_repo_permission'
-        AND lower(trim(e.permission)) IN ('admin', 'maintain')
-      )
-      OR (
-        e.kind = 'datadog_role'
-        AND (
-          lower(trim(COALESCE(NULLIF(e.raw_json->>'role_name', ''), NULLIF(split_part(e.resource, ':', 2), '')))) LIKE '%admin%'
-          OR lower(trim(COALESCE(NULLIF(e.raw_json->>'role_name', ''), NULLIF(split_part(e.resource, ':', 2), '')))) LIKE '%owner%'
-        )
-      )
-      OR (
-        e.kind = 'aws_permission_set'
-        AND (
-          lower(trim(e.permission)) LIKE '%admin%'
-          OR lower(trim(e.permission)) LIKE '%poweruser%'
-          OR lower(trim(e.permission)) LIKE '%owner%'
-          OR lower(trim(e.permission)) LIKE '%root%'
-        )
-      )
-    )
-  GROUP BY ia.identity_id
-),
-base_metrics AS (
-  SELECT
-    i.id,
-    COALESCE(NULLIF(trim(i.kind), ''), 'unknown') AS identity_type,
-    COALESCE(ar.has_authoritative_anchor, FALSE)::boolean AS has_authoritative_anchor,
-    COALESCE(pc.privileged_roles, 0)::bigint AS privileged_roles,
-    ar.last_seen_at::timestamptz AS last_seen_at,
-    CASE
-      WHEN COALESCE(ar.has_active, FALSE) THEN 'active'
-      WHEN COALESCE(ar.all_deleted, FALSE) THEN 'deleted'
-      WHEN COALESCE(ar.has_suspended, FALSE) THEN 'suspended'
-      ELSE 'unknown'
-    END AS status,
-    CASE
-      WHEN ar.last_seen_at IS NULL THEN 'never_seen'
-      WHEN ar.last_seen_at >= now() - interval '30 days' THEN 'recent'
-      WHEN ar.last_seen_at >= now() - interval '90 days' THEN 'aging'
-      ELSE 'stale'
-    END AS activity_state
-  FROM identities i
-  JOIN account_rollups ar
-    ON ar.identity_id = i.id
-   AND ar.matches_source_filter
-  LEFT JOIN privileged_counts pc ON pc.identity_id = i.id
-  WHERE
-    (
-      $5::text = ''
-      OR i.primary_email ILIKE ('%' || $5::text || '%')
-      OR i.display_name ILIKE ('%' || $5::text || '%')
-      OR ar.matches_external_id_query
-    )
-    AND (
-      $8::text = ''
-      OR i.kind = $8::text
-      OR ($8::text = 'human' AND i.kind = 'unknown')
-    )
-),
-base AS (
-  SELECT
-    bm.id, bm.identity_type, bm.has_authoritative_anchor, bm.privileged_roles, bm.last_seen_at, bm.status, bm.activity_state,
-    CASE
-      WHEN bm.identity_type IN ('service', 'bot') THEN 'not_applicable'
-      WHEN bm.has_authoritative_anchor THEN 'anchored'
-      ELSE 'missing_anchor'
-    END AS anchor_state,
-    CASE
-      WHEN bm.identity_type NOT IN ('service', 'bot')
-           AND NOT bm.has_authoritative_anchor
-           AND bm.privileged_roles > 0 THEN 'action_required'
-      WHEN bm.privileged_roles > 0 AND bm.activity_state IN ('stale', 'never_seen') THEN 'action_required'
-      WHEN bm.identity_type NOT IN ('service', 'bot')
-           AND NOT bm.has_authoritative_anchor THEN 'review'
-      WHEN bm.activity_state IN ('aging', 'stale', 'never_seen') THEN 'review'
-      ELSE 'healthy'
-    END AS row_state
-  FROM base_metrics bm
-)
-SELECT COUNT(*)
-FROM base b
-WHERE
-  (
-    $9::text = ''
-    OR b.anchor_state = $9::text
-  )
-  AND (
-    $6::bool = FALSE
-    OR b.privileged_roles > 0
-  )
-  AND (
-    $10::text = ''
-    OR b.status = $10::text
-  )
-  AND (
-    $11::text = ''
-    OR b.activity_state = $11::text
-  )
-  AND (
-    $7::text = ''
-    OR b.row_state = $7::text
-  )
-`
-
-type CountIdentitiesInventoryByFiltersParams struct {
-	ConfiguredSourceKinds []string `json:"configured_source_kinds"`
-	ConfiguredSourceNames []string `json:"configured_source_names"`
-	SourceKind            string   `json:"source_kind"`
-	SourceName            string   `json:"source_name"`
-	Query                 string   `json:"query"`
-	PrivilegedOnly        bool     `json:"privileged_only"`
-	RowState              string   `json:"row_state"`
-	IdentityType          string   `json:"identity_type"`
-	AnchorState           string   `json:"anchor_state"`
-	Status                string   `json:"status"`
-	ActivityState         string   `json:"activity_state"`
-}
-
-func (q *Queries) CountIdentitiesInventoryByFilters(ctx context.Context, arg CountIdentitiesInventoryByFiltersParams) (int64, error) {
-	row := q.db.QueryRow(ctx, countIdentitiesInventoryByFilters,
-		arg.ConfiguredSourceKinds,
-		arg.ConfiguredSourceNames,
-		arg.SourceKind,
-		arg.SourceName,
-		arg.Query,
-		arg.PrivilegedOnly,
-		arg.RowState,
-		arg.IdentityType,
-		arg.AnchorState,
-		arg.Status,
-		arg.ActivityState,
-	)
-	var count int64
-	err := row.Scan(&count)
-	return count, err
-}
-
 const createIdentity = `-- name: CreateIdentity :one
 INSERT INTO identities (kind, display_name, primary_email, resolution_state, identity_kind)
 VALUES (
@@ -434,172 +241,30 @@ func (q *Queries) GetIdentitySummaryByID(ctx context.Context, arg GetIdentitySum
 }
 
 const listIdentitiesInventoryPageByFilters = `-- name: ListIdentitiesInventoryPageByFilters :many
-WITH configured_sources AS (
-  SELECT
-    k.kind AS source_kind,
-    n.name AS source_name
-  FROM unnest($1::text[]) WITH ORDINALITY AS k(kind, ord)
-  JOIN unnest($2::text[]) WITH ORDINALITY AS n(name, ord) USING (ord)
-),
-account_rollups AS (
-  SELECT
-    ia.identity_id,
-    COUNT(DISTINCT (a.source_kind, a.source_name))::bigint AS integration_count,
-    MAX(a.last_observed_at) AS last_seen_at,
-    MIN(a.created_at) AS first_seen_at,
-    COUNT(*)::bigint AS account_count,
-    BOOL_OR(lower(trim(COALESCE(NULLIF(a.status, ''), NULLIF(a.raw_json->>'status', ''), 'unknown'))) IN ('active', 'enabled')) AS has_active,
-    BOOL_OR(lower(trim(COALESCE(NULLIF(a.status, ''), NULLIF(a.raw_json->>'status', ''), 'unknown'))) IN ('suspended', 'disabled', 'inactive', 'locked')) AS has_suspended,
-    BOOL_AND(lower(trim(COALESCE(NULLIF(a.status, ''), NULLIF(a.raw_json->>'status', ''), 'unknown'))) IN ('deleted', 'deprovisioned', 'terminated')) AS all_deleted,
-    BOOL_OR(COALESCE(iss.is_authoritative, FALSE)) AS has_authoritative_anchor,
-    BOOL_OR(
-      ($3::text = '' OR a.source_kind = $3::text)
-      AND ($4::text = '' OR a.source_name = $4::text)
-    ) AS matches_source_filter,
-    BOOL_OR(
-      $5::text <> ''
-      AND a.external_id ILIKE ('%' || $5::text || '%')
-    ) AS matches_external_id_query,
-    (ARRAY_AGG(a.source_kind ORDER BY (iss.is_authoritative IS NOT TRUE), a.id) FILTER (
-      WHERE ($3::text = '' OR a.source_kind = $3::text)
-        AND ($4::text = '' OR a.source_name = $4::text)
-    ))[1] AS primary_source_kind,
-    (ARRAY_AGG(a.source_name ORDER BY (iss.is_authoritative IS NOT TRUE), a.id) FILTER (
-      WHERE ($3::text = '' OR a.source_kind = $3::text)
-        AND ($4::text = '' OR a.source_name = $4::text)
-    ))[1] AS primary_source_name
-  FROM identity_accounts ia
-  JOIN accounts a ON a.id = ia.account_id
-  JOIN configured_sources cs
-    ON cs.source_kind = a.source_kind
-   AND cs.source_name = a.source_name
-  LEFT JOIN identity_source_settings iss
-    ON iss.source_kind = a.source_kind
-   AND iss.source_name = a.source_name
-   AND iss.is_authoritative
-  WHERE a.expired_at IS NULL
-    AND a.last_observed_run_id IS NOT NULL
-  GROUP BY ia.identity_id
-),
-privileged_counts AS (
-  SELECT
-    ia.identity_id,
-    COUNT(DISTINCT e.id)::bigint AS privileged_roles
-  FROM entitlements e
-  JOIN accounts a ON a.id = e.app_user_id
-  JOIN configured_sources cs
-    ON cs.source_kind = a.source_kind
-   AND cs.source_name = a.source_name
-  JOIN identity_accounts ia ON ia.account_id = a.id
-  WHERE e.expired_at IS NULL
-    AND e.last_observed_run_id IS NOT NULL
-    AND a.expired_at IS NULL
-    AND a.last_observed_run_id IS NOT NULL
-    AND e.kind IN ('github_team_repo_permission', 'datadog_role', 'aws_permission_set')
-    AND (
-      (
-        e.kind = 'github_team_repo_permission'
-        AND lower(trim(e.permission)) IN ('admin', 'maintain')
-      )
-      OR (
-        e.kind = 'datadog_role'
-        AND (
-          lower(trim(COALESCE(NULLIF(e.raw_json->>'role_name', ''), NULLIF(split_part(e.resource, ':', 2), '')))) LIKE '%admin%'
-          OR lower(trim(COALESCE(NULLIF(e.raw_json->>'role_name', ''), NULLIF(split_part(e.resource, ':', 2), '')))) LIKE '%owner%'
-        )
-      )
-      OR (
-        e.kind = 'aws_permission_set'
-        AND (
-          lower(trim(e.permission)) LIKE '%admin%'
-          OR lower(trim(e.permission)) LIKE '%poweruser%'
-          OR lower(trim(e.permission)) LIKE '%owner%'
-          OR lower(trim(e.permission)) LIKE '%root%'
-        )
-      )
-    )
-  GROUP BY ia.identity_id
-),
-base_metrics AS (
-  SELECT
-    i.id,
-    i.display_name,
-    i.primary_email,
-    i.kind AS identity_type,
-    COALESCE(ar.has_authoritative_anchor, FALSE)::boolean AS has_authoritative_anchor,
-    COALESCE(ar.primary_source_kind, '')::text AS source_kind,
-    COALESCE(ar.primary_source_name, '')::text AS source_name,
-    COALESCE(ar.integration_count, 0)::bigint AS integration_count,
-    COALESCE(pc.privileged_roles, 0)::bigint AS privileged_roles,
-    ar.last_seen_at::timestamptz AS last_seen_at,
-    COALESCE(ar.first_seen_at, i.created_at)::timestamptz AS first_seen_at,
-    CASE
-      WHEN COALESCE(ar.has_active, FALSE) THEN 'active'
-      WHEN COALESCE(ar.all_deleted, FALSE) THEN 'deleted'
-      WHEN COALESCE(ar.has_suspended, FALSE) THEN 'suspended'
-      ELSE 'unknown'
-    END AS status,
-    CASE
-      WHEN ar.last_seen_at IS NULL THEN 'never_seen'
-      WHEN ar.last_seen_at >= now() - interval '30 days' THEN 'recent'
-      WHEN ar.last_seen_at >= now() - interval '90 days' THEN 'aging'
-      ELSE 'stale'
-    END AS activity_state
-  FROM identities i
-  JOIN account_rollups ar
-    ON ar.identity_id = i.id
-   AND ar.matches_source_filter
-  LEFT JOIN privileged_counts pc ON pc.identity_id = i.id
-  WHERE
-    (
-      $5::text = ''
-      OR i.primary_email ILIKE ('%' || $5::text || '%')
-      OR i.display_name ILIKE ('%' || $5::text || '%')
-      OR ar.matches_external_id_query
-    )
-    AND (
-      $6::text = ''
-      OR i.kind = $6::text
-      OR ($6::text = 'human' AND i.kind = 'unknown')
-    )
-),
-base AS (
-  SELECT
-    bm.id, bm.display_name, bm.primary_email, bm.identity_type, bm.has_authoritative_anchor, bm.source_kind, bm.source_name, bm.integration_count, bm.privileged_roles, bm.last_seen_at, bm.first_seen_at, bm.status, bm.activity_state,
-    CASE
-      WHEN bm.identity_type IN ('service', 'bot') THEN 'not_applicable'
-      WHEN bm.has_authoritative_anchor THEN 'anchored'
-      ELSE 'missing_anchor'
-    END AS anchor_state,
-    CASE
-      WHEN bm.identity_type NOT IN ('service', 'bot')
-           AND NOT bm.has_authoritative_anchor
-           AND bm.privileged_roles > 0 THEN 'action_required'
-      WHEN bm.privileged_roles > 0 AND bm.activity_state IN ('stale', 'never_seen') THEN 'action_required'
-      WHEN bm.identity_type NOT IN ('service', 'bot')
-           AND NOT bm.has_authoritative_anchor THEN 'review'
-      WHEN bm.activity_state IN ('aging', 'stale', 'never_seen') THEN 'review'
-      ELSE 'healthy'
-    END AS row_state
-  FROM base_metrics bm
-)
 SELECT
-  b.id,
-  b.display_name,
-  b.primary_email,
-  b.identity_type,
-  b.anchor_state,
-  b.source_kind,
-  b.source_name,
-  b.integration_count,
-  b.privileged_roles,
-  b.last_seen_at,
-  b.first_seen_at,
-  b.status,
-  b.activity_state,
-  b.row_state,
+  COALESCE(b.id, 0)::bigint AS id,
+  COALESCE(b.display_name, '')::text AS display_name,
+  COALESCE(b.primary_email, '')::text AS primary_email,
+  COALESCE(b.identity_type, '')::text AS identity_type,
+  COALESCE(b.anchor_state, '')::text AS anchor_state,
+  COALESCE(b.source_kind, '')::text AS source_kind,
+  COALESCE(b.source_name, '')::text AS source_name,
+  COALESCE(b.integration_count, 0)::bigint AS integration_count,
+  COALESCE(b.privileged_roles, 0)::bigint AS privileged_roles,
+  b.last_seen_at::timestamptz AS last_seen_at,
+  b.first_seen_at::timestamptz AS first_seen_at,
+  COALESCE(b.status, '')::text AS status,
+  COALESCE(b.activity_state, '')::text AS activity_state,
+  COALESCE(b.row_state, '')::text AS row_state,
   COUNT(*) OVER()::bigint AS total_count
-FROM base b
+FROM identities_inventory_rows(
+  $1::text[],
+  $2::text[],
+  $3::text,
+  $4::text,
+  $5::text,
+  $6::text
+) b
 WHERE
   (
     $7::text = ''
@@ -1032,138 +697,6 @@ func (q *Queries) SummarizeIdentitiesForDashboard(ctx context.Context, arg Summa
 }
 
 const summarizeIdentitiesInventoryByFilters = `-- name: SummarizeIdentitiesInventoryByFilters :one
-WITH configured_sources AS (
-  SELECT
-    k.kind AS source_kind,
-    n.name AS source_name
-  FROM unnest($1::text[]) WITH ORDINALITY AS k(kind, ord)
-  JOIN unnest($2::text[]) WITH ORDINALITY AS n(name, ord) USING (ord)
-),
-account_rollups AS (
-  SELECT
-    ia.identity_id,
-    MAX(a.last_observed_at) AS last_seen_at,
-    COUNT(*)::bigint AS account_count,
-    BOOL_OR(lower(trim(COALESCE(NULLIF(a.status, ''), NULLIF(a.raw_json->>'status', ''), 'unknown'))) IN ('active', 'enabled')) AS has_active,
-    BOOL_OR(lower(trim(COALESCE(NULLIF(a.status, ''), NULLIF(a.raw_json->>'status', ''), 'unknown'))) IN ('suspended', 'disabled', 'inactive', 'locked')) AS has_suspended,
-    BOOL_AND(lower(trim(COALESCE(NULLIF(a.status, ''), NULLIF(a.raw_json->>'status', ''), 'unknown'))) IN ('deleted', 'deprovisioned', 'terminated')) AS all_deleted,
-    BOOL_OR(COALESCE(iss.is_authoritative, FALSE)) AS has_authoritative_anchor,
-    BOOL_OR(
-      ($3::text = '' OR a.source_kind = $3::text)
-      AND ($4::text = '' OR a.source_name = $4::text)
-    ) AS matches_source_filter,
-    BOOL_OR(
-      $5::text <> ''
-      AND a.external_id ILIKE ('%' || $5::text || '%')
-    ) AS matches_external_id_query
-  FROM identity_accounts ia
-  JOIN accounts a ON a.id = ia.account_id
-  JOIN configured_sources cs
-    ON cs.source_kind = a.source_kind
-   AND cs.source_name = a.source_name
-  LEFT JOIN identity_source_settings iss
-    ON iss.source_kind = a.source_kind
-   AND iss.source_name = a.source_name
-   AND iss.is_authoritative
-  WHERE a.expired_at IS NULL
-    AND a.last_observed_run_id IS NOT NULL
-  GROUP BY ia.identity_id
-),
-privileged_counts AS (
-  SELECT
-    ia.identity_id,
-    COUNT(DISTINCT e.id)::bigint AS privileged_roles
-  FROM entitlements e
-  JOIN accounts a ON a.id = e.app_user_id
-  JOIN configured_sources cs
-    ON cs.source_kind = a.source_kind
-   AND cs.source_name = a.source_name
-  JOIN identity_accounts ia ON ia.account_id = a.id
-  WHERE e.expired_at IS NULL
-    AND e.last_observed_run_id IS NOT NULL
-    AND a.expired_at IS NULL
-    AND a.last_observed_run_id IS NOT NULL
-    AND e.kind IN ('github_team_repo_permission', 'datadog_role', 'aws_permission_set')
-    AND (
-      (
-        e.kind = 'github_team_repo_permission'
-        AND lower(trim(e.permission)) IN ('admin', 'maintain')
-      )
-      OR (
-        e.kind = 'datadog_role'
-        AND (
-          lower(trim(COALESCE(NULLIF(e.raw_json->>'role_name', ''), NULLIF(split_part(e.resource, ':', 2), '')))) LIKE '%admin%'
-          OR lower(trim(COALESCE(NULLIF(e.raw_json->>'role_name', ''), NULLIF(split_part(e.resource, ':', 2), '')))) LIKE '%owner%'
-        )
-      )
-      OR (
-        e.kind = 'aws_permission_set'
-        AND (
-          lower(trim(e.permission)) LIKE '%admin%'
-          OR lower(trim(e.permission)) LIKE '%poweruser%'
-          OR lower(trim(e.permission)) LIKE '%owner%'
-          OR lower(trim(e.permission)) LIKE '%root%'
-        )
-      )
-    )
-  GROUP BY ia.identity_id
-),
-base_metrics AS (
-  SELECT
-    i.id,
-    i.kind AS identity_type,
-    COALESCE(ar.has_authoritative_anchor, FALSE)::boolean AS has_authoritative_anchor,
-    COALESCE(pc.privileged_roles, 0)::bigint AS privileged_roles,
-    CASE
-      WHEN COALESCE(ar.has_active, FALSE) THEN 'active'
-      WHEN COALESCE(ar.all_deleted, FALSE) THEN 'deleted'
-      WHEN COALESCE(ar.has_suspended, FALSE) THEN 'suspended'
-      ELSE 'unknown'
-    END AS status,
-    CASE
-      WHEN ar.last_seen_at IS NULL THEN 'never_seen'
-      WHEN ar.last_seen_at >= now() - interval '30 days' THEN 'recent'
-      WHEN ar.last_seen_at >= now() - interval '90 days' THEN 'aging'
-      ELSE 'stale'
-    END AS activity_state
-  FROM identities i
-  JOIN account_rollups ar
-    ON ar.identity_id = i.id
-   AND ar.matches_source_filter
-  LEFT JOIN privileged_counts pc ON pc.identity_id = i.id
-  WHERE
-    (
-      $5::text = ''
-      OR i.primary_email ILIKE ('%' || $5::text || '%')
-      OR i.display_name ILIKE ('%' || $5::text || '%')
-      OR ar.matches_external_id_query
-    )
-    AND (
-      $6::text = ''
-      OR i.kind = $6::text
-      OR ($6::text = 'human' AND i.kind = 'unknown')
-    )
-),
-base AS (
-  SELECT
-    bm.id, bm.identity_type, bm.has_authoritative_anchor, bm.privileged_roles, bm.status, bm.activity_state,
-    CASE
-      WHEN bm.identity_type IN ('service', 'bot') THEN 'not_applicable'
-      WHEN bm.has_authoritative_anchor THEN 'anchored'
-      ELSE 'missing_anchor'
-    END AS anchor_state,
-    CASE
-      WHEN bm.identity_type NOT IN ('service', 'bot')
-           AND NOT bm.has_authoritative_anchor
-           AND bm.privileged_roles > 0 THEN 'action_required'
-      WHEN bm.privileged_roles > 0 AND bm.activity_state IN ('stale', 'never_seen') THEN 'action_required'
-      WHEN bm.identity_type NOT IN ('service', 'bot')
-           AND NOT bm.has_authoritative_anchor THEN 'review'
-      WHEN bm.activity_state IN ('aging', 'stale', 'never_seen') THEN 'review'
-      ELSE 'healthy'
-    END AS row_state
-  FROM base_metrics bm
-)
 SELECT
   COUNT(*)::bigint                                                          AS total_count,
   COUNT(*) FILTER (WHERE row_state = 'action_required')::bigint             AS action_required_count,
@@ -1176,7 +709,14 @@ SELECT
   COUNT(*) FILTER (WHERE anchor_state = 'missing_anchor')::bigint            AS missing_anchor_count,
   COUNT(*) FILTER (WHERE status = 'suspended')::bigint                      AS suspended_count,
   COUNT(*) FILTER (WHERE activity_state = 'stale')::bigint                   AS stale_count
-FROM base
+FROM identities_inventory_rows(
+  $1::text[],
+  $2::text[],
+  $3::text,
+  $4::text,
+  $5::text,
+  $6::text
+)
 `
 
 type SummarizeIdentitiesInventoryByFiltersParams struct {

@@ -71,6 +71,41 @@ type AccountIdentityRelationship struct {
 	UpdatedAt        pgtype.Timestamptz `json:"updated_at"`
 }
 
+type ActiveCredentialArtifactsV struct {
+	ID                    int64              `json:"id"`
+	SourceKind            string             `json:"source_kind"`
+	SourceName            string             `json:"source_name"`
+	AssetRefKind          string             `json:"asset_ref_kind"`
+	AssetRefExternalID    string             `json:"asset_ref_external_id"`
+	CredentialKind        string             `json:"credential_kind"`
+	ExternalID            string             `json:"external_id"`
+	DisplayName           string             `json:"display_name"`
+	Fingerprint           string             `json:"fingerprint"`
+	ScopeJson             []byte             `json:"scope_json"`
+	Status                string             `json:"status"`
+	CreatedAtSource       pgtype.Timestamptz `json:"created_at_source"`
+	ExpiresAtSource       pgtype.Timestamptz `json:"expires_at_source"`
+	LastUsedAtSource      pgtype.Timestamptz `json:"last_used_at_source"`
+	CreatedByKind         string             `json:"created_by_kind"`
+	CreatedByExternalID   string             `json:"created_by_external_id"`
+	CreatedByDisplayName  string             `json:"created_by_display_name"`
+	ApprovedByKind        string             `json:"approved_by_kind"`
+	ApprovedByExternalID  string             `json:"approved_by_external_id"`
+	ApprovedByDisplayName string             `json:"approved_by_display_name"`
+	RawJson               []byte             `json:"raw_json"`
+	SeenInRunID           pgtype.Int8        `json:"seen_in_run_id"`
+	SeenAt                pgtype.Timestamptz `json:"seen_at"`
+	LastObservedRunID     pgtype.Int8        `json:"last_observed_run_id"`
+	LastObservedAt        pgtype.Timestamptz `json:"last_observed_at"`
+	ExpiredAt             pgtype.Timestamptz `json:"expired_at"`
+	ExpiredRunID          pgtype.Int8        `json:"expired_run_id"`
+	CreatedAt             pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt             pgtype.Timestamptz `json:"updated_at"`
+	LineageKey            string             `json:"lineage_key"`
+	RiskLevel             string             `json:"risk_level"`
+	AssetName             string             `json:"asset_name"`
+}
+
 type AppAsset struct {
 	ID                     int64              `json:"id"`
 	SourceKind             string             `json:"source_kind"`

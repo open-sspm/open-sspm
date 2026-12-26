@@ -30,30 +30,14 @@ rated_credentials AS (
     ca.asset_ref_external_id,
     ca.created_by_external_id,
     ca.approved_by_external_id,
-    COALESCE(risk.risk_level, 'low')::text AS risk_level,
-    COALESCE(NULLIF(trim(aa.display_name), ''), '')::text AS asset_name
-  FROM credential_artifacts ca
-  LEFT JOIN credential_artifact_risk_read_models risk
-    ON risk.credential_artifact_id = ca.id
+    ca.risk_level,
+    ca.asset_name
+  FROM active_credential_artifacts_v ca
   JOIN configured_sources cs
     ON cs.source_kind = ca.source_kind
    AND cs.source_name = ca.source_name
-  LEFT JOIN app_assets aa
-    ON aa.source_kind = ca.source_kind
-   AND aa.source_name = ca.source_name
-   AND aa.expired_at IS NULL
-   AND aa.external_id = CASE
-        WHEN strpos(ca.asset_ref_external_id, ':') > 0 THEN substr(ca.asset_ref_external_id, strpos(ca.asset_ref_external_id, ':') + 1)
-        ELSE ca.asset_ref_external_id
-      END
-   AND (
-        strpos(ca.asset_ref_external_id, ':') = 0
-        OR aa.asset_kind = split_part(ca.asset_ref_external_id, ':', 1)
-      )
   WHERE
-    ca.expired_at IS NULL
-    AND ca.last_observed_run_id IS NOT NULL
-    AND (
+    (
       COALESCE(cardinality($3::text[]), 0) = 0
       OR ca.credential_kind = ANY($3::text[])
     )
@@ -71,7 +55,7 @@ rated_credentials AS (
     )
     AND (
       $6::text = ''
-      OR COALESCE(NULLIF(trim(aa.display_name), ''), '') ILIKE ('%' || $6::text || '%')
+      OR ca.asset_name ILIKE ('%' || $6::text || '%')
       OR ca.asset_ref_external_id ILIKE ('%' || $6::text || '%')
       OR ca.asset_ref_kind ILIKE ('%' || $6::text || '%')
     )
@@ -522,32 +506,13 @@ WITH configured_sources AS (
   JOIN unnest($2::text[]) WITH ORDINALITY AS n(name, ord) USING (ord)
 ),
 rated_credentials AS (
-  SELECT
-    ca.id, ca.source_kind, ca.source_name, ca.asset_ref_kind, ca.asset_ref_external_id, ca.credential_kind, ca.external_id, ca.display_name, ca.fingerprint, ca.scope_json, ca.status, ca.created_at_source, ca.expires_at_source, ca.last_used_at_source, ca.created_by_kind, ca.created_by_external_id, ca.created_by_display_name, ca.approved_by_kind, ca.approved_by_external_id, ca.approved_by_display_name, ca.raw_json, ca.seen_in_run_id, ca.seen_at, ca.last_observed_run_id, ca.last_observed_at, ca.expired_at, ca.expired_run_id, ca.created_at, ca.updated_at, ca.lineage_key,
-    COALESCE(risk.risk_level, 'low')::text AS risk_level,
-    COALESCE(NULLIF(trim(aa.display_name), ''), '')::text AS asset_name
-  FROM credential_artifacts ca
-  LEFT JOIN credential_artifact_risk_read_models risk
-    ON risk.credential_artifact_id = ca.id
+  SELECT ca.id, ca.source_kind, ca.source_name, ca.asset_ref_kind, ca.asset_ref_external_id, ca.credential_kind, ca.external_id, ca.display_name, ca.fingerprint, ca.scope_json, ca.status, ca.created_at_source, ca.expires_at_source, ca.last_used_at_source, ca.created_by_kind, ca.created_by_external_id, ca.created_by_display_name, ca.approved_by_kind, ca.approved_by_external_id, ca.approved_by_display_name, ca.raw_json, ca.seen_in_run_id, ca.seen_at, ca.last_observed_run_id, ca.last_observed_at, ca.expired_at, ca.expired_run_id, ca.created_at, ca.updated_at, ca.lineage_key, ca.risk_level, ca.asset_name
+  FROM active_credential_artifacts_v ca
   JOIN configured_sources cs
     ON cs.source_kind = ca.source_kind
    AND cs.source_name = ca.source_name
-  LEFT JOIN app_assets aa
-    ON aa.source_kind = ca.source_kind
-   AND aa.source_name = ca.source_name
-   AND aa.expired_at IS NULL
-   AND aa.external_id = CASE
-        WHEN strpos(ca.asset_ref_external_id, ':') > 0 THEN substr(ca.asset_ref_external_id, strpos(ca.asset_ref_external_id, ':') + 1)
-        ELSE ca.asset_ref_external_id
-      END
-   AND (
-        strpos(ca.asset_ref_external_id, ':') = 0
-        OR aa.asset_kind = split_part(ca.asset_ref_external_id, ':', 1)
-      )
   WHERE
-    ca.expired_at IS NULL
-    AND ca.last_observed_run_id IS NOT NULL
-    AND (
+    (
       COALESCE(cardinality($3::text[]), 0) = 0
       OR ca.credential_kind = ANY($3::text[])
     )
@@ -565,7 +530,7 @@ rated_credentials AS (
     )
     AND (
       $6::text = ''
-      OR COALESCE(NULLIF(trim(aa.display_name), ''), '') ILIKE ('%' || $6::text || '%')
+      OR ca.asset_name ILIKE ('%' || $6::text || '%')
       OR ca.asset_ref_external_id ILIKE ('%' || $6::text || '%')
       OR ca.asset_ref_kind ILIKE ('%' || $6::text || '%')
     )
@@ -778,32 +743,13 @@ WITH configured_sources AS (
   JOIN unnest($2::text[]) WITH ORDINALITY AS n(name, ord) USING (ord)
 ),
 rated_credentials AS (
-  SELECT
-    ca.id, ca.source_kind, ca.source_name, ca.asset_ref_kind, ca.asset_ref_external_id, ca.credential_kind, ca.external_id, ca.display_name, ca.fingerprint, ca.scope_json, ca.status, ca.created_at_source, ca.expires_at_source, ca.last_used_at_source, ca.created_by_kind, ca.created_by_external_id, ca.created_by_display_name, ca.approved_by_kind, ca.approved_by_external_id, ca.approved_by_display_name, ca.raw_json, ca.seen_in_run_id, ca.seen_at, ca.last_observed_run_id, ca.last_observed_at, ca.expired_at, ca.expired_run_id, ca.created_at, ca.updated_at, ca.lineage_key,
-    COALESCE(risk.risk_level, 'low')::text AS risk_level,
-    COALESCE(NULLIF(trim(aa.display_name), ''), '')::text AS asset_name
-  FROM credential_artifacts ca
-  LEFT JOIN credential_artifact_risk_read_models risk
-    ON risk.credential_artifact_id = ca.id
+  SELECT ca.id, ca.source_kind, ca.source_name, ca.asset_ref_kind, ca.asset_ref_external_id, ca.credential_kind, ca.external_id, ca.display_name, ca.fingerprint, ca.scope_json, ca.status, ca.created_at_source, ca.expires_at_source, ca.last_used_at_source, ca.created_by_kind, ca.created_by_external_id, ca.created_by_display_name, ca.approved_by_kind, ca.approved_by_external_id, ca.approved_by_display_name, ca.raw_json, ca.seen_in_run_id, ca.seen_at, ca.last_observed_run_id, ca.last_observed_at, ca.expired_at, ca.expired_run_id, ca.created_at, ca.updated_at, ca.lineage_key, ca.risk_level, ca.asset_name
+  FROM active_credential_artifacts_v ca
   JOIN configured_sources cs
     ON cs.source_kind = ca.source_kind
    AND cs.source_name = ca.source_name
-  LEFT JOIN app_assets aa
-    ON aa.source_kind = ca.source_kind
-   AND aa.source_name = ca.source_name
-   AND aa.expired_at IS NULL
-   AND aa.external_id = CASE
-        WHEN strpos(ca.asset_ref_external_id, ':') > 0 THEN substr(ca.asset_ref_external_id, strpos(ca.asset_ref_external_id, ':') + 1)
-        ELSE ca.asset_ref_external_id
-      END
-   AND (
-        strpos(ca.asset_ref_external_id, ':') = 0
-        OR aa.asset_kind = split_part(ca.asset_ref_external_id, ':', 1)
-      )
   WHERE
-    ca.expired_at IS NULL
-    AND ca.last_observed_run_id IS NOT NULL
-    AND (
+    (
       COALESCE(cardinality($3::text[]), 0) = 0
       OR ca.credential_kind = ANY($3::text[])
     )
@@ -821,7 +767,7 @@ rated_credentials AS (
     )
     AND (
       $6::text = ''
-      OR COALESCE(NULLIF(trim(aa.display_name), ''), '') ILIKE ('%' || $6::text || '%')
+      OR ca.asset_name ILIKE ('%' || $6::text || '%')
       OR ca.asset_ref_external_id ILIKE ('%' || $6::text || '%')
       OR ca.asset_ref_kind ILIKE ('%' || $6::text || '%')
     )
@@ -1128,30 +1074,14 @@ rated_credentials AS (
     ca.external_id,
     ca.created_by_external_id,
     ca.approved_by_external_id,
-    COALESCE(risk.risk_level, 'low')::text AS risk_level,
-    COALESCE(NULLIF(trim(aa.display_name), ''), '')::text AS asset_name
-  FROM credential_artifacts ca
-  LEFT JOIN credential_artifact_risk_read_models risk
-    ON risk.credential_artifact_id = ca.id
+    ca.risk_level,
+    ca.asset_name
+  FROM active_credential_artifacts_v ca
   JOIN configured_sources cs
     ON cs.source_kind = ca.source_kind
    AND cs.source_name = ca.source_name
-  LEFT JOIN app_assets aa
-    ON aa.source_kind = ca.source_kind
-   AND aa.source_name = ca.source_name
-   AND aa.expired_at IS NULL
-   AND aa.external_id = CASE
-        WHEN strpos(ca.asset_ref_external_id, ':') > 0 THEN substr(ca.asset_ref_external_id, strpos(ca.asset_ref_external_id, ':') + 1)
-        ELSE ca.asset_ref_external_id
-      END
-   AND (
-        strpos(ca.asset_ref_external_id, ':') = 0
-        OR aa.asset_kind = split_part(ca.asset_ref_external_id, ':', 1)
-      )
   WHERE
-    ca.expired_at IS NULL
-    AND ca.last_observed_run_id IS NOT NULL
-    AND (
+    (
       COALESCE(cardinality($3::text[]), 0) = 0
       OR ca.credential_kind = ANY($3::text[])
     )
@@ -1164,7 +1094,7 @@ rated_credentials AS (
     )
     AND (
       $5::text = ''
-      OR COALESCE(NULLIF(trim(aa.display_name), ''), '') ILIKE ('%' || $5::text || '%')
+      OR ca.asset_name ILIKE ('%' || $5::text || '%')
       OR ca.asset_ref_external_id ILIKE ('%' || $5::text || '%')
       OR ca.asset_ref_kind ILIKE ('%' || $5::text || '%')
     )

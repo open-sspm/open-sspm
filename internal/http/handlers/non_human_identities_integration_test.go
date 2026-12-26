@@ -326,16 +326,17 @@ func TestHandleNonHumanIdentityRelationshipCreate(t *testing.T) {
 			if len(ownedRows) != 1 || ownedRows[0].AccountableOwnerIdentityID != ownerID || ownedRows[0].AccountableOwnerDisplayName != "Service Owner" || ownedRows[0].OwnerPresence != "owned" {
 				t.Fatalf("owned rows = %+v", ownedRows)
 			}
-			unknownCount, err := q.CountNonHumanPrincipalsByFilters(ctx, gen.CountNonHumanPrincipalsByFiltersParams{
+			unknownRows, err := q.ListNonHumanPrincipalsPageByFilters(ctx, gen.ListNonHumanPrincipalsPageByFiltersParams{
+				PageLimit:             1,
 				OwnerPresence:         "unknown",
 				ConfiguredSourceKinds: []string{configstore.KindEntra},
 				ConfiguredSourceNames: []string{"tenant-1"},
 			})
 			if err != nil {
-				t.Fatalf("CountNonHumanPrincipalsByFilters(unknown): %v", err)
+				t.Fatalf("ListNonHumanPrincipalsPageByFilters(unknown): %v", err)
 			}
-			if unknownCount != 0 {
-				t.Fatalf("unknown count = %d, want 0", unknownCount)
+			if len(unknownRows) != 0 {
+				t.Fatalf("unknown rows = %+v, want empty", unknownRows)
 			}
 			coverage, err := q.CountConfiguredNonHumanPrincipalOwnerCoverage(ctx)
 			if err != nil {

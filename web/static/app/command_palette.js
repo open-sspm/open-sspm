@@ -4,6 +4,8 @@
  * Opens a command dialog via ⌘K / Ctrl+K or trigger button click.
  */
 
+import { closeDialogModal, showDialogModal } from "open-sspm-app/dialogs.js";
+
 const DIALOG_ID = "command-palette";
 const TRIGGER_ATTR = "data-command-palette-trigger";
 const DOCUMENT_BOUND_ATTR = "commandPaletteListenersBound";
@@ -28,11 +30,7 @@ const open = () => {
   const dialog = getDialog();
   if (!dialog || dialog.open || otherDialogOpen()) return;
 
-  try {
-    dialog.showModal();
-  } catch {
-    dialog.setAttribute("open", "");
-  }
+  showDialogModal(dialog);
 
   const input = getInput(dialog);
   if (input) {
@@ -46,11 +44,7 @@ const close = () => {
   const dialog = getDialog();
   if (!dialog || !dialog.open) return;
 
-  try {
-    dialog.close();
-  } catch {
-    dialog.removeAttribute("open");
-  }
+  closeDialogModal(dialog);
 };
 
 const handleShortcutKeydown = (e) => {

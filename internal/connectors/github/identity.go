@@ -25,46 +25,115 @@ type SAMLExternalIdentity struct {
 	UserEmail string
 }
 
-func (c *Client) ListOrgSAMLExternalIdentities(ctx context.Context, org string) ([]SAMLExternalIdentity, error) {
+type samlExternalIdentityEdge struct {
+	Node struct {
+		SamlIdentity *struct {
+			NameID string `json:"nameId"`
+		} `json:"samlIdentity"`
+		ScimIdentity *struct {
+			Username string `json:"username"`
+			Emails   []struct {
+				Value string `json:"value"`
+			} `json:"emails"`
+		} `json:"scimIdentity"`
+		User *struct {
+			Login string `json:"login"`
+			Email string `json:"email"`
+		} `json:"user"`
+	} `json:"node"`
+}
+
+type samlExternalIdentitiesConnection struct {
+	Edges    []samlExternalIdentityEdge `json:"edges"`
+	PageInfo struct {
+		HasNextPage bool   `json:"hasNextPage"`
+		EndCursor   string `json:"endCursor"`
+	} `json:"pageInfo"`
+}
+
+type samlIdentityProviderNode struct {
+	ExternalIdentities samlExternalIdentitiesConnection `json:"externalIdentities"`
+}
+
+type graphQLError struct {
+	Message string `json:"message"`
+}
+
+func (c *Client) listSAMLExternalIdentities(
+	ctx context.Context,
+	query string,
+	varName string,
+	varValue string,
+	fetchPage func(vars map[string]any) (*samlExternalIdentitiesConnection, []graphQLError, error),
+) ([]SAMLExternalIdentity, error) {
 	if c.BaseURL == "" || c.Token == "" {
 		return nil, errors.New("github base URL and token are required")
 	}
 
-	type gqlPayload struct {
-		Data struct {
-			Organization *struct {
-				SAMLIdentityProvider *struct {
-					ExternalIdentities struct {
-						Edges []struct {
-							Node struct {
-								SamlIdentity *struct {
-									NameID string `json:"nameId"`
-								} `json:"samlIdentity"`
-								ScimIdentity *struct {
-									Username string `json:"username"`
-									Emails   []struct {
-										Value string `json:"value"`
-									} `json:"emails"`
-								} `json:"scimIdentity"`
-								User *struct {
-									Login string `json:"login"`
-									Email string `json:"email"`
-								} `json:"user"`
-							} `json:"node"`
-						} `json:"edges"`
-						PageInfo struct {
-							HasNextPage bool   `json:"hasNextPage"`
-							EndCursor   string `json:"endCursor"`
-						} `json:"pageInfo"`
-					} `json:"externalIdentities"`
-				} `json:"samlIdentityProvider"`
-			} `json:"organization"`
-		} `json:"data"`
-		Errors []struct {
-			Message string `json:"message"`
-		} `json:"errors"`
+	var out []SAMLExternalIdentity
+	cursor := ""
+	for {
+		vars := map[string]any{
+			varName: varValue,
+		}
+		if cursor != "" {
+			vars["cursor"] = cursor
+		} else {
+			vars["cursor"] = nil
+		}
+
+		conn, gqlErrors, err := fetchPage(vars)
+		if err != nil {
+			return nil, err
+		}
+		if len(gqlErrors) > 0 {
+			msg := strings.TrimSpace(gqlErrors[0].Message)
+			if msg == "" {
+				msg = "unknown error"
+			}
+			return nil, fmt.Errorf("github graphql error: %s", msg)
+		}
+
+		for _, edge := range conn.Edges {
+			if edge.Node.User == nil {
+				continue
+			}
+			login := strings.TrimSpace(edge.Node.User.Login)
+			userEmail := strings.TrimSpace(edge.Node.User.Email)
+			nameID := ""
+			if edge.Node.SamlIdentity != nil {
+				nameID = strings.TrimSpace(edge.Node.SamlIdentity.NameID)
+			}
+			scimUserName := ""
+			scimEmail := ""
+			if edge.Node.ScimIdentity != nil {
+				scimUserName = strings.TrimSpace(edge.Node.ScimIdentity.Username)
+				for _, e := range edge.Node.ScimIdentity.Emails {
+					if v := strings.TrimSpace(e.Value); v != "" {
+						scimEmail = v
+						break
+					}
+				}
+			}
+			if login == "" || (nameID == "" && scimUserName == "" && scimEmail == "" && userEmail == "") {
+				continue
+			}
+			out = append(out, SAMLExternalIdentity{Login: login, NameID: nameID, SCIMUserName: scimUserName, SCIMEmail: scimEmail, UserEmail: userEmail})
+		}
+
+		if !conn.PageInfo.HasNextPage {
+			break
+		}
+		cursor = conn.PageInfo.EndCursor
+		if cursor == "" {
+			break
+		}
 	}
 
+	return out, nil
+}
+
+func (c *Client) ListOrgSAMLExternalIdentities(ctx context.Context, org string) ([]SAMLExternalIdentity, error) {
 	const query = `query($org: String!, $cursor: String) {
   organization(login: $org) {
     samlIdentityProvider {
@@ -85,118 +154,32 @@ func (c *Client) ListOrgSAMLExternalIdentities(ctx context.Context, org string) 
   }
 }`
 
-	var out []SAMLExternalIdentity
-	cursor := ""
-	for {
-		var payload gqlPayload
-		vars := map[string]any{
-			"org": org,
-		}
-		if cursor != "" {
-			vars["cursor"] = cursor
-		} else {
-			vars["cursor"] = nil
+	return c.listSAMLExternalIdentities(ctx, query, "org", org, func(vars map[string]any) (*samlExternalIdentitiesConnection, []graphQLError, error) {
+		var payload struct {
+			Data struct {
+				Organization *struct {
+					SAMLIdentityProvider *samlIdentityProviderNode `json:"samlIdentityProvider"`
+				} `json:"organization"`
+			} `json:"data"`
+			Errors []graphQLError `json:"errors"`
 		}
 		if err := c.doGraphQL(ctx, query, vars, &payload); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if len(payload.Errors) > 0 {
-			msg := strings.TrimSpace(payload.Errors[0].Message)
-			if msg == "" {
-				msg = "unknown error"
-			}
-			return nil, fmt.Errorf("github graphql error: %s", msg)
+			return nil, payload.Errors, nil
 		}
 		if payload.Data.Organization == nil {
-			return nil, fmt.Errorf("github graphql error: organization %q not found", org)
+			return nil, nil, fmt.Errorf("github graphql error: organization %q not found", org)
 		}
 		if payload.Data.Organization.SAMLIdentityProvider == nil {
-			return nil, ErrNoSAMLIdentityProvider
+			return nil, nil, ErrNoSAMLIdentityProvider
 		}
-
-		for _, edge := range payload.Data.Organization.SAMLIdentityProvider.ExternalIdentities.Edges {
-			if edge.Node.User == nil {
-				continue
-			}
-			login := strings.TrimSpace(edge.Node.User.Login)
-			userEmail := strings.TrimSpace(edge.Node.User.Email)
-			nameID := ""
-			if edge.Node.SamlIdentity != nil {
-				nameID = strings.TrimSpace(edge.Node.SamlIdentity.NameID)
-			}
-			scimUserName := ""
-			if edge.Node.ScimIdentity != nil {
-				scimUserName = strings.TrimSpace(edge.Node.ScimIdentity.Username)
-			}
-			scimEmail := ""
-			if edge.Node.ScimIdentity != nil {
-				for _, e := range edge.Node.ScimIdentity.Emails {
-					if v := strings.TrimSpace(e.Value); v != "" {
-						scimEmail = v
-						break
-					}
-				}
-			}
-			if login == "" || (nameID == "" && scimUserName == "" && scimEmail == "" && userEmail == "") {
-				continue
-			}
-			out = append(out, SAMLExternalIdentity{Login: login, NameID: nameID, SCIMUserName: scimUserName, SCIMEmail: scimEmail, UserEmail: userEmail})
-		}
-
-		if !payload.Data.Organization.SAMLIdentityProvider.ExternalIdentities.PageInfo.HasNextPage {
-			break
-		}
-		cursor = payload.Data.Organization.SAMLIdentityProvider.ExternalIdentities.PageInfo.EndCursor
-		if cursor == "" {
-			break
-		}
-	}
-
-	return out, nil
+		return &payload.Data.Organization.SAMLIdentityProvider.ExternalIdentities, nil, nil
+	})
 }
 
 func (c *Client) ListEnterpriseSAMLExternalIdentities(ctx context.Context, enterprise string) ([]SAMLExternalIdentity, error) {
-	if c.BaseURL == "" || c.Token == "" {
-		return nil, errors.New("github base URL and token are required")
-	}
-
-	type gqlPayload struct {
-		Data struct {
-			Enterprise *struct {
-				OwnerInfo *struct {
-					SAMLIdentityProvider *struct {
-						ExternalIdentities struct {
-							Edges []struct {
-								Node struct {
-									SamlIdentity *struct {
-										NameID string `json:"nameId"`
-									} `json:"samlIdentity"`
-									ScimIdentity *struct {
-										Username string `json:"username"`
-										Emails   []struct {
-											Value string `json:"value"`
-										} `json:"emails"`
-									} `json:"scimIdentity"`
-									User *struct {
-										Login string `json:"login"`
-										Email string `json:"email"`
-									} `json:"user"`
-								} `json:"node"`
-							} `json:"edges"`
-							PageInfo struct {
-								HasNextPage bool   `json:"hasNextPage"`
-								EndCursor   string `json:"endCursor"`
-							} `json:"pageInfo"`
-						} `json:"externalIdentities"`
-					} `json:"samlIdentityProvider"`
-				} `json:"ownerInfo"`
-			} `json:"enterprise"`
-		} `json:"data"`
-		Errors []struct {
-			Message string `json:"message"`
-		} `json:"errors"`
-	}
-
 	const query = `query($enterprise: String!, $cursor: String) {
   enterprise(slug: $enterprise) {
     ownerInfo {
@@ -219,75 +202,31 @@ func (c *Client) ListEnterpriseSAMLExternalIdentities(ctx context.Context, enter
   }
 }`
 
-	var out []SAMLExternalIdentity
-	cursor := ""
-	for {
-		var payload gqlPayload
-		vars := map[string]any{
-			"enterprise": enterprise,
+	return c.listSAMLExternalIdentities(ctx, query, "enterprise", enterprise, func(vars map[string]any) (*samlExternalIdentitiesConnection, []graphQLError, error) {
+		var payload struct {
+			Data struct {
+				Enterprise *struct {
+					OwnerInfo *struct {
+						SAMLIdentityProvider *samlIdentityProviderNode `json:"samlIdentityProvider"`
+					} `json:"ownerInfo"`
+				} `json:"enterprise"`
+			} `json:"data"`
+			Errors []graphQLError `json:"errors"`
 		}
-		if cursor != "" {
-			vars["cursor"] = cursor
-		} else {
-			vars["cursor"] = nil
-		}
-
 		if err := c.doGraphQL(ctx, query, vars, &payload); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if len(payload.Errors) > 0 {
-			msg := strings.TrimSpace(payload.Errors[0].Message)
-			if msg == "" {
-				msg = "unknown error"
-			}
-			return nil, fmt.Errorf("github graphql error: %s", msg)
+			return nil, payload.Errors, nil
 		}
 		if payload.Data.Enterprise == nil {
-			return nil, fmt.Errorf("github graphql error: enterprise %q not found", enterprise)
+			return nil, nil, fmt.Errorf("github graphql error: enterprise %q not found", enterprise)
 		}
 		if payload.Data.Enterprise.OwnerInfo == nil || payload.Data.Enterprise.OwnerInfo.SAMLIdentityProvider == nil {
-			return nil, ErrNoEnterpriseSAMLIdentityProvider
+			return nil, nil, ErrNoEnterpriseSAMLIdentityProvider
 		}
-
-		for _, edge := range payload.Data.Enterprise.OwnerInfo.SAMLIdentityProvider.ExternalIdentities.Edges {
-			if edge.Node.User == nil {
-				continue
-			}
-			login := strings.TrimSpace(edge.Node.User.Login)
-			userEmail := strings.TrimSpace(edge.Node.User.Email)
-			nameID := ""
-			if edge.Node.SamlIdentity != nil {
-				nameID = strings.TrimSpace(edge.Node.SamlIdentity.NameID)
-			}
-			scimUserName := ""
-			if edge.Node.ScimIdentity != nil {
-				scimUserName = strings.TrimSpace(edge.Node.ScimIdentity.Username)
-			}
-			scimEmail := ""
-			if edge.Node.ScimIdentity != nil {
-				for _, e := range edge.Node.ScimIdentity.Emails {
-					if v := strings.TrimSpace(e.Value); v != "" {
-						scimEmail = v
-						break
-					}
-				}
-			}
-			if login == "" || (nameID == "" && scimUserName == "" && scimEmail == "" && userEmail == "") {
-				continue
-			}
-			out = append(out, SAMLExternalIdentity{Login: login, NameID: nameID, SCIMUserName: scimUserName, SCIMEmail: scimEmail, UserEmail: userEmail})
-		}
-
-		if !payload.Data.Enterprise.OwnerInfo.SAMLIdentityProvider.ExternalIdentities.PageInfo.HasNextPage {
-			break
-		}
-		cursor = payload.Data.Enterprise.OwnerInfo.SAMLIdentityProvider.ExternalIdentities.PageInfo.EndCursor
-		if cursor == "" {
-			break
-		}
-	}
-
-	return out, nil
+		return &payload.Data.Enterprise.OwnerInfo.SAMLIdentityProvider.ExternalIdentities, nil, nil
+	})
 }
 
 type SCIMEmail struct {

@@ -153,12 +153,3 @@ func (s typedConnectorState[T]) SourceName() string {
 	}
 	return strings.TrimSpace(s.state.SourceName)
 }
-
-func querySourceKind(kind string) string {
-	switch NormalizeConnectorKind(kind) {
-	case configstore.KindAWSIdentityCenter:
-		return "aws"
-	default:
-		return NormalizeConnectorKind(kind)
-	}
-}

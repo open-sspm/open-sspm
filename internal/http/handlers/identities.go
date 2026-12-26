@@ -87,20 +87,6 @@ func (h *Handlers) HandleIdentities(c *echo.Context) error {
 			SourceName:            queryState.Source.Name,
 		}
 	}
-	countParams := gen.CountIdentitiesInventoryByFiltersParams{
-		AnchorState:           queryState.AnchorState,
-		PrivilegedOnly:        queryState.PrivilegedOnly,
-		Status:                queryState.Status,
-		ActivityState:         queryState.ActivityState,
-		RowState:              queryState.RowState,
-		ConfiguredSourceKinds: configuredSourceKinds,
-		ConfiguredSourceNames: configuredSourceNames,
-		Query:                 queryState.Q,
-		IdentityType:          queryState.IdentityType,
-		SourceKind:            queryState.Source.Kind,
-		SourceName:            queryState.Source.Name,
-	}
-
 	requestedPage := max(page, 1)
 	requestedOffset, requestedOffsetOK := pageOffsetInt32(requestedPage, perPage)
 
@@ -151,9 +137,14 @@ func (h *Handlers) HandleIdentities(c *echo.Context) error {
 	case len(rows) > 0:
 		totalCount = rows[0].TotalCount
 	case requestedPage > 1 || !requestedOffsetOK:
-		totalCount, err = h.Q.CountIdentitiesInventoryByFilters(ctx, countParams)
+		probeParams := listParams(0)
+		probeParams.PageLimit = 1
+		probeRows, err := h.Q.ListIdentitiesInventoryPageByFilters(ctx, probeParams)
 		if err != nil {
 			return h.RenderError(c, err)
+		}
+		if len(probeRows) > 0 {
+			totalCount = probeRows[0].TotalCount
 		}
 		pagination = newPaginatedListState(totalCount, page, perPage)
 		clampedOffset, clampedOffsetOK := pageOffsetInt32(pagination.page, perPage)
@@ -213,7 +204,7 @@ func pageOffsetInt32(page, perPage int) (int32, bool) {
 func availableIdentitySourcePairs(stateView connectorStateView) []viewmodels.ProgrammaticSourceOption {
 	out := make([]viewmodels.ProgrammaticSourceOption, 0, 7)
 	appendSource := func(kind, sourceName string) {
-		kind = querySourceKind(kind)
+		kind = configstore.NormalizeSourceKind(kind)
 		sourceName = strings.TrimSpace(sourceName)
 		if kind == "" || sourceName == "" {
 			return
