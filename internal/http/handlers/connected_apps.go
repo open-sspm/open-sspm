@@ -445,6 +445,14 @@ func (h *Handlers) buildConnectedAppsViewData(ctx context.Context, layout viewmo
 	return data, nil
 }
 
+func connectedAppGrantEmail(displayName string) string {
+	email := auth.NormalizeEmail(strings.TrimSpace(displayName))
+	if strings.Contains(email, " ") || !strings.Contains(email, "@") {
+		return ""
+	}
+	return email
+}
+
 func (h *Handlers) buildConnectedAppShowViewData(ctx context.Context, layout viewmodels.LayoutData, appID int64, opts connectedAppShowOptions) (viewmodels.ConnectedAppShowViewData, error) {
 	data := viewmodels.ConnectedAppShowViewData{}
 
@@ -456,21 +464,9 @@ func (h *Handlers) buildConnectedAppShowViewData(ctx context.Context, layout vie
 		return data, pgx.ErrNoRows
 	}
 
-	linkResolver := newIdentityLinkResolver(h, ctx)
-
 	owners, err := h.Q.ListAppAssetOwnersByAssetID(ctx, appID)
 	if err != nil {
 		return data, err
-	}
-	likelyOwners := make([]viewmodels.AppAssetOwnerItem, 0, len(owners))
-	for _, owner := range owners {
-		likelyOwners = append(likelyOwners, viewmodels.AppAssetOwnerItem{
-			OwnerKind:         fallbackDash(strings.TrimSpace(owner.OwnerKind)),
-			OwnerDisplayName:  assetOwnerName(owner),
-			OwnerEmail:        fallbackDash(strings.TrimSpace(owner.OwnerEmail)),
-			OwnerExternalID:   fallbackDash(strings.TrimSpace(owner.OwnerExternalID)),
-			OwnerIdentityHref: linkResolver.Resolve(strings.TrimSpace(summary.SourceKind), strings.TrimSpace(summary.SourceName), owner.OwnerExternalID, owner.OwnerEmail, owner.OwnerDisplayName),
-		})
 	}
 
 	grantRows, err := h.Q.ListCredentialArtifactsForAssetRef(ctx, gen.ListCredentialArtifactsForAssetRefParams{
@@ -483,6 +479,20 @@ func (h *Handlers) buildConnectedAppShowViewData(ctx context.Context, layout vie
 		return data, err
 	}
 
+	linkResolver := newIdentityLinkResolver(h, ctx)
+	linkResolver.preloadAppAssetLinks(summary.SourceKind, summary.SourceName, summary.AssetKind, owners, grantRows)
+
+	likelyOwners := make([]viewmodels.AppAssetOwnerItem, 0, len(owners))
+	for _, owner := range owners {
+		likelyOwners = append(likelyOwners, viewmodels.AppAssetOwnerItem{
+			OwnerKind:         fallbackDash(strings.TrimSpace(owner.OwnerKind)),
+			OwnerDisplayName:  assetOwnerName(owner),
+			OwnerEmail:        fallbackDash(strings.TrimSpace(owner.OwnerEmail)),
+			OwnerExternalID:   fallbackDash(strings.TrimSpace(owner.OwnerExternalID)),
+			OwnerIdentityHref: linkResolver.Resolve(strings.TrimSpace(summary.SourceKind), strings.TrimSpace(summary.SourceName), owner.OwnerExternalID, owner.OwnerEmail, owner.OwnerDisplayName),
+		})
+	}
+
 	grants := make([]viewmodels.ConnectedAppGrantItem, 0, len(grantRows))
 	for _, row := range grantRows {
 		displayName := strings.TrimSpace(row.DisplayName)
@@ -490,10 +500,7 @@ func (h *Handlers) buildConnectedAppShowViewData(ctx context.Context, layout vie
 			displayName = strings.TrimSpace(row.ExternalID)
 		}
 		actor := fallbackDash(registry.FirstNonEmptyTrimmed(row.CreatedByDisplayName, row.CreatedByExternalID))
-		email := auth.NormalizeEmail(strings.TrimSpace(row.CreatedByDisplayName))
-		if strings.Contains(email, " ") || !strings.Contains(email, "@") {
-			email = ""
-		}
+		email := connectedAppGrantEmail(row.CreatedByDisplayName)
 
 		var raw googleGrantRaw
 		if len(row.RawJson) > 0 {

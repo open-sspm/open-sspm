@@ -292,7 +292,13 @@ func (h *Handlers) HandleAppAssetShow(c *echo.Context) error {
 		return h.RenderError(c, err)
 	}
 
+	credentialRows, err := h.listCredentialArtifactsForAsset(ctx, asset)
+	if err != nil {
+		return h.RenderError(c, err)
+	}
+
 	linkResolver := newIdentityLinkResolver(h, ctx)
+	linkResolver.preloadAppAssetLinks(asset.SourceKind, asset.SourceName, asset.AssetKind, owners, credentialRows)
 
 	ownerItems := make([]viewmodels.AppAssetOwnerItem, 0, len(owners))
 	for _, owner := range owners {
@@ -303,11 +309,6 @@ func (h *Handlers) HandleAppAssetShow(c *echo.Context) error {
 			OwnerExternalID:   fallbackDash(strings.TrimSpace(owner.OwnerExternalID)),
 			OwnerIdentityHref: linkResolver.Resolve(strings.TrimSpace(asset.SourceKind), strings.TrimSpace(asset.SourceName), owner.OwnerExternalID, owner.OwnerEmail, owner.OwnerDisplayName),
 		})
-	}
-
-	credentialRows, err := h.listCredentialArtifactsForAsset(ctx, asset)
-	if err != nil {
-		return h.RenderError(c, err)
 	}
 
 	credentialItems := make([]viewmodels.AppAssetCredentialItem, 0, len(credentialRows))
@@ -1098,6 +1099,47 @@ func newIdentityLinkResolver(h *Handlers, ctx context.Context) *identityLinkReso
 		ctx:                  ctx,
 		emailHrefByCandidate: map[string]string{},
 		actorHrefByKey:       map[string]string{},
+	}
+}
+
+func (r *identityLinkResolver) preloadAppAssetLinks(sourceKind, sourceName, assetKind string, owners []gen.AppAssetOwner, credentials []gen.ListCredentialArtifactsForAssetRefRow) {
+	if len(owners)+len(credentials) < 2 {
+		return
+	}
+
+	// All rows belong to one source. Compare the first lookup Resolve would
+	// try, since a repeated actor can have several unused fallback emails.
+	var first string
+	multiple := false
+	queue := func(kind, name, externalID, email, displayName string) {
+		r.Queue(kind, name, externalID, email, displayName)
+		if multiple {
+			return
+		}
+		key := registry.FirstNonEmptyTrimmed(
+			emailCandidate(externalID), strings.ToLower(externalID),
+			emailCandidate(email), emailCandidate(displayName),
+		)
+		if first == "" {
+			first = key
+		} else if key != "" && key != first {
+			multiple = true
+		}
+	}
+	for _, owner := range owners {
+		queue(sourceKind, sourceName, owner.OwnerExternalID, owner.OwnerEmail, owner.OwnerDisplayName)
+	}
+	connected := isGoogleConnectedApp(sourceKind, assetKind)
+	for i := range credentials {
+		row := &credentials[i]
+		var email string
+		if connected {
+			email = connectedAppGrantEmail(row.CreatedByDisplayName)
+		}
+		queue(row.SourceKind, row.SourceName, row.CreatedByExternalID, email, row.CreatedByDisplayName)
+	}
+	if multiple {
+		r.Preload()
 	}
 }
 
