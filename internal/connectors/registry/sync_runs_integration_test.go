@@ -374,6 +374,69 @@ func TestFinalizeDiscoveryRunWithHooksPromotesBeforeHookAndCommitsBindings(t *te
 	})
 }
 
+func TestUpsertAndRecomputeSaaSAppBindings(t *testing.T) {
+	t.Parallel()
+
+	withSyncRunsTestDB(t, func(ctx context.Context, pool *pgxpool.Pool, q *gen.Queries) {
+		tx, err := pool.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback(ctx)
+		var appID, creator int64
+		if err := tx.QueryRow(ctx, "INSERT INTO saas_apps (canonical_key) VALUES ('domain:example.org') RETURNING id").Scan(&appID); err != nil {
+			t.Fatal(err)
+		}
+		if err := tx.QueryRow(ctx, "INSERT INTO auth_users (email, password_hash) VALUES ('test@example.org', 'unused') RETURNING id").Scan(&creator); err != nil {
+			t.Fatal(err)
+		}
+		apply := func(bindings ...gen.UpsertSaaSAppBindingParams) {
+			t.Helper()
+			if err := UpsertAndRecomputeSaaSAppBindings(ctx, q.WithTx(tx), bindings); err != nil {
+				t.Fatal(err)
+			}
+		}
+		check := func(want gen.UpsertSaaSAppBindingParams, primary bool) {
+			t.Helper()
+			want.IsPrimary = primary
+			got := gen.UpsertSaaSAppBindingParams{SaasAppID: appID, ConnectorKind: want.ConnectorKind, ConnectorSourceName: want.ConnectorSourceName}
+			if err := tx.QueryRow(ctx, `
+				SELECT binding_source, confidence, is_primary, created_by_auth_user_id
+				FROM saas_app_bindings
+				WHERE saas_app_id = $1 AND connector_kind = $2 AND connector_source_name = $3
+			`, appID, got.ConnectorKind, got.ConnectorSourceName).Scan(&got.BindingSource, &got.Confidence, &got.IsPrimary, &got.CreatedByAuthUserID); err != nil {
+				t.Fatal(err)
+			}
+			if got != want {
+				t.Fatalf("binding = %+v, want %+v", got, want)
+			}
+		}
+
+		a := gen.UpsertSaaSAppBindingParams{SaasAppID: appID, ConnectorKind: "okta", ConnectorSourceName: "a", BindingSource: "auto", Confidence: 0.8}
+		b := a
+		b.ConnectorSourceName = "b"
+		apply(b, a) // Equal confidence elects the lowest ID, assigned in sorted order.
+		check(a, true)
+		check(b, false)
+
+		last := a
+		last.Confidence = 0.1
+		apply(a, b, last) // Duplicate keys retain stable last-write semantics.
+		check(last, false)
+		check(b, true)
+
+		manual, attributed := a, b
+		manual.BindingSource, manual.Confidence = "manual", 0.2
+		manual.CreatedByAuthUserID, attributed.CreatedByAuthUserID = PgInt8(creator), PgInt8(creator)
+		apply(manual, attributed)
+		b.Confidence = 0.95
+		apply(b, a)
+		check(manual, true)
+		attributed.Confidence = b.Confidence
+		check(attributed, false)
+	})
+}
+
 func TestFinalizeDiscoveryRunWithHooksConcurrentBindingElectionCommitsBothRuns(t *testing.T) {
 	t.Parallel()
 
@@ -392,6 +455,8 @@ func TestFinalizeDiscoveryRunWithHooksConcurrentBindingElectionCommitsBothRuns(t
 		if appID != appID2 {
 			t.Fatalf("expected shared saas_app_id, got %d vs %d", appID, appID2)
 		}
+		otherID := seedSyncRunsTestDiscoveryRow(t, ctx, pool, entraRunID, "domain:slack.com", "entra", "tenant-a", "entra-slack", "evt-entra-slack")
+		seedSyncRunsTestDiscoveryRow(t, ctx, pool, googleRunID, "domain:slack.com", configstore.KindGoogleWorkspace, "cust-a", "google-slack", "evt-google-slack")
 
 		bothAtHook := make(chan struct{})
 		var arrived sync.WaitGroup
@@ -419,14 +484,19 @@ func TestFinalizeDiscoveryRunWithHooksConcurrentBindingElectionCommitsBothRuns(t
 				errs[idx] = FinalizeDiscoveryRunWithHooks(ctx, q, pool, spec.runID, spec.sourceKind, spec.sourceName, time.Second, nil, func(hookCtx context.Context, qtx *gen.Queries) error {
 					arrived.Done()
 					<-bothAtHook
-					return UpsertAndRecomputeSaaSAppBindings(hookCtx, qtx, []gen.UpsertSaaSAppBindingParams{{
+					first := gen.UpsertSaaSAppBindingParams{
 						SaasAppID:           appID,
 						ConnectorKind:       spec.sourceKind,
 						ConnectorSourceName: spec.sourceName,
 						BindingSource:       "auto",
 						Confidence:          0.8,
-						IsPrimary:           false,
-					}})
+					}
+					second := first
+					second.SaasAppID = otherID
+					if idx == 1 {
+						first, second = second, first
+					}
+					return UpsertAndRecomputeSaaSAppBindings(hookCtx, qtx, []gen.UpsertSaaSAppBindingParams{first, second})
 				})
 			}(idx, spec)
 		}
@@ -444,16 +514,18 @@ func TestFinalizeDiscoveryRunWithHooksConcurrentBindingElectionCommitsBothRuns(t
 			}
 		}
 
-		var bindingCount, primaryCount int
-		if err := pool.QueryRow(ctx, `
-			SELECT count(*), count(*) FILTER (WHERE is_primary)
-			FROM saas_app_bindings
-			WHERE saas_app_id = $1
-		`, appID).Scan(&bindingCount, &primaryCount); err != nil {
-			t.Fatalf("count concurrent bindings: %v", err)
-		}
-		if bindingCount != 2 || primaryCount != 1 {
-			t.Fatalf("concurrent bindings = (%d total, %d primary), want (2, 1)", bindingCount, primaryCount)
+		for _, id := range []int64{appID, otherID} {
+			var bindingCount, primaryCount int
+			if err := pool.QueryRow(ctx, `
+				SELECT count(*), count(*) FILTER (WHERE is_primary)
+				FROM saas_app_bindings
+				WHERE saas_app_id = $1
+			`, id).Scan(&bindingCount, &primaryCount); err != nil {
+				t.Fatalf("count concurrent bindings: %v", err)
+			}
+			if bindingCount != 2 || primaryCount != 1 {
+				t.Fatalf("app %d concurrent bindings = (%d total, %d primary), want (2, 1)", id, bindingCount, primaryCount)
+			}
 		}
 	})
 }

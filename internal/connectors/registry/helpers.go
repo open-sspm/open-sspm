@@ -597,7 +597,7 @@ func UpsertAndRecomputeSaaSAppBindings(ctx context.Context, q *gen.Queries, bind
 	}
 	sortedBindings := make([]gen.UpsertSaaSAppBindingParams, len(bindings))
 	copy(sortedBindings, bindings)
-	slices.SortStableFunc(sortedBindings, func(a, b gen.UpsertSaaSAppBindingParams) int {
+	compareKey := func(a, b gen.UpsertSaaSAppBindingParams) int {
 		if c := cmp.Compare(a.SaasAppID, b.SaasAppID); c != 0 {
 			return c
 		}
@@ -605,10 +605,17 @@ func UpsertAndRecomputeSaaSAppBindings(ctx context.Context, q *gen.Queries, bind
 			return c
 		}
 		return cmp.Compare(a.ConnectorSourceName, b.ConnectorSourceName)
-	})
+	}
+	slices.SortStableFunc(sortedBindings, compareKey)
 
+	batch := len(sortedBindings) >= 2
 	appIDs := make([]int64, 0, len(sortedBindings))
-	for _, b := range sortedBindings {
+	for i, b := range sortedBindings {
+		// ON CONFLICT cannot update the same key twice in one statement.
+		if b.BindingSource != "auto" || b.IsPrimary || b.CreatedByAuthUserID.Valid ||
+			(i > 0 && compareKey(sortedBindings[i-1], b) == 0) {
+			batch = false
+		}
 		if b.SaasAppID > 0 {
 			appIDs = append(appIDs, b.SaasAppID)
 		}
@@ -621,9 +628,28 @@ func UpsertAndRecomputeSaaSAppBindings(ctx context.Context, q *gen.Queries, bind
 	if _, err := q.LockSaaSAppsForBindingElection(ctx, appIDs); err != nil {
 		return fmt.Errorf("lock saas apps for binding election: %w", err)
 	}
-	for _, b := range sortedBindings {
-		if err := q.UpsertSaaSAppBinding(ctx, b); err != nil {
-			return fmt.Errorf("upsert saas app binding for app %d (%s/%s): %w", b.SaasAppID, b.ConnectorKind, b.ConnectorSourceName, err)
+	if batch {
+		n := len(sortedBindings)
+		params := gen.UpsertAutoSaaSAppBindingsParams{
+			SaasAppIds:           make([]int64, n),
+			ConnectorKinds:       make([]string, n),
+			ConnectorSourceNames: make([]string, n),
+			Confidences:          make([]float32, n),
+		}
+		for i, b := range sortedBindings {
+			params.SaasAppIds[i] = b.SaasAppID
+			params.ConnectorKinds[i] = b.ConnectorKind
+			params.ConnectorSourceNames[i] = b.ConnectorSourceName
+			params.Confidences[i] = b.Confidence
+		}
+		if err := q.UpsertAutoSaaSAppBindings(ctx, params); err != nil {
+			return fmt.Errorf("upsert automatic saas app bindings: %w", err)
+		}
+	} else {
+		for _, b := range sortedBindings {
+			if err := q.UpsertSaaSAppBinding(ctx, b); err != nil {
+				return fmt.Errorf("upsert saas app binding for app %d (%s/%s): %w", b.SaasAppID, b.ConnectorKind, b.ConnectorSourceName, err)
+			}
 		}
 	}
 	if _, err := q.DemoteNonPrimarySaaSAppBindingsByAppIDs(ctx, appIDs); err != nil {

@@ -103,6 +103,55 @@ func (q *Queries) PromotePrimarySaaSAppBindingsByAppIDs(ctx context.Context, saa
 	return result.RowsAffected(), nil
 }
 
+const upsertAutoSaaSAppBindings = `-- name: UpsertAutoSaaSAppBindings :exec
+INSERT INTO saas_app_bindings (
+  saas_app_id,
+  connector_kind,
+  connector_source_name,
+  binding_source,
+  confidence,
+  is_primary,
+  created_by_auth_user_id,
+  updated_at
+)
+SELECT b.app_id, b.kind, b.source_name, 'auto', b.confidence, false, NULL, now()
+FROM ROWS FROM (
+  unnest($1::bigint[]),
+  unnest($2::text[]),
+  unnest($3::text[]),
+  unnest($4::real[])
+) WITH ORDINALITY AS b(app_id, kind, source_name, confidence, ord)
+ORDER BY b.ord
+ON CONFLICT (saas_app_id, connector_kind, connector_source_name) DO UPDATE SET
+  binding_source = EXCLUDED.binding_source,
+  confidence = EXCLUDED.confidence,
+  is_primary = EXCLUDED.is_primary,
+  created_by_auth_user_id = COALESCE(EXCLUDED.created_by_auth_user_id, saas_app_bindings.created_by_auth_user_id),
+  updated_at = now()
+WHERE NOT (
+  saas_app_bindings.binding_source = 'manual'
+  AND EXCLUDED.binding_source = 'auto'
+)
+`
+
+type UpsertAutoSaaSAppBindingsParams struct {
+	SaasAppIds           []int64   `json:"saas_app_ids"`
+	ConnectorKinds       []string  `json:"connector_kinds"`
+	ConnectorSourceNames []string  `json:"connector_source_names"`
+	Confidences          []float32 `json:"confidences"`
+}
+
+// The election breaks confidence ties by ID, so preserve the caller's sorted order.
+func (q *Queries) UpsertAutoSaaSAppBindings(ctx context.Context, arg UpsertAutoSaaSAppBindingsParams) error {
+	_, err := q.db.Exec(ctx, upsertAutoSaaSAppBindings,
+		arg.SaasAppIds,
+		arg.ConnectorKinds,
+		arg.ConnectorSourceNames,
+		arg.Confidences,
+	)
+	return err
+}
+
 const upsertSaaSAppBinding = `-- name: UpsertSaaSAppBinding :exec
 INSERT INTO saas_app_bindings (
   saas_app_id,
