@@ -8,7 +8,6 @@ import (
 
 	"github.com/open-policy-agent/opa/v1/ast"
 	osspecv2 "github.com/open-sspm/open-sspm-spec/gen/go/opensspm/spec/v2"
-	"github.com/open-sspm/open-sspm/internal/opensspm"
 )
 
 func TestEvaluateRuleCachedMatchesSpecEvaluator(t *testing.T) {
@@ -99,10 +98,7 @@ result := {"status": "pass", "reason_code": "all_good", "selected_count": 2, "pa
 	}
 
 	// 2. Verify parity across all embedded Open SSPM spec rulesets (empty datasets & error datasets).
-	desc, err := opensspm.DescriptorV2()
-	if err != nil {
-		t.Fatalf("DescriptorV2() err = %v", err)
-	}
+	desc := osspecv2.GeneratedDescriptor
 	if len(desc.Rulesets) == 0 {
 		t.Fatal("expected embedded rulesets")
 	}

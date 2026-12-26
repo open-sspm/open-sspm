@@ -82,7 +82,7 @@ templ nonHumanIdentityShowOwnerField(p viewmodels.NonHumanIdentitiesSummaryView)
 		if p.AccountableOwnerHref != "" {
 			<dd class="min-w-0"><a class="wrap-anywhere hover:underline text-sm font-medium break-words" href={ p.AccountableOwnerHref }><span hx-disable>{ p.AccountableOwner }</span></a></dd>
 		} else if p.OwnerPresence == "unknown" {
-			<dd class={ "text-sm font-medium", CredentialRiskTextClass("high") }>Unassigned</dd>
+			<dd class={ "text-sm font-medium", SeverityTextClass("high") }>Unassigned</dd>
 		} else {
 			<dd class="text-sm font-medium break-words" hx-disable>{ p.AccountableOwner }</dd>
 		}
@@ -243,7 +243,7 @@ templ nonHumanIdentityShowSignals(data viewmodels.NonHumanIdentitiesShowViewData
 					<li class="flex flex-col gap-2 py-3 sm:flex-row sm:items-start sm:gap-4">
 						<div class="flex min-w-[120px] items-center gap-2 pt-0.5">
 							<span class={ "inline-block h-1.5 w-1.5 rounded-full", RiskSeverityDotClass(signal.Severity) }></span>
-							<span class={ "text-xs font-medium", CredentialRiskTextClass(signal.Severity) }>{ HumanizeRiskSeverity(signal.Severity) }</span>
+							<span class={ "text-xs font-medium", SeverityTextClass(signal.Severity) }>{ HumanizeRiskSeverity(signal.Severity) }</span>
 						</div>
 						<div class="flex-1 space-y-0.5">
 							<p class="text-sm font-medium">{ signal.Title }</p>
@@ -286,7 +286,7 @@ templ nonHumanIdentityShowRelatedAssets(data viewmodels.NonHumanIdentitiesShowVi
 							<tr class="border-b border-border/40 last:border-0 align-top">
 								<td data-label="Asset">
 									<a class="wrap-anywhere hover:underline font-medium break-words" href={ item.Href }><span hx-disable>{ item.DisplayName }</span></a>
-									<div class="text-xs text-muted-foreground">{ HumanizeProgrammaticKind(item.AssetKind) }{ " · " }{ HumanizeConnectorKind(item.SourceKind) }</div>
+									<div class="text-xs text-muted-foreground">{ humanizeToken(item.AssetKind) }{ " · " }{ HumanizeConnectorKind(item.SourceKind) }</div>
 									if item.ExternalID != "" {
 										<div class="font-mono text-[11px] text-muted-foreground wrap-anywhere" hx-disable>{ item.ExternalID }</div>
 									}
@@ -331,9 +331,9 @@ templ nonHumanIdentityShowCredentials(data viewmodels.NonHumanIdentitiesShowView
 			<div class="flex flex-wrap items-baseline gap-x-4 gap-y-1">
 				<h2 class="text-base font-semibold">Linked credentials</h2>
 				if data.Principal.HasCriticalCredential {
-					<span class={ "text-xs font-medium", CredentialRiskTextClass("critical") }>Critical risk present</span>
+					<span class={ "text-xs font-medium", SeverityTextClass("critical") }>Critical risk present</span>
 				} else if data.Principal.HasHighRiskCredential {
-					<span class={ "text-xs font-medium", CredentialRiskTextClass("high") }>High risk present</span>
+					<span class={ "text-xs font-medium", SeverityTextClass("high") }>High risk present</span>
 				}
 				if data.Principal.HasStaleEvidence {
 					<span class="text-xs text-muted-foreground">Stale evidence</span>

@@ -46,7 +46,7 @@ func (h *Handlers) HandleFindings(c *echo.Context) error {
 			ConnectorKind: rs.ConnectorKind, Source: strings.TrimSpace(rs.Source),
 			SourceVersion: strings.TrimSpace(rs.SourceVersion), Href: href,
 			Failed: rs.OpenFail, Evaluated: rs.EvaluatedRules, Total: rs.TotalRules,
-			FailuresHref: failed.Href(), LastEvaluation: formatTimeTable(rs.LastEvaluatedAt),
+			FailuresHref: failed.Href(), LastEvaluation: calendarDateDisplayWithFallback(rs.LastEvaluatedAt, ""),
 		})
 	}
 	sort.SliceStable(items, func(i, j int) bool { return items[i].Failed > items[j].Failed })
@@ -150,7 +150,7 @@ func (h *Handlers) buildFindingsRulesetViewData(ctx context.Context, c *echo.Con
 	failed, total := 0, 0
 	items := make([]viewmodels.FindingsRuleItem, 0, len(ruleRows))
 	for _, row := range ruleRows {
-		evaluatedAt := formatTimeTable(row.CurrentEvaluatedAt)
+		evaluatedAt := calendarDateDisplayWithFallback(row.CurrentEvaluatedAt, "")
 
 		item := viewmodels.FindingsRuleItem{
 			Key:              strings.TrimSpace(row.Key),
@@ -641,10 +641,6 @@ func (h *Handlers) getRuleAttestation(ctx context.Context, ruleID int64, scope f
 	}, nil
 }
 
-func formatTimeTable(t pgtype.Timestamptz) viewmodels.TimeDisplay {
-	return calendarDateDisplayOrEmpty(t)
-}
-
 func parseRuleParameters(definitionJSON []byte) map[string]any {
 	var r osspecv2.Rule
 	if err := json.Unmarshal(definitionJSON, &r); err != nil {
@@ -763,7 +759,7 @@ func parseOverrideParamsFromForm(c *echo.Context, defaults map[string]any) (map[
 		case "number":
 			var value any
 			if err := json.Unmarshal([]byte(raw), &value); err != nil {
-				return nil, fmt.Errorf("%s must be a number", views.HumanizeProgrammaticKind(key))
+				return nil, fmt.Errorf("%s must be a number", connectordisplay.HumanizeToken(key))
 			}
 			params[key] = value
 		case "boolean":
@@ -773,12 +769,12 @@ func parseOverrideParamsFromForm(c *echo.Context, defaults map[string]any) (map[
 			case "false":
 				params[key] = false
 			default:
-				return nil, fmt.Errorf("%s must be True or False", views.HumanizeProgrammaticKind(key))
+				return nil, fmt.Errorf("%s must be True or False", connectordisplay.HumanizeToken(key))
 			}
 		case "json":
 			var value any
 			if err := json.Unmarshal([]byte(raw), &value); err != nil {
-				return nil, fmt.Errorf("%s must be valid JSON", views.HumanizeProgrammaticKind(key))
+				return nil, fmt.Errorf("%s must be valid JSON", connectordisplay.HumanizeToken(key))
 			}
 			params[key] = value
 		}
@@ -926,7 +922,7 @@ func (h *Handlers) buildFindingsRuleViewData(ctx context.Context, c *echo.Contex
 		CurrentErrorKind:       strings.TrimSpace(r.CurrentErrorKind),
 		EvidenceSummary:        strings.TrimSpace(r.CurrentEvidenceSummary),
 		Evidence:               evidence,
-		CurrentEvaluatedAt:     formatTimeTable(r.CurrentEvaluatedAt),
+		CurrentEvaluatedAt:     calendarDateDisplayWithFallback(r.CurrentEvaluatedAt, ""),
 		RulesetOverrideEnabled: rulesetOverrideEnabled,
 		RuleOverride:           buildRuleOverrideView(defaults, ruleOverride),
 		Attestation:            attestation,

@@ -166,7 +166,7 @@ func (c *Client) ListEntities(ctx context.Context) ([]Entity, error) {
 	}
 	out := make([]Entity, 0, len(ids))
 	for _, id := range ids {
-		data, err := c.read(ctx, "identity/entity/id/"+pathEscape(id))
+		data, err := c.read(ctx, "identity/entity/id/"+neturl.PathEscape(id))
 		if err != nil {
 			return nil, err
 		}
@@ -191,7 +191,7 @@ func (c *Client) ListGroups(ctx context.Context) ([]Group, error) {
 	}
 	out := make([]Group, 0, len(ids))
 	for _, id := range ids {
-		data, err := c.read(ctx, "identity/group/id/"+pathEscape(id))
+		data, err := c.read(ctx, "identity/group/id/"+neturl.PathEscape(id))
 		if err != nil {
 			return nil, err
 		}
@@ -287,7 +287,7 @@ func (c *Client) ListAuthRoles(ctx context.Context, mounts []AuthMount) ([]AuthR
 			return nil, fmt.Errorf("vault list auth roles for mount %s: %w", mount.Path, err)
 		}
 		for _, roleName := range roleNames {
-			data, err := c.read(ctx, rolePath+"/"+pathEscape(roleName))
+			data, err := c.read(ctx, rolePath+"/"+neturl.PathEscape(roleName))
 			if err != nil {
 				return nil, fmt.Errorf("vault read auth role %s on mount %s: %w", roleName, mount.Path, err)
 			}
@@ -364,10 +364,6 @@ func supportsAuthRoles(authType string) bool {
 	default:
 		return false
 	}
-}
-
-func pathEscape(value string) string {
-	return neturl.PathEscape(strings.TrimSpace(value))
 }
 
 func parseEntityAliases(raw any) []EntityAlias {

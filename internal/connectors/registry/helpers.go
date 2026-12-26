@@ -260,7 +260,7 @@ func FinalizeAppRun(ctx context.Context, q *gen.Queries, pool *pgxpool.Pool, run
 	}
 	counts["credential_artifacts_expired"] = expired
 
-	if err := finalizeRunCountsInTx(ctx, qtx, runID, counts, duration, sourceKind, sourceName); err != nil {
+	if err := FinalizeRunCountsInTx(ctx, qtx, runID, counts, duration, sourceKind, sourceName); err != nil {
 		return err
 	}
 
@@ -512,15 +512,11 @@ func FinalizeAppDeltaRun(ctx context.Context, q *gen.Queries, pool *pgxpool.Pool
 		}
 	}
 
-	if err := finalizeRunCountsInTx(ctx, qtx, runID, counts, duration, sourceKind, sourceName); err != nil {
+	if err := FinalizeRunCountsInTx(ctx, qtx, runID, counts, duration, sourceKind, sourceName); err != nil {
 		return err
 	}
 
 	return tx.Commit(ctx)
-}
-
-func FinalizeDiscoveryRunWithCounts(ctx context.Context, q *gen.Queries, pool *pgxpool.Pool, runID int64, sourceKind, sourceName string, duration time.Duration, extraCounts map[string]int64) error {
-	return FinalizeDiscoveryRunWithHooks(ctx, q, pool, runID, sourceKind, sourceName, duration, extraCounts, nil)
 }
 
 func FinalizeDiscoveryRunWithHooks(ctx context.Context, q *gen.Queries, pool *pgxpool.Pool, runID int64, sourceKind, sourceName string, duration time.Duration, extraCounts map[string]int64, onPromoted func(context.Context, *gen.Queries) error) error {
@@ -583,7 +579,7 @@ func FinalizeDiscoveryRunWithHooks(ctx context.Context, q *gen.Queries, pool *pg
 		counts[key] += count
 	}
 
-	if err := finalizeRunCountsInTx(ctx, qtx, runID, counts, duration, sourceKind, sourceName); err != nil {
+	if err := FinalizeRunCountsInTx(ctx, qtx, runID, counts, duration, sourceKind, sourceName); err != nil {
 		return err
 	}
 
@@ -658,16 +654,12 @@ func MarshalJSON(v any) []byte {
 	return b
 }
 
-func finalizeRunCountsInTx(ctx context.Context, q *gen.Queries, runID int64, counts map[string]int64, duration time.Duration, sourceKind, sourceName string) error {
+func FinalizeRunCountsInTx(ctx context.Context, q *gen.Queries, runID int64, counts map[string]int64, duration time.Duration, sourceKind, sourceName string) error {
 	stats := MarshalJSON(map[string]any{
 		"counts":      counts,
 		"duration_ms": duration.Milliseconds(),
 	})
 	return finalizeSuccessfulRunInTx(ctx, q, runID, stats, sourceKind, sourceName)
-}
-
-func FinalizeRunCountsInTx(ctx context.Context, q *gen.Queries, runID int64, counts map[string]int64, duration time.Duration, sourceKind, sourceName string) error {
-	return finalizeRunCountsInTx(ctx, q, runID, counts, duration, sourceKind, sourceName)
 }
 
 func finalizeSuccessfulRunInTx(ctx context.Context, q *gen.Queries, runID int64, stats []byte, sourceKind, sourceName string) error {
@@ -692,46 +684,18 @@ func refreshPreSuccessSourceReadModelsInTx(ctx context.Context, q *gen.Queries, 
 }
 
 func refreshPostSuccessReadModelsInTx(ctx context.Context, q *gen.Queries, sourceKind, sourceName string) error {
-	if err := refreshConnectorSourceStateInTx(ctx, q); err != nil {
+	projector := readmodels.ProjectorFromContext(ctx, q)
+	if projector == nil {
+		return nil
+	}
+	if err := projector.RefreshConnectorSourceState(ctx); err != nil {
 		return err
 	}
-	if err := refreshSaaSAppRiskReadModelsInTx(ctx, q, sourceKind, sourceName); err != nil {
+	if err := projector.RefreshSaaSAppRiskReadModelsBySource(ctx, sourceKind, sourceName); err != nil {
 		return err
 	}
-	if err := refreshCredentialArtifactRiskReadModelsInTx(ctx, q, sourceKind, sourceName); err != nil {
+	if err := projector.RefreshCredentialArtifactRiskReadModelsBySource(ctx, sourceKind, sourceName); err != nil {
 		return err
-	}
-	return refreshNonHumanPrincipalReadModelsInTx(ctx, q, sourceKind, sourceName)
-}
-
-func refreshConnectorSourceStateInTx(ctx context.Context, q *gen.Queries) error {
-	projector := readmodels.ProjectorFromContext(ctx, q)
-	if projector == nil {
-		return nil
-	}
-	return projector.RefreshConnectorSourceState(ctx)
-}
-
-func refreshSaaSAppRiskReadModelsInTx(ctx context.Context, q *gen.Queries, sourceKind, sourceName string) error {
-	projector := readmodels.ProjectorFromContext(ctx, q)
-	if projector == nil {
-		return nil
-	}
-	return projector.RefreshSaaSAppRiskReadModelsBySource(ctx, sourceKind, sourceName)
-}
-
-func refreshCredentialArtifactRiskReadModelsInTx(ctx context.Context, q *gen.Queries, sourceKind, sourceName string) error {
-	projector := readmodels.ProjectorFromContext(ctx, q)
-	if projector == nil {
-		return nil
-	}
-	return projector.RefreshCredentialArtifactRiskReadModelsBySource(ctx, sourceKind, sourceName)
-}
-
-func refreshNonHumanPrincipalReadModelsInTx(ctx context.Context, q *gen.Queries, sourceKind, sourceName string) error {
-	projector := readmodels.ProjectorFromContext(ctx, q)
-	if projector == nil {
-		return nil
 	}
 	return projector.RefreshNonHumanPrincipalSourceReadModels(ctx, sourceKind, sourceName)
 }

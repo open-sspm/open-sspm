@@ -169,13 +169,8 @@ func newEcho(cfg config.Config) *echo.Echo {
 	e := echo.New()
 	e.Logger = slog.Default().With("component", "http")
 	// Preserve client IPs behind ingress while rejecting spoofed forwarded headers on direct traffic.
-	e.IPExtractor = newXFFIPExtractor(cfg.TrustedProxyCIDRs)
+	e.IPExtractor = echo.ExtractIPFromXFFHeader(trustedProxyTrustOptions(cfg.TrustedProxyCIDRs)...)
 	return e
-}
-
-func newXFFIPExtractor(trustedProxyCIDRs []string) echo.IPExtractor {
-	opts := trustedProxyTrustOptions(trustedProxyCIDRs)
-	return echo.ExtractIPFromXFFHeader(opts...)
 }
 
 func trustedProxyTrustOptions(trustedProxyCIDRs []string) []echo.TrustOption {

@@ -6,7 +6,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/golang-migrate/migrate/v4"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -14,9 +13,7 @@ import (
 func TestSummarizeIdentitiesInventoryByFiltersCountsOnlyStaleInStaleChip(t *testing.T) {
 	t.Parallel()
 
-	withEntityCategoryTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, q *Queries, migrator *migrate.Migrate) {
-		migrateUp(t, migrator)
-
+	withEntityCategoryTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, q *Queries) {
 		runID := insertSyncRun(t, ctx, pool, "entra", "tenant-1")
 
 		staleAccountID := insertAccount(t, ctx, pool, runID, accountSeed{SourceKind: "entra", SourceName: "tenant-1", ExternalID: "user-stale", Email: "stale@example.com", DisplayName: "Stale User", Status: "active", AccountKind: "human", EntityCategory: "user", RawJSON: `{"status":"active"}`})
@@ -47,9 +44,7 @@ func TestSummarizeIdentitiesInventoryByFiltersCountsOnlyStaleInStaleChip(t *test
 func TestIdentityAuthoritativePostureUsesConfiguredSourceScope(t *testing.T) {
 	t.Parallel()
 
-	withEntityCategoryTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, q *Queries, migrator *migrate.Migrate) {
-		migrateUp(t, migrator)
-
+	withEntityCategoryTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, q *Queries) {
 		runID := insertSyncRun(t, ctx, pool, "seed", "identity-scope")
 		identityID := insertIdentity(t, ctx, pool, "human", "owner@example.com", "Owner")
 		oktaAccountID := insertAccount(t, ctx, pool, runID, accountSeed{SourceKind: "okta", SourceName: "retired.okta.com", ExternalID: "owner-okta", Email: "owner@example.com", DisplayName: "Owner Okta", Status: "active", AccountKind: "human", EntityCategory: "user", RawJSON: `{"status":"active"}`})
@@ -81,9 +76,7 @@ func TestIdentityAuthoritativePostureUsesConfiguredSourceScope(t *testing.T) {
 func TestPrimaryEmailIdentityLookupHandlesDuplicateClaimsAndAliases(t *testing.T) {
 	t.Parallel()
 
-	withEntityCategoryTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, q *Queries, migrator *migrate.Migrate) {
-		migrateUp(t, migrator)
-
+	withEntityCategoryTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, q *Queries) {
 		// The resolver reads active claims from identity_emails.
 		claimPrimary := func(t *testing.T, identityID int64, email string) {
 			t.Helper()

@@ -11,13 +11,10 @@ import (
 	"github.com/open-sspm/open-sspm/internal/opensspm/specassets"
 )
 
-func TestDescriptorV2_Loads(t *testing.T) {
+func TestGeneratedDescriptor_HasRulesets(t *testing.T) {
 	t.Parallel()
 
-	desc, err := DescriptorV2()
-	if err != nil {
-		t.Fatalf("load generated descriptor: %v", err)
-	}
+	desc := specv2.GeneratedDescriptor
 	if len(desc.Rulesets) == 0 {
 		t.Fatal("generated descriptor has no rulesets")
 	}

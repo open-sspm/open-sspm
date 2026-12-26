@@ -1271,38 +1271,6 @@ func (q *Queries) SummarizeIdentityClaimantsByPrimaryEmail(ctx context.Context, 
 	return i, err
 }
 
-const updateIdentityAttributes = `-- name: UpdateIdentityAttributes :exec
-UPDATE identities
-SET
-  display_name = COALESCE(NULLIF(trim($1::text), ''), identities.display_name),
-  primary_email = lower(trim(COALESCE(NULLIF(trim($2::text), ''), identities.primary_email))),
-  kind = COALESCE(NULLIF(trim($3::text), ''), identities.kind),
-  updated_at = now()
-WHERE id = $4::bigint
-  AND (
-    identities.display_name IS DISTINCT FROM COALESCE(NULLIF(trim($1::text), ''), identities.display_name)
-    OR identities.primary_email IS DISTINCT FROM lower(trim(COALESCE(NULLIF(trim($2::text), ''), identities.primary_email)))
-    OR identities.kind IS DISTINCT FROM COALESCE(NULLIF(trim($3::text), ''), identities.kind)
-  )
-`
-
-type UpdateIdentityAttributesParams struct {
-	DisplayName  string `json:"display_name"`
-	PrimaryEmail string `json:"primary_email"`
-	Kind         string `json:"kind"`
-	ID           int64  `json:"id"`
-}
-
-func (q *Queries) UpdateIdentityAttributes(ctx context.Context, arg UpdateIdentityAttributesParams) error {
-	_, err := q.db.Exec(ctx, updateIdentityAttributes,
-		arg.DisplayName,
-		arg.PrimaryEmail,
-		arg.Kind,
-		arg.ID,
-	)
-	return err
-}
-
 const updateIdentityAttributesBulk = `-- name: UpdateIdentityAttributesBulk :execrows
 WITH input AS (
   SELECT

@@ -705,7 +705,7 @@ func (h *Handlers) HandleIdentityShow(c *echo.Context) error {
 						adminByKind[view.Kind]++
 					}
 					entitlementViews = append(entitlementViews, view)
-				} else if identityEntitlementIsAdmin(entitlement) {
+				} else if identitydomain.IsPrivilegedEntitlement(entitlement.Permission, entitlement.RawJson) {
 					adminCount++
 					adminByKind[strings.TrimSpace(entitlement.Kind)]++
 				}
@@ -1453,15 +1453,11 @@ func identityEntitlementView(account gen.Account, ent gen.ListEntitlementsForAcc
 		ResourceLabel:       resourceLabel,
 		ResourceHref:        resourceHref,
 		Permission:          identitydomain.DisplayEntitlementPermission(ent.Kind, ent.Permission, ent.RawJson),
-		IsAdmin:             identityEntitlementIsAdmin(ent),
+		IsAdmin:             identitydomain.IsPrivilegedEntitlement(ent.Permission, ent.RawJson),
 		AccountLastSignIn:   relativeWithTitleDisplay(now, account.LastLoginAt, "—", "No account sign-in observed"),
 		AccountActivityUnix: timestamptzUnix(account.LastLoginAt),
 		Dormant:             isDormantAt(now, account.LastLoginAt, 60*24*time.Hour),
 	}
-}
-
-func identityEntitlementIsAdmin(ent gen.ListEntitlementsForAccountIDsRow) bool {
-	return identitydomain.IsPrivilegedEntitlement(ent.Permission, ent.RawJson)
 }
 
 func linkedAccountLabel(account gen.Account) string {

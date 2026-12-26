@@ -14,10 +14,6 @@ func calendarDateDisplay(value pgtype.Timestamptz) viewmodels.TimeDisplay {
 	return calendarDateDisplayWithFallback(value, "—")
 }
 
-func calendarDateDisplayOrEmpty(value pgtype.Timestamptz) viewmodels.TimeDisplay {
-	return calendarDateDisplayWithFallback(value, "")
-}
-
 func calendarDateDisplayWithFallback(value pgtype.Timestamptz, fallback string) viewmodels.TimeDisplay {
 	if !value.Valid {
 		return viewmodels.TimeDisplay{Label: fallback}
@@ -31,7 +27,7 @@ func calendarDateWithRelativeDisplay(value pgtype.Timestamptz) viewmodels.TimeDi
 	}
 	return viewmodels.TimeDisplay{
 		Label:    value.Time.UTC().Format("Jan 2, 2006"),
-		Relative: relativeDateLabel(value.Time),
+		Relative: relativeDateLabelAt(time.Now().UTC(), value.Time),
 	}
 }
 
@@ -53,10 +49,6 @@ func relativeWithTitleDisplay(now time.Time, value pgtype.Timestamptz, emptyLabe
 		Label: formatAge(now, value.Time),
 		Title: value.Time.UTC().Format(timeDisplayTitleLayout),
 	}
-}
-
-func relativeDateLabel(t time.Time) string {
-	return relativeDateLabelAt(time.Now().UTC(), t)
 }
 
 func relativeDateLabelAt(now, t time.Time) string {

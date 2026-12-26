@@ -3,8 +3,6 @@ package sync
 import (
 	"context"
 	"strings"
-
-	"github.com/open-sspm/open-sspm/internal/connectors/registry"
 )
 
 type syncRunContextKey int
@@ -55,10 +53,6 @@ func WithConnectorScope(ctx context.Context, connectorKind, sourceName string) c
 		return ctx
 	}
 	return context.WithValue(ctx, syncRunContextKeyConnectorScope, req)
-}
-
-func WithResourceScope(ctx context.Context, resource string) context.Context {
-	return registry.WithResourceScope(ctx, resource)
 }
 
 func IsForcedSync(ctx context.Context) bool {

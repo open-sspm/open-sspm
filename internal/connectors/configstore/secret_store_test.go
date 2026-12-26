@@ -3,6 +3,7 @@ package configstore
 import (
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -174,9 +175,9 @@ func TestSplitAndResolveConfigRoundTrip(t *testing.T) {
 				t.Fatalf("SplitConfig() secrets = %#v, want %#v", secretValues, tc.wantSecrets)
 			}
 
-			publicRaw, err := EncodeConfig(publicCfg)
+			publicRaw, err := json.Marshal(publicCfg)
 			if err != nil {
-				t.Fatalf("EncodeConfig() error = %v", err)
+				t.Fatalf("json.Marshal() error = %v", err)
 			}
 			for _, secretValue := range tc.wantSecrets {
 				if secretValue != "" && strings.Contains(string(publicRaw), secretValue) {
@@ -209,13 +210,13 @@ func TestSplitAndResolveConfigRoundTrip(t *testing.T) {
 func TestResolveConfigWithSecretPresenceBuildsValidGoogleWorkspaceConfig(t *testing.T) {
 	t.Parallel()
 
-	publicRaw, err := EncodeConfig(GoogleWorkspaceConfig{
+	publicRaw, err := json.Marshal(GoogleWorkspaceConfig{
 		CustomerID:          "C012345",
 		DelegatedAdminEmail: "admin@example.com",
 		AuthType:            GoogleWorkspaceAuthTypeServiceAccountJSON,
 	})
 	if err != nil {
-		t.Fatalf("EncodeConfig() error = %v", err)
+		t.Fatalf("json.Marshal() error = %v", err)
 	}
 
 	resolvedRaw, err := ResolveConfigWithSecretPresence(KindGoogleWorkspace, publicRaw, map[string]bool{
@@ -237,9 +238,9 @@ func TestResolveConfigWithSecretPresenceBuildsValidGoogleWorkspaceConfig(t *test
 func mustEncodeConfig(t *testing.T, cfg any) []byte {
 	t.Helper()
 
-	raw, err := EncodeConfig(cfg)
+	raw, err := json.Marshal(cfg)
 	if err != nil {
-		t.Fatalf("EncodeConfig() error = %v", err)
+		t.Fatalf("json.Marshal() error = %v", err)
 	}
 	return raw
 }

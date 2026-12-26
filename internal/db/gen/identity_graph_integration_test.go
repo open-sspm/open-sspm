@@ -5,7 +5,6 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/golang-migrate/migrate/v4"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -13,9 +12,7 @@ import (
 func TestIdentityGraphCoreMappingInvariants(t *testing.T) {
 	t.Parallel()
 
-	withEntityCategoryTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, q *Queries, migrator *migrate.Migrate) {
-		migrateUp(t, migrator)
-
+	withEntityCategoryTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, q *Queries) {
 		runID := insertSyncRun(t, ctx, pool, "seed", "identity-graph")
 		identityA := insertIdentity(t, ctx, pool, "human", "owner@example.com", "Owner Example")
 		identityB := insertIdentity(t, ctx, pool, "human", "other@example.com", "Other Example")

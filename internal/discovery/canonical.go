@@ -100,7 +100,10 @@ func BuildMetadata(input CanonicalInput) AppMetadata {
 	if display == "" {
 		display = "Unknown app"
 	}
-	vendorName := inferVendorName(strings.TrimSpace(input.SourceVendorName), domain)
+	vendorName := strings.TrimSpace(input.SourceVendorName)
+	if vendorName == "" {
+		vendorName = VendorLabelFromDomain(domain)
+	}
 	category := normalizeAppCategory(input.SourceCategory)
 	if category == "" {
 		category = inferAppCategory(input, domain, vendorName)
@@ -249,14 +252,6 @@ func normalizeKeyName(raw string) string {
 		}
 	}
 	return b.String()
-}
-
-func inferVendorName(sourceVendorName, domain string) string {
-	sourceVendorName = strings.TrimSpace(sourceVendorName)
-	if sourceVendorName != "" {
-		return sourceVendorName
-	}
-	return VendorLabelFromDomain(domain)
 }
 
 func inferAppCategory(input CanonicalInput, domain, vendorName string) string {

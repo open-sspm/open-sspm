@@ -5,9 +5,7 @@ import "strings"
 type TableVariant string
 
 const (
-	TableVariantInventory   TableVariant = "inventory"
-	TableVariantOperational TableVariant = "operational"
-	TableVariantDetail      TableVariant = "detail"
+	TableVariantDetail TableVariant = "detail"
 )
 
 type TableFrameConfig struct {
@@ -25,7 +23,6 @@ type TableFrameConfig struct {
 	HasRows       bool
 	HasFilters    bool
 	ClearHref     string
-	ClearLabel    string
 	ClearTarget   string
 
 	EmptyTitle       string
@@ -68,11 +65,10 @@ type TableSortConfig struct {
 }
 
 func TableFrameClass(cfg TableFrameConfig) string {
-	variant := strings.TrimSpace(string(cfg.Variant))
-	if variant == "" {
-		variant = string(TableVariantInventory)
+	if cfg.Variant == TableVariantDetail {
+		return "osspm-table-frame osspm-table-frame-detail"
 	}
-	return "osspm-table-frame osspm-table-frame-" + variant
+	return "osspm-table-frame"
 }
 
 func TableColumnClass(column TableColumnConfig) string {

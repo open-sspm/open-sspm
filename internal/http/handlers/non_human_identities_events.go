@@ -52,7 +52,7 @@ func (h *Handlers) trackNonHumanIdentitiesOutboundClick(c *echo.Context, targetK
 		return
 	}
 
-	if info.path != querystate.NonHumanIdentitiesBasePath() && !strings.HasPrefix(info.path, querystate.NonHumanIdentitiesBasePath()+"/") {
+	if info.path != querystate.NonHumanIdentitiesBasePath && !strings.HasPrefix(info.path, querystate.NonHumanIdentitiesBasePath+"/") {
 		return
 	}
 
@@ -153,7 +153,7 @@ func nonHumanIdentitiesRefererInfo(c *echo.Context) (nonHumanIdentitiesReferer, 
 		path:  path,
 		query: parsed.Query(),
 	}
-	if after, ok := strings.CutPrefix(path, querystate.NonHumanIdentitiesBasePath()+"/"); ok {
+	if after, ok := strings.CutPrefix(path, querystate.NonHumanIdentitiesBasePath+"/"); ok {
 		info.principalRef = after
 	}
 	return info, true
@@ -179,7 +179,7 @@ func sameHostname(a, b string) bool {
 
 func nonHumanIdentitiesRefererQuerySignature(c *echo.Context) (string, bool) {
 	info, ok := nonHumanIdentitiesRefererInfo(c)
-	if !ok || info.path != querystate.NonHumanIdentitiesBasePath() {
+	if !ok || info.path != querystate.NonHumanIdentitiesBasePath {
 		return "", false
 	}
 	return querystate.NonHumanIdentitiesTrackingSignature(info.query), true

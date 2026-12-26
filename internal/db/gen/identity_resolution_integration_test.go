@@ -5,7 +5,6 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/golang-migrate/migrate/v4"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -14,9 +13,7 @@ import (
 func TestIdentityResolutionCoreSchemaAllowsAmbiguousEmailsButExclusiveAnchors(t *testing.T) {
 	t.Parallel()
 
-	withEntityCategoryTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, q *Queries, migrator *migrate.Migrate) {
-		migrateUp(t, migrator)
-
+	withEntityCategoryTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, q *Queries) {
 		runID := insertSyncRun(t, ctx, pool, "seed", "identity-resolution")
 		accountA := insertAccount(t, ctx, pool, runID, accountSeed{SourceKind: "okta", SourceName: "acme.okta.com", ExternalID: "00u1", Email: "shared@example.com", DisplayName: "Shared A", Status: "active", AccountKind: "human", EntityCategory: "user", RawJSON: `{"id":"00u1"}`})
 		accountB := insertAccount(t, ctx, pool, runID, accountSeed{SourceKind: "github", SourceName: "acme", ExternalID: "gh-1", Email: "shared@example.com", DisplayName: "Shared B", Status: "active", AccountKind: "human", EntityCategory: "user", RawJSON: `{"id":"gh-1"}`})
@@ -92,9 +89,7 @@ func TestIdentityResolutionCoreSchemaAllowsAmbiguousEmailsButExclusiveAnchors(t 
 func TestIdentityResolutionCandidatesAndEvidenceAreIdempotent(t *testing.T) {
 	t.Parallel()
 
-	withEntityCategoryTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, q *Queries, migrator *migrate.Migrate) {
-		migrateUp(t, migrator)
-
+	withEntityCategoryTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, q *Queries) {
 		runID := insertSyncRun(t, ctx, pool, "github", "acme")
 		accountID := insertAccount(t, ctx, pool, runID, accountSeed{SourceKind: "github", SourceName: "acme", ExternalID: "gh-ambiguous", Email: "ambiguous@example.com", DisplayName: "Ambiguous GitHub", Status: "active", AccountKind: "human", EntityCategory: "user", RawJSON: `{"login":"ambiguous"}`})
 		candidateIdentityID := insertIdentity(t, ctx, pool, "human", "ambiguous@example.com", "Candidate")
@@ -163,9 +158,7 @@ func TestIdentityResolutionCandidatesAndEvidenceAreIdempotent(t *testing.T) {
 func TestIdentityMergeAndAccountRelationshipTables(t *testing.T) {
 	t.Parallel()
 
-	withEntityCategoryTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, q *Queries, migrator *migrate.Migrate) {
-		migrateUp(t, migrator)
-
+	withEntityCategoryTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, q *Queries) {
 		runID := insertSyncRun(t, ctx, pool, "entra", "tenant-1")
 		serviceAccountID := insertAccount(t, ctx, pool, runID, accountSeed{SourceKind: "entra", SourceName: "tenant-1", ExternalID: "spn-1", DisplayName: "Automation Principal", Status: "active", AccountKind: "service", EntityCategory: "service_principal", RawJSON: `{"status":"active"}`})
 		sourceIdentityID := insertIdentity(t, ctx, pool, "human", "old@example.com", "Old Identity")

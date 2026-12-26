@@ -1088,7 +1088,14 @@ func (i *GoogleWorkspaceIntegration) syncDiscovery(ctx context.Context, q *gen.Q
 	sources, events := i.normalizeDiscovery(loginActivities, tokenActivities, tokenGrants, now)
 	report(registry.Event{Source: configstore.KindGoogleWorkspace, Stage: "normalize-discovery", Current: 1, Total: 1, Message: fmt.Sprintf("normalized %d source rows and %d events", len(sources), len(events))})
 
-	if err := i.writeDiscoveryRows(ctx, q, report, runID, sources, events); err != nil {
+	if err := discovery.WriteRows(ctx, q, discovery.WriteRowsParams{
+		SourceKind: configstore.KindGoogleWorkspace,
+		SourceName: i.customerID,
+		RunID:      runID,
+		Sources:    sources,
+		Events:     events,
+		Report:     registry.DiscoveryProgressReporter(report),
+	}); err != nil {
 		metrics.DiscoveryIngestFailuresTotal.WithLabelValues(configstore.KindGoogleWorkspace, discovery.SignalKindIDPSSO, "db_error").Inc()
 		return err
 	}
@@ -1302,17 +1309,6 @@ func activityEventExternalID(prefix string, activity WorkspaceActivity, idx int)
 	_, _ = h.Write([]byte{0})
 	_, _ = h.Write([]byte(fmt.Sprintf("%d", idx)))
 	return fmt.Sprintf("%s:%x", prefix, h.Sum64())
-}
-
-func (i *GoogleWorkspaceIntegration) writeDiscoveryRows(ctx context.Context, q *gen.Queries, report func(registry.Event), runID int64, sources []discovery.SourceRow, events []discovery.EventRow) error {
-	return discovery.WriteRows(ctx, q, discovery.WriteRowsParams{
-		SourceKind: configstore.KindGoogleWorkspace,
-		SourceName: i.customerID,
-		RunID:      runID,
-		Sources:    sources,
-		Events:     events,
-		Report:     registry.DiscoveryProgressReporter(report),
-	})
 }
 
 func (i *GoogleWorkspaceIntegration) seedGoogleWorkspaceAutoBindings(ctx context.Context, q *gen.Queries, runID int64) error {

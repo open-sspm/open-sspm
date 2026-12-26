@@ -13,9 +13,7 @@ import (
 func TestGenericAccountQueriesFilterEntityCategory(t *testing.T) {
 	t.Parallel()
 
-	withEntityCategoryTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, q *Queries, migrator *migrate.Migrate) {
-		migrateUp(t, migrator)
-
+	withEntityCategoryTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, q *Queries) {
 		runID := insertSyncRun(t, ctx, pool, "seed", "seed")
 
 		datadogLinkedID := insertAccount(t, ctx, pool, runID, accountSeed{SourceKind: "datadog", SourceName: "datadoghq.com", ExternalID: "dd-user-1", Email: "dd.user1@example.com", DisplayName: "Datadog User 1", Status: "active", AccountKind: "human", EntityCategory: "user", RawJSON: `{"status":"active"}`})
@@ -106,9 +104,7 @@ func TestGenericAccountQueriesFilterEntityCategory(t *testing.T) {
 func TestGoogleWorkspaceQueriesUseEntityCategoryColumn(t *testing.T) {
 	t.Parallel()
 
-	withEntityCategoryTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, q *Queries, migrator *migrate.Migrate) {
-		migrateUp(t, migrator)
-
+	withEntityCategoryTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, q *Queries) {
 		runID := insertSyncRun(t, ctx, pool, "seed", "seed")
 		insertAccount(t, ctx, pool, runID, accountSeed{SourceKind: "google_workspace", SourceName: "C0123", ExternalID: "gw-user-1", Email: "user@example.com", DisplayName: "Workspace User", Status: "active", AccountKind: "human", EntityCategory: "user", RawJSON: `{"entity_category":"group","status":"active"}`})
 		insertAccount(t, ctx, pool, runID, accountSeed{SourceKind: "google_workspace", SourceName: "C0123", ExternalID: "gw-group-1", Email: "team@example.com", DisplayName: "Workspace Group", Status: "active", AccountKind: "unknown", EntityCategory: "group", RawJSON: `{"entity_category":"user","status":"active"}`})
@@ -132,9 +128,7 @@ func TestGoogleWorkspaceQueriesUseEntityCategoryColumn(t *testing.T) {
 func TestSourceAccountInventoryQueriesProjectEntitlementCounts(t *testing.T) {
 	t.Parallel()
 
-	withEntityCategoryTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, q *Queries, migrator *migrate.Migrate) {
-		migrateUp(t, migrator)
-
+	withEntityCategoryTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, q *Queries) {
 		runID := insertSyncRun(t, ctx, pool, "seed", "seed")
 		userID := insertAccount(t, ctx, pool, runID, accountSeed{SourceKind: "entra", SourceName: "tenant-1", ExternalID: "entra-user-1", Email: "entra.user@example.com", DisplayName: "Entra User", Status: "active", AccountKind: "human", EntityCategory: "user", RawJSON: `{"status":"active"}`})
 		insertEntitlement(t, ctx, pool, runID, userID, "entra_directory_role", "Directory Role A", "member")
@@ -184,18 +178,13 @@ type accountSeed struct {
 	RawJSON        string
 }
 
-func withEntityCategoryTestDatabase(t *testing.T, fn func(context.Context, *pgxpool.Pool, *Queries, *migrate.Migrate)) {
+func withEntityCategoryTestDatabase(t *testing.T, fn func(context.Context, *pgxpool.Pool, *Queries)) {
 	t.Helper()
 
 	testdb.WithDatabase(t, testdb.Options{NamePrefix: "opensspm_entity_category"}, func(ctx context.Context, pool *pgxpool.Pool, migrator *migrate.Migrate) {
-		fn(ctx, pool, New(pool), migrator)
+		testdb.MigrateUp(t, migrator)
+		fn(ctx, pool, New(pool))
 	})
-}
-
-func migrateUp(t *testing.T, migrator *migrate.Migrate) {
-	t.Helper()
-
-	testdb.MigrateUp(t, migrator)
 }
 
 func insertSyncRun(t *testing.T, ctx context.Context, pool *pgxpool.Pool, sourceKind, sourceName string) int64 {

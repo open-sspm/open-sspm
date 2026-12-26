@@ -100,35 +100,31 @@ func (v connectorStateView) SourceName(kind string) string {
 }
 
 func (v connectorStateView) Okta() typedConnectorState[configstore.OktaConfig] {
-	return newTypedConnectorState[configstore.OktaConfig](v.Raw(configstore.KindOkta))
+	return typedConnectorState[configstore.OktaConfig]{state: v.Raw(configstore.KindOkta)}
 }
 
 func (v connectorStateView) GoogleWorkspace() typedConnectorState[configstore.GoogleWorkspaceConfig] {
-	return newTypedConnectorState[configstore.GoogleWorkspaceConfig](v.Raw(configstore.KindGoogleWorkspace))
+	return typedConnectorState[configstore.GoogleWorkspaceConfig]{state: v.Raw(configstore.KindGoogleWorkspace)}
 }
 
 func (v connectorStateView) GitHub() typedConnectorState[configstore.GitHubConfig] {
-	return newTypedConnectorState[configstore.GitHubConfig](v.Raw(configstore.KindGitHub))
+	return typedConnectorState[configstore.GitHubConfig]{state: v.Raw(configstore.KindGitHub)}
 }
 
 func (v connectorStateView) Datadog() typedConnectorState[configstore.DatadogConfig] {
-	return newTypedConnectorState[configstore.DatadogConfig](v.Raw(configstore.KindDatadog))
+	return typedConnectorState[configstore.DatadogConfig]{state: v.Raw(configstore.KindDatadog)}
 }
 
 func (v connectorStateView) AWSIdentityCenter() typedConnectorState[configstore.AWSIdentityCenterConfig] {
-	return newTypedConnectorState[configstore.AWSIdentityCenterConfig](v.Raw(configstore.KindAWSIdentityCenter))
+	return typedConnectorState[configstore.AWSIdentityCenterConfig]{state: v.Raw(configstore.KindAWSIdentityCenter)}
 }
 
 func (v connectorStateView) Entra() typedConnectorState[configstore.EntraConfig] {
-	return newTypedConnectorState[configstore.EntraConfig](v.Raw(configstore.KindEntra))
+	return typedConnectorState[configstore.EntraConfig]{state: v.Raw(configstore.KindEntra)}
 }
 
 func (v connectorStateView) Vault() typedConnectorState[configstore.VaultConfig] {
-	return newTypedConnectorState[configstore.VaultConfig](v.Raw(configstore.KindVault))
-}
-
-func newTypedConnectorState[T any](state *registry.ConnectorState) typedConnectorState[T] {
-	return typedConnectorState[T]{state: state}
+	return typedConnectorState[configstore.VaultConfig]{state: v.Raw(configstore.KindVault)}
 }
 
 func (s typedConnectorState[T]) Config() T {

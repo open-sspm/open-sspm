@@ -106,12 +106,16 @@ func ProcessQueued(ctx context.Context, q *gen.Queries, handler Handler, limit i
 		MaxRetryDelay: cfg.RetryDelayMax,
 		MaxAttempts:   cfg.MaxAttempts,
 	})
-	cfg.observeClaimAttempt()
-	result, err := processor.RunOnce(ctx)
-	if errors.Is(err, ErrLeaseLost) {
-		cfg.observeLeaseLost()
+	if cfg.OnClaimAttempt != nil {
+		cfg.OnClaimAttempt()
 	}
-	cfg.observeLoopTick()
+	result, err := processor.RunOnce(ctx)
+	if errors.Is(err, ErrLeaseLost) && cfg.OnLeaseLost != nil {
+		cfg.OnLeaseLost()
+	}
+	if cfg.OnLoopTick != nil {
+		cfg.OnLoopTick()
+	}
 	return result, err
 }
 
@@ -225,24 +229,6 @@ func (cfg Config) normalized() Config {
 		cfg.ClaimedBy = "event-inbox/" + uuid.NewString()
 	}
 	return cfg
-}
-
-func (cfg Config) observeLoopTick() {
-	if cfg.OnLoopTick != nil {
-		cfg.OnLoopTick()
-	}
-}
-
-func (cfg Config) observeClaimAttempt() {
-	if cfg.OnClaimAttempt != nil {
-		cfg.OnClaimAttempt()
-	}
-}
-
-func (cfg Config) observeLeaseLost() {
-	if cfg.OnLeaseLost != nil {
-		cfg.OnLeaseLost()
-	}
 }
 
 type sourceChannelKey struct {

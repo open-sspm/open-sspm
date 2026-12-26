@@ -12,9 +12,9 @@ import (
 
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
+	specv2 "github.com/open-sspm/open-sspm-spec/gen/go/opensspm/spec/v2"
 	"github.com/open-sspm/open-sspm/internal/config"
 	"github.com/open-sspm/open-sspm/internal/db/gen"
-	"github.com/open-sspm/open-sspm/internal/opensspm"
 	"github.com/spf13/cobra"
 )
 
@@ -68,10 +68,7 @@ func runSeedRules(ctx context.Context) error {
 }
 
 func loadRulesFromOpenSSPMDescriptor() ([]LoadedRuleset, error) {
-	desc, err := opensspm.DescriptorV2()
-	if err != nil {
-		return nil, err
-	}
+	desc := specv2.GeneratedDescriptor
 
 	out := make([]LoadedRuleset, 0, len(desc.Rulesets))
 	seenKeys := make(map[string]string, len(desc.Rulesets))

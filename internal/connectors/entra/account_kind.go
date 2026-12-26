@@ -21,14 +21,6 @@ func entraUserAccountKind(user User) string {
 	}
 }
 
-func entraServicePrincipalAccountKind(ServicePrincipal) string {
-	return registry.AccountKindService
-}
-
-func entraGroupAccountKind(Group) string {
-	return registry.AccountKindService
-}
-
 func entraServicePrincipalExternalID(id string) string {
 	id = strings.TrimSpace(id)
 	if id == "" {

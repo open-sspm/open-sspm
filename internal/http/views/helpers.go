@@ -219,10 +219,6 @@ func AppDetailURL(integratedHref, sourceName, externalID string) string {
 	return "/assigned-apps"
 }
 
-func HumanizeProgrammaticKind(kind string) string {
-	return humanizeToken(kind)
-}
-
 // humanizeToken renders a machine token in sentence case, for example
 // "aws_permission_set" becomes "AWS permission set".
 func humanizeToken(value string) string {
@@ -391,15 +387,7 @@ func CredentialRiskBadgeClass(risk string) string {
 	}
 }
 
-func CredentialRiskTextClass(risk string) string {
-	return severityTextClass(risk)
-}
-
-func RuleSeverityTextClass(severity string) string {
-	return severityTextClass(severity)
-}
-
-func severityTextClass(severity string) string {
+func SeverityTextClass(severity string) string {
 	switch strings.ToLower(strings.TrimSpace(severity)) {
 	case "critical":
 		return "text-rose-700 dark:text-rose-400"
@@ -938,12 +926,6 @@ func IdentityAnchorTextClass(state string) string {
 	default:
 		return "text-sm text-muted-foreground"
 	}
-}
-
-func IdentityRowClass(_ string) string {
-	// Row severity is signalled by the RowState badge only. The full-row accent
-	// was too loud on dense tables and competed with the badge.
-	return "cursor-pointer hover:bg-muted/50"
 }
 
 func IdentityPrivilegedRoleClass(count int64) string {

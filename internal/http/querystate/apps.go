@@ -16,7 +16,7 @@ func ParseAppsQuery(values url.Values) AppsQuery {
 	return AppsQuery{
 		Q:           strings.TrimSpace(values.Get("q")),
 		Integration: normalizeAppsIntegration(values.Get("integration")),
-		Status:      normalizeAppsStatus(values.Get("status")),
+		Status:      strings.ToUpper(strings.TrimSpace(values.Get("status"))),
 		Page:        parsePage(values.Get("page")),
 	}
 }
@@ -52,12 +52,4 @@ func normalizeAppsIntegration(raw string) string {
 	default:
 		return ""
 	}
-}
-
-func normalizeAppsStatus(raw string) string {
-	raw = strings.ToUpper(strings.TrimSpace(raw))
-	if raw == "" {
-		return ""
-	}
-	return raw
 }

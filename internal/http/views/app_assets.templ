@@ -11,7 +11,7 @@ templ assetName(item viewmodels.AppAssetListItem) {
 				@CopyTextButton(item.ExternalID, "Copy asset ID")
 			</div>
 			<div class="text-sm text-muted-foreground">
-				{ HumanizeConnectorKind(item.SourceKind) }{ " · " }{ HumanizeProgrammaticKind(item.AssetKind) }
+				{ HumanizeConnectorKind(item.SourceKind) }{ " · " }{ humanizeToken(item.AssetKind) }
 				if item.Status != "" && item.Status != "—" && item.Status != "active" {
 					{ " · " }{ humanizeToken(item.Status) }
 				}

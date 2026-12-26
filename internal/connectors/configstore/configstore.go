@@ -459,13 +459,9 @@ func DecodeGoogleWorkspaceConfig(raw []byte) (GoogleWorkspaceConfig, error) {
 	return cfg, decodeJSON(raw, &cfg)
 }
 
-func EncodeConfig(v any) ([]byte, error) {
-	return json.Marshal(v)
-}
-
 func MergeOktaConfig(existing OktaConfig, update OktaConfig) OktaConfig {
 	merged := existing
-	replaceTrimmed(&merged.Domain, update.Domain)
+	merged.Domain = strings.TrimSpace(update.Domain)
 	merged.DiscoveryEnabled = update.DiscoveryEnabled
 	replaceIfNonEmptyTrimmed(&merged.EventInboxMode, update.EventInboxMode)
 	merged.EventHookEnabled = update.EventHookEnabled
@@ -478,9 +474,9 @@ func MergeOktaConfig(existing OktaConfig, update OktaConfig) OktaConfig {
 
 func MergeGitHubConfig(existing GitHubConfig, update GitHubConfig) GitHubConfig {
 	merged := existing
-	replaceTrimmed(&merged.Org, update.Org)
-	replaceTrimmed(&merged.APIBase, update.APIBase)
-	replaceTrimmed(&merged.Enterprise, update.Enterprise)
+	merged.Org = strings.TrimSpace(update.Org)
+	merged.APIBase = strings.TrimSpace(update.APIBase)
+	merged.Enterprise = strings.TrimSpace(update.Enterprise)
 	merged.SCIMEnabled = update.SCIMEnabled
 	replaceIfNonEmptyTrimmed(&merged.Token, update.Token)
 	return merged
@@ -488,7 +484,7 @@ func MergeGitHubConfig(existing GitHubConfig, update GitHubConfig) GitHubConfig 
 
 func MergeDatadogConfig(existing DatadogConfig, update DatadogConfig) DatadogConfig {
 	merged := existing
-	replaceTrimmed(&merged.Site, update.Site)
+	merged.Site = strings.TrimSpace(update.Site)
 	replaceIfNonEmptyTrimmed(&merged.APIKey, update.APIKey)
 	replaceIfNonEmptyTrimmed(&merged.AppKey, update.AppKey)
 	return merged
@@ -496,11 +492,11 @@ func MergeDatadogConfig(existing DatadogConfig, update DatadogConfig) DatadogCon
 
 func MergeAWSIdentityCenterConfig(existing AWSIdentityCenterConfig, update AWSIdentityCenterConfig) AWSIdentityCenterConfig {
 	merged := existing
-	replaceTrimmed(&merged.Region, update.Region)
-	replaceTrimmed(&merged.Name, update.Name)
-	replaceTrimmed(&merged.InstanceARN, update.InstanceARN)
-	replaceTrimmed(&merged.IdentityStoreID, update.IdentityStoreID)
-	replaceLowerTrimmed(&merged.AuthType, update.AuthType)
+	merged.Region = strings.TrimSpace(update.Region)
+	merged.Name = strings.TrimSpace(update.Name)
+	merged.InstanceARN = strings.TrimSpace(update.InstanceARN)
+	merged.IdentityStoreID = strings.TrimSpace(update.IdentityStoreID)
+	merged.AuthType = strings.ToLower(strings.TrimSpace(update.AuthType))
 	if merged.AuthType == "" {
 		merged.AuthType = AWSIdentityCenterAuthTypeDefaultChain
 	}
@@ -520,8 +516,8 @@ func MergeAWSIdentityCenterConfig(existing AWSIdentityCenterConfig, update AWSId
 
 func MergeEntraConfig(existing EntraConfig, update EntraConfig) EntraConfig {
 	merged := existing
-	replaceNormalized(&merged.TenantID, update.TenantID, normalizeGUID)
-	replaceNormalized(&merged.ClientID, update.ClientID, normalizeGUID)
+	merged.TenantID = normalizeGUID(update.TenantID)
+	merged.ClientID = normalizeGUID(update.ClientID)
 	merged.DiscoveryEnabled = update.DiscoveryEnabled
 	replaceIfNonEmptyTrimmed(&merged.ClientSecret, update.ClientSecret)
 	return merged
@@ -529,11 +525,11 @@ func MergeEntraConfig(existing EntraConfig, update EntraConfig) EntraConfig {
 
 func MergeGoogleWorkspaceConfig(existing GoogleWorkspaceConfig, update GoogleWorkspaceConfig) GoogleWorkspaceConfig {
 	merged := existing
-	replaceTrimmed(&merged.CustomerID, update.CustomerID)
-	replaceTrimmed(&merged.PrimaryDomain, update.PrimaryDomain)
-	replaceTrimmed(&merged.DelegatedAdminEmail, update.DelegatedAdminEmail)
+	merged.CustomerID = strings.TrimSpace(update.CustomerID)
+	merged.PrimaryDomain = strings.TrimSpace(update.PrimaryDomain)
+	merged.DelegatedAdminEmail = strings.TrimSpace(update.DelegatedAdminEmail)
 	merged.DiscoveryEnabled = update.DiscoveryEnabled
-	replaceLowerTrimmed(&merged.AuthType, update.AuthType)
+	merged.AuthType = strings.ToLower(strings.TrimSpace(update.AuthType))
 	if merged.AuthType == "" {
 		merged.AuthType = GoogleWorkspaceAuthTypeServiceAccountJSON
 	}
@@ -552,16 +548,18 @@ func MergeGoogleWorkspaceConfig(existing GoogleWorkspaceConfig, update GoogleWor
 
 func MergeVaultConfig(existing VaultConfig, update VaultConfig) VaultConfig {
 	merged := existing
-	replaceTrimmed(&merged.Address, update.Address)
-	replaceTrimmed(&merged.Namespace, update.Namespace)
-	replaceTrimmed(&merged.Name, update.Name)
-	replaceLowerTrimmed(&merged.AuthType, update.AuthType)
+	merged.Address = strings.TrimSpace(update.Address)
+	merged.Namespace = strings.TrimSpace(update.Namespace)
+	merged.Name = strings.TrimSpace(update.Name)
+	merged.AuthType = strings.ToLower(strings.TrimSpace(update.AuthType))
 	if merged.AuthType == "" {
 		merged.AuthType = VaultAuthTypeToken
 	}
 	merged.ScanAuthRoles = update.ScanAuthRoles
 	merged.TLSSkipVerify = update.TLSSkipVerify
-	replaceIfNonEmptyNormalized(&merged.AppRoleMountPath, update.AppRoleMountPath, normalizeVaultMountPath)
+	if mountPath := normalizeVaultMountPath(update.AppRoleMountPath); mountPath != "" {
+		merged.AppRoleMountPath = mountPath
+	}
 	replaceIfNonEmptyTrimmed(&merged.TLSCACertPEM, update.TLSCACertPEM)
 	switch merged.AuthType {
 	case VaultAuthTypeToken:
@@ -606,26 +604,8 @@ func decodeJSON(raw []byte, dst any) error {
 	return json.Unmarshal(raw, dst)
 }
 
-func replaceTrimmed(dst *string, raw string) {
-	*dst = strings.TrimSpace(raw)
-}
-
-func replaceLowerTrimmed(dst *string, raw string) {
-	*dst = strings.ToLower(strings.TrimSpace(raw))
-}
-
-func replaceNormalized(dst *string, raw string, normalize func(string) string) {
-	*dst = normalize(raw)
-}
-
 func replaceIfNonEmptyTrimmed(dst *string, raw string) {
 	if value := strings.TrimSpace(raw); value != "" {
-		*dst = value
-	}
-}
-
-func replaceIfNonEmptyNormalized(dst *string, raw string, normalize func(string) string) {
-	if value := normalize(raw); value != "" {
 		*dst = value
 	}
 }

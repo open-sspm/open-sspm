@@ -300,7 +300,11 @@ func (h *Handlers) HandleDiscoveryAppGovernanceUpdate(c *echo.Context) error {
 	form := parseDiscoveryGovernanceForm(c)
 	reviewDisposition := normalizeDiscoveryReviewDisposition(form.reviewDispositionInput)
 	if reviewDisposition == "" {
-		return h.renderDiscoveryGovernanceValidationError(c, appID, form, "Invalid disposition", "Choose a valid discovery disposition before saving governance.")
+		return h.renderDiscoveryGovernanceAlert(c, appID, form, &viewmodels.AlertViewData{
+			Title:       "Invalid disposition",
+			Message:     "Choose a valid discovery disposition before saving governance.",
+			Destructive: true,
+		})
 	}
 	form.reviewDispositionInput = reviewDisposition
 	if form.reviewDispositionInput != "replace" {
@@ -350,24 +354,12 @@ func parseDiscoveryGovernanceForm(c *echo.Context) discoveryGovernanceFormInput 
 	}
 }
 
-func discoveryAppShowOptionsForGovernance(form discoveryGovernanceFormInput, alert *viewmodels.AlertViewData) discoveryAppShowOptions {
+func (h *Handlers) renderDiscoveryGovernanceAlert(c *echo.Context, appID int64, form discoveryGovernanceFormInput, alert *viewmodels.AlertViewData) error {
 	formCopy := form
-	return discoveryAppShowOptions{
+	return h.renderDiscoveryAppShow(c, appID, discoveryAppShowOptions{
 		alert:                alert,
 		governanceForm:       &formCopy,
 		openGovernanceDialog: true,
-	}
-}
-
-func (h *Handlers) renderDiscoveryGovernanceAlert(c *echo.Context, appID int64, form discoveryGovernanceFormInput, alert *viewmodels.AlertViewData) error {
-	return h.renderDiscoveryAppShow(c, appID, discoveryAppShowOptionsForGovernance(form, alert))
-}
-
-func (h *Handlers) renderDiscoveryGovernanceValidationError(c *echo.Context, appID int64, form discoveryGovernanceFormInput, title, message string) error {
-	return h.renderDiscoveryGovernanceAlert(c, appID, form, &viewmodels.AlertViewData{
-		Title:       title,
-		Message:     message,
-		Destructive: true,
 	})
 }
 
