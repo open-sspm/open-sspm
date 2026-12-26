@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -146,6 +147,11 @@ func TestOktaMembershipLabelsFilterAndPreserveLastName(t *testing.T) {
 		add("Group_Membership", "group:wrong-case", "{}")
 		add("group_membership", "group:expired", "{}")
 		add("group_membership", "group:unobserved", "{}")
+		otherID := insertCommandSearchAccount(t, ctx, pool, runID, commandSearchAccountSeed{
+			SourceKind: "okta", SourceName: "example.okta.com", ExternalID: "00u-bob",
+			AccountKind: "human", EntityCategory: "user", Status: "ACTIVE", RawJSON: "{}",
+		})
+		insertDashboardEntitlement(t, ctx, pool, runID, otherID, "group_membership", "group:other", "member", "{}")
 		if _, err := pool.Exec(ctx, "UPDATE entitlements SET expired_at=now(), expired_run_id=$1 WHERE resource='group:expired'", runID); err != nil {
 			t.Fatal(err)
 		}
@@ -171,7 +177,7 @@ func TestHandleDatadogUsersShowsUniqueSortedRoleLabels(t *testing.T) {
 		upsertCommandSearchConnectorConfig(t, ctx, pool, configstore.KindDatadog, true, configstore.DatadogConfig{Site: "datadoghq.com", APIKey: "test-api", AppKey: "test-app"})
 		runID := insertCommandSearchSyncRun(t, ctx, pool, configstore.KindDatadog, "datadoghq.com")
 		userID := insertCommandSearchAccount(t, ctx, pool, runID, commandSearchAccountSeed{
-			SourceKind: configstore.KindDatadog, SourceName: "datadoghq.com", ExternalID: "alice",
+			SourceKind: configstore.KindDatadog, SourceName: "datadoghq.com", ExternalID: "alice", DisplayName: "Alice Avery",
 			AccountKind: "human", EntityCategory: "user", Status: "active", RawJSON: "{}",
 		})
 		add := func(kind, role, raw string) {
@@ -182,12 +188,38 @@ func TestHandleDatadogUsersShowsUniqueSortedRoleLabels(t *testing.T) {
 		add("\vdatadog_role\u202f", "2", `{"role_id":"Admin"}`)
 		add("datadog_role", "3", `{"role_name":" Viewer "}`)
 		add("DATADOG_ROLE", "4", `{"role_name":"Excluded"}`)
+		for _, site := range []string{"datadoghq.com", "datadoghq.eu"} {
+			siteRun := runID
+			role := "Observer"
+			if site != "datadoghq.com" {
+				siteRun = insertCommandSearchSyncRun(t, ctx, pool, configstore.KindDatadog, site)
+				role = "RetiredSiteRole"
+			}
+			bobID := insertCommandSearchAccount(t, ctx, pool, siteRun, commandSearchAccountSeed{
+				SourceKind: configstore.KindDatadog, SourceName: site, ExternalID: "bob", DisplayName: "Bob Bailey",
+				AccountKind: "human", EntityCategory: "user", Status: "active", RawJSON: "{}",
+			})
+			insertDashboardEntitlement(t, ctx, pool, siteRun, bobID, "datadog_role", "datadog_role:5", "member", fmt.Sprintf(`{"role_name":%q}`, role))
+		}
 
 		c, rec := newTestContext(http.MethodGet, "http://example.com/accounts/datadog")
 		if err := h.HandleDatadogUsers(c); err != nil {
 			t.Fatal(err)
 		}
-		assertContains(t, rec.Body.String(), "Admin, Viewer")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, want 200", rec.Code)
+		}
+		_, afterAlice, foundAlice := strings.Cut(rec.Body.String(), "Alice Avery")
+		alice, afterBob, foundBob := strings.Cut(afterAlice, "Bob Bailey")
+		if !foundAlice || !foundBob {
+			t.Fatal("expected both configured users in order")
+		}
+		bob, _, _ := strings.Cut(afterBob, "Alice Avery")
+		assertContains(t, alice, "Admin, Viewer")
+		assertNotContains(t, alice, "Observer")
+		assertContains(t, bob, "Observer")
+		assertNotContains(t, bob, "Admin, Viewer")
+		assertNotContains(t, rec.Body.String(), "RetiredSiteRole")
 		assertNotContains(t, rec.Body.String(), "Viewer, Viewer")
 		assertNotContains(t, rec.Body.String(), "Excluded")
 	})
