@@ -78,6 +78,65 @@ func (q *Queries) ListEntraDiscoveryAppIDsWithManagedAssetsBySource(ctx context.
 	return items, nil
 }
 
+const listGoogleWorkspaceAutoBindingAppIDs = `-- name: ListGoogleWorkspaceAutoBindingAppIDs :many
+WITH whitespace AS (
+  SELECT E'\u0009\u000a\u000b\u000c\u000d\u0020\u0085\u00a0\u1680' ||
+         E'\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a' ||
+         E'\u2028\u2029\u202f\u205f\u3000' AS chars
+)
+SELECT DISTINCT candidate.saas_app_id
+FROM saas_app_sources candidate
+WHERE candidate.source_kind = 'google_workspace'
+  AND candidate.source_name = $1::text
+  AND candidate.seen_in_run_id = $2::bigint
+  AND EXISTS (
+    SELECT 1
+    FROM saas_app_sources src
+    CROSS JOIN whitespace
+    JOIN app_assets asset
+      ON asset.source_kind = candidate.source_kind
+     AND asset.source_name = candidate.source_name
+     AND asset.asset_kind = 'google_oauth_client'
+     AND asset.external_id = btrim(src.source_app_id, whitespace.chars)
+     AND asset.expired_at IS NULL
+     AND asset.last_observed_run_id IS NOT NULL
+    WHERE src.saas_app_id = candidate.saas_app_id
+      AND src.expired_at IS NULL
+      AND src.last_observed_run_id IS NOT NULL
+      AND btrim(src.source_kind, whitespace.chars) = candidate.source_kind
+      AND btrim(src.source_name, whitespace.chars) = candidate.source_name
+      AND btrim(src.source_app_id, whitespace.chars) <> ''
+  )
+ORDER BY candidate.saas_app_id ASC
+`
+
+type ListGoogleWorkspaceAutoBindingAppIDsParams struct {
+	SourceName  string `json:"source_name"`
+	SeenInRunID int64  `json:"seen_in_run_id"`
+}
+
+// Only the candidate must be seen in this run. An older source on the same
+// app can identify the managed client. Match Go strings.TrimSpace on src only.
+func (q *Queries) ListGoogleWorkspaceAutoBindingAppIDs(ctx context.Context, arg ListGoogleWorkspaceAutoBindingAppIDsParams) ([]int64, error) {
+	rows, err := q.db.Query(ctx, listGoogleWorkspaceAutoBindingAppIDs, arg.SourceName, arg.SeenInRunID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []int64
+	for rows.Next() {
+		var saas_app_id int64
+		if err := rows.Scan(&saas_app_id); err != nil {
+			return nil, err
+		}
+		items = append(items, saas_app_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listMappedOktaDiscoveryAppsBySource = `-- name: ListMappedOktaDiscoveryAppsBySource :many
 SELECT DISTINCT
   sas.saas_app_id,
@@ -112,41 +171,6 @@ func (q *Queries) ListMappedOktaDiscoveryAppsBySource(ctx context.Context, sourc
 			return nil, err
 		}
 		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listSaaSAppIDsFromSourcesSeenInRunBySource = `-- name: ListSaaSAppIDsFromSourcesSeenInRunBySource :many
-SELECT DISTINCT saas_app_id
-FROM saas_app_sources
-WHERE source_kind = $1::text
-  AND source_name = $2::text
-  AND seen_in_run_id = $3::bigint
-ORDER BY saas_app_id ASC
-`
-
-type ListSaaSAppIDsFromSourcesSeenInRunBySourceParams struct {
-	SourceKind  string `json:"source_kind"`
-	SourceName  string `json:"source_name"`
-	SeenInRunID int64  `json:"seen_in_run_id"`
-}
-
-func (q *Queries) ListSaaSAppIDsFromSourcesSeenInRunBySource(ctx context.Context, arg ListSaaSAppIDsFromSourcesSeenInRunBySourceParams) ([]int64, error) {
-	rows, err := q.db.Query(ctx, listSaaSAppIDsFromSourcesSeenInRunBySource, arg.SourceKind, arg.SourceName, arg.SeenInRunID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []int64
-	for rows.Next() {
-		var saas_app_id int64
-		if err := rows.Scan(&saas_app_id); err != nil {
-			return nil, err
-		}
-		items = append(items, saas_app_id)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
