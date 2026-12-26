@@ -18,7 +18,6 @@ import (
 	httpapp "github.com/open-sspm/open-sspm/internal/http"
 	"github.com/open-sspm/open-sspm/internal/http/handlers"
 	"github.com/open-sspm/open-sspm/internal/metrics"
-	"github.com/open-sspm/open-sspm/internal/readmodels"
 	"github.com/open-sspm/open-sspm/internal/sync"
 	"github.com/spf13/cobra"
 )
@@ -47,13 +46,7 @@ func runAPI() error {
 	}
 	defer runtimeDeps.pool.Close()
 
-	locks, err := sync.NewLockManager(runtimeDeps.pool, sync.LockManagerConfig{
-		Mode:              cfg.SyncLockMode,
-		InstanceID:        cfg.SyncLockInstanceID,
-		TTL:               cfg.SyncLockTTL,
-		HeartbeatInterval: cfg.SyncLockHeartbeatInterval,
-		HeartbeatTimeout:  cfg.SyncLockHeartbeatTimeout,
-	})
+	locks, err := newSyncLockManager(runtimeDeps.pool, cfg, cfg.SyncLockMode)
 	if err != nil {
 		return err
 	}
@@ -75,18 +68,8 @@ func runAPI() error {
 		return err
 	}
 
-	fullDBRunner := sync.NewDBRunner(runtimeDeps.pool, reg)
-	fullDBRunner.SetLockManager(locks)
-	fullDBRunner.SetRunMode(registry.RunModeFull)
-	fullDBRunner.SetGlobalEvalMode(cfg.GlobalEvalMode)
-	fullDBRunner.SetReadModelConfig(readmodels.RefreshConfigFromConfig(cfg))
-
-	discoveryDBRunner := sync.NewDBRunner(runtimeDeps.pool, reg)
-	discoveryDBRunner.SetLockManager(locks)
-	discoveryDBRunner.SetRunMode(registry.RunModeDiscovery)
-	discoveryDBRunner.SetGlobalEvalMode(cfg.GlobalEvalMode)
-	discoveryDBRunner.SetReadModelConfig(readmodels.RefreshConfigFromConfig(cfg))
-	discoveryDBRunner.EnableDiscoveryMetricsRefresh()
+	fullDBRunner := newConfiguredDBRunner(runtimeDeps.pool, reg, locks, cfg, registry.RunModeFull, false, false)
+	discoveryDBRunner := newConfiguredDBRunner(runtimeDeps.pool, reg, locks, cfg, registry.RunModeDiscovery, false, true)
 
 	var syncer handlers.SyncRunner
 	if cfg.ResyncEnabled {
@@ -145,17 +128,6 @@ func runAPI() error {
 			_ = metricsServer.Shutdown(shutdownCtx)
 		}
 		_ = srv.Shutdown(shutdownCtx)
-	}
-
-	if metricsErrCh == nil {
-		select {
-		case <-ctx.Done():
-			shutdown()
-			return nil
-		case err := <-errCh:
-			shutdown()
-			return err
-		}
 	}
 
 	select {

@@ -44,3 +44,11 @@ func ExponentialBackoff(attempts int, base, max time.Duration) time.Duration {
 	}
 	return delay
 }
+
+// DurationSecondsCeil rounds d up to whole seconds, returning 0 for d <= 0.
+func DurationSecondsCeil(d time.Duration) int64 {
+	if d <= 0 {
+		return 0
+	}
+	return int64((d + time.Second - 1) / time.Second)
+}

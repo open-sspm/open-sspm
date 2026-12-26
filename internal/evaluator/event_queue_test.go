@@ -136,12 +136,12 @@ func TestEventQueueProcessorDoesNotMarkExpiredLease(t *testing.T) {
 			t.Fatalf("expire lease: %v", err)
 		}
 
-		updated, err := q.MarkEventEvaluationProcessed(ctx, gen.MarkEventEvaluationProcessedParams{
-			ID:        rows[0].ID,
+		updated, err := q.MarkEventEvaluationsProcessedBulk(ctx, gen.MarkEventEvaluationsProcessedBulkParams{
+			Ids:       []int64{rows[0].ID},
 			ClaimedBy: "test",
 		})
 		if err != nil {
-			t.Fatalf("MarkEventEvaluationProcessed() err = %v", err)
+			t.Fatalf("MarkEventEvaluationsProcessedBulk() err = %v", err)
 		}
 		if updated != 0 {
 			t.Fatalf("processed rows = %d, want 0 for expired lease", updated)

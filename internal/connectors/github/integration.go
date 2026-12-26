@@ -1,6 +1,7 @@
 package github
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -188,21 +189,10 @@ func (i *GitHubIntegration) Run(ctx context.Context, q *gen.Queries, pool *pgxpo
 			if err != nil {
 				slog.Warn("github enterprise external identities lookup failed", "enterprise", i.enterprise, "err", err)
 				report(registry.Event{Source: "github", Stage: "resolve-emails", Message: fmt.Sprintf("enterprise saml identity lookup failed: %v", err), Err: err})
-			} else {
-				for _, identity := range samlIdentities {
-					login := strings.ToLower(strings.TrimSpace(identity.Login))
-					nameID := strings.TrimSpace(identity.NameID)
-					scimUserName := strings.TrimSpace(identity.SCIMUserName)
-					scimEmail := strings.TrimSpace(identity.SCIMEmail)
-					userEmail := strings.TrimSpace(identity.UserEmail)
-					if login == "" || (nameID == "" && scimUserName == "" && scimEmail == "" && userEmail == "") {
-						continue
-					}
-					externalByLogin[login] = externalIdentity{nameID: nameID, scimUserName: scimUserName, scimEmail: scimEmail, userEmail: userEmail}
-				}
 			}
 		}
-	} else {
+	}
+	if err == nil {
 		for _, identity := range samlIdentities {
 			login := strings.ToLower(strings.TrimSpace(identity.Login))
 			nameID := strings.TrimSpace(identity.NameID)
@@ -635,70 +625,34 @@ func (i *GitHubIntegration) syncProgrammaticAccess(ctx context.Context, q *gen.Q
 	report(registry.Event{Source: "github", Stage: "list-pat-governance", Current: 0, Total: 2, Message: "listing fine-grained PAT requests"})
 	patRequests, err := i.client.ListOrgPersonalAccessTokenRequests(ctx, i.org)
 	if err != nil {
-		if errors.Is(err, ErrDatasetUnavailable) {
-			wrapped := fmt.Errorf("github pat request dataset unavailable; aborting sync to avoid expiring valid data: %w", err)
-			report(registry.Event{Source: "github", Stage: "list-pat-governance", Message: wrapped.Error(), Err: err})
-			return summary, &programmaticSyncError{kind: registry.SyncErrorKindAPI, err: wrapped}
-		} else {
-			wrapped := fmt.Errorf("github pat request listing failed: %w", err)
-			report(registry.Event{Source: "github", Stage: "list-pat-governance", Message: wrapped.Error(), Err: err})
-			return summary, &programmaticSyncError{kind: registry.SyncErrorKindAPI, err: wrapped}
-		}
-	} else {
-		credentialRows = append(credentialRows, buildGitHubPATRequestCredentialRows(i.org, patRequests)...)
-		report(registry.Event{Source: "github", Stage: "list-pat-governance", Current: 1, Total: 2, Message: fmt.Sprintf("found %d pat requests", len(patRequests))})
+		return summary, failProgrammaticDataset(report, "list-pat-governance", "pat request", err)
 	}
+	credentialRows = append(credentialRows, buildGitHubPATRequestCredentialRows(i.org, patRequests)...)
+	report(registry.Event{Source: "github", Stage: "list-pat-governance", Current: 1, Total: 2, Message: fmt.Sprintf("found %d pat requests", len(patRequests))})
 
 	report(registry.Event{Source: "github", Stage: "list-pat-governance", Current: 1, Total: 2, Message: "listing approved fine-grained PATs"})
 	pats, err := i.client.ListOrgPersonalAccessTokens(ctx, i.org)
 	if err != nil {
-		if errors.Is(err, ErrDatasetUnavailable) {
-			wrapped := fmt.Errorf("github pat token dataset unavailable; aborting sync to avoid expiring valid data: %w", err)
-			report(registry.Event{Source: "github", Stage: "list-pat-governance", Message: wrapped.Error(), Err: err})
-			return summary, &programmaticSyncError{kind: registry.SyncErrorKindAPI, err: wrapped}
-		} else {
-			wrapped := fmt.Errorf("github pat token listing failed: %w", err)
-			report(registry.Event{Source: "github", Stage: "list-pat-governance", Message: wrapped.Error(), Err: err})
-			return summary, &programmaticSyncError{kind: registry.SyncErrorKindAPI, err: wrapped}
-		}
-	} else {
-		credentialRows = append(credentialRows, buildGitHubPATCredentialRows(i.org, pats)...)
-		report(registry.Event{Source: "github", Stage: "list-pat-governance", Current: 2, Total: 2, Message: fmt.Sprintf("found %d fine-grained pats", len(pats))})
+		return summary, failProgrammaticDataset(report, "list-pat-governance", "pat token", err)
 	}
+	credentialRows = append(credentialRows, buildGitHubPATCredentialRows(i.org, pats)...)
+	report(registry.Event{Source: "github", Stage: "list-pat-governance", Current: 2, Total: 2, Message: fmt.Sprintf("found %d fine-grained pats", len(pats))})
 
 	report(registry.Event{Source: "github", Stage: "list-installations", Current: 0, Total: 1, Message: "listing GitHub app installations"})
 	installations, err := i.client.ListOrgInstallations(ctx, i.org)
 	if err != nil {
-		if errors.Is(err, ErrDatasetUnavailable) {
-			wrapped := fmt.Errorf("github app installations dataset unavailable; aborting sync to avoid expiring valid data: %w", err)
-			report(registry.Event{Source: "github", Stage: "list-installations", Message: wrapped.Error(), Err: err})
-			return summary, &programmaticSyncError{kind: registry.SyncErrorKindAPI, err: wrapped}
-		} else {
-			wrapped := fmt.Errorf("github app installations listing failed: %w", err)
-			report(registry.Event{Source: "github", Stage: "list-installations", Message: wrapped.Error(), Err: err})
-			return summary, &programmaticSyncError{kind: registry.SyncErrorKindAPI, err: wrapped}
-		}
+		return summary, failProgrammaticDataset(report, "list-installations", "app installations", err)
 	}
 	report(registry.Event{Source: "github", Stage: "list-installations", Current: 1, Total: 1, Message: fmt.Sprintf("found %d installations", len(installations))})
 	installationRows, ownerRows := buildGitHubInstallationRows(installations)
 
 	report(registry.Event{Source: "github", Stage: "list-audit-events", Current: 0, Total: 1, Message: "listing org audit events"})
-	var auditRows []githubCredentialAuditEventUpsertRow
 	auditEvents, err := i.client.ListOrgAuditLog(ctx, i.org)
 	if err != nil {
-		if errors.Is(err, ErrDatasetUnavailable) {
-			wrapped := fmt.Errorf("github audit log dataset unavailable; aborting sync to avoid expiring valid data: %w", err)
-			report(registry.Event{Source: "github", Stage: "list-audit-events", Message: wrapped.Error(), Err: err})
-			return summary, &programmaticSyncError{kind: registry.SyncErrorKindAPI, err: wrapped}
-		} else {
-			wrapped := fmt.Errorf("github audit log listing failed: %w", err)
-			report(registry.Event{Source: "github", Stage: "list-audit-events", Message: wrapped.Error(), Err: err})
-			return summary, &programmaticSyncError{kind: registry.SyncErrorKindAPI, err: wrapped}
-		}
-	} else {
-		report(registry.Event{Source: "github", Stage: "list-audit-events", Current: 1, Total: 1, Message: fmt.Sprintf("found %d audit events", len(auditEvents))})
-		auditRows = buildGitHubAuditEventRows(i.org, auditEvents)
+		return summary, failProgrammaticDataset(report, "list-audit-events", "audit log", err)
 	}
+	report(registry.Event{Source: "github", Stage: "list-audit-events", Current: 1, Total: 1, Message: fmt.Sprintf("found %d audit events", len(auditEvents))})
+	auditRows := buildGitHubAuditEventRows(i.org, auditEvents)
 
 	if err := i.upsertProgrammaticAppAssets(ctx, q, report, runID, installationRows); err != nil {
 		report(registry.Event{Source: "github", Stage: "write-programmatic-assets", Message: err.Error(), Err: err})
@@ -729,6 +683,17 @@ func (i *GitHubIntegration) syncProgrammaticAccess(ctx context.Context, q *gen.Q
 	}
 
 	return summary, nil
+}
+
+func failProgrammaticDataset(report func(registry.Event), stage, datasetLabel string, err error) error {
+	var wrapped error
+	if errors.Is(err, ErrDatasetUnavailable) {
+		wrapped = fmt.Errorf("github %s dataset unavailable; aborting sync to avoid expiring valid data: %w", datasetLabel, err)
+	} else {
+		wrapped = fmt.Errorf("github %s listing failed: %w", datasetLabel, err)
+	}
+	report(registry.Event{Source: "github", Stage: stage, Message: wrapped.Error(), Err: err})
+	return &programmaticSyncError{kind: registry.SyncErrorKindAPI, err: wrapped}
 }
 
 func buildGitHubInstallationRows(installations []AppInstallation) ([]githubAppAssetUpsertRow, []githubAppAssetOwnerUpsertRow) {
@@ -768,8 +733,8 @@ func buildGitHubInstallationRows(installations []AppInstallation) ([]githubAppAs
 			ParentExternalID: parentExternalID,
 			DisplayName:      displayName,
 			Status:           status,
-			CreatedAtSource:  parseGitHubTime(installation.CreatedAtRaw),
-			UpdatedAtSource:  parseGitHubTime(installation.UpdatedAtRaw),
+			CreatedAtSource:  registry.ParseRFC3339Timestamptz(installation.CreatedAtRaw),
+			UpdatedAtSource:  registry.ParseRFC3339Timestamptz(installation.UpdatedAtRaw),
 			RawJSON: registry.MarshalJSON(map[string]any{
 				"id":                   installation.ID,
 				"app_id":               installation.AppID,
@@ -879,9 +844,9 @@ func buildGitHubDeployKeyCredentialRows(org string, repo Repository, keys []Depl
 				"verified":     key.Verified,
 			}),
 			Status:               "active",
-			CreatedAtSource:      parseGitHubTime(key.CreatedAtRaw),
+			CreatedAtSource:      registry.ParseRFC3339Timestamptz(key.CreatedAtRaw),
 			ExpiresAtSource:      pgtype.Timestamptz{},
-			LastUsedAtSource:     parseGitHubTime(key.LastUsedAtRaw),
+			LastUsedAtSource:     registry.ParseRFC3339Timestamptz(key.LastUsedAtRaw),
 			CreatedByKind:        createdByKind,
 			CreatedByExternalID:  createdBy,
 			CreatedByDisplayName: createdBy,
@@ -973,9 +938,9 @@ func buildGitHubPATRequestCredentialRows(org string, requests []PersonalAccessTo
 				"token_id":             request.TokenID,
 			}),
 			Status:                normalizeGitHubPATRequestStatus(request.Status),
-			CreatedAtSource:       parseGitHubTime(request.CreatedAtRaw),
-			ExpiresAtSource:       parseGitHubTime(request.ExpiresAtRaw),
-			LastUsedAtSource:      parseGitHubTime(request.LastUsedAtRaw),
+			CreatedAtSource:       registry.ParseRFC3339Timestamptz(request.CreatedAtRaw),
+			ExpiresAtSource:       registry.ParseRFC3339Timestamptz(request.ExpiresAtRaw),
+			LastUsedAtSource:      registry.ParseRFC3339Timestamptz(request.LastUsedAtRaw),
 			CreatedByKind:         createdByKind,
 			CreatedByExternalID:   createdByExternalID,
 			CreatedByDisplayName:  createdByDisplayName,
@@ -1054,9 +1019,9 @@ func buildGitHubPATCredentialRows(org string, pats []PersonalAccessToken) []gith
 				"permissions":          pat.Permissions,
 			}),
 			Status:                normalizeGitHubPATStatus(pat),
-			CreatedAtSource:       parseGitHubTime(pat.CreatedAtRaw),
-			ExpiresAtSource:       parseGitHubTime(pat.ExpiresAtRaw),
-			LastUsedAtSource:      parseGitHubTime(pat.LastUsedAtRaw),
+			CreatedAtSource:       registry.ParseRFC3339Timestamptz(pat.CreatedAtRaw),
+			ExpiresAtSource:       registry.ParseRFC3339Timestamptz(pat.ExpiresAtRaw),
+			LastUsedAtSource:      registry.ParseRFC3339Timestamptz(pat.LastUsedAtRaw),
 			CreatedByKind:         createdByKind,
 			CreatedByExternalID:   createdByExternalID,
 			CreatedByDisplayName:  createdByDisplayName,
@@ -1127,7 +1092,7 @@ func normalizeGitHubPATStatus(pat PersonalAccessToken) string {
 	if pat.Expired {
 		return "expired"
 	}
-	expiresAt := parseGitHubTime(pat.ExpiresAtRaw)
+	expiresAt := registry.ParseRFC3339Timestamptz(pat.ExpiresAtRaw)
 	if expiresAt.Valid && expiresAt.Time.Before(time.Now()) {
 		return "expired"
 	}
@@ -1158,7 +1123,7 @@ func buildGitHubAuditEventRows(org string, events []AuditLogEvent) []githubCrede
 	rows := make([]githubCredentialAuditEventUpsertRow, 0, len(events))
 
 	for _, event := range events {
-		eventTime := parseGitHubTime(event.CreatedAtRaw)
+		eventTime := registry.ParseRFC3339Timestamptz(event.CreatedAtRaw)
 		if !eventTime.Valid {
 			continue
 		}
@@ -1189,7 +1154,7 @@ func buildGitHubAuditEventRows(org string, events []AuditLogEvent) []githubCrede
 		}
 
 		credentialKind := githubCredentialKindFromAuditAction(event.Action)
-		credentialExternalID := firstNonEmpty(
+		credentialExternalID := cmp.Or(
 			strings.TrimSpace(event.DeployKeyID),
 			strings.TrimSpace(event.KeyID),
 			strings.TrimSpace(event.TokenID),
@@ -1201,7 +1166,7 @@ func buildGitHubAuditEventRows(org string, events []AuditLogEvent) []githubCrede
 			continue
 		}
 
-		eventExternalID := firstNonEmpty(strings.TrimSpace(event.DocumentID), strings.TrimSpace(event.ID))
+		eventExternalID := cmp.Or(strings.TrimSpace(event.DocumentID), strings.TrimSpace(event.ID))
 		if eventExternalID == "" {
 			eventExternalID = syntheticGitHubAuditID(
 				"audit_event",
@@ -1268,16 +1233,6 @@ func githubCredentialKindFromAuditAction(action string) string {
 	}
 }
 
-func firstNonEmpty(values ...string) string {
-	for _, value := range values {
-		value = strings.TrimSpace(value)
-		if value != "" {
-			return value
-		}
-	}
-	return ""
-}
-
 func syntheticGitHubAuditID(prefix string, parts ...string) string {
 	h := fnv.New64a()
 	_, _ = h.Write([]byte(strings.TrimSpace(prefix)))
@@ -1286,20 +1241,6 @@ func syntheticGitHubAuditID(prefix string, parts ...string) string {
 		_, _ = h.Write([]byte(strings.TrimSpace(part)))
 	}
 	return fmt.Sprintf("github:%s:%x", strings.TrimSpace(prefix), h.Sum64())
-}
-
-func parseGitHubTime(raw string) pgtype.Timestamptz {
-	raw = strings.TrimSpace(raw)
-	if raw == "" {
-		return pgtype.Timestamptz{}
-	}
-	if parsed, err := time.Parse(time.RFC3339Nano, raw); err == nil {
-		return pgtype.Timestamptz{Time: parsed, Valid: true}
-	}
-	if parsed, err := time.Parse(time.RFC3339, raw); err == nil {
-		return pgtype.Timestamptz{Time: parsed, Valid: true}
-	}
-	return pgtype.Timestamptz{}
 }
 
 func (i *GitHubIntegration) upsertProgrammaticAppAssets(ctx context.Context, q *gen.Queries, report func(registry.Event), runID int64, rows []githubAppAssetUpsertRow) error {

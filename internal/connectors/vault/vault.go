@@ -14,6 +14,7 @@ import (
 	"time"
 
 	vaultapi "github.com/hashicorp/vault/api"
+	"github.com/open-sspm/open-sspm/internal/connectors/registry"
 )
 
 const (
@@ -171,10 +172,10 @@ func (c *Client) ListEntities(ctx context.Context) ([]Entity, error) {
 			return nil, err
 		}
 		entity := Entity{
-			ID:       firstNonEmpty(mapString(data, "id"), id),
+			ID:       registry.FirstNonEmptyTrimmed(mapString(data, "id"), id),
 			Name:     mapString(data, "name"),
 			Disabled: mapBool(data, "disabled"),
-			Policies: dedupeNonEmpty(stringSlice(data["policies"])),
+			Policies: registry.DistinctNonEmptyStrings(stringSlice(data["policies"])),
 			Metadata: stringMap(data["metadata"]),
 			Aliases:  parseEntityAliases(data["aliases"]),
 			RawJSON:  marshalJSON(data),
@@ -196,10 +197,10 @@ func (c *Client) ListGroups(ctx context.Context) ([]Group, error) {
 			return nil, err
 		}
 		group := Group{
-			ID:              firstNonEmpty(mapString(data, "id"), id),
+			ID:              registry.FirstNonEmptyTrimmed(mapString(data, "id"), id),
 			Name:            mapString(data, "name"),
-			Policies:        dedupeNonEmpty(stringSlice(data["policies"])),
-			MemberEntityIDs: dedupeNonEmpty(stringSlice(data["member_entity_ids"])),
+			Policies:        registry.DistinctNonEmptyStrings(stringSlice(data["policies"])),
+			MemberEntityIDs: registry.DistinctNonEmptyStrings(stringSlice(data["member_entity_ids"])),
 			Metadata:        stringMap(data["metadata"]),
 			RawJSON:         marshalJSON(data),
 		}
@@ -295,7 +296,7 @@ func (c *Client) ListAuthRoles(ctx context.Context, mounts []AuthMount) ([]AuthR
 				Name:      roleName,
 				MountPath: mount.Path,
 				AuthType:  strings.TrimSpace(mount.Type),
-				Policies: dedupeNonEmpty(append(
+				Policies: registry.DistinctNonEmptyStrings(append(
 					stringSlice(data["token_policies"]),
 					stringSlice(data["policies"])...,
 				)),
@@ -327,7 +328,7 @@ func (c *Client) listKeys(ctx context.Context, path string) ([]string, error) {
 	}
 
 	if raw, ok := secret.Data["keys"]; ok {
-		return dedupeNonEmpty(stringSlice(raw)), nil
+		return registry.DistinctNonEmptyStrings(stringSlice(raw)), nil
 	}
 	if raw, ok := secret.Data["key_info"]; ok {
 		keyInfo, ok := raw.(map[string]any)
@@ -338,10 +339,10 @@ func (c *Client) listKeys(ctx context.Context, path string) ([]string, error) {
 		for key := range keyInfo {
 			keys = append(keys, key)
 		}
-		return dedupeNonEmpty(keys), nil
+		return registry.DistinctNonEmptyStrings(keys), nil
 	}
 	if raw, ok := secret.Data["policies"]; ok {
-		return dedupeNonEmpty(stringSlice(raw)), nil
+		return registry.DistinctNonEmptyStrings(stringSlice(raw)), nil
 	}
 	return nil, nil
 }
@@ -454,35 +455,6 @@ func mapBool(data map[string]any, key string) bool {
 	default:
 		return strings.EqualFold(strings.TrimSpace(fmt.Sprint(value)), "true")
 	}
-}
-
-func firstNonEmpty(values ...string) string {
-	for _, value := range values {
-		if trimmed := strings.TrimSpace(value); trimmed != "" {
-			return trimmed
-		}
-	}
-	return ""
-}
-
-func dedupeNonEmpty(values []string) []string {
-	if len(values) == 0 {
-		return nil
-	}
-	seen := make(map[string]struct{}, len(values))
-	out := make([]string, 0, len(values))
-	for _, value := range values {
-		trimmed := strings.TrimSpace(value)
-		if trimmed == "" {
-			continue
-		}
-		if _, ok := seen[trimmed]; ok {
-			continue
-		}
-		seen[trimmed] = struct{}{}
-		out = append(out, trimmed)
-	}
-	return out
 }
 
 func normalizeMountPath(path string) string {

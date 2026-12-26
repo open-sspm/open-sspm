@@ -9,9 +9,9 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/labstack/echo/v5"
 	"github.com/open-sspm/open-sspm/internal/auth"
+	"github.com/open-sspm/open-sspm/internal/db"
 	"github.com/open-sspm/open-sspm/internal/db/gen"
 	"github.com/open-sspm/open-sspm/internal/http/authn"
 	"github.com/open-sspm/open-sspm/internal/http/events"
@@ -146,7 +146,7 @@ func (h *Handlers) HandleSettingsUsersCreate(c *echo.Context) error {
 		IsActive:     true,
 	})
 	if err != nil {
-		if isUniqueViolation(err) {
+		if db.IsUniqueViolation(err) {
 			return h.renderSettingsUsersPage(c, settingsUsersPageOptions{
 				openAdd: true,
 				addForm: form,
@@ -661,11 +661,6 @@ func (h *Handlers) buildSettingsUsersViewData(ctx context.Context, c *echo.Conte
 	}
 
 	return data, nil
-}
-
-func isUniqueViolation(err error) bool {
-	var pgErr *pgconn.PgError
-	return errors.As(err, &pgErr) && pgErr.Code == "23505"
 }
 
 func parseInt64(raw string) (int64, bool) {

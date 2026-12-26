@@ -16,15 +16,7 @@ func githubMemberAccountKind(member Member) string {
 		return registry.AccountKindHuman
 	}
 
-	signal := registry.ClassifyKindFromSignals(member.Login, member.DisplayName, member.Email)
-	switch signal {
-	case registry.AccountKindBot:
-		return registry.AccountKindBot
-	case registry.AccountKindService:
-		return registry.AccountKindService
-	default:
-		return registry.AccountKindHuman
-	}
+	return registry.ClassifyHumanOrNonHumanFromSignals(member.Login, member.DisplayName, member.Email)
 }
 
 func githubTeamExternalID(teamSlug string) string {

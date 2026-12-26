@@ -15,7 +15,9 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/open-sspm/open-sspm/internal/connectors/registry"
+	"github.com/open-sspm/open-sspm/internal/db"
 	"github.com/open-sspm/open-sspm/internal/db/gen"
+	"github.com/open-sspm/open-sspm/internal/timing"
 )
 
 const (
@@ -60,14 +62,7 @@ func NewLockManager(pool *pgxpool.Pool, cfg LockManagerConfig) (LockManager, err
 
 	instanceID := strings.TrimSpace(cfg.InstanceID)
 	if instanceID == "" {
-		if h := strings.TrimSpace(os.Getenv("HOSTNAME")); h != "" {
-			instanceID = h
-		} else if h, err := os.Hostname(); err == nil {
-			instanceID = strings.TrimSpace(h)
-		}
-	}
-	if instanceID == "" {
-		instanceID = "unknown"
+		instanceID = defaultInstanceHostname()
 	}
 
 	ttl := cfg.TTL
@@ -88,7 +83,7 @@ func NewLockManager(pool *pgxpool.Pool, cfg LockManagerConfig) (LockManager, err
 		return &leaseLockManager{
 			q:                gen.New(pool),
 			instanceID:       instanceID,
-			ttlSeconds:       durationSecondsCeil(ttl),
+			ttlSeconds:       timing.DurationSecondsCeil(ttl),
 			heartbeatEvery:   hbInterval,
 			heartbeatTimeout: hbTimeout,
 		}, nil
@@ -111,11 +106,16 @@ func normalizeScope(kind, name string) (string, string, error) {
 	return kind, name, nil
 }
 
-func durationSecondsCeil(d time.Duration) int64 {
-	if d <= 0 {
-		return 0
+func defaultInstanceHostname() string {
+	if h := strings.TrimSpace(os.Getenv("HOSTNAME")); h != "" {
+		return h
 	}
-	return int64((d + time.Second - 1) / time.Second)
+	if h, err := os.Hostname(); err == nil {
+		if trimmed := strings.TrimSpace(h); trimmed != "" {
+			return trimmed
+		}
+	}
+	return "unknown"
 }
 
 type leaseLockManager struct {
@@ -135,7 +135,7 @@ func (m *leaseLockManager) TryAcquire(ctx context.Context, scopeKind, scopeName 
 		return nil, false, errors.New("lock manager is not configured")
 	}
 
-	token := pgUUID(uuid.New())
+	token := db.UUIDFromGoogle(uuid.New())
 	_, err = m.q.TryAcquireSyncLockLease(ctx, gen.TryAcquireSyncLockLeaseParams{
 		ScopeKind:        scopeKind,
 		ScopeName:        scopeName,
@@ -166,7 +166,7 @@ func (m *leaseLockManager) Acquire(ctx context.Context, scopeKind, scopeName str
 		return nil, errors.New("lock manager is not configured")
 	}
 
-	token := pgUUID(uuid.New())
+	token := db.UUIDFromGoogle(uuid.New())
 
 	delay := 250 * time.Millisecond
 	maxDelay := 5 * time.Second
@@ -410,8 +410,4 @@ func (l *advisoryLock) Release(ctx context.Context) error {
 	})
 
 	return unlockErr
-}
-
-func pgUUID(id uuid.UUID) pgtype.UUID {
-	return pgtype.UUID{Bytes: id, Valid: true}
 }

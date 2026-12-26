@@ -92,7 +92,7 @@ func entityPolicyEvaluateResultFromMap(result map[string]any) (osspecv2.EntityPo
 	out := osspecv2.EntityPolicyEvaluateResult{
 		RiskLevel: strings.TrimSpace(stringFromAny(result["risk_level"])),
 	}
-	out.RiskScore, _ = intFromAny(result["risk_score"])
+	out.RiskScore, _ = IntFromAny(result["risk_score"])
 	signals, ok := result["signals"].([]any)
 	if !ok {
 		return out, nil
@@ -121,7 +121,7 @@ func stringFromAny(value any) string {
 	return fmt.Sprint(value)
 }
 
-func intFromAny(value any) (int, bool) {
+func IntFromAny(value any) (int, bool) {
 	switch v := value.(type) {
 	case int:
 		return v, true

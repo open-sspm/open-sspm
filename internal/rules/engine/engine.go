@@ -14,6 +14,7 @@ import (
 	"github.com/open-policy-agent/opa/v1/ast"
 	runtimev2 "github.com/open-sspm/open-sspm-spec/gen/go/opensspm/runtime/v2"
 	osspecv2 "github.com/open-sspm/open-sspm-spec/gen/go/opensspm/spec/v2"
+	"github.com/open-sspm/open-sspm/internal/db"
 	"github.com/open-sspm/open-sspm/internal/db/gen"
 	"github.com/open-sspm/open-sspm/internal/findings"
 	"github.com/open-sspm/open-sspm/internal/metrics"
@@ -216,28 +217,11 @@ func (e *Engine) evaluateRuleWithCache(ctx context.Context, ruleset gen.Ruleset,
 }
 
 func (e *Engine) evaluateRuleInternal(ctx context.Context, ruleset gen.Ruleset, rule gen.Rule, evalCtx Context, rc *runCache) (*Evaluation, error) {
+	rulesetKey := strings.TrimSpace(ruleset.Key)
+	ruleKey := strings.TrimSpace(rule.Key)
 	def, err := globalRuleEvalCache.getRule(rule.DefinitionJson)
 	if err != nil {
-		evMap := map[string]any{
-			"schema_version": 1,
-			"rule": map[string]any{
-				"ruleset_key": strings.TrimSpace(ruleset.Key),
-				"rule_key":    strings.TrimSpace(rule.Key),
-			},
-			"result": map[string]any{
-				"status":     "error",
-				"error_kind": "engine_error",
-			},
-			"error": "invalid definition_json",
-		}
-		return &Evaluation{
-			Status:              "error",
-			ErrorKind:           "engine_error",
-			EvidenceSummary:     "Invalid rule definition_json",
-			EvidenceJSON:        mustJSON(evMap),
-			evidenceMap:         evMap,
-			AffectedResourceIDs: []string{},
-		}, nil
+		return errorEvaluation(rulesetKey, ruleKey, "engine_error", "Invalid rule definition_json", nil, nil, "invalid definition_json"), nil
 	}
 
 	now := evalCtx.EvaluatedAt
@@ -338,82 +322,52 @@ func (e *Engine) evaluateRuleInternal(ctx context.Context, ruleset gen.Ruleset, 
 	if override != nil && len(override.Params) > 0 {
 		overrideParams, err = parseJSONObject(override.Params)
 		if err != nil {
-			evMap := map[string]any{
-				"schema_version": 1,
-				"rule": map[string]any{
-					"ruleset_key": strings.TrimSpace(ruleset.Key),
-					"rule_key":    strings.TrimSpace(rule.Key),
-				},
-				"check": checkSummary(def.Check),
-				"result": map[string]any{
-					"status":     "error",
-					"error_kind": "invalid_params",
-				},
-			}
-			return &Evaluation{
-				Status:              "error",
-				ErrorKind:           "invalid_params",
-				EvidenceSummary:     "Invalid override params",
-				EvidenceJSON:        mustJSON(evMap),
-				evidenceMap:         evMap,
-				AffectedResourceIDs: []string{},
-			}, nil
+			return errorEvaluation(rulesetKey, ruleKey, "invalid_params", "Invalid override params", def.Check, nil, ""), nil
 		}
 	}
 
 	effectiveParams := deepMerge(defaultParams, overrideParams)
 	if err := ValidateParamOverrides(defaultParams, overrideParams); err != nil {
-		evMap := map[string]any{
-			"schema_version": 1,
-			"rule": map[string]any{
-				"ruleset_key": strings.TrimSpace(ruleset.Key),
-				"rule_key":    strings.TrimSpace(rule.Key),
-			},
-			"check":  checkSummary(def.Check),
-			"params": effectiveParams,
-			"result": map[string]any{
-				"status":     "error",
-				"error_kind": "invalid_params",
-			},
-			"error": err.Error(),
-		}
-		return &Evaluation{
-			Status:              "error",
-			ErrorKind:           "invalid_params",
-			EvidenceSummary:     "Invalid parameters",
-			EvidenceJSON:        mustJSON(evMap),
-			evidenceMap:         evMap,
-			AffectedResourceIDs: []string{},
-		}, nil
+		return errorEvaluation(rulesetKey, ruleKey, "invalid_params", "Invalid parameters", def.Check, effectiveParams, err.Error()), nil
 	}
 
-	out, err := e.evalCheckWithCache(ctx, ruleset.DefinitionJson, strings.TrimSpace(ruleset.Key), strings.TrimSpace(rule.Key), def, effectiveParams, rc)
+	out, err := e.evalCheckWithCache(ctx, ruleset.DefinitionJson, rulesetKey, ruleKey, def, effectiveParams, rc)
 	if err != nil {
-		evMap := map[string]any{
-			"schema_version": 1,
-			"rule": map[string]any{
-				"ruleset_key": strings.TrimSpace(ruleset.Key),
-				"rule_key":    strings.TrimSpace(rule.Key),
-			},
-			"check":  checkSummary(def.Check),
-			"params": effectiveParams,
-			"result": map[string]any{
-				"status":     "error",
-				"error_kind": "engine_error",
-			},
-			"error": err.Error(),
-		}
-		return &Evaluation{
-			Status:              "error",
-			ErrorKind:           "engine_error",
-			EvidenceSummary:     "Engine error",
-			EvidenceJSON:        mustJSON(evMap),
-			evidenceMap:         evMap,
-			AffectedResourceIDs: []string{},
-		}, nil
+		return errorEvaluation(rulesetKey, ruleKey, "engine_error", "Engine error", def.Check, effectiveParams, err.Error()), nil
 	}
 
 	return out, nil
+}
+
+func errorEvaluation(rulesetKey, ruleKey, errorKind, summary string, check *osspecv2.Check, params map[string]any, errMsg string) *Evaluation {
+	evMap := map[string]any{
+		"schema_version": 1,
+		"rule": map[string]any{
+			"ruleset_key": rulesetKey,
+			"rule_key":    ruleKey,
+		},
+		"result": map[string]any{
+			"status":     "error",
+			"error_kind": errorKind,
+		},
+	}
+	if check != nil {
+		evMap["check"] = checkSummary(check)
+	}
+	if params != nil {
+		evMap["params"] = params
+	}
+	if errMsg != "" {
+		evMap["error"] = errMsg
+	}
+	return &Evaluation{
+		Status:              "error",
+		ErrorKind:           errorKind,
+		EvidenceSummary:     summary,
+		EvidenceJSON:        mustJSON(evMap),
+		evidenceMap:         evMap,
+		AffectedResourceIDs: []string{},
+	}
 }
 
 func writeEvaluationWithWriter(ctx context.Context, writer *findings.Writer, ruleset gen.Ruleset, rule gen.Rule, evalCtx Context, ev Evaluation) error {
@@ -491,7 +445,7 @@ func ruleFindingResult(ruleset gen.Ruleset, rule gen.Rule, evalCtx Context, ev E
 	}
 	if len(ev.evidenceMap) > 0 {
 		output["evidence"] = ev.evidenceMap
-	} else if evidence := findings.JSONObject(ev.EvidenceJSON); len(evidence) > 0 {
+	} else if evidence := db.JSONObject(ev.EvidenceJSON); len(evidence) > 0 {
 		output["evidence"] = evidence
 	}
 

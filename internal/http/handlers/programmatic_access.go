@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/labstack/echo/v5"
 	"github.com/open-sspm/open-sspm/internal/connectors/configstore"
+	"github.com/open-sspm/open-sspm/internal/connectors/registry"
 	"github.com/open-sspm/open-sspm/internal/db/gen"
 	"github.com/open-sspm/open-sspm/internal/evaluator"
 	"github.com/open-sspm/open-sspm/internal/http/querystate"
@@ -79,123 +80,62 @@ func (h *Handlers) HandleAppAssets(c *echo.Context) error {
 	var totalCount int64
 	var assets []gen.AppAsset
 
-	if len(activeSources) == 1 {
-		source := activeSources[0]
-		if page <= 1 {
-			g, gctx := errgroup.WithContext(ctx)
-			g.Go(func() error {
-				cnt, err := h.Q.CountAppAssetsBySourceAndQueryAndKind(gctx, gen.CountAppAssetsBySourceAndQueryAndKindParams{
-					SourceKind: source.SourceKind,
-					SourceName: source.SourceName,
-					AssetKind:  queryState.AssetKind,
-					Query:      queryState.Q,
-				})
-				if err != nil {
-					return err
-				}
-				totalCount = cnt
-				return nil
-			})
-			g.Go(func() error {
-				rows, err := h.Q.ListAppAssetsPageBySourceAndQueryAndKind(gctx, gen.ListAppAssetsPageBySourceAndQueryAndKindParams{
-					SourceKind: source.SourceKind,
-					SourceName: source.SourceName,
-					AssetKind:  queryState.AssetKind,
-					Query:      queryState.Q,
-					PageLimit:  int32(perPage),
-					PageOffset: 0,
-				})
-				if err != nil {
-					return err
-				}
-				assets = rows
-				return nil
-			})
-			if err := g.Wait(); err != nil {
-				return h.RenderError(c, err)
-			}
-			pagination = newPaginatedListState(totalCount, page, perPage)
-		} else {
-			totalCount, err = h.Q.CountAppAssetsBySourceAndQueryAndKind(ctx, gen.CountAppAssetsBySourceAndQueryAndKindParams{
-				SourceKind: source.SourceKind,
-				SourceName: source.SourceName,
-				AssetKind:  queryState.AssetKind,
-				Query:      queryState.Q,
-			})
-			if err != nil {
-				return h.RenderError(c, err)
-			}
-			pagination = newPaginatedListState(totalCount, page, perPage)
-			assets, err = h.Q.ListAppAssetsPageBySourceAndQueryAndKind(ctx, gen.ListAppAssetsPageBySourceAndQueryAndKindParams{
-				SourceKind: source.SourceKind,
-				SourceName: source.SourceName,
-				AssetKind:  queryState.AssetKind,
-				Query:      queryState.Q,
-				PageLimit:  int32(perPage),
-				PageOffset: int32(pagination.Offset()),
-			})
-			if err != nil {
-				return h.RenderError(c, err)
-			}
-		}
-	} else {
-		sourceKinds, sourceNames := programmaticConfiguredSourcePairs(activeSources)
-		if page <= 1 {
-			g, gctx := errgroup.WithContext(ctx)
-			g.Go(func() error {
-				cnt, err := h.Q.CountAppAssetsBySourcesAndQueryAndKind(gctx, gen.CountAppAssetsBySourcesAndQueryAndKindParams{
-					ConfiguredSourceKinds: sourceKinds,
-					ConfiguredSourceNames: sourceNames,
-					AssetKind:             queryState.AssetKind,
-					Query:                 queryState.Q,
-				})
-				if err != nil {
-					return err
-				}
-				totalCount = cnt
-				return nil
-			})
-			g.Go(func() error {
-				rows, err := h.Q.ListAppAssetsPageBySourcesAndQueryAndKind(gctx, gen.ListAppAssetsPageBySourcesAndQueryAndKindParams{
-					ConfiguredSourceKinds: sourceKinds,
-					ConfiguredSourceNames: sourceNames,
-					AssetKind:             queryState.AssetKind,
-					Query:                 queryState.Q,
-					PageLimit:             int32(perPage),
-					PageOffset:            0,
-				})
-				if err != nil {
-					return err
-				}
-				assets = rows
-				return nil
-			})
-			if err := g.Wait(); err != nil {
-				return h.RenderError(c, err)
-			}
-			pagination = newPaginatedListState(totalCount, page, perPage)
-		} else {
-			totalCount, err = h.Q.CountAppAssetsBySourcesAndQueryAndKind(ctx, gen.CountAppAssetsBySourcesAndQueryAndKindParams{
+	sourceKinds, sourceNames := programmaticConfiguredSourcePairs(activeSources)
+	if page <= 1 {
+		g, gctx := errgroup.WithContext(ctx)
+		g.Go(func() error {
+			cnt, err := h.Q.CountAppAssetsBySourcesAndQueryAndKind(gctx, gen.CountAppAssetsBySourcesAndQueryAndKindParams{
 				ConfiguredSourceKinds: sourceKinds,
 				ConfiguredSourceNames: sourceNames,
 				AssetKind:             queryState.AssetKind,
 				Query:                 queryState.Q,
 			})
 			if err != nil {
-				return h.RenderError(c, err)
+				return err
 			}
-			pagination = newPaginatedListState(totalCount, page, perPage)
-			assets, err = h.Q.ListAppAssetsPageBySourcesAndQueryAndKind(ctx, gen.ListAppAssetsPageBySourcesAndQueryAndKindParams{
+			totalCount = cnt
+			return nil
+		})
+		g.Go(func() error {
+			rows, err := h.Q.ListAppAssetsPageBySourcesAndQueryAndKind(gctx, gen.ListAppAssetsPageBySourcesAndQueryAndKindParams{
 				ConfiguredSourceKinds: sourceKinds,
 				ConfiguredSourceNames: sourceNames,
 				AssetKind:             queryState.AssetKind,
 				Query:                 queryState.Q,
 				PageLimit:             int32(perPage),
-				PageOffset:            int32(pagination.Offset()),
+				PageOffset:            0,
 			})
 			if err != nil {
-				return h.RenderError(c, err)
+				return err
 			}
+			assets = rows
+			return nil
+		})
+		if err := g.Wait(); err != nil {
+			return h.RenderError(c, err)
+		}
+		pagination = newPaginatedListState(totalCount, page, perPage)
+	} else {
+		totalCount, err = h.Q.CountAppAssetsBySourcesAndQueryAndKind(ctx, gen.CountAppAssetsBySourcesAndQueryAndKindParams{
+			ConfiguredSourceKinds: sourceKinds,
+			ConfiguredSourceNames: sourceNames,
+			AssetKind:             queryState.AssetKind,
+			Query:                 queryState.Q,
+		})
+		if err != nil {
+			return h.RenderError(c, err)
+		}
+		pagination = newPaginatedListState(totalCount, page, perPage)
+		assets, err = h.Q.ListAppAssetsPageBySourcesAndQueryAndKind(ctx, gen.ListAppAssetsPageBySourcesAndQueryAndKindParams{
+			ConfiguredSourceKinds: sourceKinds,
+			ConfiguredSourceNames: sourceNames,
+			AssetKind:             queryState.AssetKind,
+			Query:                 queryState.Q,
+			PageLimit:             int32(perPage),
+			PageOffset:            int32(pagination.Offset()),
+		})
+		if err != nil {
+			return h.RenderError(c, err)
 		}
 	}
 
@@ -1426,13 +1366,13 @@ func appAssetCredentialRef(asset gen.AppAsset) (string, string) {
 
 	switch NormalizeConnectorKind(asset.SourceKind) {
 	case configstore.KindEntra:
-		return "app_asset", appAssetRefExternalID(assetKind, externalID)
+		return "app_asset", registry.AppAssetRefExternalID(assetKind, externalID)
 	case configstore.KindGoogleWorkspace:
 		refKind := assetKind
 		if refKind == "" {
 			refKind = "app_asset"
 		}
-		return refKind, appAssetRefExternalID(assetKind, externalID)
+		return refKind, registry.AppAssetRefExternalID(assetKind, externalID)
 	default:
 		return "app_asset", externalID
 	}
@@ -1475,27 +1415,15 @@ func appAssetCredentialRefs(asset gen.AppAsset) []gen.ListCredentialArtifactsFor
 	switch NormalizeConnectorKind(sourceKind) {
 	case configstore.KindGoogleWorkspace:
 		if assetKind != "" {
-			addRef(assetKind, appAssetRefExternalID(assetKind, externalID))
+			addRef(assetKind, registry.AppAssetRefExternalID(assetKind, externalID))
 		}
-		addRef("app_asset", appAssetRefExternalID(assetKind, externalID))
+		addRef("app_asset", registry.AppAssetRefExternalID(assetKind, externalID))
 		addRef("app_asset", externalID)
 	default:
-		addRef("app_asset", appAssetRefExternalID(assetKind, externalID))
+		addRef("app_asset", registry.AppAssetRefExternalID(assetKind, externalID))
 		addRef("app_asset", externalID)
 	}
 	return refs
-}
-
-func appAssetRefExternalID(assetKind, externalID string) string {
-	assetKind = strings.TrimSpace(assetKind)
-	externalID = strings.TrimSpace(externalID)
-	if assetKind == "" {
-		return externalID
-	}
-	if externalID == "" {
-		return assetKind
-	}
-	return assetKind + ":" + externalID
 }
 
 func (h *Handlers) listCredentialArtifactsForAsset(ctx context.Context, asset gen.AppAsset) ([]gen.ListCredentialArtifactsForAssetRefRow, error) {

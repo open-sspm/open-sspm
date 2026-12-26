@@ -12,7 +12,9 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/open-sspm/open-sspm/internal/db"
 	"github.com/open-sspm/open-sspm/internal/db/gen"
+	"github.com/open-sspm/open-sspm/internal/timing"
 )
 
 const defaultEventEvaluationLease = 5 * time.Minute
@@ -114,7 +116,7 @@ func (p *EventQueueProcessor) ProcessQueued(ctx context.Context, limit int32) (E
 	}
 	rows, err := p.q.ClaimEventEvaluations(ctx, gen.ClaimEventEvaluationsParams{
 		ClaimedBy:    p.claimedBy,
-		LeaseSeconds: durationSecondsCeil(p.lease),
+		LeaseSeconds: timing.DurationSecondsCeil(p.lease),
 		LimitRows:    limit,
 	})
 	if err != nil {
@@ -127,7 +129,7 @@ func (p *EventQueueProcessor) ProcessQueued(ctx context.Context, limit int32) (E
 	claim := newEventEvaluationClaim(p.q, rows, p.claimedBy, p.lease)
 	processCtx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
-	stopHeartbeat := startEventEvaluationLeaseHeartbeat(processCtx, claim, eventEvaluationHeartbeatInterval(p.lease), func(err error) {
+	stopHeartbeat := timing.StartLeaseHeartbeat(processCtx, timing.LeaseHeartbeatInterval(p.lease, defaultEventEvaluationLease), claim.RenewActive, func(err error) {
 		cancel(err)
 	})
 	defer stopHeartbeat()
@@ -144,7 +146,7 @@ func (p *EventQueueProcessor) ProcessQueued(ctx context.Context, limit int32) (E
 		Ids:         eventIDs,
 	})
 	if err != nil {
-		if ctxErr := eventQueueContextError(processCtx); ctxErr != nil {
+		if ctxErr := timing.ContextCauseError(processCtx); ctxErr != nil {
 			return finishEventQueueLeaseStop(result, claim, ctxErr)
 		}
 		return result, fmt.Errorf("batch load events for evaluation: %w", err)
@@ -180,7 +182,7 @@ func (p *EventQueueProcessor) ProcessQueued(ctx context.Context, limit int32) (E
 		evaluated := make([]evaluatedRow, 0, len(rows))
 		allSignals := make([]EventSignal, 0, len(rows))
 		for _, row := range rows {
-			if err := eventQueueContextError(processCtx); err != nil {
+			if err := timing.ContextCauseError(processCtx); err != nil {
 				return finishEventQueueLeaseStop(result, claim, err)
 			}
 			ev, found := eventsByKey[makeEventEvalKey(row.EventReceivedAt, row.EventID)]
@@ -217,7 +219,7 @@ func (p *EventQueueProcessor) ProcessQueued(ctx context.Context, limit int32) (E
 		if len(allSignals) > 0 {
 			written, writeErr := batchSink.WriteEventSignals(processCtx, allSignals)
 			if writeErr != nil {
-				if ctxErr := eventQueueContextError(processCtx); ctxErr != nil {
+				if ctxErr := timing.ContextCauseError(processCtx); ctxErr != nil {
 					return finishEventQueueLeaseStop(result, claim, ctxErr)
 				}
 				slog.Warn("bulk event signal write failed, falling back to per-row writes", "signals", len(allSignals), "err", writeErr)
@@ -234,25 +236,12 @@ func (p *EventQueueProcessor) ProcessQueued(ctx context.Context, limit int32) (E
 		} else {
 			// Fall back to per-row writes to isolate any failing signal.
 			for _, item := range evaluated {
-				if err := eventQueueContextError(processCtx); err != nil {
+				if err := timing.ContextCauseError(processCtx); err != nil {
 					flushPartialProcessed(err)
 					return finishEventQueueLeaseStop(result, claim, err)
 				}
-				var (
-					rowFindings int
-					procErr     error
-				)
-				for _, sig := range item.signals {
-					written, err := p.signalSink.WriteEventSignal(processCtx, sig)
-					if err != nil {
-						procErr = fmt.Errorf("write event finding %s: %w", sig.Signal.ID, err)
-						break
-					}
-					if written {
-						rowFindings++
-					}
-				}
-				if err := eventQueueContextError(processCtx); err != nil {
+				rowFindings, procErr := p.writeSignalsPerRow(processCtx, item.signals)
+				if err := timing.ContextCauseError(processCtx); err != nil {
 					flushPartialProcessed(err)
 					return finishEventQueueLeaseStop(result, claim, err)
 				}
@@ -280,7 +269,7 @@ func (p *EventQueueProcessor) ProcessQueued(ctx context.Context, limit int32) (E
 		}
 	} else {
 		for _, row := range rows {
-			if err := eventQueueContextError(processCtx); err != nil {
+			if err := timing.ContextCauseError(processCtx); err != nil {
 				flushPartialProcessed(err)
 				return finishEventQueueLeaseStop(result, claim, err)
 			}
@@ -294,7 +283,7 @@ func (p *EventQueueProcessor) ProcessQueued(ctx context.Context, limit int32) (E
 			} else {
 				rowResult, procErr = p.processRowWithEvent(processCtx, row, ev)
 			}
-			if err := eventQueueContextError(processCtx); err != nil {
+			if err := timing.ContextCauseError(processCtx); err != nil {
 				flushPartialProcessed(err)
 				return finishEventQueueLeaseStop(result, claim, err)
 			}
@@ -323,7 +312,7 @@ func (p *EventQueueProcessor) ProcessQueued(ctx context.Context, limit int32) (E
 	if len(processedIDs) > 0 {
 		updated, err := claim.MarkProcessedBulk(processCtx, processedIDs)
 		if err != nil {
-			if ctxErr := eventQueueContextError(processCtx); ctxErr != nil {
+			if ctxErr := timing.ContextCauseError(processCtx); ctxErr != nil {
 				return finishEventQueueLeaseStop(result, claim, ctxErr)
 			}
 			return result, fmt.Errorf("mark event evaluations processed: %w", err)
@@ -389,7 +378,7 @@ func (c *eventEvaluationClaim) RenewActive(ctx context.Context) error {
 	renewed, err := c.q.RenewEventEvaluationLease(ctx, gen.RenewEventEvaluationLeaseParams{
 		Ids:          ids,
 		ClaimedBy:    c.claimedBy,
-		LeaseSeconds: durationSecondsCeil(c.lease),
+		LeaseSeconds: timing.DurationSecondsCeil(c.lease),
 	})
 	if err != nil {
 		return fmt.Errorf("renew event evaluation lease: %w", err)
@@ -460,67 +449,6 @@ func (c *eventEvaluationClaim) activeIDsLocked() []int64 {
 		ids = append(ids, id)
 	}
 	return ids
-}
-
-func startEventEvaluationLeaseHeartbeat(ctx context.Context, claim *eventEvaluationClaim, interval time.Duration, onLost func(error)) func() {
-	if claim == nil || interval <= 0 {
-		return func() {}
-	}
-	hbCtx, cancel := context.WithCancel(ctx)
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		ticker := time.NewTicker(interval)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-hbCtx.Done():
-				return
-			case <-ticker.C:
-			}
-			timeout := max(interval, time.Second)
-			renewCtx, renewCancel := context.WithTimeout(hbCtx, timeout)
-			err := claim.RenewActive(renewCtx)
-			renewCancel()
-			if hbCtx.Err() != nil {
-				return
-			}
-			if err != nil {
-				if onLost != nil {
-					onLost(err)
-				}
-				return
-			}
-		}
-	}()
-	return func() {
-		cancel()
-		<-done
-	}
-}
-
-func eventEvaluationHeartbeatInterval(lease time.Duration) time.Duration {
-	if lease <= 0 {
-		lease = defaultEventEvaluationLease
-	}
-	interval := lease / 2
-	if interval <= 0 {
-		interval = time.Second
-	}
-	if interval > time.Minute {
-		return time.Minute
-	}
-	return interval
-}
-
-func eventQueueContextError(ctx context.Context) error {
-	if err := ctx.Err(); err == nil {
-		return nil
-	}
-	if cause := context.Cause(ctx); cause != nil && !errors.Is(cause, context.Canceled) {
-		return cause
-	}
-	return ctx.Err()
 }
 
 func finishEventQueueLeaseStop(result EventQueueProcessResult, claim *eventEvaluationClaim, err error) (EventQueueProcessResult, error) {
@@ -594,16 +522,23 @@ func (p *EventQueueProcessor) processRowWithEvent(ctx context.Context, row gen.E
 	if len(signals) == 0 || p.signalSink == nil {
 		return rowResult, nil
 	}
+	written, err := p.writeSignalsPerRow(ctx, signals)
+	rowResult.Findings = written
+	return rowResult, err
+}
+
+func (p *EventQueueProcessor) writeSignalsPerRow(ctx context.Context, signals []EventSignal) (int, error) {
+	findings := 0
 	for _, sig := range signals {
 		written, err := p.signalSink.WriteEventSignal(ctx, sig)
 		if err != nil {
-			return rowResult, fmt.Errorf("write event finding %s: %w", sig.Signal.ID, err)
+			return findings, fmt.Errorf("write event finding %s: %w", sig.Signal.ID, err)
 		}
 		if written {
-			rowResult.Findings++
+			findings++
 		}
 	}
-	return rowResult, nil
+	return findings, nil
 }
 
 func eventInputFromEvalRow(event gen.ListEventsForEvaluationByKeysRow, evaluatedAt time.Time) EventInput {
@@ -624,7 +559,7 @@ func eventInputFromEvalRow(event gen.ListEventsForEvaluationByKeysRow, evaluated
 		TargetKind:       event.TargetKind,
 		TargetID:         event.TargetID,
 		TargetName:       event.TargetName,
-		OccurredAt:       timestamptzTime(event.OccurredAt),
+		OccurredAt:       db.TimeFromPG(event.OccurredAt),
 		EvaluatedAt:      evaluatedAt,
 	}
 }
@@ -648,27 +583,6 @@ func eventEvalEntityName(event gen.ListEventsForEvaluationByKeysRow) string {
 		return value
 	}
 	return strings.TrimSpace(event.EventType)
-}
-
-func timestamptzTime(value pgtype.Timestamptz) time.Time {
-	if !value.Valid {
-		return time.Time{}
-	}
-	return value.Time.UTC()
-}
-
-func durationSecondsCeil(d time.Duration) int64 {
-	if d <= 0 {
-		return 0
-	}
-	seconds := int64(d / time.Second)
-	if d%time.Second != 0 {
-		seconds++
-	}
-	if seconds < 1 {
-		return 1
-	}
-	return seconds
 }
 
 func truncateQueueError(err error) string {

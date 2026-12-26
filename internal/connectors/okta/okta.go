@@ -261,6 +261,49 @@ func (c *Client) listSystemLogEventsSince(ctx context.Context, since, stopAt tim
 	return out, nil
 }
 
+func collectOktaPages[In, Out any](items []In, resp *sdk.APIResponse, mapFn func(In) (Out, bool, error)) ([]Out, error) {
+	var out []Out
+	for {
+		for _, item := range items {
+			mapped, ok, err := mapFn(item)
+			if err != nil {
+				return nil, err
+			}
+			if ok {
+				out = append(out, mapped)
+			}
+		}
+		if resp == nil || !resp.HasNextPage() {
+			break
+		}
+		var next []In
+		var err error
+		resp, err = resp.Next(&next)
+		if err != nil {
+			return nil, formatOktaError(err, resp)
+		}
+		items = next
+	}
+	return out, nil
+}
+
+func appendRawOktaAppPages(out []App, resp *sdk.APIResponse) ([]App, error) {
+	for resp != nil && resp.HasNextPage() {
+		var nextRaw []json.RawMessage
+		var err error
+		resp, err = resp.Next(&nextRaw)
+		if err != nil {
+			return nil, formatOktaError(err, resp)
+		}
+		page, mapErr := mapOktaAppsFromRaw(nextRaw)
+		if mapErr != nil {
+			return nil, mapErr
+		}
+		out = append(out, page...)
+	}
+	return out, nil
+}
+
 func (c *Client) ListUsers(ctx context.Context) ([]User, error) {
 	if err := c.ensureClient(); err != nil {
 		return nil, err
@@ -274,26 +317,10 @@ func (c *Client) ListUsers(ctx context.Context) ([]User, error) {
 	if err != nil {
 		return nil, formatOktaError(err, resp)
 	}
-	var out []User
-	for {
-		for _, u := range users {
-			mapped, err := mapOktaUser(u)
-			if err != nil {
-				return nil, err
-			}
-			out = append(out, mapped)
-		}
-		if resp == nil || !resp.HasNextPage() {
-			break
-		}
-		var next []sdk.User
-		resp, err = resp.Next(&next)
-		if err != nil {
-			return nil, formatOktaError(err, resp)
-		}
-		users = next
-	}
-	return out, nil
+	return collectOktaPages(users, resp, func(u sdk.User) (User, bool, error) {
+		mapped, err := mapOktaUser(u)
+		return mapped, true, err
+	})
 }
 
 func (c *Client) ListGroups(ctx context.Context) ([]Group, error) {
@@ -306,26 +333,10 @@ func (c *Client) ListGroups(ctx context.Context) ([]Group, error) {
 	if err != nil {
 		return nil, formatOktaError(err, resp)
 	}
-	var out []Group
-	for {
-		for _, g := range groups {
-			mapped, err := mapOktaGroup(g)
-			if err != nil {
-				return nil, err
-			}
-			out = append(out, mapped)
-		}
-		if resp == nil || !resp.HasNextPage() {
-			break
-		}
-		var next []sdk.Group
-		resp, err = resp.Next(&next)
-		if err != nil {
-			return nil, formatOktaError(err, resp)
-		}
-		groups = next
-	}
-	return out, nil
+	return collectOktaPages(groups, resp, func(g sdk.Group) (Group, bool, error) {
+		mapped, err := mapOktaGroup(g)
+		return mapped, true, err
+	})
 }
 
 func (c *Client) ListGroupUserIDs(ctx context.Context, groupID string) ([]string, error) {
@@ -343,26 +354,10 @@ func (c *Client) ListGroupUserIDs(ctx context.Context, groupID string) ([]string
 	if err != nil {
 		return nil, formatOktaError(err, resp)
 	}
-	var out []string
-	for {
-		for _, u := range users {
-			id := strings.TrimSpace(u.GetId())
-			if id == "" {
-				continue
-			}
-			out = append(out, id)
-		}
-		if resp == nil || !resp.HasNextPage() {
-			break
-		}
-		var next []sdk.User
-		resp, err = resp.Next(&next)
-		if err != nil {
-			return nil, formatOktaError(err, resp)
-		}
-		users = next
-	}
-	return out, nil
+	return collectOktaPages(users, resp, func(u sdk.User) (string, bool, error) {
+		id := strings.TrimSpace(u.GetId())
+		return id, id != "", nil
+	})
 }
 
 func (c *Client) ListApps(ctx context.Context) ([]App, error) {
@@ -384,21 +379,7 @@ func (c *Client) ListApps(ctx context.Context) ([]App, error) {
 		}
 		out = append(out, mapped)
 	}
-
-	for resp != nil && resp.HasNextPage() {
-		var nextRaw []json.RawMessage
-		resp, err = resp.Next(&nextRaw)
-		if err != nil {
-			return nil, formatOktaError(err, resp)
-		}
-		page, mapErr := mapOktaAppsFromRaw(nextRaw)
-		if mapErr != nil {
-			return nil, mapErr
-		}
-		out = append(out, page...)
-	}
-
-	return out, nil
+	return appendRawOktaAppPages(out, resp)
 }
 
 func (c *Client) ListApplicationAccounts(ctx context.Context, appID string) ([]AppAccountAssignment, error) {
@@ -416,26 +397,10 @@ func (c *Client) ListApplicationAccounts(ctx context.Context, appID string) ([]A
 	if err != nil {
 		return nil, formatOktaError(err, resp)
 	}
-	var out []AppAccountAssignment
-	for {
-		for _, u := range users {
-			mapped, err := mapOktaAppAccountAssignment(u)
-			if err != nil {
-				return nil, err
-			}
-			out = append(out, mapped)
-		}
-		if resp == nil || !resp.HasNextPage() {
-			break
-		}
-		var next []sdk.AppUser
-		resp, err = resp.Next(&next)
-		if err != nil {
-			return nil, formatOktaError(err, resp)
-		}
-		users = next
-	}
-	return out, nil
+	return collectOktaPages(users, resp, func(u sdk.AppUser) (AppAccountAssignment, bool, error) {
+		mapped, err := mapOktaAppAccountAssignment(u)
+		return mapped, true, err
+	})
 }
 
 func (c *Client) ListApplicationGroupAssignments(ctx context.Context, appID string) ([]AppGroupAssignment, error) {
@@ -447,26 +412,10 @@ func (c *Client) ListApplicationGroupAssignments(ctx context.Context, appID stri
 	if err != nil {
 		return nil, formatOktaError(err, resp)
 	}
-	var out []AppGroupAssignment
-	for {
-		for _, assignment := range assignments {
-			mapped, err := mapOktaAppGroupAssignment(appID, assignment)
-			if err != nil {
-				return nil, err
-			}
-			out = append(out, mapped)
-		}
-		if resp == nil || !resp.HasNextPage() {
-			break
-		}
-		var next []sdk.ApplicationGroupAssignment
-		resp, err = resp.Next(&next)
-		if err != nil {
-			return nil, formatOktaError(err, resp)
-		}
-		assignments = next
-	}
-	return out, nil
+	return collectOktaPages(assignments, resp, func(a sdk.ApplicationGroupAssignment) (AppGroupAssignment, bool, error) {
+		mapped, err := mapOktaAppGroupAssignment(appID, a)
+		return mapped, true, err
+	})
 }
 
 func mapSystemLogEvent(event sdk.LogEvent) (SystemLogEvent, error) {
@@ -474,72 +423,7 @@ func mapSystemLogEvent(event sdk.LogEvent) (SystemLogEvent, error) {
 	if err != nil {
 		return SystemLogEvent{}, err
 	}
-
-	published := time.Time{}
-	if event.Published != nil {
-		published = event.Published.UTC()
-	}
-	eventType := strings.TrimSpace(event.GetEventType())
-	eventID := strings.TrimSpace(event.GetUuid())
-
-	actor := event.GetActor()
-	actorID := strings.TrimSpace(actor.GetId())
-	actorEmail := strings.TrimSpace(actor.GetAlternateId())
-	actorName := strings.TrimSpace(actor.GetDisplayName())
-	outcome := event.GetOutcome()
-
-	var appID string
-	var appName string
-	var appDomain string
-	for _, target := range event.Target {
-		targetType := strings.ToLower(strings.TrimSpace(target.GetType()))
-		if !strings.Contains(targetType, "app") {
-			continue
-		}
-		if appID == "" {
-			appID = strings.TrimSpace(target.GetId())
-		}
-		if appName == "" {
-			appName = strings.TrimSpace(target.GetDisplayName())
-		}
-		if appDomain == "" {
-			appDomain = strings.TrimSpace(target.GetAlternateId())
-		}
-		if details := target.GetDetailEntry(); details != nil {
-			if appID == "" {
-				appID = strings.TrimSpace(getStringValue(details["appId"]))
-			}
-			if appName == "" {
-				appName = strings.TrimSpace(getStringValue(details["appName"]))
-			}
-			if appDomain == "" {
-				appDomain = strings.TrimSpace(getStringValue(details["domain"]))
-			}
-		}
-	}
-
-	debugContext := event.GetDebugContext()
-	scopes := extractSystemLogScopes(debugContext.GetDebugData())
-
-	if eventID == "" {
-		eventID = fallbackSystemLogEventID(eventType, published, appID, actorID)
-	}
-
-	return SystemLogEvent{
-		ID:            eventID,
-		EventType:     eventType,
-		Published:     published,
-		OutcomeResult: strings.TrimSpace(outcome.GetResult()),
-		OutcomeReason: strings.TrimSpace(outcome.GetReason()),
-		AppID:         appID,
-		AppName:       appName,
-		AppDomain:     appDomain,
-		ActorID:       actorID,
-		ActorEmail:    actorEmail,
-		ActorName:     actorName,
-		GrantedScopes: scopes,
-		RawJSON:       raw,
-	}, nil
+	return MapSystemLogEventJSON(raw)
 }
 
 func appTargetFromRawSystemLogTargets(targets []rawSystemLogTarget) (string, string, string) {
@@ -832,21 +716,7 @@ func listAppsFromRaw(resp *sdk.APIResponse, err error) ([]App, error) {
 	if mapErr != nil {
 		return nil, mapErr
 	}
-
-	for resp != nil && resp.HasNextPage() {
-		var nextRaw []json.RawMessage
-		resp, err = resp.Next(&nextRaw)
-		if err != nil {
-			return nil, formatOktaError(err, resp)
-		}
-		page, mapErr := mapOktaAppsFromRaw(nextRaw)
-		if mapErr != nil {
-			return nil, mapErr
-		}
-		out = append(out, page...)
-	}
-
-	return out, nil
+	return appendRawOktaAppPages(out, resp)
 }
 
 func mapOktaAppsFromRaw(rawItems []json.RawMessage) ([]App, error) {
@@ -886,23 +756,18 @@ func formatOktaError(err error, resp *sdk.APIResponse) error {
 		}
 
 		if model := apiErr.Model(); model != nil {
+			summary := ""
 			switch v := model.(type) {
 			case sdk.Error:
-				summary := strings.TrimSpace(v.GetErrorSummary())
-				if summary != "" {
-					if status != "" {
-						return fmt.Errorf("okta api error: %s: %s", status, summary)
-					}
-					return fmt.Errorf("okta api error: %s", summary)
-				}
+				summary = strings.TrimSpace(v.GetErrorSummary())
 			case *sdk.Error:
-				summary := strings.TrimSpace(v.GetErrorSummary())
-				if summary != "" {
-					if status != "" {
-						return fmt.Errorf("okta api error: %s: %s", status, summary)
-					}
-					return fmt.Errorf("okta api error: %s", summary)
+				summary = strings.TrimSpace(v.GetErrorSummary())
+			}
+			if summary != "" {
+				if status != "" {
+					return fmt.Errorf("okta api error: %s: %s", status, summary)
 				}
+				return fmt.Errorf("okta api error: %s", summary)
 			}
 		}
 		body := strings.TrimSpace(string(apiErr.Body()))

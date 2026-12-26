@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -139,7 +140,7 @@ func (r *workerHostRun) Go(component string, critical bool, fn func(context.Cont
 	if r == nil || fn == nil {
 		return
 	}
-	component = stringsTrimDefault(component, "worker")
+	component = cmp.Or(strings.TrimSpace(component), "worker")
 	r.wg.Go(func() {
 		err := fn(r.ctx)
 		if err == nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || r.ctx.Err() != nil {
@@ -213,12 +214,4 @@ func shutdownMetricsServer(server *http.Server) {
 	if err := server.Shutdown(shutdownCtx); err != nil {
 		slog.Warn("metrics server shutdown failed", "err", err)
 	}
-}
-
-func stringsTrimDefault(value, fallback string) string {
-	value = strings.TrimSpace(value)
-	if value == "" {
-		return fallback
-	}
-	return value
 }

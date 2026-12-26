@@ -161,7 +161,7 @@ func (s *resolverStub) authoritativeIdentityIDs(kinds, names []string) map[int64
 }
 
 func (s *resolverStub) ResolveIdentityByPrimaryEmail(_ context.Context, p gen.ResolveIdentityByPrimaryEmailParams) (gen.ResolveIdentityByPrimaryEmailRow, error) {
-	target := normalizeTestEmail(p.PrimaryEmail)
+	target := NormalizeEmail(p.PrimaryEmail)
 	if target == "" {
 		return gen.ResolveIdentityByPrimaryEmailRow{}, pgx.ErrNoRows
 	}
@@ -170,7 +170,7 @@ func (s *resolverStub) ResolveIdentityByPrimaryEmail(_ context.Context, p gen.Re
 	var candidates []gen.Identity
 	anyAuth := false
 	for _, id := range s.identities {
-		if normalizeTestEmail(id.PrimaryEmail) != target || !isConfirmedTestIdentity(id) {
+		if NormalizeEmail(id.PrimaryEmail) != target || !isConfirmedTestIdentity(id) {
 			continue
 		}
 		candidates = append(candidates, id)
@@ -192,13 +192,13 @@ func (s *resolverStub) ResolveIdentityByPrimaryEmail(_ context.Context, p gen.Re
 }
 
 func (s *resolverStub) CountIdentitiesByPrimaryEmail(_ context.Context, email string) (int64, error) {
-	target := normalizeTestEmail(email)
+	target := NormalizeEmail(email)
 	if target == "" {
 		return 0, nil
 	}
 	var count int64
 	for _, id := range s.identities {
-		if normalizeTestEmail(id.PrimaryEmail) == target && isActiveIdentityState(id.ResolutionState) {
+		if NormalizeEmail(id.PrimaryEmail) == target && isActiveIdentityState(id.ResolutionState) {
 			count++
 		}
 	}
@@ -206,14 +206,14 @@ func (s *resolverStub) CountIdentitiesByPrimaryEmail(_ context.Context, email st
 }
 
 func (s *resolverStub) ListIdentityCandidatesByPrimaryEmail(_ context.Context, p gen.ListIdentityCandidatesByPrimaryEmailParams) ([]gen.ListIdentityCandidatesByPrimaryEmailRow, error) {
-	target := normalizeTestEmail(p.PrimaryEmail)
+	target := NormalizeEmail(p.PrimaryEmail)
 	if target == "" {
 		return nil, nil
 	}
 	authByIdentity := s.authoritativeIdentityIDs(p.ConfiguredSourceKinds, p.ConfiguredSourceNames)
 	var rows []gen.ListIdentityCandidatesByPrimaryEmailRow
 	for _, id := range s.identities {
-		if normalizeTestEmail(id.PrimaryEmail) != target || !isActiveIdentityState(id.ResolutionState) {
+		if NormalizeEmail(id.PrimaryEmail) != target || !isActiveIdentityState(id.ResolutionState) {
 			continue
 		}
 		_, isAuth := authByIdentity[id.ID]
@@ -236,12 +236,12 @@ func (s *resolverStub) ListIdentityCandidatesByPrimaryEmail(_ context.Context, p
 func (s *resolverStub) CreateIdentity(_ context.Context, p gen.CreateIdentityParams) (gen.Identity, error) {
 	row := gen.Identity{
 		ID:              s.allocID(),
-		Kind:            firstNonEmpty(strings.TrimSpace(p.Kind), "unknown"),
+		Kind:            cmp.Or(strings.TrimSpace(p.Kind), "unknown"),
 		DisplayName:     strings.TrimSpace(p.DisplayName),
-		PrimaryEmail:    normalizeTestEmail(p.PrimaryEmail),
-		ResolutionState: firstNonEmpty(strings.TrimSpace(p.ResolutionState), "confirmed"),
+		PrimaryEmail:    NormalizeEmail(p.PrimaryEmail),
+		ResolutionState: cmp.Or(strings.TrimSpace(p.ResolutionState), "confirmed"),
 	}
-	row.IdentityKind = firstNonEmpty(strings.TrimSpace(p.IdentityKind), row.Kind)
+	row.IdentityKind = cmp.Or(strings.TrimSpace(p.IdentityKind), row.Kind)
 	s.identities[row.ID] = row
 	return row, nil
 }
@@ -343,7 +343,7 @@ func (s *resolverStub) ListIdentityEmails(_ context.Context, identityID int64) (
 }
 
 func (s *resolverStub) UpsertIdentityEmail(_ context.Context, p gen.UpsertIdentityEmailParams) (gen.IdentityEmail, error) {
-	normalized := normalizeTestEmail(p.NormalizedEmail)
+	normalized := NormalizeEmail(p.NormalizedEmail)
 	for i, row := range s.identityEmails[p.IdentityID] {
 		if row.NormalizedEmail == normalized && row.LifecycleState == "active" {
 			row.Email = p.Email
@@ -358,7 +358,7 @@ func (s *resolverStub) UpsertIdentityEmail(_ context.Context, p gen.UpsertIdenti
 	row := gen.IdentityEmail{
 		ID: s.allocID(), IdentityID: p.IdentityID, Email: p.Email, NormalizedEmail: normalized,
 		EmailKind: p.EmailKind, VerificationState: p.VerificationState,
-		LifecycleState: firstNonEmpty(p.LifecycleState, "active"), IsPrimary: p.IsPrimary,
+		LifecycleState: cmp.Or(p.LifecycleState, "active"), IsPrimary: p.IsPrimary,
 		SourceKind: p.SourceKind, SourceName: p.SourceName, SourceAccountID: p.SourceAccountID,
 	}
 	s.identityEmails[p.IdentityID] = append(s.identityEmails[p.IdentityID], row)
@@ -400,7 +400,7 @@ func (s *resolverStub) UpsertIdentityAnchor(_ context.Context, p gen.UpsertIdent
 		ID: s.allocID(), IdentityID: p.IdentityID, AnchorKind: p.AnchorKind, Issuer: p.Issuer,
 		AnchorValue: p.AnchorValue, NormalizedAnchorValue: normalized,
 		SourceKind: p.SourceKind, SourceName: p.SourceName, SourceAccountID: p.SourceAccountID,
-		TrustLevel: p.TrustLevel, LifecycleState: firstNonEmpty(p.LifecycleState, "active"),
+		TrustLevel: p.TrustLevel, LifecycleState: cmp.Or(p.LifecycleState, "active"),
 	}
 	s.identityAnchors = append(s.identityAnchors, row)
 	return row, nil
@@ -523,8 +523,8 @@ func (s *resolverStub) UpsertIdentityAnchorsBulk(ctx context.Context, p gen.Upse
 			SourceKind:            pgtype.Text{String: sourceKind, Valid: sourceKind != ""},
 			SourceName:            pgtype.Text{String: sourceName, Valid: sourceName != ""},
 			SourceAccountID:       pgtype.Int8{Int64: p.SourceAccountIds[i], Valid: p.SourceAccountIds[i] > 0},
-			TrustLevel:            firstNonEmpty(strings.TrimSpace(p.TrustLevels[i]), "source_observed"),
-			LifecycleState:        firstNonEmpty(strings.TrimSpace(p.LifecycleStates[i]), "active"),
+			TrustLevel:            cmp.Or(strings.TrimSpace(p.TrustLevels[i]), "source_observed"),
+			LifecycleState:        cmp.Or(strings.TrimSpace(p.LifecycleStates[i]), "active"),
 		})
 		if err != nil {
 			return affected, err
@@ -572,7 +572,7 @@ func (s *resolverStub) UpdateIdentityAttributesBulk(_ context.Context, p gen.Upd
 		if v := strings.TrimSpace(p.DisplayNames[i]); v != "" {
 			updated.DisplayName = v
 		}
-		if v := normalizeTestEmail(p.PrimaryEmails[i]); v != "" {
+		if v := NormalizeEmail(p.PrimaryEmails[i]); v != "" {
 			updated.PrimaryEmail = v
 		}
 		if v := strings.TrimSpace(p.Kinds[i]); v != "" {
@@ -652,19 +652,8 @@ func (s *resolverStub) MarkIdentityMergeEventApplied(_ context.Context, id int64
 	return gen.IdentityMergeEvent{ID: id, Status: "applied"}, nil
 }
 
-func firstNonEmpty(value, fallback string) string {
-	if value != "" {
-		return value
-	}
-	return fallback
-}
-
 func isActiveAccount(a gen.Account) bool {
 	return !a.ExpiredAt.Valid && a.LastObservedRunID.Valid
-}
-
-func normalizeTestEmail(email string) string {
-	return strings.ToLower(strings.TrimSpace(email))
 }
 
 func isConfirmedTestIdentity(id gen.Identity) bool {

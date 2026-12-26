@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/labstack/echo/v5"
+	"github.com/open-sspm/open-sspm/internal/db"
 	"github.com/open-sspm/open-sspm/internal/db/gen"
 	"github.com/open-sspm/open-sspm/internal/http/authn"
 	"github.com/open-sspm/open-sspm/internal/http/events"
@@ -203,8 +204,8 @@ func (h *Handlers) HandleIdentityResolutionCandidateAccept(c *echo.Context) erro
 	}
 	if err := qtx.AcceptIdentityMatchCandidate(ctx, gen.AcceptIdentityMatchCandidateParams{
 		ID:         candidate.ID,
-		ReviewedBy: nullableText(reviewedBy),
-		ReviewNote: nullableText(reviewNote),
+		ReviewedBy: db.NullableText(reviewedBy),
+		ReviewNote: db.NullableText(reviewNote),
 	}); err != nil {
 		return h.RenderError(c, err)
 	}
@@ -267,7 +268,7 @@ func (h *Handlers) applyProvisionalIdentityMerge(ctx context.Context, qtx *gen.Q
 		TargetIdentityID: targetIdentityID,
 		Status:           "pending",
 		Reason:           "manual_review",
-		ReviewedBy:       nullableText(reviewedBy),
+		ReviewedBy:       db.NullableText(reviewedBy),
 		Metadata:         metadata,
 	})
 	if err != nil {
@@ -276,21 +277,21 @@ func (h *Handlers) applyProvisionalIdentityMerge(ctx context.Context, qtx *gen.Q
 	if err := qtx.MoveIdentityAccountsToIdentity(ctx, gen.MoveIdentityAccountsToIdentityParams{
 		TargetIdentityID: targetIdentityID,
 		LinkReason:       "manual_merge",
-		ReviewedBy:       nullableText(reviewedBy),
+		ReviewedBy:       db.NullableText(reviewedBy),
 		SourceIdentityID: sourceIdentityID,
 	}); err != nil {
 		return err
 	}
 	if err := qtx.MoveIdentityEmailsToIdentity(ctx, gen.MoveIdentityEmailsToIdentityParams{
 		TargetIdentityID: targetIdentityID,
-		ReviewedBy:       nullableText(reviewedBy),
+		ReviewedBy:       db.NullableText(reviewedBy),
 		SourceIdentityID: sourceIdentityID,
 	}); err != nil {
 		return err
 	}
 	if err := qtx.MoveIdentityAnchorsToIdentity(ctx, gen.MoveIdentityAnchorsToIdentityParams{
 		TargetIdentityID: targetIdentityID,
-		ReviewedBy:       nullableText(reviewedBy),
+		ReviewedBy:       db.NullableText(reviewedBy),
 		SourceIdentityID: sourceIdentityID,
 	}); err != nil {
 		return err
@@ -352,8 +353,8 @@ func (h *Handlers) HandleIdentityResolutionCandidateReject(c *echo.Context) erro
 	reviewNote := identityResolutionReviewNote(c)
 	if err := qtx.RejectIdentityMatchCandidate(ctx, gen.RejectIdentityMatchCandidateParams{
 		ID:         candidateID,
-		ReviewedBy: nullableText(reviewedBy),
-		ReviewNote: nullableText(reviewNote),
+		ReviewedBy: db.NullableText(reviewedBy),
+		ReviewNote: db.NullableText(reviewNote),
 	}); err != nil {
 		return h.RenderError(c, err)
 	}
@@ -485,8 +486,8 @@ func (h *Handlers) handleIdentityResolutionCandidateMarkServiceLike(c *echo.Cont
 	}
 	if err := qtx.RejectPendingIdentityMatchCandidatesForAccount(ctx, gen.RejectPendingIdentityMatchCandidatesForAccountParams{
 		AccountID:  candidate.AccountID,
-		ReviewedBy: nullableText(reviewedBy),
-		ReviewNote: nullableText(reviewNote),
+		ReviewedBy: db.NullableText(reviewedBy),
+		ReviewNote: db.NullableText(reviewNote),
 	}); err != nil {
 		return h.RenderError(c, err)
 	}
@@ -789,9 +790,4 @@ func fallbackNonEmpty(values ...string) string {
 		}
 	}
 	return ""
-}
-
-func nullableText(value string) pgtype.Text {
-	value = strings.TrimSpace(value)
-	return pgtype.Text{String: value, Valid: value != ""}
 }

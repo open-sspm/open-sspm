@@ -200,7 +200,7 @@ func buildVaultAccountRows(entities []Entity, groups []Group, authRoles []AuthRo
 		if entity.Disabled {
 			status = "disabled"
 		}
-		displayName := firstNonEmptyString(entity.Name, entityID)
+		displayName := registry.FirstNonEmptyTrimmed(entity.Name, entityID)
 		row := vaultAccountUpsertRow{
 			ExternalID:     "entity:" + entityID,
 			Email:          bestEntityEmail(entity),
@@ -216,7 +216,7 @@ func buildVaultAccountRows(entities []Entity, groups []Group, authRoles []AuthRo
 		groupID := strings.TrimSpace(group.ID)
 		groupExternalID := vaultGroupExternalID(groupID)
 		if groupExternalID != "" {
-			displayName := firstNonEmptyString(group.Name, groupID, groupExternalID)
+			displayName := registry.FirstNonEmptyTrimmed(group.Name, groupID, groupExternalID)
 			byExternalID[groupExternalID] = vaultAccountUpsertRow{
 				ExternalID:     groupExternalID,
 				DisplayName:    displayName,
@@ -256,7 +256,7 @@ func buildVaultAccountRows(entities []Entity, groups []Group, authRoles []AuthRo
 		}
 		row := vaultAccountUpsertRow{
 			ExternalID:     externalID,
-			DisplayName:    firstNonEmptyString(role.Name, externalID),
+			DisplayName:    registry.FirstNonEmptyTrimmed(role.Name, externalID),
 			AccountKind:    registry.AccountKindService,
 			EntityCategory: registry.EntityCategoryAuthRole,
 			RawJSON:        registry.WithEntityCategory(withAccountStatus(role.RawJSON, "active"), registry.EntityCategoryAuthRole),
@@ -316,12 +316,12 @@ func buildVaultEntitlementRows(entities []Entity, groups []Group, authRoles []Au
 
 	for _, group := range groups {
 		groupID := strings.TrimSpace(group.ID)
-		groupRef := firstNonEmptyString(group.Name, groupID)
+		groupRef := registry.FirstNonEmptyTrimmed(group.Name, groupID)
 		if groupRef == "" {
 			continue
 		}
 		groupResource := "vault_group:" + groupRef
-		memberEntityIDs := dedupeStringSlice(group.MemberEntityIDs)
+		memberEntityIDs := registry.DistinctNonEmptyStrings(group.MemberEntityIDs)
 		for _, memberID := range memberEntityIDs {
 			add(vaultEntitlementUpsertRow{
 				AccountExternalID: "entity:" + memberID,
@@ -334,7 +334,7 @@ func buildVaultEntitlementRows(entities []Entity, groups []Group, authRoles []Au
 					"member_id":  memberID,
 				}),
 			})
-			for _, policy := range dedupeStringSlice(group.Policies) {
+			for _, policy := range registry.DistinctNonEmptyStrings(group.Policies) {
 				add(vaultEntitlementUpsertRow{
 					AccountExternalID: "entity:" + memberID,
 					Kind:              "vault_group_policy",
@@ -356,7 +356,7 @@ func buildVaultEntitlementRows(entities []Entity, groups []Group, authRoles []Au
 		if externalID == "" {
 			continue
 		}
-		for _, policy := range dedupeStringSlice(role.Policies) {
+		for _, policy := range registry.DistinctNonEmptyStrings(role.Policies) {
 			add(vaultEntitlementUpsertRow{
 				AccountExternalID: externalID,
 				Kind:              "vault_auth_role_policy",
@@ -406,8 +406,8 @@ func buildVaultAssetRows(authMounts []AuthMount, secretsMounts []SecretsMount, a
 		add(vaultAssetUpsertRow{
 			AssetKind:   "vault_auth_mount",
 			ExternalID:  mount.Path,
-			DisplayName: firstNonEmptyString(mount.Description, mount.Path),
-			Status:      firstNonEmptyString(mount.Type, "active"),
+			DisplayName: registry.FirstNonEmptyTrimmed(mount.Description, mount.Path),
+			Status:      registry.FirstNonEmptyTrimmed(mount.Type, "active"),
 			RawJSON:     mount.RawJSON,
 		})
 	}
@@ -416,8 +416,8 @@ func buildVaultAssetRows(authMounts []AuthMount, secretsMounts []SecretsMount, a
 		add(vaultAssetUpsertRow{
 			AssetKind:   "vault_secrets_mount",
 			ExternalID:  mount.Path,
-			DisplayName: firstNonEmptyString(mount.Description, mount.Path),
-			Status:      firstNonEmptyString(mount.Type, "active"),
+			DisplayName: registry.FirstNonEmptyTrimmed(mount.Description, mount.Path),
+			Status:      registry.FirstNonEmptyTrimmed(mount.Type, "active"),
 			RawJSON:     mount.RawJSON,
 		})
 	}
@@ -431,8 +431,8 @@ func buildVaultAssetRows(authMounts []AuthMount, secretsMounts []SecretsMount, a
 			AssetKind:        "vault_auth_role",
 			ExternalID:       externalID,
 			ParentExternalID: strings.TrimSpace(role.MountPath),
-			DisplayName:      firstNonEmptyString(role.Name, externalID),
-			Status:           firstNonEmptyString(role.AuthType, "active"),
+			DisplayName:      registry.FirstNonEmptyTrimmed(role.Name, externalID),
+			Status:           registry.FirstNonEmptyTrimmed(role.AuthType, "active"),
 			RawJSON:          role.RawJSON,
 		})
 	}
@@ -648,35 +648,6 @@ func normalizeEmail(raw string) string {
 		return ""
 	}
 	return email
-}
-
-func dedupeStringSlice(values []string) []string {
-	if len(values) == 0 {
-		return nil
-	}
-	seen := make(map[string]struct{}, len(values))
-	out := make([]string, 0, len(values))
-	for _, value := range values {
-		trimmed := strings.TrimSpace(value)
-		if trimmed == "" {
-			continue
-		}
-		if _, ok := seen[trimmed]; ok {
-			continue
-		}
-		seen[trimmed] = struct{}{}
-		out = append(out, trimmed)
-	}
-	return out
-}
-
-func firstNonEmptyString(values ...string) string {
-	for _, value := range values {
-		if trimmed := strings.TrimSpace(value); trimmed != "" {
-			return trimmed
-		}
-	}
-	return ""
 }
 
 func withAccountStatus(raw []byte, status string) []byte {

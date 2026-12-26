@@ -6,15 +6,13 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
-	"math"
-	"math/big"
-	"strconv"
 	"strings"
 	"sync"
 
 	"github.com/open-policy-agent/opa/v1/ast"
 	"github.com/open-policy-agent/opa/v1/rego"
 	osspecv2 "github.com/open-sspm/open-sspm-spec/gen/go/opensspm/spec/v2"
+	"github.com/open-sspm/open-sspm/internal/evaluator"
 )
 
 type regoQueryKey struct {
@@ -323,10 +321,10 @@ func evaluateResultFromMap(result map[string]any) (osspecv2.EvaluateResult, erro
 		Status:     status,
 		ReasonCode: reasonCode,
 	}
-	out.SelectedCount, _ = evalIntFromAny(result["selected_count"])
-	out.PassedCount, _ = evalIntFromAny(result["passed_count"])
-	out.CountValue, _ = evalIntFromAny(result["count_value"])
-	if target, ok := evalIntFromAny(result["target_value"]); ok {
+	out.SelectedCount, _ = evaluator.IntFromAny(result["selected_count"])
+	out.PassedCount, _ = evaluator.IntFromAny(result["passed_count"])
+	out.CountValue, _ = evaluator.IntFromAny(result["count_value"])
+	if target, ok := evaluator.IntFromAny(result["target_value"]); ok {
 		out.TargetValue = &target
 	}
 	return out, nil
@@ -351,52 +349,4 @@ func evaluateStatusFromAny(value any, ok bool) (osspecv2.EvaluateStatus, error) 
 	default:
 		return osspecv2.EvaluateStatus_UNKNOWN, fmt.Errorf("rego result.status %q is invalid", status)
 	}
-}
-
-func evalIntFromAny(value any) (int, bool) {
-	switch v := value.(type) {
-	case int:
-		return v, true
-	case int64:
-		return evalIntFromInt64(v)
-	case float64:
-		if math.IsNaN(v) || math.IsInf(v, 0) || math.Trunc(v) != v {
-			return 0, false
-		}
-		return evalIntFromInt64(int64(v))
-	case json.Number:
-		return evalIntFromString(v.String())
-	case string:
-		return evalIntFromString(v)
-	default:
-		return 0, false
-	}
-}
-
-func evalIntFromString(value string) (int, bool) {
-	value = strings.TrimSpace(value)
-	if value == "" {
-		return 0, false
-	}
-	if i, err := strconv.ParseInt(value, 10, strconv.IntSize); err == nil {
-		return evalIntFromInt64(i)
-	}
-	if strings.Contains(value, "/") {
-		return 0, false
-	}
-	rat, ok := new(big.Rat).SetString(value)
-	if !ok || !rat.IsInt() {
-		return 0, false
-	}
-	if rat.Cmp(big.NewRat(int64(math.MinInt), 1)) < 0 || rat.Cmp(big.NewRat(int64(math.MaxInt), 1)) > 0 {
-		return 0, false
-	}
-	return evalIntFromInt64(rat.Num().Int64())
-}
-
-func evalIntFromInt64(value int64) (int, bool) {
-	if value < int64(math.MinInt) || value > int64(math.MaxInt) {
-		return 0, false
-	}
-	return int(value), true
 }

@@ -88,33 +88,6 @@ func (q *Queries) DeleteFinishedEventEvaluationQueueBefore(ctx context.Context, 
 	return result.RowsAffected(), nil
 }
 
-const enqueueEventEvaluation = `-- name: EnqueueEventEvaluation :exec
-INSERT INTO event_evaluation_queue (
-  event_received_at,
-  event_id,
-  status,
-  available_at,
-  updated_at
-) VALUES (
-  $1::timestamptz,
-  $2::uuid,
-  'queued',
-  now(),
-  now()
-)
-ON CONFLICT (event_received_at, event_id) DO NOTHING
-`
-
-type EnqueueEventEvaluationParams struct {
-	EventReceivedAt pgtype.Timestamptz `json:"event_received_at"`
-	EventID         pgtype.UUID        `json:"event_id"`
-}
-
-func (q *Queries) EnqueueEventEvaluation(ctx context.Context, arg EnqueueEventEvaluationParams) error {
-	_, err := q.db.Exec(ctx, enqueueEventEvaluation, arg.EventReceivedAt, arg.EventID)
-	return err
-}
-
 const enqueueEventEvaluationsBulk = `-- name: EnqueueEventEvaluationsBulk :exec
 INSERT INTO event_evaluation_queue (
   event_received_at,
@@ -284,34 +257,6 @@ type MarkEventEvaluationDeadParams struct {
 
 func (q *Queries) MarkEventEvaluationDead(ctx context.Context, arg MarkEventEvaluationDeadParams) (int64, error) {
 	result, err := q.db.Exec(ctx, markEventEvaluationDead, arg.LastError, arg.ID, arg.ClaimedBy)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
-}
-
-const markEventEvaluationProcessed = `-- name: MarkEventEvaluationProcessed :execrows
-UPDATE event_evaluation_queue
-SET
-  status = 'processed',
-  claimed_by = NULL,
-  claimed_at = NULL,
-  lease_until = NULL,
-  last_error = '',
-  updated_at = clock_timestamp()
-WHERE id = $1::bigint
-  AND claimed_by = $2::text
-  AND status = 'processing'
-  AND lease_until > clock_timestamp()
-`
-
-type MarkEventEvaluationProcessedParams struct {
-	ID        int64  `json:"id"`
-	ClaimedBy string `json:"claimed_by"`
-}
-
-func (q *Queries) MarkEventEvaluationProcessed(ctx context.Context, arg MarkEventEvaluationProcessedParams) (int64, error) {
-	result, err := q.db.Exec(ctx, markEventEvaluationProcessed, arg.ID, arg.ClaimedBy)
 	if err != nil {
 		return 0, err
 	}

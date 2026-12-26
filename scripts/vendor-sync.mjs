@@ -1,6 +1,5 @@
 #!/usr/bin/env node
 
-import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -16,8 +15,6 @@ const fail = (message) => {
   console.error(`vendor:sync: ${message}`);
   process.exit(1);
 };
-
-const digest = (buffer) => createHash("sha256").update(buffer).digest("hex");
 
 const ensureSafeDestination = (destination) => {
   const resolved = path.resolve(rootDir, destination);
@@ -184,7 +181,7 @@ const main = async () => {
 
       const destinationBuffer = await readBufferIfExists(destinationFile);
       const sameContent =
-        destinationBuffer !== null && digest(sourceBuffer) === digest(destinationBuffer);
+        destinationBuffer !== null && sourceBuffer.equals(destinationBuffer);
 
       if (sameContent) {
         unchangedCount += 1;

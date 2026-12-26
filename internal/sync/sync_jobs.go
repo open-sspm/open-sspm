@@ -10,8 +10,9 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/open-sspm/open-sspm/internal/connectors/registry"
+	"github.com/open-sspm/open-sspm/internal/db"
 	"github.com/open-sspm/open-sspm/internal/db/gen"
 )
 
@@ -144,7 +145,7 @@ func (s *dbSyncJobStore) ClaimNextSyncJobByLane(ctx context.Context, lane, claim
 		return syncJobRecord{}, false, errors.New("sync job store is not configured")
 	}
 	row, err := s.q.ClaimNextSyncJobByLane(ctx, gen.ClaimNextSyncJobByLaneParams{
-		ClaimedBy:    nullableText(claimedBy),
+		ClaimedBy:    db.NullableText(claimedBy),
 		LeaseSeconds: leaseSeconds,
 		Lane:         strings.ToLower(strings.TrimSpace(lane)),
 	})
@@ -164,7 +165,7 @@ func (s *dbSyncJobStore) RenewSyncJobLease(ctx context.Context, jobID pgtype.UUI
 	_, err := s.q.RenewSyncJobLease(ctx, gen.RenewSyncJobLeaseParams{
 		LeaseSeconds: leaseSeconds,
 		ID:           jobID,
-		ClaimedBy:    nullableText(claimedBy),
+		ClaimedBy:    db.NullableText(claimedBy),
 	})
 	if err == nil {
 		return true, nil
@@ -181,7 +182,7 @@ func (s *dbSyncJobStore) MarkSyncJobRunning(ctx context.Context, jobID pgtype.UU
 	}
 	row, err := s.q.MarkSyncJobRunning(ctx, gen.MarkSyncJobRunningParams{
 		ID:        jobID,
-		ClaimedBy: nullableText(claimedBy),
+		ClaimedBy: db.NullableText(claimedBy),
 	})
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -198,7 +199,7 @@ func (s *dbSyncJobStore) CompleteManualSyncJobSuccess(ctx context.Context, jobID
 	}
 	rows, err := s.q.CompleteManualSyncJobSuccess(ctx, gen.CompleteManualSyncJobSuccessParams{
 		ID:        jobID,
-		ClaimedBy: nullableText(claimedBy),
+		ClaimedBy: db.NullableText(claimedBy),
 	})
 	return rows > 0, err
 }
@@ -208,9 +209,9 @@ func (s *dbSyncJobStore) CompleteManualSyncJobFailure(ctx context.Context, jobID
 		return false, errors.New("sync job store is not configured")
 	}
 	rows, err := s.q.CompleteManualSyncJobFailure(ctx, gen.CompleteManualSyncJobFailureParams{
-		LastError: nullableText(lastError),
+		LastError: db.NullableText(lastError),
 		ID:        jobID,
-		ClaimedBy: nullableText(claimedBy),
+		ClaimedBy: db.NullableText(claimedBy),
 	})
 	return rows > 0, err
 }
@@ -221,7 +222,7 @@ func (s *dbSyncJobStore) CompleteScheduledSyncJobSuccess(ctx context.Context, jo
 	}
 	rows, err := s.q.CompleteScheduledSyncJobSuccess(ctx, gen.CompleteScheduledSyncJobSuccessParams{
 		ID:        jobID,
-		ClaimedBy: nullableText(claimedBy),
+		ClaimedBy: db.NullableText(claimedBy),
 	})
 	return rows > 0, err
 }
@@ -232,9 +233,9 @@ func (s *dbSyncJobStore) CompleteScheduledSyncJobFailure(ctx context.Context, jo
 	}
 	rows, err := s.q.CompleteScheduledSyncJobFailure(ctx, gen.CompleteScheduledSyncJobFailureParams{
 		AvailableAt: timestamptz(nextAvailableAt),
-		LastError:   nullableText(lastError),
+		LastError:   db.NullableText(lastError),
 		ID:          jobID,
-		ClaimedBy:   nullableText(claimedBy),
+		ClaimedBy:   db.NullableText(claimedBy),
 	})
 	return rows > 0, err
 }
@@ -242,8 +243,8 @@ func (s *dbSyncJobStore) CompleteScheduledSyncJobFailure(ctx context.Context, jo
 func (s *dbSyncJobStore) getActiveSyncJobByScope(ctx context.Context, lane, connectorKind, sourceName string) (syncJobRecord, bool, error) {
 	row, err := s.q.GetActiveSyncJobByScope(ctx, gen.GetActiveSyncJobByScopeParams{
 		Lane:          lane,
-		ConnectorKind: nullableText(connectorKind),
-		SourceName:    nullableText(sourceName),
+		ConnectorKind: db.NullableText(connectorKind),
+		SourceName:    db.NullableText(sourceName),
 	})
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -256,10 +257,10 @@ func (s *dbSyncJobStore) getActiveSyncJobByScope(ctx context.Context, lane, conn
 
 func (s *dbSyncJobStore) createSyncJob(ctx context.Context, lane, connectorKind, sourceName, triggerKind string, availableAt time.Time, attemptCount int32, rerunRequested bool) error {
 	_, err := s.q.CreateSyncJob(ctx, gen.CreateSyncJobParams{
-		ID:             pgUUID(uuid.New()),
+		ID:             db.UUIDFromGoogle(uuid.New()),
 		Lane:           lane,
-		ConnectorKind:  nullableText(connectorKind),
-		SourceName:     nullableText(sourceName),
+		ConnectorKind:  db.NullableText(connectorKind),
+		SourceName:     db.NullableText(sourceName),
 		TriggerKind:    strings.TrimSpace(triggerKind),
 		Status:         syncJobStatusPending,
 		AttemptCount:   attemptCount,
@@ -269,7 +270,7 @@ func (s *dbSyncJobStore) createSyncJob(ctx context.Context, lane, connectorKind,
 	if err == nil {
 		return nil
 	}
-	if isUniqueViolation(err) {
+	if db.IsUniqueViolation(err) {
 		return errActiveSyncJobExists
 	}
 	return err
@@ -279,15 +280,7 @@ func (s *dbSyncJobStore) notifyLane(ctx context.Context, lane string) {
 	if s == nil || s.db == nil {
 		return
 	}
-	channel := syncJobNotifyChannelFull
-	switch strings.ToLower(strings.TrimSpace(lane)) {
-	case syncJobLaneDiscovery:
-		channel = syncJobNotifyChannelDiscovery
-	case syncJobLaneFull:
-		channel = syncJobNotifyChannelFull
-	case syncJobLaneTail:
-		channel = syncJobNotifyChannelTail
-	}
+	channel := SyncJobNotifyChannelForMode(registry.RunMode(strings.ToLower(strings.TrimSpace(lane))))
 	if _, err := s.db.Exec(ctx, "SELECT pg_notify($1::text, '')", channel); err != nil {
 		slog.Warn("sync job notify failed", "lane", lane, "channel", channel, "err", err)
 	}
@@ -297,11 +290,11 @@ func syncJobRecordFromRow(row gen.SyncJob) syncJobRecord {
 	return syncJobRecord{
 		ID:             row.ID,
 		Lane:           row.Lane,
-		ConnectorKind:  normalizedNullableText(row.ConnectorKind),
-		SourceName:     normalizedSourceName(row.SourceName),
-		Resource:       normalizedNullableText(row.Resource),
+		ConnectorKind:  db.TextFromPG(row.ConnectorKind),
+		SourceName:     db.TextFromPG(row.SourceName),
+		Resource:       db.TextFromPG(row.Resource),
 		TriggerKind:    strings.TrimSpace(row.TriggerKind),
-		ClaimedBy:      normalizedNullableText(row.ClaimedBy),
+		ClaimedBy:      db.TextFromPG(row.ClaimedBy),
 		Status:         strings.TrimSpace(row.Status),
 		AttemptCount:   row.AttemptCount,
 		RerunRequested: row.RerunRequested,
@@ -310,33 +303,6 @@ func syncJobRecordFromRow(row gen.SyncJob) syncJobRecord {
 
 func normalizedSyncJobScope(lane, connectorKind, sourceName string) (string, string, string) {
 	return strings.ToLower(strings.TrimSpace(lane)), strings.ToLower(strings.TrimSpace(connectorKind)), strings.TrimSpace(sourceName)
-}
-
-func isUniqueViolation(err error) bool {
-	var pgErr *pgconn.PgError
-	return errors.As(err, &pgErr) && pgErr.Code == "23505"
-}
-
-func normalizedNullableText(value pgtype.Text) string {
-	if !value.Valid {
-		return ""
-	}
-	return strings.TrimSpace(value.String)
-}
-
-func normalizedSourceName(value pgtype.Text) string {
-	if !value.Valid {
-		return ""
-	}
-	return strings.TrimSpace(value.String)
-}
-
-func nullableText(value string) pgtype.Text {
-	value = strings.TrimSpace(value)
-	if value == "" {
-		return pgtype.Text{}
-	}
-	return pgtype.Text{String: value, Valid: true}
 }
 
 func timestamptz(ts time.Time) pgtype.Timestamptz {

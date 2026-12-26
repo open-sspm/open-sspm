@@ -2,10 +2,8 @@ package gen
 
 import (
 	"context"
-	"errors"
 	"testing"
 
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -69,16 +67,7 @@ func TestIdentityGraphCoreMappingInvariants(t *testing.T) {
 			INSERT INTO identity_accounts (identity_id, account_id, link_reason, confidence, created_at, updated_at)
 			VALUES ($1, $2, 'shared_attempt', 1.0, now(), now())
 		`, identityB, githubAccountID)
-		if dupErr == nil {
-			t.Fatalf("duplicate identity_accounts row for one account succeeded; want unique constraint failure")
-		}
-		// Pin the test to the specific unique-violation code so that NOT NULL
-		// or CHECK failures (which would also produce a non-nil err) don't
-		// silently satisfy the invariant we're trying to enforce.
-		var pgErr *pgconn.PgError
-		if !errors.As(dupErr, &pgErr) || pgErr.Code != "23505" {
-			t.Fatalf("duplicate insert err = %v, want unique_violation (23505)", dupErr)
-		}
+		assertUniqueViolation(t, dupErr, "duplicate identity_accounts row for one account")
 
 		if _, err := q.UpsertIdentityAccountLink(ctx, UpsertIdentityAccountLinkParams{
 			IdentityID: identityB,

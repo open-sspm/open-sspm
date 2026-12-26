@@ -9,6 +9,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/open-sspm/open-sspm/internal/connectors/registry"
 )
 
 func TestClientRetriesOn429(t *testing.T) {
@@ -174,12 +176,12 @@ func TestProgrammaticGovernanceEndpoints(t *testing.T) {
 	if len(events) != 1 || events[0].Action != "repo.deploy_key.create" || events[0].DeployKeyID != "11" {
 		t.Fatalf("unexpected audit events result: %+v", events)
 	}
-	parsedTime := parseGitHubTime(events[0].CreatedAtRaw)
+	parsedTime := registry.ParseRFC3339Timestamptz(events[0].CreatedAtRaw)
 	if !parsedTime.Valid || !parsedTime.Time.Equal(time.Date(2026, 1, 12, 0, 0, 0, 0, time.UTC)) {
-		t.Fatalf("parseGitHubTime(%q) = %+v, want 2026-01-12T00:00:00Z", events[0].CreatedAtRaw, parsedTime)
+		t.Fatalf("ParseRFC3339Timestamptz(%q) = %+v, want 2026-01-12T00:00:00Z", events[0].CreatedAtRaw, parsedTime)
 	}
-	if bareNum := parseGitHubTime("0"); bareNum.Valid {
-		t.Fatalf("parseGitHubTime(\"0\") = %+v, want invalid for non-RFC3339 input", bareNum)
+	if bareNum := registry.ParseRFC3339Timestamptz("0"); bareNum.Valid {
+		t.Fatalf("ParseRFC3339Timestamptz(\"0\") = %+v, want invalid for non-RFC3339 input", bareNum)
 	}
 }
 

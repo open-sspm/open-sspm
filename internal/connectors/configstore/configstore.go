@@ -273,8 +273,8 @@ type GoogleWorkspaceConfig struct {
 
 func (c EntraConfig) Normalized() EntraConfig {
 	out := c
-	out.TenantID = normalizeGUID(out.TenantID)
-	out.ClientID = normalizeGUID(out.ClientID)
+	out.TenantID = NormalizeGUID(out.TenantID)
+	out.ClientID = NormalizeGUID(out.ClientID)
 	out.ClientSecret = strings.TrimSpace(out.ClientSecret)
 	return out
 }
@@ -516,8 +516,8 @@ func MergeAWSIdentityCenterConfig(existing AWSIdentityCenterConfig, update AWSId
 
 func MergeEntraConfig(existing EntraConfig, update EntraConfig) EntraConfig {
 	merged := existing
-	merged.TenantID = normalizeGUID(update.TenantID)
-	merged.ClientID = normalizeGUID(update.ClientID)
+	merged.TenantID = NormalizeGUID(update.TenantID)
+	merged.ClientID = NormalizeGUID(update.ClientID)
 	merged.DiscoveryEnabled = update.DiscoveryEnabled
 	replaceIfNonEmptyTrimmed(&merged.ClientSecret, update.ClientSecret)
 	return merged
@@ -610,7 +610,7 @@ func replaceIfNonEmptyTrimmed(dst *string, raw string) {
 	}
 }
 
-func normalizeGUID(s string) string {
+func NormalizeGUID(s string) string {
 	s = strings.ToLower(strings.TrimSpace(s))
 	s = strings.TrimPrefix(s, "{")
 	s = strings.TrimSuffix(s, "}")

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"strings"
 	"time"
 
@@ -14,6 +15,7 @@ import (
 	"github.com/open-sspm/open-sspm/internal/db/gen"
 	"github.com/open-sspm/open-sspm/internal/discovery"
 	"github.com/open-sspm/open-sspm/internal/readmodels"
+	"github.com/open-sspm/open-sspm/internal/timing"
 )
 
 type DBRunner struct {
@@ -528,7 +530,11 @@ func (r *DBRunner) shouldRunIntegrationFromHistory(kind, name string, history []
 		backoffNext time.Time
 	)
 	if failures > 0 && r.policy.FailureBackoffBase > 0 {
-		delay := failureBackoffDelay(r.policy.FailureBackoffBase, failures, r.policy.FailureBackoffMax)
+		maxDelay := r.policy.FailureBackoffMax
+		if maxDelay <= 0 {
+			maxDelay = math.MaxInt64
+		}
+		delay := timing.ExponentialBackoff(failures, r.policy.FailureBackoffBase, maxDelay)
 		if delay > 0 {
 			backoffNext = latest.finishedAt.Add(delay)
 			backoffDue = !now.Before(backoffNext)

@@ -341,7 +341,7 @@ func FinalizeAppDeltaRun(ctx context.Context, q *gen.Queries, pool *pgxpool.Pool
 			ExpiredRunID: runID,
 			SourceKind:   sourceKind,
 			SourceName:   sourceName,
-			ExternalIds:  distinctNonEmptyStrings(opts.DeletedAccountExternalIDs),
+			ExternalIds:  DistinctNonEmptyStrings(opts.DeletedAccountExternalIDs),
 		})
 		if err != nil {
 			return err
@@ -395,7 +395,7 @@ func FinalizeAppDeltaRun(ctx context.Context, q *gen.Queries, pool *pgxpool.Pool
 		}
 	} else {
 		for _, deletion := range opts.DeletedAppAssets {
-			externalIDs := distinctNonEmptyStrings(deletion.ExternalIDs)
+			externalIDs := DistinctNonEmptyStrings(deletion.ExternalIDs)
 			if strings.TrimSpace(deletion.AssetKind) == "" || len(externalIDs) == 0 {
 				continue
 			}
@@ -459,7 +459,7 @@ func FinalizeAppDeltaRun(ctx context.Context, q *gen.Queries, pool *pgxpool.Pool
 			ExpiredRunID:        runID,
 			SourceKind:          sourceKind,
 			SourceName:          sourceName,
-			AssetRefExternalIds: distinctNonEmptyStrings(opts.CredentialAssetRefExternalIDs),
+			AssetRefExternalIds: DistinctNonEmptyStrings(opts.CredentialAssetRefExternalIDs),
 		})
 		if err != nil {
 			return err
@@ -707,7 +707,7 @@ func NormalizeJSON(b []byte) []byte {
 	return b
 }
 
-func distinctNonEmptyStrings(values []string) []string {
+func DistinctNonEmptyStrings(values []string) []string {
 	out := make([]string, 0, len(values))
 	seen := make(map[string]struct{}, len(values))
 	for _, value := range values {
@@ -722,4 +722,37 @@ func distinctNonEmptyStrings(values []string) []string {
 		out = append(out, value)
 	}
 	return out
+}
+
+func FirstNonEmptyTrimmed(values ...string) string {
+	for _, value := range values {
+		if value = strings.TrimSpace(value); value != "" {
+			return value
+		}
+	}
+	return ""
+}
+
+func AppAssetRefExternalID(assetKind, externalID string) string {
+	assetKind = strings.TrimSpace(assetKind)
+	externalID = strings.TrimSpace(externalID)
+	if assetKind == "" {
+		return externalID
+	}
+	if externalID == "" {
+		return assetKind
+	}
+	return assetKind + ":" + externalID
+}
+
+func ParseRFC3339Timestamptz(raw string) pgtype.Timestamptz {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return pgtype.Timestamptz{}
+	}
+	parsed, err := time.Parse(time.RFC3339Nano, raw)
+	if err != nil {
+		return pgtype.Timestamptz{}
+	}
+	return pgtype.Timestamptz{Time: parsed, Valid: true}
 }

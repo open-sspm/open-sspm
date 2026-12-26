@@ -9,6 +9,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/open-sspm/open-sspm/internal/config"
 	"github.com/open-sspm/open-sspm/internal/connectors/registry"
 	"github.com/open-sspm/open-sspm/internal/readmodels"
@@ -59,13 +60,7 @@ func runSync(laneName string) error {
 		return err
 	}
 
-	locks, err := sync.NewLockManager(runtimeDeps.pool, sync.LockManagerConfig{
-		Mode:              cfg.SyncLockMode,
-		InstanceID:        cfg.SyncLockInstanceID,
-		TTL:               cfg.SyncLockTTL,
-		HeartbeatInterval: cfg.SyncLockHeartbeatInterval,
-		HeartbeatTimeout:  cfg.SyncLockHeartbeatTimeout,
-	})
+	locks, err := newSyncLockManager(runtimeDeps.pool, cfg, cfg.SyncLockMode)
 	if err != nil {
 		return err
 	}
@@ -110,19 +105,38 @@ func syncRunModesForLane(laneName string, cfg config.Config) ([]registry.RunMode
 	}
 }
 
-func oneOffSyncRunnerForMode(deps *runtimeDependencies, cfg config.Config, reg *registry.ConnectorRegistry, locks sync.LockManager, mode registry.RunMode) (sync.Runner, error) {
-	dbRunner := sync.NewDBRunner(deps.pool, reg)
-	dbRunner.SetReporter(&sync.LogReporter{})
+func newSyncLockManager(pool *pgxpool.Pool, cfg config.Config, mode string) (sync.LockManager, error) {
+	return sync.NewLockManager(pool, sync.LockManagerConfig{
+		Mode:              mode,
+		InstanceID:        cfg.SyncLockInstanceID,
+		TTL:               cfg.SyncLockTTL,
+		HeartbeatInterval: cfg.SyncLockHeartbeatInterval,
+		HeartbeatTimeout:  cfg.SyncLockHeartbeatTimeout,
+	})
+}
+
+func newConfiguredDBRunner(pool *pgxpool.Pool, reg *registry.ConnectorRegistry, locks sync.LockManager, cfg config.Config, mode registry.RunMode, withLogReporter, enableDiscoveryMetrics bool) *sync.DBRunner {
+	dbRunner := sync.NewDBRunner(pool, reg)
+	if withLogReporter {
+		dbRunner.SetReporter(&sync.LogReporter{})
+	}
 	dbRunner.SetLockManager(locks)
 	dbRunner.SetRunMode(mode)
 	dbRunner.SetGlobalEvalMode(cfg.GlobalEvalMode)
 	dbRunner.SetReadModelConfig(readmodels.RefreshConfigFromConfig(cfg))
+	if enableDiscoveryMetrics {
+		dbRunner.EnableDiscoveryMetricsRefresh()
+	}
+	return dbRunner
+}
 
+func oneOffSyncRunnerForMode(deps *runtimeDependencies, cfg config.Config, reg *registry.ConnectorRegistry, locks sync.LockManager, mode registry.RunMode) (sync.Runner, error) {
 	switch mode {
 	case registry.RunModeFull:
+		dbRunner := newConfiguredDBRunner(deps.pool, reg, locks, cfg, mode, true, false)
 		return sync.NewBlockingRunOnceLockRunnerWithScope(locks, dbRunner, sync.RunOnceScopeNameFull), nil
 	case registry.RunModeDiscovery:
-		dbRunner.EnableDiscoveryMetricsRefresh()
+		dbRunner := newConfiguredDBRunner(deps.pool, reg, locks, cfg, mode, true, true)
 		return sync.NewBlockingRunOnceLockRunnerWithScope(locks, dbRunner, sync.RunOnceScopeNameDiscovery), nil
 	default:
 		return nil, fmt.Errorf("unsupported one-off sync mode %q", mode)

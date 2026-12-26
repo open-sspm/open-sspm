@@ -2,13 +2,13 @@ package findings
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/open-sspm/open-sspm/internal/db"
 	"github.com/open-sspm/open-sspm/internal/db/gen"
 )
 
@@ -31,7 +31,7 @@ func (w *Writer) Write(ctx context.Context, result FindingResult) error {
 		return fmt.Errorf("%w: %w", ErrInvalidResult, err)
 	}
 
-	outputJSON := mustJSON(result.Output)
+	outputJSON := db.MustJSON(result.Output)
 	row, err := w.q.UpsertFinding(ctx, gen.UpsertFindingParams{
 		FindingKey:          result.Key,
 		Status:              string(result.Status),
@@ -57,8 +57,8 @@ func (w *Writer) Write(ctx context.Context, result FindingResult) error {
 		PolicyBundleVersion: strings.TrimSpace(result.Policy.BundleVersion),
 		PolicyID:            strings.TrimSpace(result.Policy.ID),
 		PolicyTitle:         strings.TrimSpace(result.Policy.Title),
-		RuleID:              pgTextPtr(result.Policy.RuleID),
-		RulesetID:           pgTextPtr(result.Policy.RulesetID),
+		RuleID:              db.NullableText(result.Policy.RuleID),
+		RulesetID:           db.NullableText(result.Policy.RulesetID),
 		EventReceivedAt:     eventReceivedAt(result.EventRef),
 		EventID:             eventID(result.EventRef),
 		FirstSeenAt:         pgTimestamptz(result.EvaluatedAt),
@@ -123,7 +123,7 @@ func (w *Writer) WriteBatch(ctx context.Context, results []FindingResult, skipIn
 			return 0, fmt.Errorf("%w: %w", ErrInvalidResult, err)
 		}
 		normalized = append(normalized, r)
-		outputs = append(outputs, mustJSON(r.Output))
+		outputs = append(outputs, db.MustJSON(r.Output))
 	}
 	if len(normalized) == 0 {
 		return 0, nil
@@ -278,11 +278,6 @@ func resolvedAt(result FindingResult) pgtype.Timestamptz {
 	return pgtype.Timestamptz{}
 }
 
-func pgTextPtr(value string) pgtype.Text {
-	value = strings.TrimSpace(value)
-	return pgtype.Text{String: value, Valid: value != ""}
-}
-
 func pgInt8Ptr(value *int64) pgtype.Int8 {
 	if value == nil || *value == 0 {
 		return pgtype.Int8{}
@@ -309,15 +304,4 @@ func eventID(ref *EventRef) pgtype.UUID {
 		return pgtype.UUID{}
 	}
 	return pgtype.UUID{Bytes: ref.ID, Valid: true}
-}
-
-func mustJSON(value any) []byte {
-	if value == nil {
-		return []byte("{}")
-	}
-	b, err := json.Marshal(value)
-	if err != nil || len(b) == 0 {
-		return []byte("{}")
-	}
-	return b
 }

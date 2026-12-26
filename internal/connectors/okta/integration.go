@@ -689,41 +689,31 @@ func (i *OktaIntegration) seedOktaAutoBindings(ctx context.Context, q *gen.Queri
 	}
 
 	connectorSourceByKind := map[string]string{}
-
-	githubConfigRow, err := q.GetConnectorConfig(ctx, configstore.KindGitHub)
-	if err == nil && githubConfigRow.Enabled {
-		secretRows, secretErr := q.ListConnectorSecretsByKind(ctx, configstore.KindGitHub)
-		if secretErr == nil {
-			secretPresence := configstore.SecretPresenceByKind(secretRows)
-			resolvedRaw, resolveErr := configstore.ResolveConfigWithSecretPresence(configstore.KindGitHub, githubConfigRow.Config, secretPresence[configstore.KindGitHub])
-			if resolveErr == nil {
-				githubCfg, decodeErr := configstore.DecodeGitHubConfig(resolvedRaw)
-				if decodeErr == nil {
-					githubCfg = githubCfg.Normalized()
-					if githubCfg.Validate() == nil && strings.TrimSpace(githubCfg.Org) != "" {
-						connectorSourceByKind[configstore.KindGitHub] = githubCfg.Org
-					}
-				}
-			}
+	if src := resolveAutoBindConnectorSource(ctx, q, configstore.KindGitHub, func(raw []byte) string {
+		cfg, err := configstore.DecodeGitHubConfig(raw)
+		if err != nil {
+			return ""
 		}
+		cfg = cfg.Normalized()
+		if cfg.Validate() != nil {
+			return ""
+		}
+		return strings.TrimSpace(cfg.Org)
+	}); src != "" {
+		connectorSourceByKind[configstore.KindGitHub] = src
 	}
-
-	datadogConfigRow, err := q.GetConnectorConfig(ctx, configstore.KindDatadog)
-	if err == nil && datadogConfigRow.Enabled {
-		secretRows, secretErr := q.ListConnectorSecretsByKind(ctx, configstore.KindDatadog)
-		if secretErr == nil {
-			secretPresence := configstore.SecretPresenceByKind(secretRows)
-			resolvedRaw, resolveErr := configstore.ResolveConfigWithSecretPresence(configstore.KindDatadog, datadogConfigRow.Config, secretPresence[configstore.KindDatadog])
-			if resolveErr == nil {
-				datadogCfg, decodeErr := configstore.DecodeDatadogConfig(resolvedRaw)
-				if decodeErr == nil {
-					datadogCfg = datadogCfg.Normalized()
-					if datadogCfg.Validate() == nil && strings.TrimSpace(datadogCfg.Site) != "" {
-						connectorSourceByKind[configstore.KindDatadog] = datadogCfg.Site
-					}
-				}
-			}
+	if src := resolveAutoBindConnectorSource(ctx, q, configstore.KindDatadog, func(raw []byte) string {
+		cfg, err := configstore.DecodeDatadogConfig(raw)
+		if err != nil {
+			return ""
 		}
+		cfg = cfg.Normalized()
+		if cfg.Validate() != nil {
+			return ""
+		}
+		return strings.TrimSpace(cfg.Site)
+	}); src != "" {
+		connectorSourceByKind[configstore.KindDatadog] = src
 	}
 
 	bindings := make([]gen.UpsertSaaSAppBindingParams, 0, len(rows))
@@ -745,4 +735,21 @@ func (i *OktaIntegration) seedOktaAutoBindings(ctx context.Context, q *gen.Queri
 	}
 
 	return registry.UpsertAndRecomputeSaaSAppBindings(ctx, q, bindings)
+}
+
+func resolveAutoBindConnectorSource(ctx context.Context, q *gen.Queries, kind string, extract func([]byte) string) string {
+	cfgRow, err := q.GetConnectorConfig(ctx, kind)
+	if err != nil || !cfgRow.Enabled {
+		return ""
+	}
+	secretRows, err := q.ListConnectorSecretsByKind(ctx, kind)
+	if err != nil {
+		return ""
+	}
+	secretPresence := configstore.SecretPresenceByKind(secretRows)
+	resolvedRaw, err := configstore.ResolveConfigWithSecretPresence(kind, cfgRow.Config, secretPresence[kind])
+	if err != nil {
+		return ""
+	}
+	return extract(resolvedRaw)
 }

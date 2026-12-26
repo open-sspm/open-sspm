@@ -2,6 +2,7 @@ package github
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -13,6 +14,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/open-sspm/open-sspm/internal/timing"
 )
 
 const defaultTimeout = 120 * time.Second
@@ -403,108 +406,23 @@ func (c *Client) ListRepoDeployKeys(ctx context.Context, org, repo string) ([]De
 }
 
 func (c *Client) ListOrgPersonalAccessTokenRequests(ctx context.Context, org string) ([]PersonalAccessTokenRequest, error) {
-	url := fmt.Sprintf("%s/orgs/%s/personal-access-token-requests?per_page=100", c.BaseURL, org)
-	var out []PersonalAccessTokenRequest
-
-	for url != "" {
-		resp, err := c.doRequest(ctx, url)
-		if err != nil {
-			return nil, err
-		}
-
-		body, err := io.ReadAll(resp.Body)
-		resp.Body.Close()
-		if err != nil {
-			return nil, err
-		}
-
-		if resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusNotFound {
-			return nil, fmt.Errorf("%w: personal-access-token-requests endpoint unavailable (%s)", ErrDatasetUnavailable, resp.Status)
-		}
-		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-			return nil, formatGitHubAPIError("github personal access token requests api failed", url, resp, body)
-		}
-
-		var rawItems []json.RawMessage
-		if err := json.Unmarshal(body, &rawItems); err != nil {
-			return nil, err
-		}
-		for _, raw := range rawItems {
-			item, err := parseGitHubPATRequest(raw)
-			if err != nil {
-				return nil, err
-			}
-			out = append(out, item)
-		}
-
-		url = parseNextLink(resp.Header.Get("Link"))
-	}
-
-	return out, nil
+	startURL := fmt.Sprintf("%s/orgs/%s/personal-access-token-requests?per_page=100", c.BaseURL, org)
+	return listOrgDatasetPages(ctx, c, startURL, "personal-access-token-requests", "github personal access token requests api failed", parseGitHubPATRequest)
 }
 
 func (c *Client) ListOrgPersonalAccessTokens(ctx context.Context, org string) ([]PersonalAccessToken, error) {
-	url := fmt.Sprintf("%s/orgs/%s/personal-access-tokens?per_page=100", c.BaseURL, org)
-	var out []PersonalAccessToken
-
-	for url != "" {
-		resp, err := c.doRequest(ctx, url)
-		if err != nil {
-			return nil, err
-		}
-
-		body, err := io.ReadAll(resp.Body)
-		resp.Body.Close()
-		if err != nil {
-			return nil, err
-		}
-
-		if resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusNotFound {
-			return nil, fmt.Errorf("%w: personal-access-tokens endpoint unavailable (%s)", ErrDatasetUnavailable, resp.Status)
-		}
-		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-			return nil, formatGitHubAPIError("github personal access tokens api failed", url, resp, body)
-		}
-
-		var rawItems []json.RawMessage
-		if err := json.Unmarshal(body, &rawItems); err != nil {
-			return nil, err
-		}
-		for _, raw := range rawItems {
-			item, err := parseGitHubPAT(raw)
-			if err != nil {
-				return nil, err
-			}
-			out = append(out, item)
-		}
-
-		url = parseNextLink(resp.Header.Get("Link"))
-	}
-
-	return out, nil
+	startURL := fmt.Sprintf("%s/orgs/%s/personal-access-tokens?per_page=100", c.BaseURL, org)
+	return listOrgDatasetPages(ctx, c, startURL, "personal-access-tokens", "github personal access tokens api failed", parseGitHubPAT)
 }
 
 func (c *Client) ListOrgInstallations(ctx context.Context, org string) ([]AppInstallation, error) {
-	url := fmt.Sprintf("%s/orgs/%s/installations?per_page=100", c.BaseURL, org)
+	reqURL := fmt.Sprintf("%s/orgs/%s/installations?per_page=100", c.BaseURL, org)
 	var out []AppInstallation
 
-	for url != "" {
-		resp, err := c.doRequest(ctx, url)
+	for reqURL != "" {
+		body, next, err := c.getPageOrUnavailable(ctx, reqURL, "org installations", "github installations api failed")
 		if err != nil {
 			return nil, err
-		}
-
-		body, err := io.ReadAll(resp.Body)
-		resp.Body.Close()
-		if err != nil {
-			return nil, err
-		}
-
-		if resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusNotFound {
-			return nil, fmt.Errorf("%w: org installations endpoint unavailable (%s)", ErrDatasetUnavailable, resp.Status)
-		}
-		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-			return nil, formatGitHubAPIError("github installations api failed", url, resp, body)
 		}
 
 		var payload struct {
@@ -553,50 +471,66 @@ func (c *Client) ListOrgInstallations(ctx context.Context, org string) ([]AppIns
 			})
 		}
 
-		url = parseNextLink(resp.Header.Get("Link"))
+		reqURL = next
 	}
 
 	return out, nil
 }
 
 func (c *Client) ListOrgAuditLog(ctx context.Context, org string) ([]AuditLogEvent, error) {
-	url := fmt.Sprintf("%s/orgs/%s/audit-log?per_page=100", c.BaseURL, org)
-	var out []AuditLogEvent
+	startURL := fmt.Sprintf("%s/orgs/%s/audit-log?per_page=100", c.BaseURL, org)
+	return listOrgDatasetPages(ctx, c, startURL, "org audit log", "github org audit log failed", parseGitHubAuditLogEvent)
+}
 
-	for url != "" {
-		resp, err := c.doRequest(ctx, url)
+func (c *Client) getPageOrUnavailable(ctx context.Context, reqURL, unavailableLabel, apiErrPrefix string) ([]byte, string, error) {
+	resp, err := c.doRequest(ctx, reqURL)
+	if err != nil {
+		return nil, "", err
+	}
+
+	body, err := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if err != nil {
+		return nil, "", err
+	}
+
+	if resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusNotFound {
+		return nil, "", fmt.Errorf("%w: %s endpoint unavailable (%s)", ErrDatasetUnavailable, unavailableLabel, resp.Status)
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, "", formatGitHubAPIError(apiErrPrefix, reqURL, resp, body)
+	}
+
+	return body, parseNextLink(resp.Header.Get("Link")), nil
+}
+
+func listOrgDatasetPages[T any](
+	ctx context.Context,
+	c *Client,
+	startURL string,
+	unavailableLabel string,
+	apiErrPrefix string,
+	parse func(json.RawMessage) (T, error),
+) ([]T, error) {
+	var out []T
+	for reqURL := startURL; reqURL != ""; {
+		body, next, err := c.getPageOrUnavailable(ctx, reqURL, unavailableLabel, apiErrPrefix)
 		if err != nil {
 			return nil, err
 		}
-
-		body, err := io.ReadAll(resp.Body)
-		resp.Body.Close()
-		if err != nil {
-			return nil, err
-		}
-
-		if resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusNotFound {
-			return nil, fmt.Errorf("%w: org audit log endpoint unavailable (%s)", ErrDatasetUnavailable, resp.Status)
-		}
-		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-			return nil, formatGitHubAPIError("github org audit log failed", url, resp, body)
-		}
-
 		var rawItems []json.RawMessage
 		if err := json.Unmarshal(body, &rawItems); err != nil {
 			return nil, err
 		}
 		for _, raw := range rawItems {
-			event, err := parseGitHubAuditLogEvent(raw)
+			item, err := parse(raw)
 			if err != nil {
 				return nil, err
 			}
-			out = append(out, event)
+			out = append(out, item)
 		}
-
-		url = parseNextLink(resp.Header.Get("Link"))
+		reqURL = next
 	}
-
 	return out, nil
 }
 
@@ -651,7 +585,7 @@ func parseGitHubPATRequest(raw json.RawMessage) (PersonalAccessTokenRequest, err
 	reviewer := firstMap(payload["reviewer"], payload["approved_by"])
 
 	id := asInt64(payload["id"])
-	tokenID := firstNonZeroInt64(asInt64(payload["token_id"]), asInt64(payload["pat_id"]), asInt64(payload["personal_access_token_id"]))
+	tokenID := cmp.Or(asInt64(payload["token_id"]), asInt64(payload["pat_id"]), asInt64(payload["personal_access_token_id"]))
 	if id == 0 && tokenID != 0 {
 		id = tokenID
 	}
@@ -687,7 +621,7 @@ func parseGitHubPAT(raw json.RawMessage) (PersonalAccessToken, error) {
 
 	id := asInt64(payload["id"])
 	if id == 0 {
-		id = firstNonZeroInt64(asInt64(payload["token_id"]), asInt64(payload["pat_id"]), asInt64(payload["personal_access_token_id"]))
+		id = cmp.Or(asInt64(payload["token_id"]), asInt64(payload["pat_id"]), asInt64(payload["personal_access_token_id"]))
 	}
 
 	return PersonalAccessToken{
@@ -719,15 +653,6 @@ func firstStringValue(values ...any) string {
 		}
 	}
 	return ""
-}
-
-func firstNonZeroInt64(values ...int64) int64 {
-	for _, value := range values {
-		if value != 0 {
-			return value
-		}
-	}
-	return 0
 }
 
 func firstMap(values ...any) map[string]any {
@@ -1036,8 +961,8 @@ func (c *Client) doGraphQL(ctx context.Context, query string, variables map[stri
 		resp, err = httpClient.Do(req)
 		if err != nil {
 			if attempt < maxRetries && shouldRetryError(ctx, err) {
-				if err := sleepWithContext(ctx, backoffDelay(attempt)); err != nil {
-					return err
+				if !timing.SleepContext(ctx, timing.ExponentialBackoff(attempt+1, 200*time.Millisecond, 5*time.Second)) {
+					return ctx.Err()
 				}
 				continue
 			}
@@ -1052,8 +977,8 @@ func (c *Client) doGraphQL(ctx context.Context, query string, variables map[stri
 
 		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 			if attempt < maxRetries && shouldRetryStatus(resp) {
-				if err := sleepWithContext(ctx, retryDelay(resp, attempt)); err != nil {
-					return err
+				if !timing.SleepContext(ctx, retryDelay(resp, attempt)) {
+					return ctx.Err()
 				}
 				continue
 			}
@@ -1114,8 +1039,8 @@ func (c *Client) doRequest(ctx context.Context, url string) (*http.Response, err
 		resp, err := httpClient.Do(req)
 		if err != nil {
 			if attempt < maxRetries && shouldRetryError(ctx, err) {
-				if err := sleepWithContext(ctx, backoffDelay(attempt)); err != nil {
-					return nil, err
+				if !timing.SleepContext(ctx, timing.ExponentialBackoff(attempt+1, 200*time.Millisecond, 5*time.Second)) {
+					return nil, ctx.Err()
 				}
 				continue
 			}
@@ -1126,8 +1051,8 @@ func (c *Client) doRequest(ctx context.Context, url string) (*http.Response, err
 		}
 		if attempt < maxRetries && shouldRetryStatus(resp) {
 			drainAndClose(resp.Body)
-			if err := sleepWithContext(ctx, retryDelay(resp, attempt)); err != nil {
-				return nil, err
+			if !timing.SleepContext(ctx, retryDelay(resp, attempt)) {
+				return nil, ctx.Err()
 			}
 			continue
 		}
@@ -1274,13 +1199,10 @@ func shouldRetryError(ctx context.Context, err error) bool {
 }
 
 func retryDelay(resp *http.Response, attempt int) time.Duration {
-	if resp == nil {
-		return backoffDelay(attempt)
-	}
 	if d := retryAfter(resp); d > 0 {
 		return d
 	}
-	return backoffDelay(attempt)
+	return timing.ExponentialBackoff(attempt+1, 200*time.Millisecond, 5*time.Second)
 }
 
 func retryAfter(resp *http.Response) time.Duration {
@@ -1309,34 +1231,6 @@ func retryAfter(resp *http.Response) time.Duration {
 		return d
 	}
 	return 0
-}
-
-func backoffDelay(attempt int) time.Duration {
-	if attempt < 0 {
-		return 0
-	}
-	d := 200 * time.Millisecond
-	for range attempt {
-		d *= 2
-		if d >= 5*time.Second {
-			return 5 * time.Second
-		}
-	}
-	return d
-}
-
-func sleepWithContext(ctx context.Context, d time.Duration) error {
-	if d <= 0 {
-		return nil
-	}
-	timer := time.NewTimer(d)
-	defer timer.Stop()
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-timer.C:
-		return nil
-	}
 }
 
 func drainAndClose(r io.ReadCloser) {

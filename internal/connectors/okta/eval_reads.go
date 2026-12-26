@@ -2,11 +2,7 @@ package okta
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
-	"fmt"
-	"io"
-	"net/http"
 	"net/url"
 	"strings"
 
@@ -23,80 +19,25 @@ func (c *Client) ListPolicies(ctx context.Context, policyType string) ([]oktaapi
 		return nil, errors.New("okta policy type is required")
 	}
 
-	baseURL := strings.TrimRight(strings.TrimSpace(c.BaseURL), "/")
-	if baseURL == "" {
-		return nil, errors.New("okta base URL is required")
+	policies, err := oktaapi.ListJSONPages[sdk.Policy](ctx, c.BaseURL, c.Token, "/api/v1/policies", url.Values{
+		"type":   {policyType},
+		"status": {"ACTIVE"},
+	}, "")
+	if err != nil {
+		return nil, err
 	}
 
-	token := strings.TrimSpace(c.Token)
-	if token == "" {
-		return nil, errors.New("okta token is required")
+	out := make([]oktaapi.Policy, 0, len(policies))
+	for _, p := range policies {
+		out = append(out, oktaapi.Policy{
+			ID:       strings.TrimSpace(p.GetId()),
+			Type:     strings.TrimSpace(p.Type),
+			Name:     strings.TrimSpace(p.Name),
+			Status:   strings.TrimSpace(p.GetStatus()),
+			Priority: p.Priority,
+			System:   p.System,
+		})
 	}
-
-	var out []oktaapi.Policy
-	after := ""
-
-	for {
-		u, err := url.Parse(baseURL + "/api/v1/policies")
-		if err != nil {
-			return nil, err
-		}
-		q := u.Query()
-		q.Set("type", policyType)
-		q.Set("status", "ACTIVE")
-		q.Set("limit", "200")
-		if after != "" {
-			q.Set("after", after)
-		}
-		u.RawQuery = q.Encode()
-
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
-		if err != nil {
-			return nil, err
-		}
-		req.Header.Set("Accept", "application/json")
-		req.Header.Set("Authorization", "SSWS "+token)
-
-		resp, err := http.DefaultClient.Do(req)
-		if err != nil {
-			return nil, err
-		}
-		body, readErr := io.ReadAll(resp.Body)
-		resp.Body.Close()
-		if readErr != nil {
-			return nil, readErr
-		}
-
-		if resp.StatusCode >= 300 {
-			return nil, &oktaapi.APIError{
-				StatusCode: resp.StatusCode,
-				Status:     resp.Status,
-				Summary:    oktaErrorSummaryFromBody(body),
-			}
-		}
-
-		var policies []sdk.Policy
-		if err := json.Unmarshal(body, &policies); err != nil {
-			return nil, err
-		}
-		for _, p := range policies {
-			out = append(out, oktaapi.Policy{
-				ID:       strings.TrimSpace(p.GetId()),
-				Type:     strings.TrimSpace(p.Type),
-				Name:     strings.TrimSpace(p.Name),
-				Status:   strings.TrimSpace(p.GetStatus()),
-				Priority: p.Priority,
-				System:   p.System,
-			})
-		}
-
-		nextAfter := oktaNextAfterFromLink(resp.Header.Get("Link"))
-		if nextAfter == "" {
-			break
-		}
-		after = nextAfter
-	}
-
 	return out, nil
 }
 
@@ -109,87 +50,38 @@ func (c *Client) ListOktaSignOnPolicyRules(ctx context.Context, policyID string)
 		return nil, errors.New("okta policy id is required")
 	}
 
-	baseURL := strings.TrimRight(strings.TrimSpace(c.BaseURL), "/")
-	if baseURL == "" {
-		return nil, errors.New("okta base URL is required")
+	rules, err := oktaapi.ListJSONPages[oktaListPolicyRule](
+		ctx,
+		c.BaseURL,
+		c.Token,
+		"/api/v1/policies/"+url.PathEscape(policyID)+"/rules",
+		nil,
+		"decode okta sign-on policy rules",
+	)
+	if err != nil {
+		return nil, err
 	}
 
-	token := strings.TrimSpace(c.Token)
-	if token == "" {
-		return nil, errors.New("okta token is required")
-	}
-
-	var out []oktaapi.SignOnPolicyRule
-	after := ""
-
-	for {
-		u, err := url.Parse(baseURL + "/api/v1/policies/" + url.PathEscape(policyID) + "/rules")
-		if err != nil {
-			return nil, err
-		}
-		q := u.Query()
-		q.Set("limit", "200")
-		if after != "" {
-			q.Set("after", after)
-		}
-		u.RawQuery = q.Encode()
-
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
-		if err != nil {
-			return nil, err
-		}
-		req.Header.Set("Accept", "application/json")
-		req.Header.Set("Authorization", "SSWS "+token)
-
-		resp, err := http.DefaultClient.Do(req)
-		if err != nil {
-			return nil, err
-		}
-		body, readErr := io.ReadAll(resp.Body)
-		resp.Body.Close()
-		if readErr != nil {
-			return nil, readErr
+	out := make([]oktaapi.SignOnPolicyRule, 0, len(rules))
+	for _, rule := range rules {
+		mapped := oktaapi.SignOnPolicyRule{
+			ID:       strings.TrimSpace(rule.ID),
+			Name:     strings.TrimSpace(rule.Name),
+			Status:   strings.TrimSpace(rule.Status),
+			Priority: rule.Priority,
+			System:   rule.System,
 		}
 
-		if resp.StatusCode >= 300 {
-			return nil, &oktaapi.APIError{
-				StatusCode: resp.StatusCode,
-				Status:     resp.Status,
-				Summary:    oktaErrorSummaryFromBody(body),
+		if rule.Actions != nil && rule.Actions.Signon != nil && rule.Actions.Signon.Session != nil {
+			mapped.Session = oktaapi.SignOnPolicyRuleSession{
+				MaxSessionIdleMinutes:     rule.Actions.Signon.Session.MaxSessionIdleMinutes,
+				MaxSessionLifetimeMinutes: rule.Actions.Signon.Session.MaxSessionLifetimeMinutes,
+				UsePersistentCookie:       rule.Actions.Signon.Session.UsePersistentCookie,
 			}
 		}
 
-		var rules []oktaListPolicyRule
-		if err := json.Unmarshal(body, &rules); err != nil {
-			return nil, fmt.Errorf("decode okta sign-on policy rules: %w", err)
-		}
-		for _, rule := range rules {
-			mapped := oktaapi.SignOnPolicyRule{
-				ID:       strings.TrimSpace(rule.ID),
-				Name:     strings.TrimSpace(rule.Name),
-				Status:   strings.TrimSpace(rule.Status),
-				Priority: rule.Priority,
-				System:   rule.System,
-			}
-
-			if rule.Actions != nil && rule.Actions.Signon != nil && rule.Actions.Signon.Session != nil {
-				mapped.Session = oktaapi.SignOnPolicyRuleSession{
-					MaxSessionIdleMinutes:     rule.Actions.Signon.Session.MaxSessionIdleMinutes,
-					MaxSessionLifetimeMinutes: rule.Actions.Signon.Session.MaxSessionLifetimeMinutes,
-					UsePersistentCookie:       rule.Actions.Signon.Session.UsePersistentCookie,
-				}
-			}
-
-			out = append(out, mapped)
-		}
-
-		nextAfter := oktaNextAfterFromLink(resp.Header.Get("Link"))
-		if nextAfter == "" {
-			break
-		}
-		after = nextAfter
+		out = append(out, mapped)
 	}
-
 	return out, nil
 }
 
@@ -219,23 +111,6 @@ func (c *Client) GetAdminConsoleSettings(ctx context.Context) (oktaapi.AdminCons
 		SessionIdleTimeoutMinutes: idle,
 		SessionMaxLifetimeMinutes: lifetime,
 	}, nil
-}
-
-func oktaErrorSummaryFromBody(body []byte) string {
-	type payload struct {
-		ErrorSummary string `json:"errorSummary"`
-	}
-	var p payload
-	if err := json.Unmarshal(body, &p); err == nil {
-		if s := strings.TrimSpace(p.ErrorSummary); s != "" {
-			return s
-		}
-	}
-	s := strings.TrimSpace(string(body))
-	if len(s) > 500 {
-		s = s[:500] + "…"
-	}
-	return s
 }
 
 type oktaListPolicyRule struct {
@@ -278,7 +153,7 @@ func oktaAPIErrorFromSDK(err error, resp *sdk.APIResponse) error {
 			}
 		}
 		if summary == "" {
-			summary = oktaErrorSummaryFromBody(apiErr.Body())
+			summary = oktaapi.ErrorSummaryFromBody(apiErr.Body())
 		}
 	}
 
@@ -289,34 +164,4 @@ func oktaAPIErrorFromSDK(err error, resp *sdk.APIResponse) error {
 		summary = strings.TrimSpace(err.Error())
 	}
 	return &oktaapi.APIError{StatusCode: statusCode, Status: status, Summary: summary}
-}
-
-func oktaNextAfterFromLink(link string) string {
-	link = strings.TrimSpace(link)
-	if link == "" {
-		return ""
-	}
-	parts := strings.SplitSeq(link, ",")
-	for part := range parts {
-		part = strings.TrimSpace(part)
-		if !strings.Contains(part, `rel="next"`) {
-			continue
-		}
-
-		start := strings.Index(part, "<")
-		end := strings.Index(part, ">")
-		if start == -1 || end == -1 || end <= start+1 {
-			continue
-		}
-
-		u, err := url.Parse(part[start+1 : end])
-		if err != nil {
-			continue
-		}
-		after := strings.TrimSpace(u.Query().Get("after"))
-		if after != "" {
-			return after
-		}
-	}
-	return ""
 }

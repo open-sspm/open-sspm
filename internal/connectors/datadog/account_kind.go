@@ -7,13 +7,7 @@ import (
 )
 
 func datadogUserAccountKind(userName string) string {
-	signal := registry.ClassifyKindFromSignals(strings.TrimSpace(userName))
-	switch signal {
-	case registry.AccountKindBot, registry.AccountKindService:
-		return signal
-	default:
-		return registry.AccountKindHuman
-	}
+	return registry.ClassifyHumanOrNonHumanFromSignals(strings.TrimSpace(userName))
 }
 
 func datadogAccountExternalID(id string, serviceAccount bool) string {

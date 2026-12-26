@@ -63,6 +63,15 @@ func ClassifyKindFromSignals(values ...string) string {
 	return AccountKindUnknown
 }
 
+func ClassifyHumanOrNonHumanFromSignals(values ...string) string {
+	switch signal := ClassifyKindFromSignals(values...); signal {
+	case AccountKindBot, AccountKindService:
+		return signal
+	default:
+		return AccountKindHuman
+	}
+}
+
 func BotIndicators() []string {
 	return []string{
 		"bot",

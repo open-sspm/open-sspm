@@ -47,7 +47,7 @@ func (d *Definition) IsConfigured(cfg any) bool {
 
 func (d *Definition) SourceName(cfg any) string {
 	c := cfg.(configstore.AWSIdentityCenterConfig)
-	if c.Name != "" {
+	if strings.TrimSpace(c.Name) != "" {
 		return c.Name
 	}
 	return c.Region
@@ -76,9 +76,5 @@ func (d *Definition) NewIntegration(cfg any) (registry.Integration, error) {
 	if err != nil {
 		return nil, err
 	}
-	sourceName := c.Name
-	if strings.TrimSpace(sourceName) == "" {
-		sourceName = c.Region
-	}
-	return NewAWSIntegration(client, sourceName), nil
+	return NewAWSIntegration(client, d.SourceName(c)), nil
 }

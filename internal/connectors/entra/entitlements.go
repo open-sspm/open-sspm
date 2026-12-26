@@ -3,6 +3,8 @@ package entra
 import (
 	"context"
 	"fmt"
+	"maps"
+	"slices"
 	"sort"
 	"strings"
 	gosync "sync"
@@ -201,14 +203,14 @@ func (i *EntraIntegration) collectEntraAppRoleEntitlements(ctx context.Context, 
 			}
 
 			servicePrincipalID := entityID(result.ServicePrincipal)
-			servicePrincipalName := firstNonEmptyTrimmed(stringValue(result.ServicePrincipal.GetDisplayName()), stringValue(assignment.GetResourceDisplayName()), servicePrincipalID)
+			servicePrincipalName := registry.FirstNonEmptyTrimmed(stringValue(result.ServicePrincipal.GetDisplayName()), stringValue(assignment.GetResourceDisplayName()), servicePrincipalID)
 			resource := entraServicePrincipalResourceRef(servicePrincipalID)
-			switch normalizeAppRoleAssignmentPrincipalType(stringValue(assignment.GetPrincipalType())) {
+			switch normalizeDirectoryRoleAssignmentPrincipalType(stringValue(assignment.GetPrincipalType())) {
 			case "user":
 				mergeEntraAppEntitlement(appEntitlements, principalID, entraAssignmentSourceDirect, entraGrantingGroup{}, servicePrincipalID, servicePrincipalName, resource, permission, roleName, appRoleID, appRoleValue, appRoleDisplayName)
 			case "group":
 				groupID := principalID
-				groupName := firstNonEmptyTrimmed(stringValue(assignment.GetPrincipalDisplayName()), groupID)
+				groupName := registry.FirstNonEmptyTrimmed(stringValue(assignment.GetPrincipalDisplayName()), groupID)
 				groupGrants[groupID] = append(groupGrants[groupID], entraGroupAppGrant{
 					ServicePrincipalID:   servicePrincipalID,
 					ServicePrincipalName: servicePrincipalName,
@@ -230,91 +232,31 @@ func (i *EntraIntegration) collectEntraAppRoleEntitlements(ctx context.Context, 
 		return nil, firstErr
 	}
 
-	groupIDs := make([]string, 0, len(groupGrants))
-	for groupID := range groupGrants {
-		groupIDs = append(groupIDs, groupID)
-	}
-	sort.Strings(groupIDs)
-
-	report(registry.Event{
-		Source:  "entra",
-		Stage:   "list-entitlements",
-		Current: 0,
-		Total:   int64(len(groupIDs)),
-		Message: fmt.Sprintf("listing direct members for %d granting groups", len(groupIDs)),
-	})
-	if len(groupIDs) == 0 {
-		return buildEntraAppEntitlementRows(appEntitlements), nil
-	}
-
-	groupCtx, cancelGroups := context.WithCancel(ctx)
-	defer cancelGroups()
-
-	groupJobs := make(chan string, len(groupIDs))
-	groupResults := make(chan entraGroupMembersResult, len(groupIDs))
-	var groupsDone atomic.Int64
-
-	groupWorkers := max(min(len(groupIDs), entraEntitlementWorkers), 1)
-
-	for worker := 0; worker < groupWorkers; worker++ {
-		wg.Go(func() {
-			for groupID := range groupJobs {
-				if groupCtx.Err() != nil {
-					return
-				}
-				users, err := i.client.ListGroupUserMembers(groupCtx, groupID)
-				if err != nil {
-					groupResults <- entraGroupMembersResult{
-						GroupID: groupID,
-						Err:     fmt.Errorf("entra group %s members: %w", strings.TrimSpace(groupID), err),
-					}
-					cancelGroups()
+	err := fetchEntraGroupMembers(
+		ctx,
+		report,
+		slices.Sorted(maps.Keys(groupGrants)),
+		"listing direct members for %d granting groups",
+		"granting groups",
+		i.client.ListGroupUserMembers,
+		func(groupID string, users []User) {
+			grants := groupGrants[groupID]
+			for _, user := range users {
+				accountExternalID := entityID(user)
+				if accountExternalID == "" {
 					continue
 				}
-				n := groupsDone.Add(1)
-				report(registry.Event{
-					Source:  "entra",
-					Stage:   "list-entitlements",
-					Current: n,
-					Total:   int64(len(groupIDs)),
-					Message: fmt.Sprintf("granting groups %d/%d", n, len(groupIDs)),
-				})
-				groupResults <- entraGroupMembersResult{GroupID: groupID, Users: users}
+				for _, grant := range grants {
+					mergeEntraAppEntitlement(appEntitlements, accountExternalID, entraAssignmentSourceGroup, entraGrantingGroup{
+						ID:   grant.GroupID,
+						Name: grant.GroupName,
+					}, grant.ServicePrincipalID, grant.ServicePrincipalName, grant.Resource, grant.Permission, grant.RoleName, grant.AppRoleID, grant.AppRoleValue, grant.AppRoleDisplayName)
+				}
 			}
-		})
-	}
-
-	for _, groupID := range groupIDs {
-		groupJobs <- groupID
-	}
-	close(groupJobs)
-	wg.Wait()
-	close(groupResults)
-
-	firstErr = nil
-	for result := range groupResults {
-		if result.Err != nil {
-			if firstErr == nil {
-				firstErr = result.Err
-			}
-			continue
-		}
-		grants := groupGrants[result.GroupID]
-		for _, user := range result.Users {
-			accountExternalID := entityID(user)
-			if accountExternalID == "" {
-				continue
-			}
-			for _, grant := range grants {
-				mergeEntraAppEntitlement(appEntitlements, accountExternalID, entraAssignmentSourceGroup, entraGrantingGroup{
-					ID:   grant.GroupID,
-					Name: grant.GroupName,
-				}, grant.ServicePrincipalID, grant.ServicePrincipalName, grant.Resource, grant.Permission, grant.RoleName, grant.AppRoleID, grant.AppRoleValue, grant.AppRoleDisplayName)
-			}
-		}
-	}
-	if firstErr != nil {
-		return nil, firstErr
+		},
+	)
+	if err != nil {
+		return nil, err
 	}
 
 	return buildEntraAppEntitlementRows(appEntitlements), nil
@@ -363,7 +305,7 @@ func (i *EntraIntegration) collectEntraDirectoryRoleEntitlements(ctx context.Con
 	for _, assignment := range assignments {
 		roleDefinitionID := stringValue(assignment.GetRoleDefinitionId())
 		principal := assignment.GetPrincipal()
-		principalID := firstNonEmptyTrimmed(stringValue(assignment.GetPrincipalId()), entityID(principal))
+		principalID := registry.FirstNonEmptyTrimmed(stringValue(assignment.GetPrincipalId()), entityID(principal))
 		if roleDefinitionID == "" || principalID == "" || principal == nil {
 			continue
 		}
@@ -408,7 +350,7 @@ func (i *EntraIntegration) collectEntraDirectoryRoleEntitlements(ctx context.Con
 			)
 		case "group":
 			groupID := principalID
-			groupName := firstNonEmptyTrimmed(entraDirectoryObjectDisplayName(principal), groupID)
+			groupName := registry.FirstNonEmptyTrimmed(entraDirectoryObjectDisplayName(principal), groupID)
 			groupGrants[groupID] = append(groupGrants[groupID], entraGroupDirectoryRoleGrant{
 				RoleDefinitionID: roleDefinitionID,
 				RoleTemplateID:   roleTemplateID,
@@ -423,21 +365,62 @@ func (i *EntraIntegration) collectEntraDirectoryRoleEntitlements(ctx context.Con
 		}
 	}
 
-	groupIDs := make([]string, 0, len(groupGrants))
-	for groupID := range groupGrants {
-		groupIDs = append(groupIDs, groupID)
+	if err := fetchEntraGroupMembers(
+		ctx,
+		report,
+		slices.Sorted(maps.Keys(groupGrants)),
+		"listing transitive members for %d role-assignable groups",
+		"role-assignable groups",
+		i.client.ListGroupTransitiveUserMembers,
+		func(groupID string, users []User) {
+			grants := groupGrants[groupID]
+			for _, user := range users {
+				accountExternalID := entityID(user)
+				if accountExternalID == "" {
+					continue
+				}
+				for _, grant := range grants {
+					mergeEntraDirectoryRoleEntitlement(
+						roleEntitlements,
+						accountExternalID,
+						entraAssignmentSourceGroup,
+						entraGrantingGroup{ID: grant.GroupID, Name: grant.GroupName},
+						grant.RoleDefinitionID,
+						grant.RoleTemplateID,
+						grant.RoleDisplayName,
+						grant.Resource,
+						grant.Permission,
+						grant.DirectoryScopeID,
+						grant.AppScopeID,
+					)
+				}
+			}
+		},
+	); err != nil {
+		return nil, err
 	}
-	sort.Strings(groupIDs)
 
+	return buildEntraDirectoryRoleEntitlementRows(roleEntitlements), nil
+}
+
+func fetchEntraGroupMembers(
+	ctx context.Context,
+	report func(registry.Event),
+	groupIDs []string,
+	startMessageFormat string,
+	progressLabel string,
+	listMembers func(context.Context, string) ([]User, error),
+	onGroup func(groupID string, users []User),
+) error {
 	report(registry.Event{
 		Source:  "entra",
 		Stage:   "list-entitlements",
 		Current: 0,
 		Total:   int64(len(groupIDs)),
-		Message: fmt.Sprintf("listing transitive members for %d role-assignable groups", len(groupIDs)),
+		Message: fmt.Sprintf(startMessageFormat, len(groupIDs)),
 	})
 	if len(groupIDs) == 0 {
-		return buildEntraDirectoryRoleEntitlementRows(roleEntitlements), nil
+		return nil
 	}
 
 	groupCtx, cancelGroups := context.WithCancel(ctx)
@@ -456,7 +439,7 @@ func (i *EntraIntegration) collectEntraDirectoryRoleEntitlements(ctx context.Con
 				if groupCtx.Err() != nil {
 					return
 				}
-				users, err := i.client.ListGroupTransitiveUserMembers(groupCtx, groupID)
+				users, err := listMembers(groupCtx, groupID)
 				if err != nil {
 					groupResults <- entraGroupMembersResult{
 						GroupID: groupID,
@@ -471,7 +454,7 @@ func (i *EntraIntegration) collectEntraDirectoryRoleEntitlements(ctx context.Con
 					Stage:   "list-entitlements",
 					Current: n,
 					Total:   int64(len(groupIDs)),
-					Message: fmt.Sprintf("role-assignable groups %d/%d", n, len(groupIDs)),
+					Message: fmt.Sprintf("%s %d/%d", progressLabel, n, len(groupIDs)),
 				})
 				groupResults <- entraGroupMembersResult{GroupID: groupID, Users: users}
 			}
@@ -493,48 +476,9 @@ func (i *EntraIntegration) collectEntraDirectoryRoleEntitlements(ctx context.Con
 			}
 			continue
 		}
-		grants := groupGrants[result.GroupID]
-		for _, user := range result.Users {
-			accountExternalID := entityID(user)
-			if accountExternalID == "" {
-				continue
-			}
-			for _, grant := range grants {
-				mergeEntraDirectoryRoleEntitlement(
-					roleEntitlements,
-					accountExternalID,
-					entraAssignmentSourceGroup,
-					entraGrantingGroup{ID: grant.GroupID, Name: grant.GroupName},
-					grant.RoleDefinitionID,
-					grant.RoleTemplateID,
-					grant.RoleDisplayName,
-					grant.Resource,
-					grant.Permission,
-					grant.DirectoryScopeID,
-					grant.AppScopeID,
-				)
-			}
-		}
+		onGroup(result.GroupID, result.Users)
 	}
-	if firstErr != nil {
-		return nil, firstErr
-	}
-
-	return buildEntraDirectoryRoleEntitlementRows(roleEntitlements), nil
-}
-
-func normalizeAppRoleAssignmentPrincipalType(value string) string {
-	value = strings.ToLower(strings.TrimSpace(value))
-	switch value {
-	case "user":
-		return "user"
-	case "group":
-		return "group"
-	case "serviceprincipal", "service_principal", "service principal":
-		return "service_principal"
-	default:
-		return ""
-	}
+	return firstErr
 }
 
 func (i *EntraIntegration) upsertEntraEntitlements(ctx context.Context, q *gen.Queries, report func(registry.Event), runID int64, rows []entraEntitlementUpsertRow) error {
@@ -621,7 +565,7 @@ func mergeEntraAppEntitlement(
 			AccountExternalID:    accountExternalID,
 			Resource:             resource,
 			Permission:           permission,
-			RoleName:             firstNonEmptyTrimmed(roleName, permission),
+			RoleName:             registry.FirstNonEmptyTrimmed(roleName, permission),
 			ServicePrincipalID:   strings.TrimSpace(servicePrincipalID),
 			ServicePrincipalName: strings.TrimSpace(servicePrincipalName),
 			AppRoleID:            strings.TrimSpace(appRoleID),
@@ -647,24 +591,7 @@ func mergeEntraAppEntitlement(
 func buildEntraAppEntitlementRows(acc map[string]*entraAppEntitlementAccumulator) []entraEntitlementUpsertRow {
 	rows := make([]entraEntitlementUpsertRow, 0, len(acc))
 	for _, record := range acc {
-		grantingGroups := make([]entraGrantingGroup, 0, len(record.GrantingGroups))
-		for _, group := range record.GrantingGroups {
-			grantingGroups = append(grantingGroups, group)
-		}
-		sort.Slice(grantingGroups, func(i, j int) bool {
-			left := strings.ToLower(strings.TrimSpace(grantingGroups[i].Name))
-			right := strings.ToLower(strings.TrimSpace(grantingGroups[j].Name))
-			if left == right {
-				return grantingGroups[i].ID < grantingGroups[j].ID
-			}
-			if left == "" {
-				return grantingGroups[i].ID < grantingGroups[j].ID
-			}
-			if right == "" {
-				return grantingGroups[i].ID < grantingGroups[j].ID
-			}
-			return left < right
-		})
+		grantingGroups := sortedEntraGrantingGroups(record.GrantingGroups)
 
 		rows = append(rows, entraEntitlementUpsertRow{
 			AccountExternalID: record.AccountExternalID,
@@ -749,27 +676,10 @@ func mergeEntraDirectoryRoleEntitlement(
 func buildEntraDirectoryRoleEntitlementRows(acc map[string]*entraDirectoryRoleEntitlementAccumulator) []entraEntitlementUpsertRow {
 	rows := make([]entraEntitlementUpsertRow, 0, len(acc))
 	for _, record := range acc {
-		grantingGroups := make([]entraGrantingGroup, 0, len(record.GrantingGroups))
-		for _, group := range record.GrantingGroups {
-			grantingGroups = append(grantingGroups, group)
-		}
-		sort.Slice(grantingGroups, func(i, j int) bool {
-			left := strings.ToLower(strings.TrimSpace(grantingGroups[i].Name))
-			right := strings.ToLower(strings.TrimSpace(grantingGroups[j].Name))
-			if left == right {
-				return grantingGroups[i].ID < grantingGroups[j].ID
-			}
-			if left == "" {
-				return grantingGroups[i].ID < grantingGroups[j].ID
-			}
-			if right == "" {
-				return grantingGroups[i].ID < grantingGroups[j].ID
-			}
-			return left < right
-		})
+		grantingGroups := sortedEntraGrantingGroups(record.GrantingGroups)
 
-		directoryScopes := sortedMapKeys(record.DirectoryScopes)
-		appScopes := sortedMapKeys(record.AppScopes)
+		directoryScopes := slices.Sorted(maps.Keys(record.DirectoryScopes))
+		appScopes := slices.Sorted(maps.Keys(record.AppScopes))
 
 		rows = append(rows, entraEntitlementUpsertRow{
 			AccountExternalID: record.AccountExternalID,
@@ -816,27 +726,33 @@ func entraDirectoryRoleAssignmentDetails(role DirectoryRole, roleDefinitionID st
 	roleDisplayName = roleDefinitionID
 	if role != nil {
 		roleTemplateID = stringValue(role.GetTemplateId())
-		resourceID = firstNonEmptyTrimmed(roleTemplateID, entityID(role), roleDefinitionID)
-		roleDisplayName = firstNonEmptyTrimmed(stringValue(role.GetDisplayName()), roleTemplateID, roleDefinitionID)
+		resourceID = registry.FirstNonEmptyTrimmed(roleTemplateID, entityID(role), roleDefinitionID)
+		roleDisplayName = registry.FirstNonEmptyTrimmed(stringValue(role.GetDisplayName()), roleTemplateID, roleDefinitionID)
 	}
 
 	return roleTemplateID, roleDisplayName, entraDirectoryRoleResourceRef(resourceID)
 }
 
-func sortedMapKeys(set map[string]struct{}) []string {
-	if len(set) == 0 {
-		return nil
+func sortedEntraGrantingGroups(groups map[string]entraGrantingGroup) []entraGrantingGroup {
+	grantingGroups := make([]entraGrantingGroup, 0, len(groups))
+	for _, group := range groups {
+		grantingGroups = append(grantingGroups, group)
 	}
-	keys := make([]string, 0, len(set))
-	for key := range set {
-		key = strings.TrimSpace(key)
-		if key == "" {
-			continue
+	sort.Slice(grantingGroups, func(i, j int) bool {
+		left := strings.ToLower(strings.TrimSpace(grantingGroups[i].Name))
+		right := strings.ToLower(strings.TrimSpace(grantingGroups[j].Name))
+		if left == right {
+			return grantingGroups[i].ID < grantingGroups[j].ID
 		}
-		keys = append(keys, key)
-	}
-	sort.Strings(keys)
-	return keys
+		if left == "" {
+			return grantingGroups[i].ID < grantingGroups[j].ID
+		}
+		if right == "" {
+			return grantingGroups[i].ID < grantingGroups[j].ID
+		}
+		return left < right
+	})
+	return grantingGroups
 }
 
 func entraAppRoleDetails(sp ServicePrincipal, appRoleID string) (resolvedID, value, displayName, permission string) {
@@ -894,7 +810,7 @@ func entraAppRolePermissionCollides(sp ServicePrincipal, appRoleID, permission s
 	}
 
 	for _, role := range sp.GetAppRoles() {
-		rolePermission := firstNonEmptyTrimmed(stringValue(role.GetDisplayName()), stringValue(role.GetValue()), entraDefaultAppRolePermission)
+		rolePermission := registry.FirstNonEmptyTrimmed(stringValue(role.GetDisplayName()), stringValue(role.GetValue()), entraDefaultAppRolePermission)
 		if !strings.EqualFold(rolePermission, permission) {
 			continue
 		}
@@ -955,14 +871,4 @@ func sortEntraEntitlementRows(rows []entraEntitlementUpsertRow) {
 		}
 		return left.AccountExternalID < right.AccountExternalID
 	})
-}
-
-func firstNonEmptyTrimmed(values ...string) string {
-	for _, value := range values {
-		value = strings.TrimSpace(value)
-		if value != "" {
-			return value
-		}
-	}
-	return ""
 }
