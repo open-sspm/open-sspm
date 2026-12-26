@@ -832,10 +832,6 @@ func buildRuleOverrideView(defaults map[string]any, override *gen.RuleOverride) 
 			}
 		}
 
-		if field.DefaultValue == "<nil>" {
-			field.DefaultValue = ""
-		}
-
 		out.Fields = append(out.Fields, field)
 	}
 

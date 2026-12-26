@@ -28,9 +28,6 @@ func ExponentialBackoff(attempts int, base, max time.Duration) time.Duration {
 	if base <= 0 {
 		return 0
 	}
-	if max <= 0 {
-		max = base
-	}
 	if max < base {
 		max = base
 	}
@@ -40,16 +37,10 @@ func ExponentialBackoff(attempts int, base, max time.Duration) time.Duration {
 
 	delay := base
 	for idx := 1; idx < attempts; idx++ {
-		if delay >= max {
-			return max
-		}
 		if delay > max/2 {
 			return max
 		}
 		delay *= 2
-	}
-	if delay > max {
-		return max
 	}
 	return delay
 }

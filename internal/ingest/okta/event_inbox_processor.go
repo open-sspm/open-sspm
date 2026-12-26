@@ -118,20 +118,6 @@ func (h EventInboxHandler) ProcessInboxBatch(ctx context.Context, deliveries []g
 
 		_, hasDiscoverySignal := oktaconnector.DiscoverySignalKind(event)
 		refreshKind, hasRefreshSignal := oktaconnector.StateRefreshSignalKind(event)
-		// Check whether a discovery-only event produces any normalized rows (e.g., has app id/name).
-		hasApp := strings.TrimSpace(event.AppID) != "" || strings.TrimSpace(event.AppName) != ""
-		producesDiscovery := hasDiscoverySignal && hasApp
-		if !producesDiscovery && !hasRefreshSignal {
-			outcomes[idx] = finishOutcome(genericinbox.ProcessResult{
-				Status:       genericinbox.ProcessStatusIgnored,
-				IgnoreReason: "event did not normalize to discovery or state-refresh evidence",
-				DecodedSummary: map[string]any{
-					"event_id":   strings.TrimSpace(event.ID),
-					"event_type": strings.TrimSpace(event.EventType),
-				},
-			})
-			continue
-		}
 
 		canonicalRec, err := oktaconnector.CanonicalEventRecord(sourceName, channel, event)
 		if err != nil {
@@ -156,10 +142,10 @@ func (h EventInboxHandler) ProcessInboxBatch(ctx context.Context, deliveries []g
 			channel:      channel,
 			event:        event,
 			record:       canonicalRec,
-			hasDiscovery: producesDiscovery,
+			hasDiscovery: hasDiscoverySignal,
 			refreshKind:  refreshKind,
 		}
-		if producesDiscovery {
+		if hasDiscoverySignal {
 			item.discoverySources = 1
 			item.discoveryEvents = 1
 			g.discoveryEvents = append(g.discoveryEvents, event)
@@ -328,16 +314,6 @@ func (h EventInboxHandler) ProcessInboxDelivery(ctx context.Context, delivery ge
 	sources, normalizedEvents := oktaconnector.NormalizeDiscoveryEvents(discoveryEvents, sourceName, time.Now().UTC())
 	hasDiscoveryRows := len(sources) > 0 || len(normalizedEvents) > 0
 	hasStateRefresh := len(refreshCounts) > 0
-	if !hasDiscoveryRows && !hasStateRefresh {
-		return finish(genericinbox.ProcessResult{
-			Status:       genericinbox.ProcessStatusIgnored,
-			IgnoreReason: "event did not normalize to discovery or state-refresh evidence",
-			DecodedSummary: map[string]any{
-				"event_id":   strings.TrimSpace(event.ID),
-				"event_type": strings.TrimSpace(event.EventType),
-			},
-		})
-	}
 
 	runStarted := time.Now()
 	runID, err := startOktaEventInboxSyncRun(ctx, h.q, sourceName)

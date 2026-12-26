@@ -211,9 +211,6 @@ func NewClientWithOptions(cfg configstore.GoogleWorkspaceConfig, opts ClientOpti
 			return nil, err
 		}
 	case configstore.GoogleWorkspaceAuthTypeADC:
-		if strings.TrimSpace(cfg.ServiceAccountEmail) == "" {
-			return nil, errors.New("google workspace service account email is required for adc auth")
-		}
 	default:
 		return nil, errors.New("google workspace auth type is invalid")
 	}
@@ -256,9 +253,6 @@ func (c *Client) initServiceAccountJSON() error {
 	}
 
 	c.saClientEmail = strings.TrimSpace(payload.ClientEmail)
-	if c.saClientEmail == "" {
-		return errors.New("service account json missing client_email")
-	}
 	c.parsedPrivatePK = privateKey
 	if tokenURI := strings.TrimSpace(payload.TokenURI); tokenURI != "" {
 		c.tokenURL = tokenURI
@@ -474,10 +468,6 @@ func (c *Client) ListLoginActivities(ctx context.Context, since *time.Time) ([]W
 }
 
 func (c *Client) listActivities(ctx context.Context, applicationName string, since *time.Time) ([]WorkspaceActivity, error) {
-	applicationName = strings.TrimSpace(applicationName)
-	if applicationName == "" {
-		return nil, errors.New("google workspace reports application name is required")
-	}
 	values := url.Values{}
 	values.Set("maxResults", "1000")
 	if since != nil && !since.IsZero() {
@@ -697,9 +687,6 @@ func (c *Client) doAuthorizedJSONRequest(ctx context.Context, method, requestURL
 		lastErr = fmt.Errorf("google api temporary failure: status=%d body=%s", statusCode, strings.TrimSpace(string(respBody)))
 	}
 
-	if lastErr == nil {
-		lastErr = errors.New("google api request failed")
-	}
 	return nil, statusCode, lastErr
 }
 

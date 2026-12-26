@@ -138,20 +138,13 @@ func parseIdentitySourceSelection(values url.Values, sources []SourceSelection) 
 			for kind := range matchedKinds {
 				selectedKind = kind
 			}
-			if canonicalName != "" {
-				selectedName = canonicalName
-			}
+			selectedName = canonicalName
 		default:
-			if canonicalName != "" {
-				selectedName = canonicalName
-			}
+			selectedName = canonicalName
 		}
 	}
 
 	if selectedKind == "" {
-		if selectedName != "" && !identityHasSourceName(selectedName, sources) {
-			selectedName = ""
-		}
 		return SourceSelection{Name: selectedName}
 	}
 
@@ -160,19 +153,6 @@ func parseIdentitySourceSelection(values url.Values, sources []SourceSelection) 
 	}
 
 	return SourceSelection{Kind: selectedKind, Name: selectedName}
-}
-
-func identityHasSourceName(name string, sources []SourceSelection) bool {
-	name = strings.TrimSpace(name)
-	if name == "" {
-		return false
-	}
-	for _, source := range sources {
-		if strings.EqualFold(strings.TrimSpace(source.Name), name) {
-			return true
-		}
-	}
-	return false
 }
 
 func identitySourcePairExists(kind, name string, sources []SourceSelection) bool {
@@ -226,8 +206,6 @@ func normalizeIdentityStatus(raw string) string {
 		return "suspended"
 	case "deleted":
 		return "deleted"
-	case "orphaned":
-		return "orphaned"
 	case "unknown":
 		return "unknown"
 	default:

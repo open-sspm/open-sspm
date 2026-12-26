@@ -647,10 +647,6 @@ func mergeEntraAppEntitlement(
 func buildEntraAppEntitlementRows(acc map[string]*entraAppEntitlementAccumulator) []entraEntitlementUpsertRow {
 	rows := make([]entraEntitlementUpsertRow, 0, len(acc))
 	for _, record := range acc {
-		if record == nil {
-			continue
-		}
-
 		grantingGroups := make([]entraGrantingGroup, 0, len(record.GrantingGroups))
 		for _, group := range record.GrantingGroups {
 			grantingGroups = append(grantingGroups, group)
@@ -753,10 +749,6 @@ func mergeEntraDirectoryRoleEntitlement(
 func buildEntraDirectoryRoleEntitlementRows(acc map[string]*entraDirectoryRoleEntitlementAccumulator) []entraEntitlementUpsertRow {
 	rows := make([]entraEntitlementUpsertRow, 0, len(acc))
 	for _, record := range acc {
-		if record == nil {
-			continue
-		}
-
 		grantingGroups := make([]entraGrantingGroup, 0, len(record.GrantingGroups))
 		for _, group := range record.GrantingGroups {
 			grantingGroups = append(grantingGroups, group)

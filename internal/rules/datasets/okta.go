@@ -99,27 +99,16 @@ func (p *OktaProvider) GetDataset(ctx context.Context, ref runtimev2.DatasetRef)
 		}
 	}
 
-	version := ref.Version
-	var versionPtr *int
-	if version > 0 {
-		versionPtr = &version
-	}
-
-	rows, err := p.getDatasetRows(ctx, datasetKey, versionPtr)
+	rows, err := p.getDatasetRows(ctx, datasetKey, ref.Version)
 	return runtimeResultFromRowsOrError(rows, err)
 }
 
-func (p *OktaProvider) getDatasetRows(ctx context.Context, datasetKey string, datasetVersion *int) ([]any, error) {
-	if p == nil {
-		return nil, engine.DatasetError{Kind: engine.DatasetErrorMissingDataset, Err: errors.New("okta dataset provider is nil")}
-	}
-
-	key := strings.TrimSpace(datasetKey)
-	if err := p.requireVersion(key, datasetVersion); err != nil {
+func (p *OktaProvider) getDatasetRows(ctx context.Context, datasetKey string, datasetVersion int) ([]any, error) {
+	if err := p.requireVersion(datasetKey, datasetVersion); err != nil {
 		return nil, err
 	}
 
-	switch key {
+	switch datasetKey {
 	case "okta:policies/sign-on":
 		p.signOnOnce.Do(func() {
 			p.signOnRows, p.signOnErr = p.loadSignOnPolicies(ctx)
@@ -167,21 +156,17 @@ func (p *OktaProvider) getDatasetRows(ctx context.Context, datasetKey string, da
 		return p.signOnRowsOrErr("okta:log-streams", p.logStreamsRows, p.logStreamsErr)
 
 	default:
-		return nil, engine.DatasetError{Kind: engine.DatasetErrorMissingDataset, Err: fmt.Errorf("unsupported dataset key %q", key)}
+		return nil, engine.DatasetError{Kind: engine.DatasetErrorMissingDataset, Err: fmt.Errorf("unsupported dataset key %q", datasetKey)}
 	}
 }
 
-func (p *OktaProvider) requireVersion(datasetKey string, datasetVersion *int) error {
-	v := 1
-	if datasetVersion != nil {
-		v = *datasetVersion
-	}
-	if v == 1 {
+func (p *OktaProvider) requireVersion(datasetKey string, datasetVersion int) error {
+	if datasetVersion <= 1 {
 		return nil
 	}
 	return engine.DatasetError{
 		Kind: engine.DatasetErrorMissingDataset,
-		Err:  fmt.Errorf("%s: unsupported dataset_version %d", strings.TrimSpace(datasetKey), v),
+		Err:  fmt.Errorf("%s: unsupported dataset_version %d", datasetKey, datasetVersion),
 	}
 }
 
@@ -752,11 +737,6 @@ func (p *OktaProvider) loadBrandSignInPages(ctx context.Context) ([]any, error) 
 }
 
 func (p *OktaProvider) brandSignInPage(ctx context.Context, baseURL, token, brandID string) (map[string]any, error) {
-	brandID = strings.TrimSpace(brandID)
-	if brandID == "" {
-		return map[string]any{}, nil
-	}
-
 	p.brandPagesMu.Lock()
 	if p.brandPages == nil {
 		p.brandPages = make(map[string]*oktaBrandSignInPageCache)

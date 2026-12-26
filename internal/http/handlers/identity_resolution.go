@@ -243,15 +243,8 @@ func (h *Handlers) applyProvisionalIdentityMerge(ctx context.Context, qtx *gen.Q
 	if err != nil {
 		return err
 	}
-	targetIdentity, err := qtx.GetIdentityForIdentityResolutionUpdate(ctx, targetIdentityID)
-	if err != nil {
-		return err
-	}
 	if strings.TrimSpace(sourceIdentity.ResolutionState) != "provisional" && strings.TrimSpace(sourceIdentity.ResolutionState) != "needs_review" {
 		return errors.New("source identity is not provisional")
-	}
-	if strings.TrimSpace(targetIdentity.ResolutionState) == "merged" || strings.TrimSpace(targetIdentity.ResolutionState) == "disabled" {
-		return errors.New("target identity is not active")
 	}
 	wouldCreateCycle, err := qtx.IdentityMergeWouldCreateCycle(ctx, gen.IdentityMergeWouldCreateCycleParams{
 		SourceIdentityID: sourceIdentityID,
@@ -386,10 +379,6 @@ func (h *Handlers) handleIdentityResolutionCandidateMarkServiceLike(c *echo.Cont
 	candidateID, err := parsePositiveInt64Param(c.Param("id"))
 	if err != nil {
 		return h.RenderPageNotFound(c)
-	}
-	mode = strings.ToLower(strings.TrimSpace(mode))
-	if mode != "service" && mode != "shared" {
-		return h.identityResolutionConflict(c, "invalid account classification")
 	}
 	relationshipType := identityResolutionRelationshipTypeInput(c)
 

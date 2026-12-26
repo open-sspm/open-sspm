@@ -204,9 +204,6 @@ func (i *OktaIntegration) runSystemLogTail(ctx context.Context, q *gen.Queries, 
 	if pool == nil {
 		return errors.New("okta system log tail requires database pool")
 	}
-	if i == nil || !i.SupportsRunMode(registry.RunModeTail) {
-		return nil
-	}
 
 	resource := SystemLogTailResource
 	if scopedResource, ok := registry.ResourceScopeFromContext(ctx); ok {
@@ -344,9 +341,6 @@ func (i *OktaIntegration) tailSystemLogWithCursor(ctx context.Context, pool *pgx
 }
 
 func (i *OktaIntegration) listSystemLogEventsSince(ctx context.Context, since time.Time) ([]SystemLogEvent, error) {
-	if i == nil {
-		return nil, errors.New("okta integration is nil")
-	}
 	if i.systemLogLister != nil {
 		return i.systemLogLister(ctx, since)
 	}

@@ -264,10 +264,7 @@ func FinalizeAppRun(ctx context.Context, q *gen.Queries, pool *pgxpool.Pool, run
 		return err
 	}
 
-	if err := tx.Commit(ctx); err != nil {
-		return err
-	}
-	return nil
+	return tx.Commit(ctx)
 }
 
 type AppAssetDeltaDelete struct {
@@ -519,10 +516,7 @@ func FinalizeAppDeltaRun(ctx context.Context, q *gen.Queries, pool *pgxpool.Pool
 		return err
 	}
 
-	if err := tx.Commit(ctx); err != nil {
-		return err
-	}
-	return nil
+	return tx.Commit(ctx)
 }
 
 func FinalizeDiscoveryRunWithCounts(ctx context.Context, q *gen.Queries, pool *pgxpool.Pool, runID int64, sourceKind, sourceName string, duration time.Duration, extraCounts map[string]int64) error {
@@ -593,10 +587,7 @@ func FinalizeDiscoveryRunWithHooks(ctx context.Context, q *gen.Queries, pool *pg
 		return err
 	}
 
-	if err := tx.Commit(ctx); err != nil {
-		return err
-	}
-	return nil
+	return tx.Commit(ctx)
 }
 
 // UpsertAndRecomputeSaaSAppBindings serializes binding upserts and primary

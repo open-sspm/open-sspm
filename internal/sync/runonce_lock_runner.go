@@ -47,14 +47,6 @@ func (r *runOnceLockRunner) RunOnce(ctx context.Context) error {
 	if r == nil || r.locks == nil || r.inner == nil {
 		return errors.New("sync runner is not configured")
 	}
-	scopeKind := strings.ToLower(strings.TrimSpace(r.scope.kind))
-	if scopeKind == "" {
-		scopeKind = defaultRunOnceScopeKind
-	}
-	scopeName := strings.ToLower(strings.TrimSpace(r.scope.name))
-	if scopeName == "" {
-		scopeName = defaultRunOnceScopeName
-	}
 
 	var (
 		lock Lock
@@ -63,7 +55,7 @@ func (r *runOnceLockRunner) RunOnce(ctx context.Context) error {
 	)
 
 	if r.tryLock {
-		lock, ok, err = r.locks.TryAcquire(ctx, scopeKind, scopeName)
+		lock, ok, err = r.locks.TryAcquire(ctx, r.scope.kind, r.scope.name)
 		if err != nil {
 			return err
 		}
@@ -71,7 +63,7 @@ func (r *runOnceLockRunner) RunOnce(ctx context.Context) error {
 			return ErrSyncAlreadyRunning
 		}
 	} else {
-		lock, err = r.locks.Acquire(ctx, scopeKind, scopeName)
+		lock, err = r.locks.Acquire(ctx, r.scope.kind, r.scope.name)
 		if err != nil {
 			return err
 		}

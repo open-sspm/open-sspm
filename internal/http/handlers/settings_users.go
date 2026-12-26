@@ -30,10 +30,6 @@ type settingsUsersPageOptions struct {
 }
 
 func (h *Handlers) HandleSettingsUsers(c *echo.Context) error {
-	if c.Request().Method != http.MethodGet {
-		return c.NoContent(http.StatusMethodNotAllowed)
-	}
-
 	open := strings.ToLower(strings.TrimSpace(c.QueryParam("open")))
 	id, _ := parseInt64(c.QueryParam("id"))
 
@@ -48,16 +44,10 @@ func (h *Handlers) HandleSettingsUsers(c *echo.Context) error {
 }
 
 func (h *Handlers) HandleSettingsUsersNewDialog(c *echo.Context) error {
-	if c.Request().Method != http.MethodGet {
-		return c.NoContent(http.StatusMethodNotAllowed)
-	}
 	return h.renderSettingsUsersPage(c, settingsUsersPageOptions{openAdd: true})
 }
 
 func (h *Handlers) HandleSettingsUserEditDialog(c *echo.Context) error {
-	if c.Request().Method != http.MethodGet {
-		return c.NoContent(http.StatusMethodNotAllowed)
-	}
 	userID, ok := parseInt64(c.Param("id"))
 	if !ok || userID <= 0 {
 		return h.RenderPageNotFound(c)
@@ -66,9 +56,6 @@ func (h *Handlers) HandleSettingsUserEditDialog(c *echo.Context) error {
 }
 
 func (h *Handlers) HandleSettingsUserDeleteDialog(c *echo.Context) error {
-	if c.Request().Method != http.MethodGet {
-		return c.NoContent(http.StatusMethodNotAllowed)
-	}
 	userID, ok := parseInt64(c.Param("id"))
 	if !ok || userID <= 0 {
 		return h.RenderPageNotFound(c)
@@ -77,10 +64,6 @@ func (h *Handlers) HandleSettingsUserDeleteDialog(c *echo.Context) error {
 }
 
 func (h *Handlers) HandleSettingsUsersCreate(c *echo.Context) error {
-	if c.Request().Method != http.MethodPost {
-		return c.NoContent(http.StatusMethodNotAllowed)
-	}
-
 	email := auth.NormalizeEmail(c.FormValue("email"))
 	role := strings.ToLower(strings.TrimSpace(c.FormValue("role")))
 	password := c.FormValue("password")
@@ -181,10 +164,6 @@ func (h *Handlers) HandleSettingsUsersCreate(c *echo.Context) error {
 }
 
 func (h *Handlers) HandleSettingsUserUpdate(c *echo.Context) error {
-	if c.Request().Method != http.MethodPost {
-		return c.NoContent(http.StatusMethodNotAllowed)
-	}
-
 	userID, ok := parseInt64(c.Param("id"))
 	if !ok || userID <= 0 {
 		return h.RenderPageNotFound(c)
@@ -395,10 +374,6 @@ func settingsUserUpdateSuccessTitle(changeRole, changePassword bool) string {
 }
 
 func (h *Handlers) HandleSettingsUserDelete(c *echo.Context) error {
-	if c.Request().Method != http.MethodPost {
-		return c.NoContent(http.StatusMethodNotAllowed)
-	}
-
 	userID, ok := parseInt64(c.Param("id"))
 	if !ok || userID <= 0 {
 		return h.RenderPageNotFound(c)

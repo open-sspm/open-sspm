@@ -102,17 +102,8 @@ func buildAskBarSuggestions(cfg views.AskBarConfig, rawText string, force bool) 
 	}
 	t := normalizeAskBarSuggestText(displayText)
 	keywords := cfg.KeywordTokens
-	if keywords == nil {
-		keywords = map[string]views.AskBarKeyword{}
-	}
 	aliases := cfg.FieldAliases
-	if aliases == nil {
-		aliases = map[string]string{}
-	}
 	fieldLabels := cfg.FieldLabel
-	if fieldLabels == nil {
-		fieldLabels = map[string]string{}
-	}
 	freeTextFields := map[string]struct{}{}
 	for _, field := range cfg.FreeTextFields {
 		freeTextFields[field] = struct{}{}

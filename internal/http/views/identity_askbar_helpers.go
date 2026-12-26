@@ -88,7 +88,7 @@ func identitiesAskBarChips(q querystate.IdentitiesQuery) []AskBarChip {
 	if q.Status != "" {
 		tone := ""
 		switch q.Status {
-		case "suspended", "orphaned":
+		case "suspended":
 			tone = "danger"
 		}
 		chips = append(chips, AskBarChip{
@@ -213,7 +213,6 @@ func identitiesKeywordTokens() map[string]AskBarKeyword {
 		"active":    {Field: "status", Value: "active", Label: "active"},
 		"suspended": {Field: "status", Value: "suspended", Label: "suspended", Tone: "danger"},
 		"deleted":   {Field: "status", Value: "deleted", Label: "deleted"},
-		"orphaned":  {Field: "status", Value: "orphaned", Label: "orphaned", Tone: "danger"},
 		"unknown":   {Field: "status", Value: "unknown", Label: "unknown"},
 
 		"review":       {Field: "row_state", Value: "review", Label: "review", Tone: "warn"},

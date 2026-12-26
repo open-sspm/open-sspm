@@ -49,7 +49,7 @@ func NewEchoServer(
 		reg.EnableStateCache(5 * time.Second)
 	}
 	baseStore := pgxstore.New(pool)
-	sessionStore := newThrottledSessionStore(baseStore)
+	sessionStore := newThrottledSessionStoreWithBase(baseStore, sessionTouchInterval)
 	sessions := scs.New()
 	sessions.Store = sessionStore
 	sessions.HashTokenInStore = true
@@ -210,11 +210,8 @@ func normalizeRequestID(id string) string {
 
 func generateRequestID() string {
 	var buf [16]byte
-	if _, err := rand.Read(buf[:]); err == nil {
-		return hex.EncodeToString(buf[:])
-	}
-	// Best-effort fallback; request ids are for debugging, not security.
-	return "unknown"
+	_, _ = rand.Read(buf[:])
+	return hex.EncodeToString(buf[:])
 }
 
 func resolveStaticDir(preferred string) (resolved string, ok bool) {

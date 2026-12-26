@@ -278,9 +278,6 @@ func entraDeltaCursor(states map[string]string, resource string, bootstrap bool)
 
 func validateDeltaCursors(cursors []registry.ConnectorGraphDeltaCursorUpdate) error {
 	for _, cursor := range cursors {
-		if strings.TrimSpace(cursor.Resource) == "" {
-			return errors.New("entra delta cursor resource is empty")
-		}
 		if strings.TrimSpace(cursor.DeltaLink) == "" {
 			return fmt.Errorf("entra delta response for %s did not include a delta link", cursor.Resource)
 		}

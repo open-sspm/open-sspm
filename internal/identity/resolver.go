@@ -1379,8 +1379,6 @@ func rawString(raw map[string]any, keys ...string) string {
 				return strconv.FormatInt(int64(typed), 10)
 			}
 			return strconv.FormatFloat(typed, 'f', -1, 64)
-		case json.Number:
-			return typed.String()
 		}
 	}
 	return ""

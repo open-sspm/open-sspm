@@ -71,10 +71,6 @@ func relativeDateLabelAt(now, t time.Time) string {
 	if t.After(now) {
 		days := int(t.Sub(now).Hours() / 24)
 		switch {
-		case days <= 0:
-			return "today"
-		case days == 1:
-			return "in 1d"
 		case days < 365:
 			return "in " + strconv.Itoa(days) + "d"
 		default:
@@ -86,8 +82,6 @@ func relativeDateLabelAt(now, t time.Time) string {
 	switch {
 	case days <= 0:
 		return "today"
-	case days == 1:
-		return "1d ago"
 	case days < 365:
 		return strconv.Itoa(days) + "d ago"
 	default:

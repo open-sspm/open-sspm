@@ -243,9 +243,6 @@ func normalizeResult(result FindingResult) FindingResult {
 }
 
 func validateResult(result FindingResult) error {
-	if strings.TrimSpace(result.Key) == "" {
-		return errors.New("finding key is required")
-	}
 	if strings.TrimSpace(result.Source.Kind) == "" || strings.TrimSpace(result.Source.Name) == "" {
 		return errors.New("finding source kind and name are required")
 	}

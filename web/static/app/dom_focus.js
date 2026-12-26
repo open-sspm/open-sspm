@@ -64,8 +64,7 @@ export const focusElement = (element, options = {}) => {
 
 export const findFirstFocusable = (root) => {
   if (!(root instanceof HTMLElement) && root !== document) return null;
-  const scope = root === document ? document : root;
-  const focusable = scope.querySelectorAll(FOCUSABLE_SELECTOR);
+  const focusable = root.querySelectorAll(FOCUSABLE_SELECTOR);
   for (const element of focusable) {
     if (isFocusable(element)) {
       return element;

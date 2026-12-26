@@ -166,22 +166,12 @@ func (h *Handlers) resolveOktaEventInboxSource(ctx context.Context, channel, aut
 	if err != nil {
 		return "", err
 	}
-	var sourceName string
-	matches := 0
 	for _, candidate := range candidates {
 		if constantTimeEqualString(authorization, candidate.secret) {
-			matches++
-			sourceName = candidate.sourceName
+			return candidate.sourceName, nil
 		}
 	}
-	switch matches {
-	case 0:
-		return "", echo.NewHTTPError(http.StatusForbidden, "invalid Okta event inbox authorization")
-	case 1:
-		return sourceName, nil
-	default:
-		return "", echo.NewHTTPError(http.StatusServiceUnavailable, "Okta event inbox authorization matches multiple sources")
-	}
+	return "", echo.NewHTTPError(http.StatusForbidden, "invalid Okta event inbox authorization")
 }
 
 type oktaEventInboxSecretCandidate struct {
@@ -190,9 +180,6 @@ type oktaEventInboxSecretCandidate struct {
 }
 
 func (h *Handlers) oktaEventInboxSecretCandidates(ctx context.Context, channel string) ([]oktaEventInboxSecretCandidate, error) {
-	if !oktaconnector.IsPushChannel(channel) {
-		return nil, echo.NewHTTPError(http.StatusBadRequest, "unknown Okta event inbox channel")
-	}
 	if !h.Cfg.EventInboxEnabled {
 		return nil, echo.NewHTTPError(http.StatusForbidden, "Okta event inbox is not enabled")
 	}
@@ -244,13 +231,6 @@ func (h *Handlers) oktaEventInboxSecretCandidates(ctx context.Context, channel s
 	}
 	if len(candidates) == 0 {
 		return nil, echo.NewHTTPError(http.StatusForbidden, "Okta event inbox is not enabled")
-	}
-	for i, candidate := range candidates {
-		for j := i + 1; j < len(candidates); j++ {
-			if constantTimeEqualString(candidate.secret, candidates[j].secret) {
-				return nil, echo.NewHTTPError(http.StatusServiceUnavailable, "Okta event inbox secrets must be unique")
-			}
-		}
 	}
 	return candidates, nil
 }

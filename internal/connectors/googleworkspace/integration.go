@@ -619,9 +619,6 @@ func (i *GoogleWorkspaceIntegration) buildOAuthInventoryRows(grants []WorkspaceO
 
 	for _, grant := range grants {
 		clientExternalID := googleWorkspaceClientExternalID(grant)
-		if clientExternalID == "" {
-			continue
-		}
 		displayName := strings.TrimSpace(grant.DisplayText)
 		if displayName == "" {
 			displayName = clientExternalID
@@ -655,9 +652,6 @@ func (i *GoogleWorkspaceIntegration) buildOAuthInventoryRows(grants []WorkspaceO
 			if ownerDisplayName == "" {
 				ownerDisplayName = ownerEmail
 			}
-		}
-		if ownerDisplayName == "" {
-			ownerDisplayName = ownerEmail
 		}
 		if ownerDisplayName == "" {
 			ownerDisplayName = ownerExternalID
@@ -947,24 +941,6 @@ func buildGoogleWorkspaceAuditEventRows(activities []WorkspaceActivity) []google
 			actorExternalID = actorEmail
 		}
 
-		if len(activity.Events) == 0 {
-			rows = append(rows, googleWorkspaceCredentialAuditEventRow{
-				EventExternalID:      activityEventExternalID("token", activity, 0),
-				EventType:            "token.activity",
-				EventTime:            registry.PgTimestamptzPtr(&observedAt),
-				ActorKind:            "google_user",
-				ActorExternalID:      actorExternalID,
-				ActorDisplayName:     actorEmail,
-				TargetKind:           "google_oauth_client",
-				TargetExternalID:     clientID,
-				TargetDisplayName:    clientName,
-				CredentialKind:       "google_oauth_grant",
-				CredentialExternalID: googleWorkspaceGrantExternalID(clientID, actorExternalID),
-				RawJSON:              registry.NormalizeJSON(activity.RawJSON),
-			})
-			continue
-		}
-
 		for idx, event := range activity.Events {
 			eventType := strings.TrimSpace(event.Name)
 			if eventType == "" {
@@ -1173,25 +1149,6 @@ func (i *GoogleWorkspaceIntegration) normalizeDiscovery(loginActivities, tokenAc
 		if actorExternalID == "" {
 			actorExternalID = actorEmail
 		}
-		if len(activity.Events) == 0 {
-			events = append(events, discovery.EventRow{
-				CanonicalKey:     metadata.CanonicalKey,
-				SignalKind:       discovery.SignalKindIDPSSO,
-				EventExternalID:  activityEventExternalID("login", activity, 0),
-				SourceAppID:      sourceAppID,
-				SourceAppName:    sourceAppName,
-				SourceAppDomain:  metadata.Domain,
-				SourceVendorName: metadata.VendorName,
-				SourceCategory:   metadata.Category,
-				ActorExternalID:  actorExternalID,
-				ActorEmail:       actorEmail,
-				ActorDisplayName: actorEmail,
-				ObservedAt:       observedAt,
-				Scopes:           nil,
-				RawJSON:          registry.NormalizeJSON(activity.RawJSON),
-			})
-			continue
-		}
 		for idx := range activity.Events {
 			events = append(events, discovery.EventRow{
 				CanonicalKey:     metadata.CanonicalKey,
@@ -1228,25 +1185,6 @@ func (i *GoogleWorkspaceIntegration) normalizeDiscovery(loginActivities, tokenAc
 			actorExternalID = actorEmail
 		}
 		scopes := discovery.NormalizeScopes(append(activity.ParameterValues("scope"), activity.ParameterValues("scopes")...))
-		if len(activity.Events) == 0 {
-			events = append(events, discovery.EventRow{
-				CanonicalKey:     metadata.CanonicalKey,
-				SignalKind:       discovery.SignalKindOAuth,
-				EventExternalID:  activityEventExternalID("token", activity, 0),
-				SourceAppID:      sourceAppID,
-				SourceAppName:    sourceAppName,
-				SourceAppDomain:  metadata.Domain,
-				SourceVendorName: metadata.VendorName,
-				SourceCategory:   metadata.Category,
-				ActorExternalID:  actorExternalID,
-				ActorEmail:       actorEmail,
-				ActorDisplayName: actorEmail,
-				ObservedAt:       observedAt,
-				Scopes:           scopes,
-				RawJSON:          registry.NormalizeJSON(activity.RawJSON),
-			})
-			continue
-		}
 		for idx := range activity.Events {
 			events = append(events, discovery.EventRow{
 				CanonicalKey:     metadata.CanonicalKey,

@@ -105,9 +105,6 @@ func policyPackSummaries(registry *evaluator.Registry) []viewmodels.PolicyPackSu
 
 // HandleConnectors renders the connectors page.
 func (h *Handlers) HandleConnectors(c *echo.Context) error {
-	if c.Request().Method != http.MethodGet {
-		return c.NoContent(http.StatusMethodNotAllowed)
-	}
 	openKind := NormalizeConnectorKind(c.QueryParam("open"))
 	if !IsKnownConnectorKind(openKind) {
 		openKind = ""
@@ -118,9 +115,6 @@ func (h *Handlers) HandleConnectors(c *echo.Context) error {
 
 // HandleConnectorDialog renders a lazy-loaded connector configuration dialog.
 func (h *Handlers) HandleConnectorDialog(c *echo.Context) error {
-	if c.Request().Method != http.MethodGet {
-		return c.NoContent(http.StatusMethodNotAllowed)
-	}
 	kind := NormalizeConnectorKind(c.Param("kind"))
 	if !IsKnownConnectorKind(kind) {
 		return h.RenderPageNotFound(c)
@@ -130,9 +124,6 @@ func (h *Handlers) HandleConnectorDialog(c *echo.Context) error {
 
 // HandleConnectorAction routes connector save and toggle actions.
 func (h *Handlers) HandleConnectorAction(c *echo.Context) error {
-	if c.Request().Method != http.MethodPost {
-		return c.NoContent(http.StatusMethodNotAllowed)
-	}
 	suffix := strings.Trim(c.Param("*"), "/")
 	if suffix == "" {
 		return h.RenderPageNotFound(c)
@@ -942,9 +933,6 @@ func formatCountLabel(count int64, noun string) string {
 
 // HandleResync triggers a manual resync.
 func (h *Handlers) HandleResync(c *echo.Context) error {
-	if c.Request().Method != http.MethodPost {
-		return c.NoContent(http.StatusMethodNotAllowed)
-	}
 	if h.Syncer == nil {
 		if isHX(c) {
 			setHXToast(c, viewmodels.ToastViewData{Category: "warning", Title: "Resync unavailable", Description: "Sync is not configured on this server."})
@@ -992,9 +980,6 @@ func (h *Handlers) HandleResync(c *echo.Context) error {
 }
 
 func (h *Handlers) HandleResyncStatus(c *echo.Context) error {
-	if c.Request().Method != http.MethodGet {
-		return c.NoContent(http.StatusMethodNotAllowed)
-	}
 	active, err := h.activeManualSyncJobs(c.Request().Context())
 	if err != nil {
 		return h.RenderError(c, err)

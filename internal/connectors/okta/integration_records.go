@@ -20,9 +20,6 @@ import (
 )
 
 func beginOktaSnapshot(ctx context.Context, emitter capabilities.RecordEmitter, sourceName string, resource records.ResourceName, runID int64) error {
-	if emitter == nil {
-		return fmt.Errorf("okta snapshot begin requires record emitter")
-	}
 	return emitter.BeginSnapshot(ctx, records.SnapshotBegin{
 		Source:         records.SourceRef{Kind: "okta", Name: sourceName},
 		Resource:       resource,
@@ -34,9 +31,6 @@ func beginOktaSnapshot(ctx context.Context, emitter capabilities.RecordEmitter, 
 }
 
 func completeOktaSnapshot(ctx context.Context, emitter capabilities.RecordEmitter, sourceName string, resource records.ResourceName, runID int64, expireAbsent bool) error {
-	if emitter == nil {
-		return fmt.Errorf("okta snapshot complete requires record emitter")
-	}
 	return emitter.CompleteSnapshot(ctx, records.SnapshotComplete{
 		Source:         records.SourceRef{Kind: "okta", Name: sourceName},
 		Resource:       resource,

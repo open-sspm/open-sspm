@@ -14,10 +14,10 @@ VALUES (
   sqlc.arg(auth_user_id)::bigint,
   lower(trim(sqlc.arg(auth_user_role)::text)),
   trim(sqlc.arg(event_kind)::text),
-  COALESCE(NULLIF(trim(sqlc.arg(principal_ref)::text), ''), ''),
-  COALESCE(NULLIF(trim(sqlc.arg(target_kind)::text), ''), ''),
-  COALESCE(NULLIF(trim(sqlc.arg(target_ref)::text), ''), ''),
-  COALESCE(NULLIF(trim(sqlc.arg(filter_signature)::text), ''), ''),
+  trim(sqlc.arg(principal_ref)::text),
+  trim(sqlc.arg(target_kind)::text),
+  trim(sqlc.arg(target_ref)::text),
+  trim(sqlc.arg(filter_signature)::text),
   sqlc.arg(occurred_at)::timestamptz,
   now()
 );

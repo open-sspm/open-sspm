@@ -31,13 +31,10 @@ func vaultEntityAccountKind(entity Entity) string {
 	return registry.AccountKindUnknown
 }
 
+// vaultHasStrongHumanSignal assumes the caller already ruled out bot/service signals.
 func vaultHasStrongHumanSignal(entity Entity) bool {
-	email := normalizeEmail(bestEntityEmail(entity))
-	if email != "" {
-		emailSignal := registry.ClassifyKindFromSignals(email)
-		if emailSignal == registry.AccountKindUnknown {
-			return true
-		}
+	if bestEntityEmail(entity) != "" {
+		return true
 	}
 
 	for _, alias := range entity.Aliases {

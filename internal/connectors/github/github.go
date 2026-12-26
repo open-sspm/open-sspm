@@ -533,11 +533,8 @@ func (c *Client) ListOrgInstallations(ctx context.Context, org string) ([]AppIns
 			accountLogin, _ := item.Account["login"].(string)
 			accountType, _ := item.Account["type"].(string)
 			var accountID int64
-			switch id := item.Account["id"].(type) {
-			case float64:
+			if id, ok := item.Account["id"].(float64); ok {
 				accountID = int64(id)
-			case int64:
-				accountID = id
 			}
 
 			out = append(out, AppInstallation{
@@ -755,17 +752,7 @@ func asMap(value any) map[string]any {
 func asStringMap(value any) map[string]string {
 	out := map[string]string{}
 
-	switch v := value.(type) {
-	case map[string]string:
-		for key, val := range v {
-			key = strings.TrimSpace(key)
-			val = strings.TrimSpace(val)
-			if key == "" || val == "" {
-				continue
-			}
-			out[key] = val
-		}
-	case map[string]any:
+	if v, ok := value.(map[string]any); ok {
 		for key, rawVal := range v {
 			key = strings.TrimSpace(key)
 			val := asString(rawVal)
@@ -786,13 +773,9 @@ func asString(value any) string {
 	case json.Number:
 		return strings.TrimSpace(v.String())
 	case float64:
-		return strings.TrimSpace(strconv.FormatInt(int64(v), 10))
-	case int64:
-		return strings.TrimSpace(strconv.FormatInt(v, 10))
-	case int:
-		return strings.TrimSpace(strconv.Itoa(v))
+		return strconv.FormatInt(int64(v), 10)
 	case bool:
-		return strings.TrimSpace(strconv.FormatBool(v))
+		return strconv.FormatBool(v)
 	default:
 		return ""
 	}
@@ -800,10 +783,6 @@ func asString(value any) string {
 
 func asInt64(value any) int64 {
 	switch v := value.(type) {
-	case int64:
-		return v
-	case int:
-		return int64(v)
 	case float64:
 		return int64(v)
 	case json.Number:
@@ -827,10 +806,6 @@ func asBool(value any) bool {
 		case "1", "t", "true", "yes", "y":
 			return true
 		}
-	case int:
-		return v != 0
-	case int64:
-		return v != 0
 	case float64:
 		return v != 0
 	}
@@ -1095,13 +1070,7 @@ func (c *Client) doGraphQL(ctx context.Context, query string, variables map[stri
 			return formatGitHubAPIError("github graphql failed", endpoint, resp, body)
 		}
 
-		if out == nil {
-			return nil
-		}
-		if err := json.Unmarshal(body, out); err != nil {
-			return err
-		}
-		return nil
+		return json.Unmarshal(body, out)
 	}
 	return formatGitHubAPIError("github graphql failed", endpoint, resp, body)
 }

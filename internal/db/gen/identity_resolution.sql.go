@@ -59,11 +59,11 @@ SELECT count(*)
 FROM identity_match_candidates
 WHERE status = COALESCE(NULLIF(trim($1::text), ''), 'pending')
   AND (
-    COALESCE(NULLIF(trim($2::text), ''), '') = ''
+    trim($2::text) = ''
     OR confidence_band = trim($2::text)
   )
   AND (
-    COALESCE(NULLIF(trim($3::text), ''), '') = ''
+    trim($3::text) = ''
     OR match_reason = trim($3::text)
   )
 `
@@ -560,11 +560,11 @@ LEFT JOIN identities current_identity ON current_identity.id = link.identity_id
 LEFT JOIN identities provisional ON provisional.id = imc.provisional_identity_id
 WHERE imc.status = COALESCE(NULLIF(trim($1::text), ''), 'pending')
   AND (
-    COALESCE(NULLIF(trim($2::text), ''), '') = ''
+    trim($2::text) = ''
     OR imc.confidence_band = trim($2::text)
   )
   AND (
-    COALESCE(NULLIF(trim($3::text), ''), '') = ''
+    trim($3::text) = ''
     OR imc.match_reason = trim($3::text)
   )
 ORDER BY imc.created_at ASC, imc.id ASC
@@ -1286,24 +1286,11 @@ FROM input
 ON CONFLICT (anchor_kind, issuer, normalized_anchor_value)
 WHERE lifecycle_state = 'active'
 DO UPDATE SET
-  anchor_value = CASE
-    WHEN identity_anchors.identity_id = EXCLUDED.identity_id THEN EXCLUDED.anchor_value
-    ELSE identity_anchors.anchor_value
-  END,
-  source_kind = CASE
-    WHEN identity_anchors.identity_id = EXCLUDED.identity_id THEN COALESCE(EXCLUDED.source_kind, identity_anchors.source_kind)
-    ELSE identity_anchors.source_kind
-  END,
-  source_name = CASE
-    WHEN identity_anchors.identity_id = EXCLUDED.identity_id THEN COALESCE(EXCLUDED.source_name, identity_anchors.source_name)
-    ELSE identity_anchors.source_name
-  END,
-  source_account_id = CASE
-    WHEN identity_anchors.identity_id = EXCLUDED.identity_id THEN COALESCE(EXCLUDED.source_account_id, identity_anchors.source_account_id)
-    ELSE identity_anchors.source_account_id
-  END,
+  anchor_value = EXCLUDED.anchor_value,
+  source_kind = COALESCE(EXCLUDED.source_kind, identity_anchors.source_kind),
+  source_name = COALESCE(EXCLUDED.source_name, identity_anchors.source_name),
+  source_account_id = COALESCE(EXCLUDED.source_account_id, identity_anchors.source_account_id),
   trust_level = CASE
-    WHEN identity_anchors.identity_id <> EXCLUDED.identity_id THEN identity_anchors.trust_level
     WHEN CASE identity_anchors.trust_level
       WHEN 'authoritative' THEN 0
       WHEN 'manual' THEN 1
@@ -1317,14 +1304,8 @@ DO UPDATE SET
     END THEN identity_anchors.trust_level
     ELSE EXCLUDED.trust_level
   END,
-  last_seen_at = CASE
-    WHEN identity_anchors.identity_id = EXCLUDED.identity_id THEN EXCLUDED.last_seen_at
-    ELSE identity_anchors.last_seen_at
-  END,
-  updated_at = CASE
-    WHEN identity_anchors.identity_id = EXCLUDED.identity_id THEN EXCLUDED.updated_at
-    ELSE identity_anchors.updated_at
-  END
+  last_seen_at = EXCLUDED.last_seen_at,
+  updated_at = EXCLUDED.updated_at
 WHERE identity_anchors.identity_id = EXCLUDED.identity_id
 `
 

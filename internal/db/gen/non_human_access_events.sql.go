@@ -161,10 +161,10 @@ VALUES (
   $1::bigint,
   lower(trim($2::text)),
   trim($3::text),
-  COALESCE(NULLIF(trim($4::text), ''), ''),
-  COALESCE(NULLIF(trim($5::text), ''), ''),
-  COALESCE(NULLIF(trim($6::text), ''), ''),
-  COALESCE(NULLIF(trim($7::text), ''), ''),
+  trim($4::text),
+  trim($5::text),
+  trim($6::text),
+  trim($7::text),
   $8::timestamptz,
   now()
 )

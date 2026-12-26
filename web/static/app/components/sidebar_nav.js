@@ -92,12 +92,8 @@ const init = (el) => {
   viewTarget?.addEventListener("popstate", maybeRefresh);
 
   return () => {
-    if (typeof doc.removeEventListener === "function") {
-      doc.removeEventListener("htmx:afterSettle", maybeRefresh);
-    }
-    if (typeof viewTarget?.removeEventListener === "function") {
-      viewTarget.removeEventListener("popstate", maybeRefresh);
-    }
+    doc.removeEventListener("htmx:afterSettle", maybeRefresh);
+    viewTarget?.removeEventListener("popstate", maybeRefresh);
   };
 };
 

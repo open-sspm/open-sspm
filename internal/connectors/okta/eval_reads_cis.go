@@ -105,9 +105,6 @@ func (c *Client) ListAccessPolicyRules(ctx context.Context, policyID string) ([]
 
 func oktaParseAccessPolicyRuleVerificationMethod(raw json.RawMessage) oktaapi.AccessPolicyRuleVerificationMethod {
 	var out oktaapi.AccessPolicyRuleVerificationMethod
-	if len(raw) == 0 {
-		return out
-	}
 
 	var base struct {
 		Type string `json:"type"`
