@@ -395,6 +395,17 @@ func (l *advisoryLock) Release(ctx context.Context) error {
 	var unlockErr error
 	l.releaseOnce.Do(func() {
 		unlockErr = l.q.ReleaseAdvisoryLock(ctx, l.key)
+		if unlockErr != nil {
+			// Session-scoped advisory locks remain held until unlocked or the
+			// underlying connection is closed. Close the raw connection before
+			// returning it to pgxpool so the pool destroys it instead of
+			// handing a still-locked session to another caller.
+			if rawConn := l.conn.Conn(); rawConn != nil {
+				closeCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+				defer cancel()
+				_ = rawConn.Close(closeCtx)
+			}
+		}
 		l.conn.Release()
 	})
 

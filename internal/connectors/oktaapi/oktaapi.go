@@ -87,6 +87,7 @@ type AccessPolicyConstraintPossession struct {
 
 type AuthenticationMethodChain struct {
 	AuthenticationMethods []AuthenticationMethod
+	Next                  []AuthenticationMethodChain
 }
 
 type AuthenticationMethod struct {

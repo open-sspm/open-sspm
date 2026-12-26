@@ -262,10 +262,13 @@ func TestHandleCommandSearchCrossInventoryResults(t *testing.T) {
 			}
 		})
 
-		t.Run("okta app rows link to direct destinations", func(t *testing.T) {
+		t.Run("okta app rows link to direct destinations and exclude retired domains", func(t *testing.T) {
 			referenceBody := renderCommandSearch(t, h, "http://example.com/command/search?q=reference")
-			if !strings.Contains(referenceBody, `href="/assigned-apps/example.okta.com/reference-app"`) {
+			if !strings.Contains(referenceBody, `href="/assigned-apps/acme.okta.com/reference-app"`) {
 				t.Fatalf("current okta body missing source-scoped assigned app link: %s", referenceBody)
+			}
+			if strings.Contains(referenceBody, "Retired Reference App") || strings.Contains(referenceBody, "retired.okta.com") {
+				t.Fatalf("current okta body leaked retired okta domain app: %s", referenceBody)
 			}
 
 			mappedBody := renderCommandSearch(t, h, "http://example.com/command/search?q=mapped")
@@ -464,13 +467,15 @@ func seedCommandSearchFixture(t *testing.T, ctx context.Context, pool *pgxpool.P
 
 	insertCommandSearchDiscoveryApp(t, ctx, pool, q, entraRunID, configstore.KindEntra, "tenant-1", "azure-cloud", "Azure Cloud", "azure.com", "Microsoft", "azure-cloud")
 
-	insertCommandSearchOktaApp(t, ctx, q, oktaRunID, "salesforce-reference", "Salesforce Reference", "salesforce", "active")
-	insertCommandSearchOktaApp(t, ctx, q, oktaRunID, "reference-app", "Reference HR App", "reference-hr", "active")
-	insertCommandSearchOktaApp(t, ctx, q, oktaRunID, "mapped-okta-app", "Mapped Directory App", "mapped-directory", "active")
+	insertCommandSearchOktaAppForSource(t, ctx, q, oktaRunID, "acme.okta.com", "salesforce-reference", "Salesforce Reference", "salesforce", "active")
+	insertCommandSearchOktaAppForSource(t, ctx, q, oktaRunID, "acme.okta.com", "reference-app", "Reference HR App", "reference-hr", "active")
+	insertCommandSearchOktaAppForSource(t, ctx, q, oktaRunID, "acme.okta.com", "mapped-okta-app", "Mapped Directory App", "mapped-directory", "active")
+	retiredOktaRunID := insertCommandSearchSyncRun(t, ctx, pool, configstore.KindOkta, "retired.okta.com")
+	insertCommandSearchOktaAppForSource(t, ctx, q, retiredOktaRunID, "retired.okta.com", "retired-reference-app", "Retired Reference App", "retired-ref", "active")
 	if err := q.UpsertIntegrationOktaAppMap(ctx, gen.UpsertIntegrationOktaAppMapParams{
 		IntegrationKind:   configstore.KindGitHub,
 		OktaSourceKind:    configstore.KindOkta,
-		OktaSourceName:    "example.okta.com",
+		OktaSourceName:    "acme.okta.com",
 		OktaAppExternalID: "mapped-okta-app",
 	}); err != nil {
 		t.Fatalf("UpsertIntegrationOktaAppMap: %v", err)
@@ -741,11 +746,16 @@ func refreshCommandSearchSourceReadModels(t *testing.T, ctx context.Context, q *
 
 func insertCommandSearchOktaApp(t *testing.T, ctx context.Context, q *gen.Queries, runID int64, externalID, label, name, status string) {
 	t.Helper()
+	insertCommandSearchOktaAppForSource(t, ctx, q, runID, "example.okta.com", externalID, label, name, status)
+}
+
+func insertCommandSearchOktaAppForSource(t *testing.T, ctx context.Context, q *gen.Queries, runID int64, sourceName, externalID, label, name, status string) {
+	t.Helper()
 
 	if _, err := q.UpsertOktaAppsBulk(ctx, gen.UpsertOktaAppsBulkParams{
 		SeenInRunID: runID,
 		SourceKind:  "okta",
-		SourceName:  "example.okta.com",
+		SourceName:  sourceName,
 		ExternalIds: []string{externalID},
 		Labels:      []string{label},
 		Names:       []string{name},
@@ -758,7 +768,7 @@ func insertCommandSearchOktaApp(t *testing.T, ctx context.Context, q *gen.Querie
 	if _, err := q.PromoteOktaAppsSeenInRunBySource(ctx, gen.PromoteOktaAppsSeenInRunBySourceParams{
 		LastObservedRunID: runID,
 		SourceKind:        "okta",
-		SourceName:        "example.okta.com",
+		SourceName:        sourceName,
 	}); err != nil {
 		t.Fatalf("PromoteOktaAppsSeenInRunBySource %s: %v", externalID, err)
 	}

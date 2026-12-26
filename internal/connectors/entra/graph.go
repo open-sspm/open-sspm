@@ -487,11 +487,21 @@ func collectDeltaItems[T msgraphmodels.Entityable, R deltaResponse[T]](ctx conte
 }
 
 func collectDeltaItemsWithPageLimit[T msgraphmodels.Entityable, R deltaResponse[T]](ctx context.Context, first R, fetch func(context.Context, string) (R, error), pageLimit int) (DeltaResult[T], error) {
+	type deltaEntityState struct {
+		removed bool
+		item    T
+	}
+
 	out := DeltaResult[T]{}
 	response := first
 	if pageLimit < 1 {
 		return out, errors.New("delta page limit must be positive")
 	}
+
+	seenOrder := make([]string, 0)
+	byID := make(map[string]deltaEntityState)
+	var anonymousItems []T
+
 	for page := 1; ; page++ {
 		if any(response) == nil {
 			return out, errors.New("empty delta response")
@@ -500,16 +510,36 @@ func collectDeltaItemsWithPageLimit[T msgraphmodels.Entityable, R deltaResponse[
 			if any(item) == nil {
 				continue
 			}
+			id := entityID(item)
 			if isDeltaRemoved(item) {
-				if id := entityID(item); id != "" {
-					out.RemovedIDs = append(out.RemovedIDs, id)
+				if id != "" {
+					if _, exists := byID[id]; !exists {
+						seenOrder = append(seenOrder, id)
+					}
+					byID[id] = deltaEntityState{removed: true}
 				}
 				continue
 			}
-			out.Items = append(out.Items, item)
+			if id == "" {
+				anonymousItems = append(anonymousItems, item)
+				continue
+			}
+			if _, exists := byID[id]; !exists {
+				seenOrder = append(seenOrder, id)
+			}
+			byID[id] = deltaEntityState{item: item}
 		}
 		if deltaLink := stringValue(response.GetOdataDeltaLink()); deltaLink != "" {
 			out.DeltaLink = deltaLink
+			for _, id := range seenOrder {
+				state := byID[id]
+				if state.removed {
+					out.RemovedIDs = append(out.RemovedIDs, id)
+				} else {
+					out.Items = append(out.Items, state.item)
+				}
+			}
+			out.Items = append(out.Items, anonymousItems...)
 			return out, nil
 		}
 		nextLink := stringValue(response.GetOdataNextLink())

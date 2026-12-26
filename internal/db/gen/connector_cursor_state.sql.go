@@ -108,6 +108,51 @@ func (q *Queries) GetConnectorCursorStateForUpdate(ctx context.Context, arg GetC
 	return i, err
 }
 
+const initConnectorCursorState = `-- name: InitConnectorCursorState :exec
+INSERT INTO connector_cursor_state (
+  source_kind,
+  source_name,
+  resource,
+  cursor_kind,
+  cursor_json,
+  last_error,
+  last_provider_event_id,
+  needs_full_resync,
+  version,
+  updated_at
+)
+VALUES (
+  $1::text,
+  $2::text,
+  $3::text,
+  $4::text,
+  '{}'::jsonb,
+  '',
+  '',
+  false,
+  0,
+  now()
+)
+ON CONFLICT (source_kind, source_name, resource) DO NOTHING
+`
+
+type InitConnectorCursorStateParams struct {
+	SourceKind string `json:"source_kind"`
+	SourceName string `json:"source_name"`
+	Resource   string `json:"resource"`
+	CursorKind string `json:"cursor_kind"`
+}
+
+func (q *Queries) InitConnectorCursorState(ctx context.Context, arg InitConnectorCursorStateParams) error {
+	_, err := q.db.Exec(ctx, initConnectorCursorState,
+		arg.SourceKind,
+		arg.SourceName,
+		arg.Resource,
+		arg.CursorKind,
+	)
+	return err
+}
+
 const listConnectorCursorStatesBySourceAndKind = `-- name: ListConnectorCursorStatesBySourceAndKind :many
 SELECT source_kind, source_id, source_name, resource, cursor_kind, cursor_json, watermark, cursor_expires_at, last_success_at, last_attempt_at, last_error_at, last_error, last_run_id, last_provider_event_id, needs_full_resync, version, updated_at
 FROM connector_cursor_state

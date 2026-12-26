@@ -1089,24 +1089,51 @@ func getInt(m map[string]any, key string) int {
 func accessPolicyRequiresMFA(method oktaapi.AccessPolicyRuleVerificationMethod) (bool, bool) {
 	switch strings.TrimSpace(method.Type) {
 	case "ASSURANCE":
-		if strings.EqualFold(strings.TrimSpace(method.FactorMode), "ANY") {
+		switch strings.ToUpper(strings.TrimSpace(method.FactorMode)) {
+		case "2FA":
 			return true, true
-		}
-		if strings.EqualFold(strings.TrimSpace(method.FactorMode), "1FA") {
+		case "1FA", "ANY":
 			return false, true
+		default:
+			return false, false
 		}
-		if strings.EqualFold(strings.TrimSpace(method.FactorMode), "2FA") {
-			return true, true
-		}
-		return false, false
 	case "AUTH_METHOD_CHAIN":
 		if len(method.Chains) == 0 {
 			return false, false
+		}
+		for _, chain := range method.Chains {
+			if !authMethodChainRequiresMFA(chain) {
+				return false, true
+			}
 		}
 		return true, true
 	default:
 		return false, false
 	}
+}
+
+func authMethodChainRequiresMFA(chain oktaapi.AuthenticationMethodChain) bool {
+	if len(chain.AuthenticationMethods) == 0 || len(chain.Next) == 0 {
+		return false
+	}
+	for _, next := range chain.Next {
+		if !authMethodChainHasStep(next, 1) {
+			return false
+		}
+	}
+	return true
+}
+
+func authMethodChainHasStep(chain oktaapi.AuthenticationMethodChain, depth int) bool {
+	if depth > 8 || len(chain.AuthenticationMethods) == 0 {
+		return false
+	}
+	for _, next := range chain.Next {
+		if !authMethodChainHasStep(next, depth+1) {
+			return false
+		}
+	}
+	return true
 }
 
 func accessPolicyRequiresPhishingResistant(method oktaapi.AccessPolicyRuleVerificationMethod) (bool, bool) {

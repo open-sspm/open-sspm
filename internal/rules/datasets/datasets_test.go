@@ -66,3 +66,103 @@ func TestNormalizedProviderRejectsUnsupportedVersion(t *testing.T) {
 		t.Fatalf("expected missing_dataset, got %q", res.Error.Kind)
 	}
 }
+
+func TestAccessPolicyRequiresMFA(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name      string
+		method    oktaapi.AccessPolicyRuleVerificationMethod
+		wantMFA   bool
+		wantKnown bool
+	}{
+		{
+			name:      "assurance 2FA requires MFA",
+			method:    oktaapi.AccessPolicyRuleVerificationMethod{Type: "ASSURANCE", FactorMode: "2FA"},
+			wantMFA:   true,
+			wantKnown: true,
+		},
+		{
+			name:      "assurance 1FA does not require MFA",
+			method:    oktaapi.AccessPolicyRuleVerificationMethod{Type: "ASSURANCE", FactorMode: "1FA"},
+			wantMFA:   false,
+			wantKnown: true,
+		},
+		{
+			name:      "assurance ANY does not require MFA",
+			method:    oktaapi.AccessPolicyRuleVerificationMethod{Type: "ASSURANCE", FactorMode: "ANY"},
+			wantMFA:   false,
+			wantKnown: true,
+		},
+		{
+			name: "auth method chain single step does not require MFA",
+			method: oktaapi.AccessPolicyRuleVerificationMethod{
+				Type: "AUTH_METHOD_CHAIN",
+				Chains: []oktaapi.AuthenticationMethodChain{
+					{AuthenticationMethods: []oktaapi.AuthenticationMethod{{Key: "okta_password", Method: "password"}}},
+				},
+			},
+			wantMFA:   false,
+			wantKnown: true,
+		},
+		{
+			name: "auth method chain two steps requires MFA",
+			method: oktaapi.AccessPolicyRuleVerificationMethod{
+				Type: "AUTH_METHOD_CHAIN",
+				Chains: []oktaapi.AuthenticationMethodChain{
+					{
+						AuthenticationMethods: []oktaapi.AuthenticationMethod{{Key: "okta_password", Method: "password"}},
+						Next: []oktaapi.AuthenticationMethodChain{
+							{AuthenticationMethods: []oktaapi.AuthenticationMethod{{Key: "webauthn", Method: "webauthn"}}},
+						},
+					},
+				},
+			},
+			wantMFA:   true,
+			wantKnown: true,
+		},
+		{
+			name: "auth method chain with one 1-step fallback chain does not require MFA",
+			method: oktaapi.AccessPolicyRuleVerificationMethod{
+				Type: "AUTH_METHOD_CHAIN",
+				Chains: []oktaapi.AuthenticationMethodChain{
+					{
+						AuthenticationMethods: []oktaapi.AuthenticationMethod{{Key: "okta_password", Method: "password"}},
+						Next: []oktaapi.AuthenticationMethodChain{
+							{AuthenticationMethods: []oktaapi.AuthenticationMethod{{Key: "webauthn", Method: "webauthn"}}},
+						},
+					},
+					{
+						AuthenticationMethods: []oktaapi.AuthenticationMethod{{Key: "okta_password", Method: "password"}},
+					},
+				},
+			},
+			wantMFA:   false,
+			wantKnown: true,
+		},
+		{
+			name: "auth method chain with empty next methods does not require MFA",
+			method: oktaapi.AccessPolicyRuleVerificationMethod{
+				Type: "AUTH_METHOD_CHAIN",
+				Chains: []oktaapi.AuthenticationMethodChain{
+					{
+						AuthenticationMethods: []oktaapi.AuthenticationMethod{{Key: "okta_password", Method: "password"}},
+						Next:                  []oktaapi.AuthenticationMethodChain{{}},
+					},
+				},
+			},
+			wantMFA:   false,
+			wantKnown: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			gotMFA, gotKnown := accessPolicyRequiresMFA(tt.method)
+			if gotMFA != tt.wantMFA || gotKnown != tt.wantKnown {
+				t.Fatalf("accessPolicyRequiresMFA() = (%v, %v), want (%v, %v)", gotMFA, gotKnown, tt.wantMFA, tt.wantKnown)
+			}
+		})
+	}
+}

@@ -29,28 +29,31 @@ SELECT count(*)
 FROM accounts
 WHERE
   source_kind = 'okta'
+  AND source_name = $1::text
+  AND entity_category = 'user'
   AND expired_at IS NULL
   AND last_observed_run_id IS NOT NULL
   AND (
-    $1::text = ''
-    OR email ILIKE ('%' || $1::text || '%')
-    OR display_name ILIKE ('%' || $1::text || '%')
-    OR external_id ILIKE ('%' || $1::text || '%')
+    $2::text = ''
+    OR email ILIKE ('%' || $2::text || '%')
+    OR display_name ILIKE ('%' || $2::text || '%')
+    OR external_id ILIKE ('%' || $2::text || '%')
   )
   AND (
-    $2::text = ''
-    OR ($2::text = 'active' AND lower(status) = 'active')
-    OR ($2::text = 'inactive' AND lower(status) <> 'active')
+    $3::text = ''
+    OR ($3::text = 'active' AND lower(status) = 'active')
+    OR ($3::text = 'inactive' AND lower(status) <> 'active')
   )
 `
 
 type CountOktaAccountsByQueryAndStateParams struct {
-	Query string `json:"query"`
-	State string `json:"state"`
+	SourceName string `json:"source_name"`
+	Query      string `json:"query"`
+	State      string `json:"state"`
 }
 
 func (q *Queries) CountOktaAccountsByQueryAndState(ctx context.Context, arg CountOktaAccountsByQueryAndStateParams) (int64, error) {
-	row := q.db.QueryRow(ctx, countOktaAccountsByQueryAndState, arg.Query, arg.State)
+	row := q.db.QueryRow(ctx, countOktaAccountsByQueryAndState, arg.SourceName, arg.Query, arg.State)
 	var count int64
 	err := row.Scan(&count)
 	return count, err
@@ -101,25 +104,28 @@ SELECT id, source_kind, source_name, external_id, email, display_name, raw_json,
 FROM accounts
 WHERE
   source_kind = 'okta'
+  AND source_name = $1::text
+  AND entity_category = 'user'
   AND expired_at IS NULL
   AND last_observed_run_id IS NOT NULL
   AND (
-    $1::text = ''
-    OR email ILIKE ('%' || $1::text || '%')
-    OR display_name ILIKE ('%' || $1::text || '%')
-    OR external_id ILIKE ('%' || $1::text || '%')
+    $2::text = ''
+    OR email ILIKE ('%' || $2::text || '%')
+    OR display_name ILIKE ('%' || $2::text || '%')
+    OR external_id ILIKE ('%' || $2::text || '%')
   )
   AND (
-    $2::text = ''
-    OR ($2::text = 'active' AND lower(status) = 'active')
-    OR ($2::text = 'inactive' AND lower(status) <> 'active')
+    $3::text = ''
+    OR ($3::text = 'active' AND lower(status) = 'active')
+    OR ($3::text = 'inactive' AND lower(status) <> 'active')
   )
 ORDER BY id ASC
-LIMIT $3::int
-OFFSET $4::int
+LIMIT $4::int
+OFFSET $5::int
 `
 
 type ListOktaAccountsPageByQueryAndStateParams struct {
+	SourceName string `json:"source_name"`
 	Query      string `json:"query"`
 	State      string `json:"state"`
 	PageLimit  int32  `json:"page_limit"`
@@ -128,6 +134,7 @@ type ListOktaAccountsPageByQueryAndStateParams struct {
 
 func (q *Queries) ListOktaAccountsPageByQueryAndState(ctx context.Context, arg ListOktaAccountsPageByQueryAndStateParams) ([]Account, error) {
 	rows, err := q.db.Query(ctx, listOktaAccountsPageByQueryAndState,
+		arg.SourceName,
 		arg.Query,
 		arg.State,
 		arg.PageLimit,

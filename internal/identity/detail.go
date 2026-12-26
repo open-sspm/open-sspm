@@ -420,7 +420,7 @@ func IsPrivilegedEntitlement(permission string, rawJSON []byte) bool {
 		return true
 	}
 	raw := decodeRawJSONObject(rawJSON)
-	rawLabel := strings.ToLower(firstJSONText(raw,
+	rawLabel := firstJSONText(raw,
 		"role_name",
 		"roleName",
 		"name",
@@ -430,7 +430,7 @@ func IsPrivilegedEntitlement(permission string, rawJSON []byte) bool {
 		"permission_set",
 		"permissionSetName",
 		"permission_set_name",
-	))
+	)
 	return hasPrivilegedRoleText(rawLabel)
 }
 
@@ -442,7 +442,7 @@ func hasPrivilegedRoleText(raw string) bool {
 	switch normalized {
 	case "admin", "administrator", "owner", "root", "superuser", "poweruser", "maintain", "manage":
 		return true
-	case "full access", "fullaccess", "administrator access", "administratoraccess", "power user", "poweruser access", "poweruseraccess":
+	case "full access", "fullaccess", "administrator access", "administratoraccess", "power user", "power user access", "poweruser access", "poweruseraccess":
 		return true
 	}
 

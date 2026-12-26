@@ -2,6 +2,7 @@ package datadog
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -212,6 +213,48 @@ func TestSDKAdapterListRoleMembersCanonicalizesServiceAccounts(t *testing.T) {
 	}
 	if len(memberIDs) != 2 || memberIDs[0] != "u-1" || memberIDs[1] != "service_account:sa-1" {
 		t.Fatalf("memberIDs = %#v, want [u-1 service_account:sa-1]", memberIDs)
+	}
+}
+
+func TestMapDatadogAuditEventTraversesNestedAttributes(t *testing.T) {
+	t.Parallel()
+
+	payload := `{
+		"id": "audit-1",
+		"type": "audit",
+		"attributes": {
+			"timestamp": "2026-04-08T10:30:00Z",
+			"message": "User updated API key",
+			"service": "api_keys",
+			"attributes": {
+				"evt": {"name": "api_key.updated"},
+				"usr": {"id": "usr-42", "email": "alice@example.com", "name": "Alice Admin"},
+				"asset": {"id": "key-99", "name": "prod-ingest-key"}
+			}
+		}
+	}`
+	var item datadogv2.AuditLogsEvent
+	if err := json.Unmarshal([]byte(payload), &item); err != nil {
+		t.Fatalf("json.Unmarshal(AuditLogsEvent): %v", err)
+	}
+
+	got, err := mapDatadogAuditEvent(item)
+	if err != nil {
+		t.Fatalf("mapDatadogAuditEvent(): %v", err)
+	}
+	if got.ID != "audit-1" || got.Action != "api_key.updated" ||
+		got.ActorID != "usr-42" || got.ActorEmail != "alice@example.com" || got.ActorName != "Alice Admin" ||
+		got.TargetID != "key-99" || got.TargetName != "prod-ingest-key" {
+		t.Fatalf("unexpected mapped audit event: %+v", got)
+	}
+
+	// Flat dotted keys continue to work as fallback.
+	flat := map[string]any{"evt.name": "flat.action", "usr.email": "flat@example.com"}
+	if got := firstDatadogAuditAttr(flat, "evt.name"); got != "flat.action" {
+		t.Fatalf("flat lookup = %q, want flat.action", got)
+	}
+	if got := firstDatadogAuditAttr(flat, "usr.email"); got != "flat@example.com" {
+		t.Fatalf("flat usr.email = %q, want flat@example.com", got)
 	}
 }
 

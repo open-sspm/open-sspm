@@ -111,24 +111,11 @@ func (s *CursorStore) WithLockedCursor(ctx context.Context, key CursorKey, fn Lo
 }
 
 func ensureCursorState(ctx context.Context, q *gen.Queries, key CursorKey) error {
-	if _, err := q.GetConnectorCursorState(ctx, gen.GetConnectorCursorStateParams{
+	if err := q.InitConnectorCursorState(ctx, gen.InitConnectorCursorStateParams{
 		SourceKind: key.SourceKind,
 		SourceName: key.SourceName,
 		Resource:   key.Resource,
-	}); err == nil {
-		return nil
-	} else if !errors.Is(err, pgx.ErrNoRows) {
-		return fmt.Errorf("get cursor state: %w", err)
-	}
-	if err := q.UpsertConnectorCursorState(ctx, gen.UpsertConnectorCursorStateParams{
-		SourceKind:          key.SourceKind,
-		SourceName:          key.SourceName,
-		Resource:            key.Resource,
-		CursorKind:          key.CursorKind,
-		CursorJson:          []byte(`{}`),
-		LastError:           "",
-		LastProviderEventID: "",
-		NeedsFullResync:     false,
+		CursorKind: key.CursorKind,
 	}); err != nil {
 		return fmt.Errorf("initialize cursor state: %w", err)
 	}

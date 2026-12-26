@@ -2,14 +2,18 @@ package okta
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
+	sdk "github.com/okta/okta-sdk-golang/v9/okta"
 	"github.com/open-sspm/open-sspm/internal/connectors/oktaapi"
 )
 
@@ -142,3 +146,101 @@ func TestClient_ListOktaSignOnPolicyRules_APIErrorIncludesSummary(t *testing.T) 
 		t.Fatalf("apiErr.Summary = %q, want %q", got, want)
 	}
 }
+
+func TestClient_ListSystemLogEventsSince_TerminatesOnEmptyPageWithNextLink(t *testing.T) {
+	t.Parallel()
+
+	var requests atomic.Int32
+	var sawUntil atomic.Bool
+	var baseURL string
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n := requests.Add(1)
+		if r.URL.Path != "/api/v1/logs" {
+			http.NotFound(w, r)
+			return
+		}
+		if r.URL.Query().Get("until") != "" {
+			sawUntil.Store(true)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		switch n {
+		case 1:
+			w.Header().Set("Link", fmt.Sprintf(`<%s/api/v1/logs?after=cursor-2>; rel="next"`, baseURL))
+			_, _ = w.Write([]byte(`[{"uuid":"evt-1","eventType":"user.authentication.sso","published":"2026-05-01T10:00:00Z"}]`))
+		case 2:
+			// Simulate Okta polling behavior that keeps emitting rel="next" on empty pages.
+			w.Header().Set("Link", fmt.Sprintf(`<%s/api/v1/logs?after=cursor-3>; rel="next"`, baseURL))
+			_, _ = w.Write([]byte(`[]`))
+		default:
+			t.Errorf("unexpected extra pagination request #%d", n)
+			http.Error(w, "infinite loop", http.StatusInternalServerError)
+		}
+	}))
+	defer srv.Close()
+	baseURL = srv.URL
+
+	targetURL, err := url.Parse(srv.URL)
+	if err != nil {
+		t.Fatalf("url.Parse(srv.URL): %v", err)
+	}
+	httpClient := &http.Client{
+		Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			clone := req.Clone(req.Context())
+			clone.URL.Scheme = targetURL.Scheme
+			clone.URL.Host = targetURL.Host
+			clone.Host = targetURL.Host
+			return srv.Client().Transport.RoundTrip(clone)
+		}),
+	}
+	cfg, err := sdk.NewConfiguration(
+		sdk.WithOrgUrl("https://example.okta.com"),
+		sdk.WithToken("test-token"),
+		sdk.WithCache(false),
+		sdk.WithHttpClientPtr(httpClient),
+	)
+	if err != nil {
+		t.Fatalf("sdk.NewConfiguration(): %v", err)
+	}
+	client := &Client{BaseURL: "https://example.okta.com", Token: "test-token", api: sdk.NewAPIClient(cfg)}
+	events, err := client.ListSystemLogEventsSince(context.Background(), time.Date(2026, time.May, 1, 9, 0, 0, 0, time.UTC))
+	if err != nil {
+		t.Fatalf("ListSystemLogEventsSince(): %v", err)
+	}
+	if !sawUntil.Load() {
+		t.Fatal("expected ListSystemLogEventsSince to set bounded until query param")
+	}
+	if got := requests.Load(); got != 2 {
+		t.Fatalf("requests = %d, want 2", got)
+	}
+	if len(events) != 1 || events[0].ID != "evt-1" {
+		t.Fatalf("events = %+v, want single evt-1", events)
+	}
+}
+
+func TestOktaParseAccessPolicyRuleVerificationMethodParsesAuthMethodChainNext(t *testing.T) {
+	t.Parallel()
+
+	raw := json.RawMessage(`{
+		"type": "AUTH_METHOD_CHAIN",
+		"chains": [{
+			"authenticationMethods": [{"key": "okta_password", "method": "password"}],
+			"next": [{
+				"authenticationMethods": [{"key": "webauthn", "method": "webauthn", "phishingResistant": "REQUIRED"}]
+			}]
+		}]
+	}`)
+
+	got := oktaParseAccessPolicyRuleVerificationMethod(raw)
+	if got.Type != "AUTH_METHOD_CHAIN" || len(got.Chains) != 1 || len(got.Chains[0].Next) != 1 {
+		t.Fatalf("unexpected parsed verification method: %+v", got)
+	}
+	step2 := got.Chains[0].Next[0].AuthenticationMethods
+	if len(step2) != 1 || step2[0].Key != "webauthn" || step2[0].PhishingResistant != "REQUIRED" {
+		t.Fatalf("unexpected step2 auth methods: %+v", step2)
+	}
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }

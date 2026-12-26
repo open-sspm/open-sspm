@@ -26,6 +26,10 @@ func (h *Handlers) HandleCommandSearch(c *echo.Context) error {
 	ctx := c.Request().Context()
 	stateView, err := h.LoadConnectorStateView(ctx)
 	if err != nil {
+		if IsClientCanceled(c, err) {
+			return nil
+		}
+		h.logHTTPError(c, err)
 		return h.RenderComponent(c, views.CommandSearch(commandSearchErrorData(query, connectorStateView{})))
 	}
 
@@ -57,10 +61,10 @@ func (h *Handlers) HandleCommandSearch(c *echo.Context) error {
 		oktaAppRows   []gen.SearchOktaAppsForCommandRow
 	)
 
-	var group errgroup.Group
+	group, gctx := errgroup.WithContext(ctx)
 	if len(identityKinds) > 0 {
 		group.Go(func() error {
-			rows, err := h.Q.SearchIdentitiesForCommand(ctx, gen.SearchIdentitiesForCommandParams{
+			rows, err := h.Q.SearchIdentitiesForCommand(gctx, gen.SearchIdentitiesForCommandParams{
 				LimitRows:             commandSearchLimitRows,
 				ConfiguredSourceKinds: identityKinds,
 				ConfiguredSourceNames: identityNames,
@@ -81,7 +85,7 @@ func (h *Handlers) HandleCommandSearch(c *echo.Context) error {
 			programmaticNames = append(programmaticNames, source.SourceName)
 		}
 		group.Go(func() error {
-			rows, err := h.Q.SearchAppAssetsForCommand(ctx, gen.SearchAppAssetsForCommandParams{
+			rows, err := h.Q.SearchAppAssetsForCommand(gctx, gen.SearchAppAssetsForCommandParams{
 				Query:                             query,
 				ExcludeGoogleWorkspaceOauthClient: false,
 				LimitRows:                         commandSearchLimitRows,
@@ -97,7 +101,7 @@ func (h *Handlers) HandleCommandSearch(c *echo.Context) error {
 	}
 	if hasDiscoverySources {
 		group.Go(func() error {
-			rows, err := h.Q.SearchDiscoveryAppsForCommand(ctx, gen.SearchDiscoveryAppsForCommandParams{
+			rows, err := h.Q.SearchDiscoveryAppsForCommand(gctx, gen.SearchDiscoveryAppsForCommandParams{
 				Query:     query,
 				LimitRows: commandSearchLimitRows,
 			})
@@ -109,10 +113,12 @@ func (h *Handlers) HandleCommandSearch(c *echo.Context) error {
 		})
 	}
 	if commandOktaAppsAvailable(stateView) {
+		oktaSourceName := stateView.Okta().SourceName()
 		group.Go(func() error {
-			rows, err := h.Q.SearchOktaAppsForCommand(ctx, gen.SearchOktaAppsForCommandParams{
-				Query:     query,
-				LimitRows: commandSearchLimitRows,
+			rows, err := h.Q.SearchOktaAppsForCommand(gctx, gen.SearchOktaAppsForCommandParams{
+				SourceName: oktaSourceName,
+				Query:      query,
+				LimitRows:  commandSearchLimitRows,
 			})
 			if err != nil {
 				return err
@@ -123,6 +129,10 @@ func (h *Handlers) HandleCommandSearch(c *echo.Context) error {
 	}
 
 	if err := group.Wait(); err != nil {
+		if IsClientCanceled(c, err) {
+			return nil
+		}
+		h.logHTTPError(c, err)
 		return h.RenderComponent(c, views.CommandSearch(commandSearchErrorData(query, stateView)))
 	}
 

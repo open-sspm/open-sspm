@@ -21,6 +21,33 @@ WHERE source_kind = sqlc.arg(source_kind)::text
   AND cursor_kind = sqlc.arg(cursor_kind)::text
 ORDER BY resource ASC;
 
+-- name: InitConnectorCursorState :exec
+INSERT INTO connector_cursor_state (
+  source_kind,
+  source_name,
+  resource,
+  cursor_kind,
+  cursor_json,
+  last_error,
+  last_provider_event_id,
+  needs_full_resync,
+  version,
+  updated_at
+)
+VALUES (
+  sqlc.arg(source_kind)::text,
+  sqlc.arg(source_name)::text,
+  sqlc.arg(resource)::text,
+  sqlc.arg(cursor_kind)::text,
+  '{}'::jsonb,
+  '',
+  '',
+  false,
+  0,
+  now()
+)
+ON CONFLICT (source_kind, source_name, resource) DO NOTHING;
+
 -- name: UpsertConnectorCursorState :exec
 INSERT INTO connector_cursor_state (
   source_kind,

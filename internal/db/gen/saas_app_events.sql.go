@@ -44,6 +44,7 @@ WHERE source_kind = $1
   AND source_name = $2
   AND expired_at IS NULL
   AND last_observed_run_id IS NOT NULL
+  AND event_external_id NOT LIKE 'inventory:%'
 `
 
 type GetLatestSaaSDiscoveryObservedAtBySourceParams struct {
@@ -53,6 +54,30 @@ type GetLatestSaaSDiscoveryObservedAtBySourceParams struct {
 
 func (q *Queries) GetLatestSaaSDiscoveryObservedAtBySource(ctx context.Context, arg GetLatestSaaSDiscoveryObservedAtBySourceParams) (pgtype.Timestamptz, error) {
 	row := q.db.QueryRow(ctx, getLatestSaaSDiscoveryObservedAtBySource, arg.SourceKind, arg.SourceName)
+	var last_observed_at pgtype.Timestamptz
+	err := row.Scan(&last_observed_at)
+	return last_observed_at, err
+}
+
+const getLatestSaaSDiscoveryObservedAtBySourceAndSignalKind = `-- name: GetLatestSaaSDiscoveryObservedAtBySourceAndSignalKind :one
+SELECT max(observed_at)::timestamptz AS last_observed_at
+FROM saas_app_events
+WHERE source_kind = $1
+  AND source_name = $2
+  AND signal_kind = $3
+  AND expired_at IS NULL
+  AND last_observed_run_id IS NOT NULL
+  AND event_external_id NOT LIKE 'inventory:%'
+`
+
+type GetLatestSaaSDiscoveryObservedAtBySourceAndSignalKindParams struct {
+	SourceKind string `json:"source_kind"`
+	SourceName string `json:"source_name"`
+	SignalKind string `json:"signal_kind"`
+}
+
+func (q *Queries) GetLatestSaaSDiscoveryObservedAtBySourceAndSignalKind(ctx context.Context, arg GetLatestSaaSDiscoveryObservedAtBySourceAndSignalKindParams) (pgtype.Timestamptz, error) {
+	row := q.db.QueryRow(ctx, getLatestSaaSDiscoveryObservedAtBySourceAndSignalKind, arg.SourceKind, arg.SourceName, arg.SignalKind)
 	var last_observed_at pgtype.Timestamptz
 	err := row.Scan(&last_observed_at)
 	return last_observed_at, err

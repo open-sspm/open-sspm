@@ -121,3 +121,35 @@ func TestHandleOktaAppShowRejectsNestedExternalIDs(t *testing.T) {
 		t.Fatalf("status = %d, want %d", rec.Code, http.StatusNotFound)
 	}
 }
+
+func TestHandleAppsScopesToConfiguredOktaSource(t *testing.T) {
+	withCommandSearchTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, q *gen.Queries, h *Handlers) {
+		upsertCommandSearchConnectorConfig(t, ctx, pool, configstore.KindOkta, true, configstore.OktaConfig{Domain: "acme.okta.com"})
+		activeRunID := insertCommandSearchSyncRun(t, ctx, pool, configstore.KindOkta, "acme.okta.com")
+		retiredRunID := insertCommandSearchSyncRun(t, ctx, pool, configstore.KindOkta, "retired.okta.com")
+
+		insertCommandSearchOktaAppForSource(t, ctx, q, activeRunID, "acme.okta.com", "active-app", "Active App", "active_app", "ACTIVE")
+		insertCommandSearchOktaAppForSource(t, ctx, q, retiredRunID, "retired.okta.com", "retired-app", "Retired App", "retired_app", "INACTIVE")
+
+		c, rec := newTestContext(http.MethodGet, "http://example.com/assigned-apps")
+		if err := h.HandleApps(c); err != nil {
+			t.Fatalf("HandleApps(): %v", err)
+		}
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, want %d", rec.Code, http.StatusOK)
+		}
+		body := rec.Body.String()
+		assertContains(t, body, "Active App")
+		assertNotContains(t, body, "Retired App")
+
+		// Disabling Okta must not leak previously synced rows.
+		upsertCommandSearchConnectorConfig(t, ctx, pool, configstore.KindOkta, false, configstore.OktaConfig{Domain: "acme.okta.com"})
+		c, rec = newTestContext(http.MethodGet, "http://example.com/assigned-apps")
+		if err := h.HandleApps(c); err != nil {
+			t.Fatalf("HandleApps(disabled): %v", err)
+		}
+		body = rec.Body.String()
+		assertNotContains(t, body, "Active App")
+		assertNotContains(t, body, "Retired App")
+	})
+}

@@ -82,11 +82,19 @@ func runWorkerHostWithOptions(lane workerLane, opts workerHostOptions) error {
 	if err != nil {
 		return err
 	}
-	defer runtimeDeps.pool.Close()
+	defer func() {
+		if runtimeDeps != nil && runtimeDeps.pool != nil {
+			runtimeDeps.pool.Close()
+		}
+	}()
 
 	run := newWorkerHostRun(ctx, stop, lane.Name())
 	run.observeLaneStarted()
 	defer run.observeLaneStopped()
+	defer func() {
+		stop()
+		run.wg.Wait()
+	}()
 
 	metricsServer, metricsErrCh := metrics.StartServer(ctx, cfg.MetricsAddr, lane.MetricsRefresh(runtimeDeps, cfg))
 	if metricsErrCh != nil {

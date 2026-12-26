@@ -102,3 +102,63 @@ func TestWorkspaceGroupCountsAndLabelAreScopedToLiveSource(t *testing.T) {
 		}
 	})
 }
+
+func TestHandleOktaAccountsScopesToConfiguredSourceAndExcludesGroups(t *testing.T) {
+	withCommandSearchTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, _ *gen.Queries, h *Handlers) {
+		upsertCommandSearchConnectorConfig(t, ctx, pool, configstore.KindOkta, true, configstore.OktaConfig{Domain: "acme.okta.com"})
+		activeRunID := insertCommandSearchSyncRun(t, ctx, pool, configstore.KindOkta, "acme.okta.com")
+		retiredRunID := insertCommandSearchSyncRun(t, ctx, pool, configstore.KindOkta, "retired.okta.com")
+
+		insertCommandSearchAccount(t, ctx, pool, activeRunID, commandSearchAccountSeed{
+			SourceKind:     "okta",
+			SourceName:     "acme.okta.com",
+			ExternalID:     "00u-alice",
+			Email:          "alice@acme.example",
+			DisplayName:    "Alice Active",
+			Status:         "ACTIVE",
+			AccountKind:    "human",
+			EntityCategory: "user",
+			RawJSON:        `{"status":"ACTIVE"}`,
+		})
+		insertCommandSearchAccount(t, ctx, pool, activeRunID, commandSearchAccountSeed{
+			SourceKind:     "okta",
+			SourceName:     "acme.okta.com",
+			ExternalID:     "group:00g-eng",
+			DisplayName:    "Engineering Group Leak",
+			Status:         "ACTIVE",
+			AccountKind:    "service",
+			EntityCategory: "group",
+			RawJSON:        `{"entity_category":"group"}`,
+		})
+		insertCommandSearchAccount(t, ctx, pool, retiredRunID, commandSearchAccountSeed{
+			SourceKind:     "okta",
+			SourceName:     "retired.okta.com",
+			ExternalID:     "00u-retired",
+			Email:          "retired@old.example",
+			DisplayName:    "Retired Tenant User",
+			Status:         "ACTIVE",
+			AccountKind:    "human",
+			EntityCategory: "user",
+			RawJSON:        `{"status":"ACTIVE"}`,
+		})
+
+		c, rec := newTestContext(http.MethodGet, "http://example.com/accounts/okta")
+		if err := h.HandleOktaAccounts(c); err != nil {
+			t.Fatalf("HandleOktaAccounts(): %v", err)
+		}
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, want %d", rec.Code, http.StatusOK)
+		}
+		body := rec.Body.String()
+		assertContains(t, body, "Alice Active")
+		assertNotContains(t, body, "Engineering Group Leak")
+		assertNotContains(t, body, "Retired Tenant User")
+
+		upsertCommandSearchConnectorConfig(t, ctx, pool, configstore.KindOkta, false, configstore.OktaConfig{Domain: "acme.okta.com"})
+		c, rec = newTestContext(http.MethodGet, "http://example.com/accounts/okta")
+		if err := h.HandleOktaAccounts(c); err != nil {
+			t.Fatalf("HandleOktaAccounts(disabled): %v", err)
+		}
+		assertNotContains(t, rec.Body.String(), "Alice Active")
+	})
+}

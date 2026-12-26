@@ -143,7 +143,18 @@ FROM saas_app_events
 WHERE source_kind = $1
   AND source_name = $2
   AND expired_at IS NULL
-  AND last_observed_run_id IS NOT NULL;
+  AND last_observed_run_id IS NOT NULL
+  AND event_external_id NOT LIKE 'inventory:%';
+
+-- name: GetLatestSaaSDiscoveryObservedAtBySourceAndSignalKind :one
+SELECT max(observed_at)::timestamptz AS last_observed_at
+FROM saas_app_events
+WHERE source_kind = $1
+  AND source_name = $2
+  AND signal_kind = $3
+  AND expired_at IS NULL
+  AND last_observed_run_id IS NOT NULL
+  AND event_external_id NOT LIKE 'inventory:%';
 
 -- name: ListSaaSAppEventsBySaaSAppID :many
 SELECT *

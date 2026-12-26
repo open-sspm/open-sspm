@@ -194,6 +194,62 @@ func TestCollectDeltaItemsStopsAfterPageLimit(t *testing.T) {
 	}
 }
 
+func TestDeltaUsersReconcilesConflictingStatesAcrossPages(t *testing.T) {
+	t.Parallel()
+
+	client, _ := newGraphTestServer(t, func(baseURL string, w http.ResponseWriter, r *http.Request) {
+		if !strings.HasPrefix(r.URL.Path, "/graph/v1.0/users/delta") {
+			http.NotFound(w, r)
+			return
+		}
+		if r.URL.Query().Get("page") == "2" {
+			writeGraphJSON(w, `{
+				"value": [
+					{"id": "u-restored", "displayName": "Restored User"},
+					{"id": "u-deleted-later", "@removed": {"reason": "deleted"}},
+					{"id": "u-updated", "displayName": "Version Two"},
+					{"id": "u-removed-twice", "@removed": {"reason": "deleted"}}
+				],
+				"@odata.deltaLink": "`+baseURL+`/graph/v1.0/users/delta?$deltatoken=final"
+			}`)
+			return
+		}
+		writeGraphJSON(w, `{
+			"value": [
+				{"id": "u-restored", "@removed": {"reason": "deleted"}},
+				{"id": "u-deleted-later", "displayName": "Deleted Later"},
+				{"id": "u-updated", "displayName": "Version One"},
+				{"id": "u-removed-twice", "@removed": {"reason": "deleted"}}
+			],
+			"@odata.nextLink": "`+baseURL+`/graph/v1.0/users/delta?page=2"
+		}`)
+	})
+
+	result, err := client.DeltaUsers(context.Background(), "")
+	if err != nil {
+		t.Fatalf("DeltaUsers() error = %v", err)
+	}
+	if len(result.Items) != 2 {
+		t.Fatalf("len(Items) = %d, want 2: %+v", len(result.Items), result.Items)
+	}
+	itemsByID := make(map[string]string, len(result.Items))
+	for _, item := range result.Items {
+		itemsByID[entityID(item)] = stringValue(item.GetDisplayName())
+	}
+	if itemsByID["u-restored"] != "Restored User" {
+		t.Fatalf("u-restored displayName = %q, want Restored User", itemsByID["u-restored"])
+	}
+	if itemsByID["u-updated"] != "Version Two" {
+		t.Fatalf("u-updated displayName = %q, want Version Two", itemsByID["u-updated"])
+	}
+	if _, leaked := itemsByID["u-deleted-later"]; leaked {
+		t.Fatalf("u-deleted-later leaked into Items despite page-2 @removed")
+	}
+	if len(result.RemovedIDs) != 2 || result.RemovedIDs[0] != "u-deleted-later" || result.RemovedIDs[1] != "u-removed-twice" {
+		t.Fatalf("RemovedIDs = %v, want [u-deleted-later u-removed-twice]", result.RemovedIDs)
+	}
+}
+
 func TestLookupUsersByIDsUsesGetByIDsAndIgnoresNonUsers(t *testing.T) {
 	t.Parallel()
 

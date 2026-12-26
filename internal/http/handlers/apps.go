@@ -25,19 +25,23 @@ import (
 
 const oktaAppStatusesCacheTTL = time.Minute
 
-type oktaAppStatusesCache struct {
-	mu        sync.RWMutex
+type oktaAppStatusesCacheEntry struct {
 	statuses  []string
 	expiresAt time.Time
-	now       func() time.Time
 }
 
-func (c *oktaAppStatusesCache) get(fetch func() ([]string, error)) ([]string, error) {
+type oktaAppStatusesCache struct {
+	mu      sync.RWMutex
+	entries map[string]oktaAppStatusesCacheEntry
+	now     func() time.Time
+}
+
+func (c *oktaAppStatusesCache) get(sourceName string, fetch func() ([]string, error)) ([]string, error) {
 	now := c.timeNow()
 
 	c.mu.RLock()
-	if now.Before(c.expiresAt) {
-		statuses := append([]string(nil), c.statuses...)
+	if entry, ok := c.entries[sourceName]; ok && now.Before(entry.expiresAt) {
+		statuses := append([]string(nil), entry.statuses...)
 		c.mu.RUnlock()
 		return statuses, nil
 	}
@@ -47,8 +51,8 @@ func (c *oktaAppStatusesCache) get(fetch func() ([]string, error)) ([]string, er
 	defer c.mu.Unlock()
 
 	now = c.timeNow()
-	if now.Before(c.expiresAt) {
-		return append([]string(nil), c.statuses...), nil
+	if entry, ok := c.entries[sourceName]; ok && now.Before(entry.expiresAt) {
+		return append([]string(nil), entry.statuses...), nil
 	}
 
 	statuses, err := fetch()
@@ -56,9 +60,14 @@ func (c *oktaAppStatusesCache) get(fetch func() ([]string, error)) ([]string, er
 		return nil, err
 	}
 
-	c.statuses = append([]string(nil), statuses...)
-	c.expiresAt = now.Add(oktaAppStatusesCacheTTL)
-	return append([]string(nil), c.statuses...), nil
+	if c.entries == nil {
+		c.entries = make(map[string]oktaAppStatusesCacheEntry)
+	}
+	c.entries[sourceName] = oktaAppStatusesCacheEntry{
+		statuses:  append([]string(nil), statuses...),
+		expiresAt: now.Add(oktaAppStatusesCacheTTL),
+	}
+	return append([]string(nil), statuses...), nil
 }
 
 func (c *oktaAppStatusesCache) timeNow() time.Time {
@@ -68,9 +77,9 @@ func (c *oktaAppStatusesCache) timeNow() time.Time {
 	return time.Now().UTC()
 }
 
-func (h *Handlers) listOktaAppStatuses(ctx context.Context) ([]string, error) {
-	return h.oktaAppStatusesCache.get(func() ([]string, error) {
-		return h.Q.ListDistinctOktaAppStatuses(ctx)
+func (h *Handlers) listOktaAppStatuses(ctx context.Context, sourceName string) ([]string, error) {
+	return h.oktaAppStatusesCache.get(sourceName, func() ([]string, error) {
+		return h.Q.ListDistinctOktaAppStatuses(ctx, sourceName)
 	})
 }
 
@@ -80,7 +89,7 @@ func (h *Handlers) HandleApps(c *echo.Context) error {
 
 	ctx := c.Request().Context()
 	isPartial := isHX(c) && isHXTarget(c, "apps-results")
-	layout, _, layoutErr := h.inventoryLayout(ctx, c, "Okta Assigned Apps", isPartial, configstore.KindOkta)
+	layout, stateView, layoutErr := h.inventoryLayout(ctx, c, "Okta Assigned Apps", isPartial, configstore.KindOkta)
 	if layoutErr != nil {
 		return h.RenderError(c, layoutErr)
 	}
@@ -89,7 +98,24 @@ func (h *Handlers) HandleApps(c *echo.Context) error {
 	queryState := querystate.ParseAppsQuery(c.Request().URL.Query())
 	page := queryState.Page
 
+	okta := stateView.Okta()
+	sourceName := okta.SourceName()
+	if !okta.Configured() || !okta.Enabled() || sourceName == "" {
+		unavailablePagination := newPaginatedListState(0, page, perPage)
+		message := connectorUnavailableMessage("Okta", okta.Configured(), okta.Enabled())
+		data := viewmodels.AppsViewData{
+			PaginatedListPageData: unavailablePagination.PageData(layout, 0, message, "/settings/connectors?open=okta"),
+			Query:                 queryState,
+			HasApps:               false,
+		}
+		if isPartial {
+			return h.RenderComponent(c, views.AppsPageResults(data))
+		}
+		return h.RenderComponent(c, views.AppsPage(data))
+	}
+
 	filterParams := gen.CountOktaAppsFilteredParams{
+		SourceName:        sourceName,
 		Query:             queryState.Q,
 		StatusFilter:      queryState.Status,
 		IntegrationFilter: queryState.Integration,
@@ -114,6 +140,7 @@ func (h *Handlers) HandleApps(c *echo.Context) error {
 		})
 		g.Go(func() error {
 			rows, err := h.Q.ListOktaAppsPageFiltered(gctx, gen.ListOktaAppsPageFilteredParams{
+				SourceName:        sourceName,
 				Query:             queryState.Q,
 				StatusFilter:      queryState.Status,
 				IntegrationFilter: queryState.Integration,
@@ -127,7 +154,7 @@ func (h *Handlers) HandleApps(c *echo.Context) error {
 			return nil
 		})
 		g.Go(func() error {
-			opts, err := h.listOktaAppStatuses(gctx)
+			opts, err := h.listOktaAppStatuses(gctx, sourceName)
 			if err != nil {
 				return err
 			}
@@ -147,6 +174,7 @@ func (h *Handlers) HandleApps(c *echo.Context) error {
 		g, gctx := errgroup.WithContext(ctx)
 		g.Go(func() error {
 			rows, err := h.Q.ListOktaAppsPageFiltered(gctx, gen.ListOktaAppsPageFilteredParams{
+				SourceName:        sourceName,
 				Query:             queryState.Q,
 				StatusFilter:      queryState.Status,
 				IntegrationFilter: queryState.Integration,
@@ -160,7 +188,7 @@ func (h *Handlers) HandleApps(c *echo.Context) error {
 			return nil
 		})
 		g.Go(func() error {
-			opts, err := h.listOktaAppStatuses(gctx)
+			opts, err := h.listOktaAppStatuses(gctx, sourceName)
 			if err != nil {
 				return err
 			}

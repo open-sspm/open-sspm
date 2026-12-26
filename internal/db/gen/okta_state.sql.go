@@ -32,33 +32,41 @@ LEFT JOIN integration_okta_app_map m
  AND m.okta_source_name = oa.source_name
  AND m.okta_app_external_id = oa.external_id
 WHERE
-  oa.expired_at IS NULL
+  oa.source_kind = 'okta'
+  AND oa.source_name = $1::text
+  AND oa.expired_at IS NULL
   AND oa.last_observed_run_id IS NOT NULL
   AND (
-    $1::text = ''
-    OR oa.label ILIKE ('%' || $1::text || '%')
-    OR oa.name ILIKE ('%' || $1::text || '%')
-    OR oa.external_id ILIKE ('%' || $1::text || '%')
-  )
-  AND (
     $2::text = ''
-    OR UPPER(TRIM(oa.status)) = UPPER(TRIM($2::text))
+    OR oa.label ILIKE ('%' || $2::text || '%')
+    OR oa.name ILIKE ('%' || $2::text || '%')
+    OR oa.external_id ILIKE ('%' || $2::text || '%')
   )
   AND (
     $3::text = ''
-    OR ($3::text = 'connected' AND m.integration_kind IS NOT NULL)
-    OR ($3::text = 'not_connected' AND m.integration_kind IS NULL)
+    OR UPPER(TRIM(oa.status)) = UPPER(TRIM($3::text))
+  )
+  AND (
+    $4::text = ''
+    OR ($4::text = 'connected' AND m.integration_kind IS NOT NULL)
+    OR ($4::text = 'not_connected' AND m.integration_kind IS NULL)
   )
 `
 
 type CountOktaAppsFilteredParams struct {
+	SourceName        string `json:"source_name"`
 	Query             string `json:"query"`
 	StatusFilter      string `json:"status_filter"`
 	IntegrationFilter string `json:"integration_filter"`
 }
 
 func (q *Queries) CountOktaAppsFiltered(ctx context.Context, arg CountOktaAppsFilteredParams) (int64, error) {
-	row := q.db.QueryRow(ctx, countOktaAppsFiltered, arg.Query, arg.StatusFilter, arg.IntegrationFilter)
+	row := q.db.QueryRow(ctx, countOktaAppsFiltered,
+		arg.SourceName,
+		arg.Query,
+		arg.StatusFilter,
+		arg.IntegrationFilter,
+	)
 	var count int64
 	err := row.Scan(&count)
 	return count, err
@@ -159,14 +167,16 @@ func (q *Queries) GetOktaMetricsSummary(ctx context.Context) (GetOktaMetricsSumm
 const listDistinctOktaAppStatuses = `-- name: ListDistinctOktaAppStatuses :many
 SELECT DISTINCT UPPER(TRIM(oa.status))::text AS status
 FROM okta_apps oa
-WHERE oa.expired_at IS NULL
+WHERE oa.source_kind = 'okta'
+  AND oa.source_name = $1::text
+  AND oa.expired_at IS NULL
   AND oa.last_observed_run_id IS NOT NULL
   AND TRIM(oa.status) != ''
 ORDER BY status
 `
 
-func (q *Queries) ListDistinctOktaAppStatuses(ctx context.Context) ([]string, error) {
-	rows, err := q.db.Query(ctx, listDistinctOktaAppStatuses)
+func (q *Queries) ListDistinctOktaAppStatuses(ctx context.Context, sourceName string) ([]string, error) {
+	rows, err := q.db.Query(ctx, listDistinctOktaAppStatuses, sourceName)
 	if err != nil {
 		return nil, err
 	}
@@ -200,29 +210,32 @@ LEFT JOIN integration_okta_app_map m
  AND m.okta_source_name = oa.source_name
  AND m.okta_app_external_id = oa.external_id
 WHERE
-  oa.expired_at IS NULL
+  oa.source_kind = 'okta'
+  AND oa.source_name = $1::text
+  AND oa.expired_at IS NULL
   AND oa.last_observed_run_id IS NOT NULL
   AND (
-    $1::text = ''
-    OR oa.label ILIKE ('%' || $1::text || '%')
-    OR oa.name ILIKE ('%' || $1::text || '%')
-    OR oa.external_id ILIKE ('%' || $1::text || '%')
-  )
-  AND (
     $2::text = ''
-    OR UPPER(TRIM(oa.status)) = UPPER(TRIM($2::text))
+    OR oa.label ILIKE ('%' || $2::text || '%')
+    OR oa.name ILIKE ('%' || $2::text || '%')
+    OR oa.external_id ILIKE ('%' || $2::text || '%')
   )
   AND (
     $3::text = ''
-    OR ($3::text = 'connected' AND m.integration_kind IS NOT NULL)
-    OR ($3::text = 'not_connected' AND m.integration_kind IS NULL)
+    OR UPPER(TRIM(oa.status)) = UPPER(TRIM($3::text))
+  )
+  AND (
+    $4::text = ''
+    OR ($4::text = 'connected' AND m.integration_kind IS NOT NULL)
+    OR ($4::text = 'not_connected' AND m.integration_kind IS NULL)
   )
 ORDER BY (m.integration_kind IS NULL), oa.label, oa.name, oa.source_name, oa.external_id
-LIMIT $4::int
-OFFSET $5::int
+LIMIT $5::int
+OFFSET $6::int
 `
 
 type ListOktaAppsPageFilteredParams struct {
+	SourceName        string `json:"source_name"`
 	Query             string `json:"query"`
 	StatusFilter      string `json:"status_filter"`
 	IntegrationFilter string `json:"integration_filter"`
@@ -242,6 +255,7 @@ type ListOktaAppsPageFilteredRow struct {
 
 func (q *Queries) ListOktaAppsPageFiltered(ctx context.Context, arg ListOktaAppsPageFilteredParams) ([]ListOktaAppsPageFilteredRow, error) {
 	rows, err := q.db.Query(ctx, listOktaAppsPageFiltered,
+		arg.SourceName,
 		arg.Query,
 		arg.StatusFilter,
 		arg.IntegrationFilter,

@@ -1213,9 +1213,10 @@ func (i *EntraIntegration) syncDiscovery(ctx context.Context, q *gen.Queries, re
 
 	report(registry.Event{Source: "entra", Stage: "list-discovery-events", Current: 0, Total: 1, Message: "listing sign-ins and oauth grants"})
 	since := now.Add(-7 * 24 * time.Hour)
-	latestObservedAt, err := q.GetLatestSaaSDiscoveryObservedAtBySource(ctx, gen.GetLatestSaaSDiscoveryObservedAtBySourceParams{
+	latestObservedAt, err := q.GetLatestSaaSDiscoveryObservedAtBySourceAndSignalKind(ctx, gen.GetLatestSaaSDiscoveryObservedAtBySourceAndSignalKindParams{
 		SourceKind: "entra",
 		SourceName: i.tenantID,
+		SignalKind: discovery.SignalKindIDPSSO,
 	})
 	if err != nil {
 		metrics.DiscoveryIngestFailuresTotal.WithLabelValues("entra", "idp_sso", "watermark_query_error").Inc()

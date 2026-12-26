@@ -189,8 +189,13 @@ func (c *Client) ListSystemLogEventsSince(ctx context.Context, since time.Time) 
 	}
 
 	since = since.UTC()
+	until := time.Now().UTC().Truncate(time.Second).Add(time.Second)
+	if until.Before(since) {
+		until = since
+	}
 	req := c.api.SystemLogAPI.ListLogEvents(ctx).
 		Since(since.Format(time.RFC3339)).
+		Until(until.Format(time.RFC3339)).
 		SortOrder("ASCENDING").
 		Limit(1000)
 
@@ -200,7 +205,11 @@ func (c *Client) ListSystemLogEventsSince(ctx context.Context, since time.Time) 
 	}
 
 	out := make([]SystemLogEvent, 0, len(events))
+	seenNextPages := make(map[string]struct{})
 	for {
+		if len(events) == 0 {
+			break
+		}
 		for _, event := range events {
 			mapped, mapErr := mapSystemLogEvent(event)
 			if mapErr != nil {
@@ -213,6 +222,17 @@ func (c *Client) ListSystemLogEventsSince(ctx context.Context, since time.Time) 
 		}
 		if resp == nil || !resp.HasNextPage() {
 			break
+		}
+		nextPage := strings.TrimSpace(resp.NextPage())
+		if nextPage == "" {
+			break
+		}
+		if _, seen := seenNextPages[nextPage]; seen {
+			break
+		}
+		seenNextPages[nextPage] = struct{}{}
+		if err := ctx.Err(); err != nil {
+			return nil, err
 		}
 		var next []sdk.LogEvent
 		resp, err = resp.Next(&next)
