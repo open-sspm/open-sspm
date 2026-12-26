@@ -1340,7 +1340,7 @@ func appAssetCredentialRef(asset gen.ListAppAssetsPageBySourcesAndQueryAndKindRo
 	}
 }
 
-func appAssetCredentialRefs(asset gen.AppAsset) []gen.ListCredentialArtifactsForAssetRefParams {
+func appAssetCredentialRefs(asset gen.GetAppAssetByIDRow) []gen.ListCredentialArtifactsForAssetRefParams {
 	refs := make([]gen.ListCredentialArtifactsForAssetRefParams, 0, 3)
 	assetKind := strings.TrimSpace(asset.AssetKind)
 	externalID := strings.TrimSpace(asset.ExternalID)
@@ -1388,7 +1388,7 @@ func appAssetCredentialRefs(asset gen.AppAsset) []gen.ListCredentialArtifactsFor
 	return refs
 }
 
-func (h *Handlers) listCredentialArtifactsForAsset(ctx context.Context, asset gen.AppAsset) ([]gen.ListCredentialArtifactsForAssetRefRow, error) {
+func (h *Handlers) listCredentialArtifactsForAsset(ctx context.Context, asset gen.GetAppAssetByIDRow) ([]gen.ListCredentialArtifactsForAssetRefRow, error) {
 	refs := appAssetCredentialRefs(asset)
 	if len(refs) == 0 {
 		return nil, nil

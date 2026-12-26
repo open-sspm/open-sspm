@@ -156,7 +156,18 @@ FROM page p
 ORDER BY p.sort_name ASC, p.source_kind ASC, p.source_name ASC, p.id ASC;
 
 -- name: GetAppAssetByID :one
-SELECT *
+SELECT
+  id,
+  source_kind,
+  source_name,
+  asset_kind,
+  external_id,
+  parent_external_id,
+  display_name,
+  status,
+  created_at_source,
+  updated_at_source,
+  last_observed_at
 FROM app_assets
 WHERE id = $1
   AND expired_at IS NULL

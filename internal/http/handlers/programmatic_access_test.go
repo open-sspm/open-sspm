@@ -119,7 +119,7 @@ func TestProgrammaticAndIdentitySourceSelection(t *testing.T) {
 func TestAppAssetCredentialRefsGoogleWorkspaceIncludesGoogleRef(t *testing.T) {
 	t.Parallel()
 
-	refs := appAssetCredentialRefs(gen.AppAsset{
+	refs := appAssetCredentialRefs(gen.GetAppAssetByIDRow{
 		SourceKind: configstore.KindGoogleWorkspace,
 		SourceName: "C0123",
 		AssetKind:  "google_oauth_client",

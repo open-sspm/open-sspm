@@ -32,7 +32,7 @@ func TestListCredentialArtifactsForAsset(t *testing.T) {
 			{"entra", "", "legacy"},
 		} {
 			run := insertCommandSearchSyncRun(t, ctx, pool, tc.source, "acme")
-			asset := gen.AppAsset{SourceKind: tc.source, SourceName: " acme ", AssetKind: tc.kind, ExternalID: tc.id}
+			asset := gen.GetAppAssetByIDRow{SourceKind: tc.source, SourceName: " acme ", AssetKind: tc.kind, ExternalID: tc.id}
 			qualified := tc.kind + ":" + tc.id
 			if tc.kind == "" {
 				qualified = tc.id
@@ -84,7 +84,7 @@ func TestListCredentialArtifactsForAsset(t *testing.T) {
 			}
 		}
 		meter.calls = 0
-		rows, err := h.listCredentialArtifactsForAsset(ctx, gen.AppAsset{})
+		rows, err := h.listCredentialArtifactsForAsset(ctx, gen.GetAppAssetByIDRow{})
 		if rows != nil || err != nil || meter.calls != 0 {
 			t.Fatal("empty refs should return nil with zero calls")
 		}
