@@ -186,151 +186,79 @@ func (q *Queries) GetRulesetOverride(ctx context.Context, arg GetRulesetOverride
 	return i, err
 }
 
-const listActiveRulesByRulesetID = `-- name: ListActiveRulesByRulesetID :many
-SELECT id, ruleset_id, key, title, summary, category, severity, monitoring_status, monitoring_reason, is_active, created_at, updated_at, definition_json
-FROM rules
-WHERE ruleset_id = $1 AND is_active = true
-ORDER BY key
+const listRuleEvaluationInputs = `-- name: ListRuleEvaluationInputs :many
+WITH scoped_overrides AS (
+  SELECT DISTINCT ON (ro.rule_id) ro.rule_id, ro.enabled, ro.params
+  FROM rule_overrides ro
+  JOIN rules scoped ON scoped.id = ro.rule_id
+  WHERE scoped.ruleset_id = $1
+    AND ro.scope_kind = $2
+    AND ro.source_kind = $3
+    AND ro.source_name IN ($4, '')
+  ORDER BY ro.rule_id, CASE WHEN ro.source_name = $4 THEN 0 ELSE 1 END
+), scoped_attestations AS (
+  SELECT DISTINCT ON (ra.rule_id) ra.rule_id, ra.status, ra.notes, ra.expires_at
+  FROM rule_attestations ra
+  JOIN rules scoped ON scoped.id = ra.rule_id
+  WHERE scoped.ruleset_id = $1
+    AND ra.scope_kind = $2
+    AND ra.source_kind = $3
+    AND ra.source_name IN ($4, '')
+  ORDER BY ra.rule_id, CASE WHEN ra.source_name = $4 THEN 0 ELSE 1 END
+)
+SELECT r.key, r.title, r.severity, r.definition_json,
+       o.enabled AS override_enabled, o.params AS override_params,
+       a.status AS attestation_status, a.notes AS attestation_notes, a.expires_at
+FROM rules r
+LEFT JOIN scoped_overrides o ON o.rule_id = r.id
+LEFT JOIN scoped_attestations a ON a.rule_id = r.id
+WHERE r.ruleset_id = $1 AND r.is_active
+ORDER BY r.key
 `
 
-func (q *Queries) ListActiveRulesByRulesetID(ctx context.Context, rulesetID int64) ([]Rule, error) {
-	rows, err := q.db.Query(ctx, listActiveRulesByRulesetID, rulesetID)
+type ListRuleEvaluationInputsParams struct {
+	RulesetID  int64  `json:"ruleset_id"`
+	ScopeKind  string `json:"scope_kind"`
+	SourceKind string `json:"source_kind"`
+	SourceName string `json:"source_name"`
+}
+
+type ListRuleEvaluationInputsRow struct {
+	Key               string             `json:"key"`
+	Title             string             `json:"title"`
+	Severity          string             `json:"severity"`
+	DefinitionJson    []byte             `json:"definition_json"`
+	OverrideEnabled   pgtype.Bool        `json:"override_enabled"`
+	OverrideParams    []byte             `json:"override_params"`
+	AttestationStatus pgtype.Text        `json:"attestation_status"`
+	AttestationNotes  pgtype.Text        `json:"attestation_notes"`
+	ExpiresAt         pgtype.Timestamptz `json:"expires_at"`
+}
+
+func (q *Queries) ListRuleEvaluationInputs(ctx context.Context, arg ListRuleEvaluationInputsParams) ([]ListRuleEvaluationInputsRow, error) {
+	rows, err := q.db.Query(ctx, listRuleEvaluationInputs,
+		arg.RulesetID,
+		arg.ScopeKind,
+		arg.SourceKind,
+		arg.SourceName,
+	)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []Rule
+	var items []ListRuleEvaluationInputsRow
 	for rows.Next() {
-		var i Rule
+		var i ListRuleEvaluationInputsRow
 		if err := rows.Scan(
-			&i.ID,
-			&i.RulesetID,
 			&i.Key,
 			&i.Title,
-			&i.Summary,
-			&i.Category,
 			&i.Severity,
-			&i.MonitoringStatus,
-			&i.MonitoringReason,
-			&i.IsActive,
-			&i.CreatedAt,
-			&i.UpdatedAt,
 			&i.DefinitionJson,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listRuleAttestationsByRulesetAndScope = `-- name: ListRuleAttestationsByRulesetAndScope :many
-SELECT DISTINCT ON (ra.rule_id)
-  ra.id, ra.rule_id, ra.scope_kind, ra.source_kind, ra.source_name, ra.status, ra.notes, ra.expires_at, ra.created_at, ra.updated_at
-FROM rule_attestations ra
-JOIN rules r ON r.id = ra.rule_id
-WHERE r.ruleset_id = $1
-  AND ra.scope_kind = $2
-  AND ra.source_kind = $3
-  AND (
-    ra.source_name = $4
-    OR ($4 <> '' AND ra.source_name = '')
-  )
-ORDER BY ra.rule_id, CASE WHEN ra.source_name = $4 THEN 0 ELSE 1 END
-`
-
-type ListRuleAttestationsByRulesetAndScopeParams struct {
-	RulesetID  int64  `json:"ruleset_id"`
-	ScopeKind  string `json:"scope_kind"`
-	SourceKind string `json:"source_kind"`
-	SourceName string `json:"source_name"`
-}
-
-func (q *Queries) ListRuleAttestationsByRulesetAndScope(ctx context.Context, arg ListRuleAttestationsByRulesetAndScopeParams) ([]RuleAttestation, error) {
-	rows, err := q.db.Query(ctx, listRuleAttestationsByRulesetAndScope,
-		arg.RulesetID,
-		arg.ScopeKind,
-		arg.SourceKind,
-		arg.SourceName,
-	)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []RuleAttestation
-	for rows.Next() {
-		var i RuleAttestation
-		if err := rows.Scan(
-			&i.ID,
-			&i.RuleID,
-			&i.ScopeKind,
-			&i.SourceKind,
-			&i.SourceName,
-			&i.Status,
-			&i.Notes,
+			&i.OverrideEnabled,
+			&i.OverrideParams,
+			&i.AttestationStatus,
+			&i.AttestationNotes,
 			&i.ExpiresAt,
-			&i.CreatedAt,
-			&i.UpdatedAt,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listRuleOverridesByRulesetAndScope = `-- name: ListRuleOverridesByRulesetAndScope :many
-SELECT DISTINCT ON (ro.rule_id)
-  ro.id, ro.rule_id, ro.scope_kind, ro.source_kind, ro.source_name, ro.params, ro.enabled, ro.created_at, ro.updated_at
-FROM rule_overrides ro
-JOIN rules r ON r.id = ro.rule_id
-WHERE r.ruleset_id = $1
-  AND ro.scope_kind = $2
-  AND ro.source_kind = $3
-  AND (
-    ro.source_name = $4
-    OR ($4 <> '' AND ro.source_name = '')
-  )
-ORDER BY ro.rule_id, CASE WHEN ro.source_name = $4 THEN 0 ELSE 1 END
-`
-
-type ListRuleOverridesByRulesetAndScopeParams struct {
-	RulesetID  int64  `json:"ruleset_id"`
-	ScopeKind  string `json:"scope_kind"`
-	SourceKind string `json:"source_kind"`
-	SourceName string `json:"source_name"`
-}
-
-func (q *Queries) ListRuleOverridesByRulesetAndScope(ctx context.Context, arg ListRuleOverridesByRulesetAndScopeParams) ([]RuleOverride, error) {
-	rows, err := q.db.Query(ctx, listRuleOverridesByRulesetAndScope,
-		arg.RulesetID,
-		arg.ScopeKind,
-		arg.SourceKind,
-		arg.SourceName,
-	)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []RuleOverride
-	for rows.Next() {
-		var i RuleOverride
-		if err := rows.Scan(
-			&i.ID,
-			&i.RuleID,
-			&i.ScopeKind,
-			&i.SourceKind,
-			&i.SourceName,
-			&i.Params,
-			&i.Enabled,
-			&i.CreatedAt,
-			&i.UpdatedAt,
 		); err != nil {
 			return nil, err
 		}
