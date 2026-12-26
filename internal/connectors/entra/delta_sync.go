@@ -349,29 +349,26 @@ func (d entraInventoryDelta) changedCredentialAssetRefs() []string {
 }
 
 func (i *EntraIntegration) loadCurrentAppAssetsForReconcile(ctx context.Context, q *gen.Queries, runID int64, deletedApplications, deletedServicePrincipals []string) ([]Application, []ServicePrincipal, error) {
-	appRows, err := q.ListAppAssetsForDeltaReconcileBySourceAndKind(ctx, gen.ListAppAssetsForDeltaReconcileBySourceAndKindParams{
+	rows, err := q.ListEntraAppAssetsForDeltaReconcile(ctx, gen.ListEntraAppAssetsForDeltaReconcileParams{
 		SourceKind:  "entra",
 		SourceName:  i.tenantID,
-		AssetKind:   "entra_application",
 		SeenInRunID: runID,
 	})
 	if err != nil {
-		return nil, nil, fmt.Errorf("list entra applications for reconcile: %w", err)
-	}
-	spRows, err := q.ListAppAssetsForDeltaReconcileBySourceAndKind(ctx, gen.ListAppAssetsForDeltaReconcileBySourceAndKindParams{
-		SourceKind:  "entra",
-		SourceName:  i.tenantID,
-		AssetKind:   "entra_service_principal",
-		SeenInRunID: runID,
-	})
-	if err != nil {
-		return nil, nil, fmt.Errorf("list entra service principals for reconcile: %w", err)
+		return nil, nil, fmt.Errorf("list entra app assets for reconcile: %w", err)
 	}
 
+	// The query orders the two kinds with applications first.
+	split := 0
+	for split < len(rows) && rows[split].AssetKind == "entra_application" {
+		split++
+	}
+	appRows, spRows := rows[:split], rows[split:]
 	applications, err := decodeGraphAssetRows[Application](appRows, deletedApplications, msgraphmodels.CreateApplicationFromDiscriminatorValue, "application")
 	if err != nil {
 		return nil, nil, err
 	}
+	clear(appRows) // Release the application payloads before decoding service principals.
 	servicePrincipals, err := decodeGraphAssetRows[ServicePrincipal](spRows, deletedServicePrincipals, msgraphmodels.CreateServicePrincipalFromDiscriminatorValue, "service principal")
 	if err != nil {
 		return nil, nil, err
@@ -380,7 +377,7 @@ func (i *EntraIntegration) loadCurrentAppAssetsForReconcile(ctx context.Context,
 	return applications, servicePrincipals, nil
 }
 
-func decodeGraphAssetRows[T any](rows []gen.AppAsset, deletedExternalIDs []string, factory absser.ParsableFactory, modelName string) ([]T, error) {
+func decodeGraphAssetRows[T any](rows []gen.ListEntraAppAssetsForDeltaReconcileRow, deletedExternalIDs []string, factory absser.ParsableFactory, modelName string) ([]T, error) {
 	deleted := stringSet(deletedExternalIDs)
 	models := make([]T, 0, len(rows))
 	for _, row := range rows {
