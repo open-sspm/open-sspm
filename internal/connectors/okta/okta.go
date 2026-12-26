@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -236,7 +237,8 @@ func (c *Client) listSystemLogEventsSince(ctx context.Context, since, stopAt tim
 			break
 		}
 		if page >= maxPages {
-			return nil, fmt.Errorf("okta system log pagination exceeded %d pages", maxPages)
+			slog.Warn("okta system log pagination hit page cap; returning partial oldest-first batch so watermark advances", "max_pages", maxPages, "events", len(out))
+			break
 		}
 		nextPage := strings.TrimSpace(resp.NextPage())
 		if nextPage == "" {

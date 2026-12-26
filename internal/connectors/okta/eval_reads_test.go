@@ -249,7 +249,7 @@ func TestClient_ListSystemLogEventsSince_StopsOnBusyTenantAtStopAt(t *testing.T)
 	}
 }
 
-func TestClient_ListSystemLogEventsSince_ErrorsOnPageCapExceeded(t *testing.T) {
+func TestClient_ListSystemLogEventsSince_StopsAtPageCapWithPartialResults(t *testing.T) {
 	t.Parallel()
 
 	stopAt := time.Date(2026, time.May, 1, 10, 0, 0, 0, time.UTC)
@@ -266,12 +266,15 @@ func TestClient_ListSystemLogEventsSince_ErrorsOnPageCapExceeded(t *testing.T) {
 	baseURL = srv.URL
 
 	client := newTestOktaSDKClient(t, srv)
-	_, err := client.listSystemLogEventsSince(context.Background(), stopAt.Add(-2*time.Hour), stopAt, 3)
-	if err == nil || !strings.Contains(err.Error(), "exceeded 3 pages") {
-		t.Fatalf("listSystemLogEventsSince() err = %v, want page cap error", err)
+	events, err := client.listSystemLogEventsSince(context.Background(), stopAt.Add(-2*time.Hour), stopAt, 3)
+	if err != nil {
+		t.Fatalf("listSystemLogEventsSince() err = %v, want partial batch without error", err)
 	}
 	if got := requests.Load(); got != 3 {
 		t.Fatalf("requests = %d, want 3", got)
+	}
+	if len(events) != 3 || events[0].ID != "evt-1" || events[2].ID != "evt-3" {
+		t.Fatalf("events = %+v, want [evt-1 evt-2 evt-3]", events)
 	}
 }
 
