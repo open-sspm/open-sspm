@@ -25,11 +25,14 @@ func RefreshMetrics(ctx context.Context, q *gen.Queries, now time.Time) error {
 		return err
 	}
 
+	setNonHumanAccessMetrics(counts)
+	return nil
+}
+
+func setNonHumanAccessMetrics(counts gen.GetNonHumanAccessMetricsRow) {
 	metrics.NonHumanPrincipalsTotal.Set(float64(counts.PrincipalCount))
 	metrics.NonHumanPrincipalsWithAccountableOwnerTotal.Set(float64(counts.WithOwnerCount))
 	metrics.NonHumanHighRiskCredentialsTotal.Set(float64(counts.HighRiskCredentialCount))
 	metrics.NonHumanHighRiskCredentialsWithAttributionTotal.Set(float64(counts.HighRiskWithAttributionCount))
 	metrics.NonHumanIdentitiesWeeklyAdminReviewSessions.Set(float64(counts.WeeklyAdminReviewSessions))
-
-	return nil
 }

@@ -54,3 +54,29 @@ func TestIdentityRefreshMetricsPreservesGaugesOnQueryError(t *testing.T) {
 		}
 	})
 }
+
+func TestSetNonHumanAccessMetrics(t *testing.T) {
+	setNonHumanAccessMetrics(gen.GetNonHumanAccessMetricsRow{
+		PrincipalCount:               11,
+		WithOwnerCount:               7,
+		HighRiskCredentialCount:      4,
+		HighRiskWithAttributionCount: 3,
+		WeeklyAdminReviewSessions:    2,
+	})
+	defer setNonHumanAccessMetrics(gen.GetNonHumanAccessMetricsRow{})
+	for _, tc := range []struct {
+		name  string
+		gauge prometheus.Gauge
+		want  float64
+	}{
+		{"principals", metrics.NonHumanPrincipalsTotal, 11},
+		{"owned principals", metrics.NonHumanPrincipalsWithAccountableOwnerTotal, 7},
+		{"high-risk credentials", metrics.NonHumanHighRiskCredentialsTotal, 4},
+		{"attributed credentials", metrics.NonHumanHighRiskCredentialsWithAttributionTotal, 3},
+		{"weekly sessions", metrics.NonHumanIdentitiesWeeklyAdminReviewSessions, 2},
+	} {
+		if got := testutil.ToFloat64(tc.gauge); got != tc.want {
+			t.Errorf("%s = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
