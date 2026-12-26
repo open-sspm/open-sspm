@@ -3,7 +3,8 @@ package main
 import (
 	"context"
 	"errors"
-	"sync/atomic"
+	"slices"
+	"sync"
 	"testing"
 
 	"github.com/open-sspm/open-sspm/internal/config"
@@ -29,11 +30,19 @@ func (l failingStartWorkerLane) Start(ctx context.Context, run *workerHostRun, _
 	return l.startErr
 }
 
-func TestWorkerHostCancelsAndWaitsGoroutinesWhenLaneStartFails(t *testing.T) {
+func TestWorkerHostCancelsAndWaitsGoroutinesBeforeClosingDepsWhenLaneStartFails(t *testing.T) {
 	t.Parallel()
 
 	wantErr := errors.New("lane start failed")
-	var goroutineExited atomic.Bool
+	var (
+		mu     sync.Mutex
+		events []string
+	)
+	record := func(ev string) {
+		mu.Lock()
+		events = append(events, ev)
+		mu.Unlock()
+	}
 	started := make(chan struct{})
 
 	err := runWorkerHostWithOptions(
@@ -43,7 +52,7 @@ func TestWorkerHostCancelsAndWaitsGoroutinesWhenLaneStartFails(t *testing.T) {
 				run.Go("partial-worker", false, func(ctx context.Context) error {
 					close(started)
 					<-ctx.Done()
-					goroutineExited.Store(true)
+					record("goroutine_exited")
 					return nil
 				})
 				<-started
@@ -57,6 +66,9 @@ func TestWorkerHostCancelsAndWaitsGoroutinesWhenLaneStartFails(t *testing.T) {
 			openDeps: func(context.Context, config.Config) (*runtimeDependencies, error) {
 				return &runtimeDependencies{}, nil
 			},
+			closeDeps: func(*runtimeDependencies) {
+				record("deps_closed")
+			},
 			newContext: func() (context.Context, context.CancelFunc) {
 				return context.WithCancel(context.Background())
 			},
@@ -65,8 +77,9 @@ func TestWorkerHostCancelsAndWaitsGoroutinesWhenLaneStartFails(t *testing.T) {
 	if !errors.Is(err, wantErr) {
 		t.Fatalf("runWorkerHostWithOptions() err = %v, want %v", err, wantErr)
 	}
-	if !goroutineExited.Load() {
-		t.Fatal("expected started goroutine to be canceled and waited before runWorkerHostWithOptions returned")
+	wantEvents := []string{"goroutine_exited", "deps_closed"}
+	if !slices.Equal(events, wantEvents) {
+		t.Fatalf("shutdown order = %v, want %v", events, wantEvents)
 	}
 }
 

@@ -189,13 +189,8 @@ func (c *Client) ListSystemLogEventsSince(ctx context.Context, since time.Time) 
 	}
 
 	since = since.UTC()
-	until := time.Now().UTC().Truncate(time.Second).Add(time.Second)
-	if until.Before(since) {
-		until = since
-	}
 	req := c.api.SystemLogAPI.ListLogEvents(ctx).
 		Since(since.Format(time.RFC3339)).
-		Until(until.Format(time.RFC3339)).
 		SortOrder("ASCENDING").
 		Limit(1000)
 
@@ -228,7 +223,7 @@ func (c *Client) ListSystemLogEventsSince(ctx context.Context, since time.Time) 
 			break
 		}
 		if _, seen := seenNextPages[nextPage]; seen {
-			break
+			return nil, fmt.Errorf("okta system log pagination repeated next link %q", nextPage)
 		}
 		seenNextPages[nextPage] = struct{}{}
 		if err := ctx.Err(); err != nil {

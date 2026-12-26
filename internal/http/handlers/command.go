@@ -1,6 +1,8 @@
 package handlers
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"net/url"
 	"strconv"
@@ -26,7 +28,7 @@ func (h *Handlers) HandleCommandSearch(c *echo.Context) error {
 	ctx := c.Request().Context()
 	stateView, err := h.LoadConnectorStateView(ctx)
 	if err != nil {
-		if IsClientCanceled(c, err) {
+		if errors.Is(ctx.Err(), context.Canceled) {
 			return nil
 		}
 		h.logHTTPError(c, err)
@@ -129,7 +131,7 @@ func (h *Handlers) HandleCommandSearch(c *echo.Context) error {
 	}
 
 	if err := group.Wait(); err != nil {
-		if IsClientCanceled(c, err) {
+		if errors.Is(ctx.Err(), context.Canceled) {
 			return nil
 		}
 		h.logHTTPError(c, err)

@@ -141,13 +141,17 @@ SELECT
     SELECT count(*)
     FROM accounts
     WHERE source_kind = 'okta'
+      AND source_name = $1::text
+      AND entity_category = 'user'
       AND expired_at IS NULL
       AND last_observed_run_id IS NOT NULL
   )::bigint AS account_count,
   (
     SELECT count(*)
     FROM okta_apps
-    WHERE expired_at IS NULL
+    WHERE source_kind = 'okta'
+      AND source_name = $1::text
+      AND expired_at IS NULL
       AND last_observed_run_id IS NOT NULL
   )::bigint AS app_count
 `
@@ -157,8 +161,8 @@ type GetOktaMetricsSummaryRow struct {
 	AppCount     int64 `json:"app_count"`
 }
 
-func (q *Queries) GetOktaMetricsSummary(ctx context.Context) (GetOktaMetricsSummaryRow, error) {
-	row := q.db.QueryRow(ctx, getOktaMetricsSummary)
+func (q *Queries) GetOktaMetricsSummary(ctx context.Context, sourceName string) (GetOktaMetricsSummaryRow, error) {
+	row := q.db.QueryRow(ctx, getOktaMetricsSummary, sourceName)
 	var i GetOktaMetricsSummaryRow
 	err := row.Scan(&i.AccountCount, &i.AppCount)
 	return i, err

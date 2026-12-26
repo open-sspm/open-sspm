@@ -1061,28 +1061,47 @@ func (i *GoogleWorkspaceIntegration) syncDiscovery(ctx context.Context, q *gen.Q
 	now := time.Now().UTC()
 	report(registry.Event{Source: configstore.KindGoogleWorkspace, Stage: "list-discovery-events", Current: 0, Total: 1, Message: "listing login and token activities"})
 
-	since := now.Add(-7 * 24 * time.Hour)
-	latestObservedAt, err := q.GetLatestSaaSDiscoveryObservedAtBySource(ctx, gen.GetLatestSaaSDiscoveryObservedAtBySourceParams{
+	defaultSince := now.Add(-7 * 24 * time.Hour)
+	loginSince := defaultSince
+	latestLoginAt, err := q.GetLatestSaaSDiscoveryObservedAtBySourceAndSignalKind(ctx, gen.GetLatestSaaSDiscoveryObservedAtBySourceAndSignalKindParams{
 		SourceKind: configstore.KindGoogleWorkspace,
 		SourceName: i.customerID,
+		SignalKind: discovery.SignalKindIDPSSO,
 	})
 	if err != nil {
 		metrics.DiscoveryIngestFailuresTotal.WithLabelValues(configstore.KindGoogleWorkspace, discovery.SignalKindIDPSSO, "watermark_query_error").Inc()
-		return fmt.Errorf("query latest discovery watermark: %w", err)
+		return fmt.Errorf("query latest login discovery watermark: %w", err)
 	}
-	if latestObservedAt.Valid {
-		candidate := latestObservedAt.Time.UTC().Add(-googleWorkspaceDiscoveryWatermarkSkew)
-		if candidate.After(since) {
-			since = candidate
+	if latestLoginAt.Valid {
+		candidate := latestLoginAt.Time.UTC().Add(-googleWorkspaceDiscoveryWatermarkSkew)
+		if candidate.After(loginSince) {
+			loginSince = candidate
 		}
 	}
 
-	loginActivities, err := i.client.ListLoginActivities(ctx, &since)
+	tokenSince := defaultSince
+	latestTokenAt, err := q.GetLatestSaaSDiscoveryObservedAtBySourceAndSignalKind(ctx, gen.GetLatestSaaSDiscoveryObservedAtBySourceAndSignalKindParams{
+		SourceKind: configstore.KindGoogleWorkspace,
+		SourceName: i.customerID,
+		SignalKind: discovery.SignalKindOAuth,
+	})
+	if err != nil {
+		metrics.DiscoveryIngestFailuresTotal.WithLabelValues(configstore.KindGoogleWorkspace, discovery.SignalKindOAuth, "watermark_query_error").Inc()
+		return fmt.Errorf("query latest token discovery watermark: %w", err)
+	}
+	if latestTokenAt.Valid {
+		candidate := latestTokenAt.Time.UTC().Add(-googleWorkspaceDiscoveryWatermarkSkew)
+		if candidate.After(tokenSince) {
+			tokenSince = candidate
+		}
+	}
+
+	loginActivities, err := i.client.ListLoginActivities(ctx, &loginSince)
 	if err != nil {
 		metrics.DiscoveryIngestFailuresTotal.WithLabelValues(configstore.KindGoogleWorkspace, discovery.SignalKindIDPSSO, "api_error").Inc()
 		return fmt.Errorf("list google login activities: %w", err)
 	}
-	tokenActivities, err := i.client.ListTokenActivities(ctx, &since)
+	tokenActivities, err := i.client.ListTokenActivities(ctx, &tokenSince)
 	if err != nil {
 		metrics.DiscoveryIngestFailuresTotal.WithLabelValues(configstore.KindGoogleWorkspace, discovery.SignalKindOAuth, "api_error").Inc()
 		return fmt.Errorf("list google token activities: %w", err)

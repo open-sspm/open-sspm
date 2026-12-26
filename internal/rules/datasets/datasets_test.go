@@ -154,6 +154,53 @@ func TestAccessPolicyRequiresMFA(t *testing.T) {
 			wantMFA:   false,
 			wantKnown: true,
 		},
+		{
+			name: "auth method chain single-step passwordless passkey with userVerification REQUIRED requires MFA",
+			method: oktaapi.AccessPolicyRuleVerificationMethod{
+				Type: "AUTH_METHOD_CHAIN",
+				Chains: []oktaapi.AuthenticationMethodChain{
+					{
+						AuthenticationMethods: []oktaapi.AuthenticationMethod{
+							{Key: "webauthn", Method: "webauthn", UserVerification: "REQUIRED"},
+							{Key: "okta_verify_fastpass", Method: "signed_nonce", UserVerification: "REQUIRED"},
+						},
+					},
+				},
+			},
+			wantMFA:   true,
+			wantKnown: true,
+		},
+		{
+			name: "auth method chain single-step possession without userVerification REQUIRED does not require MFA",
+			method: oktaapi.AccessPolicyRuleVerificationMethod{
+				Type: "AUTH_METHOD_CHAIN",
+				Chains: []oktaapi.AuthenticationMethodChain{
+					{
+						AuthenticationMethods: []oktaapi.AuthenticationMethod{
+							{Key: "webauthn", Method: "webauthn", UserVerification: "OPTIONAL"},
+						},
+					},
+				},
+			},
+			wantMFA:   false,
+			wantKnown: true,
+		},
+		{
+			name: "auth method chain two knowledge steps does not require MFA",
+			method: oktaapi.AccessPolicyRuleVerificationMethod{
+				Type: "AUTH_METHOD_CHAIN",
+				Chains: []oktaapi.AuthenticationMethodChain{
+					{
+						AuthenticationMethods: []oktaapi.AuthenticationMethod{{Key: "okta_password", Method: "password"}},
+						Next: []oktaapi.AuthenticationMethodChain{
+							{AuthenticationMethods: []oktaapi.AuthenticationMethod{{Key: "security_question", Method: "security_question"}}},
+						},
+					},
+				},
+			},
+			wantMFA:   false,
+			wantKnown: true,
+		},
 	}
 
 	for _, tt := range tests {
@@ -162,6 +209,72 @@ func TestAccessPolicyRequiresMFA(t *testing.T) {
 			gotMFA, gotKnown := accessPolicyRequiresMFA(tt.method)
 			if gotMFA != tt.wantMFA || gotKnown != tt.wantKnown {
 				t.Fatalf("accessPolicyRequiresMFA() = (%v, %v), want (%v, %v)", gotMFA, gotKnown, tt.wantMFA, tt.wantKnown)
+			}
+		})
+	}
+}
+
+func TestAccessPolicyRequiresPhishingResistant(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name      string
+		method    oktaapi.AccessPolicyRuleVerificationMethod
+		wantPR    bool
+		wantKnown bool
+	}{
+		{
+			name: "password then webauthn phishing-resistant REQUIRED satisfies",
+			method: oktaapi.AccessPolicyRuleVerificationMethod{
+				Type: "AUTH_METHOD_CHAIN",
+				Chains: []oktaapi.AuthenticationMethodChain{
+					{
+						AuthenticationMethods: []oktaapi.AuthenticationMethod{{Key: "okta_password", Method: "password"}},
+						Next: []oktaapi.AuthenticationMethodChain{
+							{AuthenticationMethods: []oktaapi.AuthenticationMethod{{Key: "webauthn", Method: "webauthn", PhishingResistant: "REQUIRED"}}},
+						},
+					},
+				},
+			},
+			wantPR:    true,
+			wantKnown: true,
+		},
+		{
+			name: "webauthn REQUIRED chain OR password-only chain fails",
+			method: oktaapi.AccessPolicyRuleVerificationMethod{
+				Type: "AUTH_METHOD_CHAIN",
+				Chains: []oktaapi.AuthenticationMethodChain{
+					{AuthenticationMethods: []oktaapi.AuthenticationMethod{{Key: "webauthn", Method: "webauthn", PhishingResistant: "REQUIRED"}}},
+					{AuthenticationMethods: []oktaapi.AuthenticationMethod{{Key: "okta_password", Method: "password"}}},
+				},
+			},
+			wantPR:    false,
+			wantKnown: true,
+		},
+		{
+			name: "step with mixed phishing-resistant and non-phishing-resistant methods without next fails",
+			method: oktaapi.AccessPolicyRuleVerificationMethod{
+				Type: "AUTH_METHOD_CHAIN",
+				Chains: []oktaapi.AuthenticationMethodChain{
+					{
+						AuthenticationMethods: []oktaapi.AuthenticationMethod{
+							{Key: "webauthn", Method: "webauthn", PhishingResistant: "REQUIRED"},
+							{Key: "okta_verify_totp", Method: "otp", PhishingResistant: "OPTIONAL"},
+						},
+					},
+				},
+			},
+			wantPR:    false,
+			wantKnown: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			gotPR, gotKnown := accessPolicyRequiresPhishingResistant(tt.method)
+			if gotPR != tt.wantPR || gotKnown != tt.wantKnown {
+				t.Fatalf("accessPolicyRequiresPhishingResistant() = (%v, %v), want (%v, %v)", gotPR, gotKnown, tt.wantPR, tt.wantKnown)
 			}
 		})
 	}

@@ -94,6 +94,7 @@ type AuthenticationMethod struct {
 	Key               string
 	Method            string
 	PhishingResistant string
+	UserVerification  string
 }
 
 type AccessPolicyRule struct {

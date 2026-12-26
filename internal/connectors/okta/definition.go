@@ -74,7 +74,7 @@ func oktaDiscoveryPollingEnabled(c configstore.OktaConfig) bool {
 type oktaMetrics struct{}
 
 func (m *oktaMetrics) FetchMetrics(ctx context.Context, q *gen.Queries, sourceName string) (registry.ConnectorMetrics, error) {
-	summary, err := q.GetOktaMetricsSummary(ctx)
+	summary, err := q.GetOktaMetricsSummary(ctx, sourceName)
 	if err != nil {
 		return registry.ConnectorMetrics{}, err
 	}

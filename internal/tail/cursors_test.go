@@ -3,6 +3,7 @@ package tail
 import (
 	"context"
 	"encoding/json"
+	"sync"
 	"testing"
 	"time"
 
@@ -100,8 +101,47 @@ func TestEnsureCursorStateDoesNotOverwriteExistingCursor(t *testing.T) {
 			t.Fatalf("UpsertConnectorCursorState(): %v", err)
 		}
 
+		// Directly exercise the write path (InitConnectorCursorState via ensureCursorState)
+		// against an already-populated row AND concurrently with WithLockedCursor updates.
+		// Unlike the old SELECT-then-UPSERT implementation, ON CONFLICT DO NOTHING must
+		// never overwrite committed cursor progress.
 		if err := ensureCursorState(ctx, q, key); err != nil {
 			t.Fatalf("ensureCursorState(): %v", err)
+		}
+
+		store := NewCursorStore(pool)
+		var wg sync.WaitGroup
+		errCh := make(chan error, 16)
+		for range 8 {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for range 5 {
+					if err := ensureCursorState(ctx, q, key); err != nil {
+						errCh <- err
+						return
+					}
+				}
+			}()
+		}
+		if err := store.WithLockedCursor(ctx, key, func(ctx context.Context, qtx *gen.Queries, state gen.ConnectorCursorState) error {
+			return qtx.UpsertConnectorCursorState(ctx, gen.UpsertConnectorCursorStateParams{
+				SourceKind:          key.SourceKind,
+				SourceName:          key.SourceName,
+				Resource:            key.Resource,
+				CursorKind:          key.CursorKind,
+				CursorJson:          []byte(`{"cursor":"advanced"}`),
+				Watermark:           pgtype.Timestamptz{Time: watermark.Add(time.Minute), Valid: true},
+				LastProviderEventID: "evt-100",
+				NeedsFullResync:     true,
+			})
+		}); err != nil {
+			t.Fatalf("WithLockedCursor(): %v", err)
+		}
+		wg.Wait()
+		close(errCh)
+		for err := range errCh {
+			t.Fatalf("concurrent ensureCursorState(): %v", err)
 		}
 
 		got, err := q.GetConnectorCursorState(ctx, gen.GetConnectorCursorStateParams{
@@ -116,9 +156,9 @@ func TestEnsureCursorStateDoesNotOverwriteExistingCursor(t *testing.T) {
 		if err := json.Unmarshal(got.CursorJson, &cursorPayload); err != nil {
 			t.Fatalf("json.Unmarshal(CursorJson): %v", err)
 		}
-		if cursorPayload["cursor"] != "abc" ||
-			!got.Watermark.Valid || !got.Watermark.Time.Equal(watermark) ||
-			got.LastProviderEventID != "evt-99" || !got.NeedsFullResync {
+		if cursorPayload["cursor"] != "advanced" ||
+			!got.Watermark.Valid || !got.Watermark.Time.Equal(watermark.Add(time.Minute)) ||
+			got.LastProviderEventID != "evt-100" || !got.NeedsFullResync {
 			t.Fatalf("ensureCursorState overwrote existing cursor: %+v", got)
 		}
 	})

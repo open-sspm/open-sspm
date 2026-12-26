@@ -227,7 +227,8 @@ func TestMapDatadogAuditEventTraversesNestedAttributes(t *testing.T) {
 			"message": "User updated API key",
 			"service": "api_keys",
 			"attributes": {
-				"evt": {"name": "api_key.updated"},
+				"action": "modified",
+				"evt": {"name": "Access Management"},
 				"usr": {"id": "usr-42", "email": "alice@example.com", "name": "Alice Admin"},
 				"asset": {"id": "key-99", "name": "prod-ingest-key"}
 			}
@@ -242,10 +243,33 @@ func TestMapDatadogAuditEventTraversesNestedAttributes(t *testing.T) {
 	if err != nil {
 		t.Fatalf("mapDatadogAuditEvent(): %v", err)
 	}
-	if got.ID != "audit-1" || got.Action != "api_key.updated" ||
+	if got.ID != "audit-1" || got.Action != "modified" ||
 		got.ActorID != "usr-42" || got.ActorEmail != "alice@example.com" || got.ActorName != "Alice Admin" ||
 		got.TargetID != "key-99" || got.TargetName != "prod-ingest-key" {
 		t.Fatalf("unexpected mapped audit event: %+v", got)
+	}
+
+	// Falls back to evt.name when action/operation/audit.action are absent.
+	fallbackPayload := `{
+		"id": "audit-2",
+		"type": "audit",
+		"attributes": {
+			"message": "Fallback message",
+			"attributes": {
+				"evt": {"name": "api_key.created"}
+			}
+		}
+	}`
+	var fallbackItem datadogv2.AuditLogsEvent
+	if err := json.Unmarshal([]byte(fallbackPayload), &fallbackItem); err != nil {
+		t.Fatalf("json.Unmarshal(fallback): %v", err)
+	}
+	gotFallback, err := mapDatadogAuditEvent(fallbackItem)
+	if err != nil {
+		t.Fatalf("mapDatadogAuditEvent(fallback): %v", err)
+	}
+	if gotFallback.Action != "api_key.created" {
+		t.Fatalf("fallback action = %q, want api_key.created", gotFallback.Action)
 	}
 
 	// Flat dotted keys continue to work as fallback.

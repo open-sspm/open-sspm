@@ -102,8 +102,20 @@ func (h *Handlers) HandleOktaAccountShow(c *echo.Context) error {
 	if err != nil {
 		return h.RenderError(c, err)
 	}
+	okta := stateView.Okta()
+	configuredSourceName := okta.SourceName()
+	if !okta.Configured() || !okta.Enabled() || configuredSourceName == "" {
+		return h.RenderPageNotFound(c)
+	}
 	user, err := h.Q.GetOktaAccount(ctx, id)
 	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return h.RenderPageNotFound(c)
+		}
+		return h.RenderError(c, err)
+	}
+	if !strings.EqualFold(strings.TrimSpace(user.SourceName), configuredSourceName) ||
+		!strings.EqualFold(strings.TrimSpace(user.EntityCategory), registry.EntityCategoryUser) {
 		return h.RenderPageNotFound(c)
 	}
 

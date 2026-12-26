@@ -239,12 +239,16 @@ SELECT
     SELECT count(*)
     FROM accounts
     WHERE source_kind = 'okta'
+      AND source_name = sqlc.arg(source_name)::text
+      AND entity_category = 'user'
       AND expired_at IS NULL
       AND last_observed_run_id IS NOT NULL
   )::bigint AS account_count,
   (
     SELECT count(*)
     FROM okta_apps
-    WHERE expired_at IS NULL
+    WHERE source_kind = 'okta'
+      AND source_name = sqlc.arg(source_name)::text
+      AND expired_at IS NULL
       AND last_observed_run_id IS NOT NULL
   )::bigint AS app_count;

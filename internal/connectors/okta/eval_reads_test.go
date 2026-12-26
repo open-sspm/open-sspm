@@ -180,6 +180,43 @@ func TestClient_ListSystemLogEventsSince_TerminatesOnEmptyPageWithNextLink(t *te
 	defer srv.Close()
 	baseURL = srv.URL
 
+	client := newTestOktaSDKClient(t, srv)
+	events, err := client.ListSystemLogEventsSince(context.Background(), time.Date(2026, time.May, 1, 9, 0, 0, 0, time.UTC))
+	if err != nil {
+		t.Fatalf("ListSystemLogEventsSince(): %v", err)
+	}
+	if sawUntil.Load() {
+		t.Fatal("ListSystemLogEventsSince must not set bounded until parameter in polling mode")
+	}
+	if got := requests.Load(); got != 2 {
+		t.Fatalf("requests = %d, want 2", got)
+	}
+	if len(events) != 1 || events[0].ID != "evt-1" {
+		t.Fatalf("events = %+v, want single evt-1", events)
+	}
+}
+
+func TestClient_ListSystemLogEventsSince_ErrorsOnRepeatedNextLink(t *testing.T) {
+	t.Parallel()
+
+	var baseURL string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Link", fmt.Sprintf(`<%s/api/v1/logs?after=stuck-cursor>; rel="next"`, baseURL))
+		_, _ = w.Write([]byte(`[{"uuid":"evt-1","eventType":"user.authentication.sso","published":"2026-05-01T10:00:00Z"}]`))
+	}))
+	defer srv.Close()
+	baseURL = srv.URL
+
+	client := newTestOktaSDKClient(t, srv)
+	_, err := client.ListSystemLogEventsSince(context.Background(), time.Date(2026, time.May, 1, 9, 0, 0, 0, time.UTC))
+	if err == nil || !strings.Contains(err.Error(), "repeated next link") {
+		t.Fatalf("ListSystemLogEventsSince() err = %v, want repeated next link error", err)
+	}
+}
+
+func newTestOktaSDKClient(t *testing.T, srv *httptest.Server) *Client {
+	t.Helper()
 	targetURL, err := url.Parse(srv.URL)
 	if err != nil {
 		t.Fatalf("url.Parse(srv.URL): %v", err)
@@ -202,20 +239,7 @@ func TestClient_ListSystemLogEventsSince_TerminatesOnEmptyPageWithNextLink(t *te
 	if err != nil {
 		t.Fatalf("sdk.NewConfiguration(): %v", err)
 	}
-	client := &Client{BaseURL: "https://example.okta.com", Token: "test-token", api: sdk.NewAPIClient(cfg)}
-	events, err := client.ListSystemLogEventsSince(context.Background(), time.Date(2026, time.May, 1, 9, 0, 0, 0, time.UTC))
-	if err != nil {
-		t.Fatalf("ListSystemLogEventsSince(): %v", err)
-	}
-	if !sawUntil.Load() {
-		t.Fatal("expected ListSystemLogEventsSince to set bounded until query param")
-	}
-	if got := requests.Load(); got != 2 {
-		t.Fatalf("requests = %d, want 2", got)
-	}
-	if len(events) != 1 || events[0].ID != "evt-1" {
-		t.Fatalf("events = %+v, want single evt-1", events)
-	}
+	return &Client{BaseURL: "https://example.okta.com", Token: "test-token", api: sdk.NewAPIClient(cfg)}
 }
 
 func TestOktaParseAccessPolicyRuleVerificationMethodParsesAuthMethodChainNext(t *testing.T) {
@@ -226,7 +250,7 @@ func TestOktaParseAccessPolicyRuleVerificationMethodParsesAuthMethodChainNext(t 
 		"chains": [{
 			"authenticationMethods": [{"key": "okta_password", "method": "password"}],
 			"next": [{
-				"authenticationMethods": [{"key": "webauthn", "method": "webauthn", "phishingResistant": "REQUIRED"}]
+				"authenticationMethods": [{"key": "webauthn", "method": "webauthn", "phishingResistant": "REQUIRED", "userVerification": "REQUIRED"}]
 			}]
 		}]
 	}`)
@@ -236,7 +260,7 @@ func TestOktaParseAccessPolicyRuleVerificationMethodParsesAuthMethodChainNext(t 
 		t.Fatalf("unexpected parsed verification method: %+v", got)
 	}
 	step2 := got.Chains[0].Next[0].AuthenticationMethods
-	if len(step2) != 1 || step2[0].Key != "webauthn" || step2[0].PhishingResistant != "REQUIRED" {
+	if len(step2) != 1 || step2[0].Key != "webauthn" || step2[0].PhishingResistant != "REQUIRED" || step2[0].UserVerification != "REQUIRED" {
 		t.Fatalf("unexpected step2 auth methods: %+v", step2)
 	}
 }

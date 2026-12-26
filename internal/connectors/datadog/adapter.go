@@ -472,7 +472,7 @@ func mapDatadogAuditEvent(item datadogv2.AuditLogsEvent) (AuditEvent, error) {
 	if err != nil {
 		return AuditEvent{}, err
 	}
-	action := firstDatadogAuditAttr(eventAttrs, "evt.name", "action", "operation", "audit.action")
+	action := firstDatadogAuditAttr(eventAttrs, "action", "operation", "audit.action", "evt.name")
 	if action == "" {
 		action = message
 	}

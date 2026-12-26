@@ -14,6 +14,7 @@ import (
 
 func TestHandleOktaAccountShowReadsAssignmentsFromGenericEntitlements(t *testing.T) {
 	withCommandSearchTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, q *gen.Queries, h *Handlers) {
+		upsertCommandSearchConnectorConfig(t, ctx, pool, configstore.KindOkta, true, configstore.OktaConfig{Domain: "example.okta.com"})
 		runID := insertCommandSearchSyncRun(t, ctx, pool, configstore.KindOkta, "example.okta.com")
 		insertCommandSearchOktaApp(t, ctx, q, runID, "direct-app", "Direct App", "direct", "active")
 		insertCommandSearchOktaApp(t, ctx, q, runID, "group-app", "Group App", "group", "active")
@@ -66,6 +67,17 @@ func TestHandleOktaAccountShowReadsAssignmentsFromGenericEntitlements(t *testing
 		assertContains(t, body, "appUserName: alice.direct")
 		assertContains(t, body, "appUserName: alice.group")
 		assertNotContains(t, body, "No apps assigned to this account.")
+
+		// Group accounts must not be reachable via the Okta user account detail URL.
+		groupCtx, groupRec := newTestContext(http.MethodGet, "http://example.com/accounts/okta/"+fmt.Sprint(groupID))
+		groupCtx.SetPath("/accounts/okta/:id")
+		groupCtx.SetPathValues(echo.PathValues{{Name: "id", Value: fmt.Sprint(groupID)}})
+		if err := h.HandleOktaAccountShow(groupCtx); err != nil {
+			t.Fatalf("HandleOktaAccountShow(group): %v", err)
+		}
+		if groupRec.Code != http.StatusNotFound {
+			t.Fatalf("group detail status = %d, want 404", groupRec.Code)
+		}
 	})
 }
 
@@ -130,7 +142,7 @@ func TestHandleOktaAccountsScopesToConfiguredSourceAndExcludesGroups(t *testing.
 			EntityCategory: "group",
 			RawJSON:        `{"entity_category":"group"}`,
 		})
-		insertCommandSearchAccount(t, ctx, pool, retiredRunID, commandSearchAccountSeed{
+		retiredID := insertCommandSearchAccount(t, ctx, pool, retiredRunID, commandSearchAccountSeed{
 			SourceKind:     "okta",
 			SourceName:     "retired.okta.com",
 			ExternalID:     "00u-retired",
@@ -153,6 +165,17 @@ func TestHandleOktaAccountsScopesToConfiguredSourceAndExcludesGroups(t *testing.
 		assertContains(t, body, "Alice Active")
 		assertNotContains(t, body, "Engineering Group Leak")
 		assertNotContains(t, body, "Retired Tenant User")
+
+		// Direct detail URL for retired Okta tenant user must 404.
+		retiredCtx, retiredRec := newTestContext(http.MethodGet, "http://example.com/accounts/okta/"+fmt.Sprint(retiredID))
+		retiredCtx.SetPath("/accounts/okta/:id")
+		retiredCtx.SetPathValues(echo.PathValues{{Name: "id", Value: fmt.Sprint(retiredID)}})
+		if err := h.HandleOktaAccountShow(retiredCtx); err != nil {
+			t.Fatalf("HandleOktaAccountShow(retired): %v", err)
+		}
+		if retiredRec.Code != http.StatusNotFound {
+			t.Fatalf("retired detail status = %d, want 404", retiredRec.Code)
+		}
 
 		upsertCommandSearchConnectorConfig(t, ctx, pool, configstore.KindOkta, false, configstore.OktaConfig{Domain: "acme.okta.com"})
 		c, rec = newTestContext(http.MethodGet, "http://example.com/accounts/okta")

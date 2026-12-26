@@ -32,6 +32,7 @@ type workerLane interface {
 type workerHostOptions struct {
 	loadConfig func() (config.Config, error)
 	openDeps   func(context.Context, config.Config) (*runtimeDependencies, error)
+	closeDeps  func(*runtimeDependencies)
 	newContext func() (context.Context, context.CancelFunc)
 }
 
@@ -60,6 +61,14 @@ func runWorkerHostWithOptions(lane workerLane, opts workerHostOptions) error {
 	if openDeps == nil {
 		openDeps = openRuntimeDependencies
 	}
+	closeDeps := opts.closeDeps
+	if closeDeps == nil {
+		closeDeps = func(deps *runtimeDependencies) {
+			if deps != nil && deps.pool != nil {
+				deps.pool.Close()
+			}
+		}
+	}
 	newContext := opts.newContext
 	if newContext == nil {
 		newContext = func() (context.Context, context.CancelFunc) {
@@ -82,11 +91,7 @@ func runWorkerHostWithOptions(lane workerLane, opts workerHostOptions) error {
 	if err != nil {
 		return err
 	}
-	defer func() {
-		if runtimeDeps != nil && runtimeDeps.pool != nil {
-			runtimeDeps.pool.Close()
-		}
-	}()
+	defer closeDeps(runtimeDeps)
 
 	run := newWorkerHostRun(ctx, stop, lane.Name())
 	run.observeLaneStarted()

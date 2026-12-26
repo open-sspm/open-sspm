@@ -159,6 +159,7 @@ type rawOktaAuthMethodChain struct {
 		Key               string `json:"key"`
 		Method            string `json:"method"`
 		PhishingResistant string `json:"phishingResistant"`
+		UserVerification  string `json:"userVerification"`
 	} `json:"authenticationMethods"`
 	Next []rawOktaAuthMethodChain `json:"next"`
 }
@@ -179,6 +180,7 @@ func parseOktaAuthMethodChains(rawChains []rawOktaAuthMethodChain, depth int) []
 				Key:               strings.TrimSpace(am.Key),
 				Method:            strings.TrimSpace(am.Method),
 				PhishingResistant: strings.TrimSpace(am.PhishingResistant),
+				UserVerification:  strings.TrimSpace(am.UserVerification),
 			})
 		}
 		out = append(out, chain)

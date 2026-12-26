@@ -258,8 +258,18 @@ func (h *Handlers) renderOktaApp(c *echo.Context, showAssignments bool) error {
 	}
 
 	ctx := c.Request().Context()
+	stateView, err := h.LoadConnectorStateView(ctx)
+	if err != nil {
+		return h.RenderError(c, err)
+	}
+	okta := stateView.Okta()
+	configuredSourceName := okta.SourceName()
+	if !okta.Configured() || !okta.Enabled() || configuredSourceName == "" || !strings.EqualFold(sourceName, configuredSourceName) {
+		return h.RenderPageNotFound(c)
+	}
+
 	app, err := h.Q.GetOktaAppBySourceAndExternalIDWithIntegration(ctx, gen.GetOktaAppBySourceAndExternalIDWithIntegrationParams{
-		SourceName: sourceName,
+		SourceName: configuredSourceName,
 		ExternalID: oktaAppExternalID,
 	})
 	if err != nil {
