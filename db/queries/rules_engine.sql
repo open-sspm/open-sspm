@@ -49,6 +49,11 @@ SELECT *
 FROM rulesets
 ORDER BY key;
 
+-- name: ListRulesetNavItems :many
+SELECT key, name, connector_kind, status
+FROM rulesets
+ORDER BY key;
+
 -- name: GetRulesetByKey :one
 SELECT *
 FROM rulesets
