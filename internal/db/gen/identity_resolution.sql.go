@@ -678,27 +678,40 @@ func (q *Queries) ListIdentityMatchCandidateDetailsByFilters(ctx context.Context
 	return items, nil
 }
 
-const rejectIdentityMatchCandidate = `-- name: RejectIdentityMatchCandidate :exec
-UPDATE identity_match_candidates
-SET
-  status = 'rejected',
-  reviewed_by = NULLIF(trim($1::text), ''),
-  reviewed_at = now(),
-  review_note = COALESCE($2::text, review_note),
-  updated_at = now()
-WHERE id = $3::bigint
-  AND status = 'pending'
+const rejectIdentityMatchCandidate = `-- name: RejectIdentityMatchCandidate :one
+WITH locked AS (
+  SELECT id, status
+  FROM identity_match_candidates
+  WHERE id = $1::bigint
+  FOR UPDATE
+), applied AS (
+  UPDATE identity_match_candidates AS c
+  SET
+    status = 'rejected',
+    reviewed_by = NULLIF(trim($2::text), ''),
+    reviewed_at = now(),
+    -- Decode only for pending candidates so malformed notes cannot mask a 404 or 409.
+    review_note = COALESCE(convert_from($3::bytea, 'UTF8'), c.review_note),
+    updated_at = now()
+  FROM locked
+  WHERE c.id = locked.id AND locked.status = 'pending'
+  RETURNING c.id
+)
+SELECT EXISTS (SELECT FROM applied) AS applied
+FROM locked
 `
 
 type RejectIdentityMatchCandidateParams struct {
-	ReviewedBy pgtype.Text `json:"reviewed_by"`
-	ReviewNote pgtype.Text `json:"review_note"`
 	ID         int64       `json:"id"`
+	ReviewedBy pgtype.Text `json:"reviewed_by"`
+	ReviewNote []byte      `json:"review_note"`
 }
 
-func (q *Queries) RejectIdentityMatchCandidate(ctx context.Context, arg RejectIdentityMatchCandidateParams) error {
-	_, err := q.db.Exec(ctx, rejectIdentityMatchCandidate, arg.ReviewedBy, arg.ReviewNote, arg.ID)
-	return err
+func (q *Queries) RejectIdentityMatchCandidate(ctx context.Context, arg RejectIdentityMatchCandidateParams) (bool, error) {
+	row := q.db.QueryRow(ctx, rejectIdentityMatchCandidate, arg.ID, arg.ReviewedBy, arg.ReviewNote)
+	var applied bool
+	err := row.Scan(&applied)
+	return applied, err
 }
 
 const rejectPendingIdentityMatchCandidatesForAccount = `-- name: RejectPendingIdentityMatchCandidatesForAccount :exec

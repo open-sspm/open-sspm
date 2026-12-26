@@ -346,36 +346,22 @@ func (h *Handlers) HandleIdentityResolutionCandidateReject(c *echo.Context) erro
 		return h.RenderPageNotFound(c)
 	}
 
-	ctx := c.Request().Context()
-	tx, err := h.Pool.Begin(ctx)
-	if err != nil {
-		return h.RenderError(c, err)
-	}
-	defer tx.Rollback(ctx)
-	qtx := h.Q.WithTx(tx)
-
-	candidate, err := qtx.GetIdentityMatchCandidateForUpdate(ctx, candidateID)
-	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return h.RenderPageNotFound(c)
-		}
-		return h.RenderError(c, err)
-	}
-	if candidate.Status != "pending" {
-		return h.identityResolutionConflict(c, "candidate is not pending")
-	}
-
-	reviewedBy := identityResolutionReviewedBy(c)
-	reviewNote := identityResolutionReviewNote(c)
-	if err := qtx.RejectIdentityMatchCandidate(ctx, gen.RejectIdentityMatchCandidateParams{
+	params := gen.RejectIdentityMatchCandidateParams{
 		ID:         candidateID,
-		ReviewedBy: db.NullableText(reviewedBy),
-		ReviewNote: db.NullableText(reviewNote),
-	}); err != nil {
+		ReviewedBy: db.NullableText(identityResolutionReviewedBy(c)),
+	}
+	if note := identityResolutionReviewNote(c); note != "" {
+		params.ReviewNote = []byte(note)
+	}
+	applied, err := h.Q.RejectIdentityMatchCandidate(c.Request().Context(), params)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return h.RenderPageNotFound(c)
+	}
+	if err != nil {
 		return h.RenderError(c, err)
 	}
-	if err := tx.Commit(ctx); err != nil {
-		return h.RenderError(c, err)
+	if !applied {
+		return h.identityResolutionConflict(c, "candidate is not pending")
 	}
 	return h.identityResolutionHTMLMutationSuccess(c, "rejected", viewmodels.ToastViewData{
 		Category:    "success",

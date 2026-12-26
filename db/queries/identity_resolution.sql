@@ -606,16 +606,27 @@ SET
 WHERE id = sqlc.arg(id)::bigint
   AND status = 'pending';
 
--- name: RejectIdentityMatchCandidate :exec
-UPDATE identity_match_candidates
-SET
-  status = 'rejected',
-  reviewed_by = NULLIF(trim(sqlc.narg(reviewed_by)::text), ''),
-  reviewed_at = now(),
-  review_note = COALESCE(sqlc.narg(review_note)::text, review_note),
-  updated_at = now()
-WHERE id = sqlc.arg(id)::bigint
-  AND status = 'pending';
+-- name: RejectIdentityMatchCandidate :one
+WITH locked AS (
+  SELECT id, status
+  FROM identity_match_candidates
+  WHERE id = sqlc.arg(id)::bigint
+  FOR UPDATE
+), applied AS (
+  UPDATE identity_match_candidates AS c
+  SET
+    status = 'rejected',
+    reviewed_by = NULLIF(trim(sqlc.narg(reviewed_by)::text), ''),
+    reviewed_at = now(),
+    -- Decode only for pending candidates so malformed notes cannot mask a 404 or 409.
+    review_note = COALESCE(convert_from(sqlc.narg(review_note)::bytea, 'UTF8'), c.review_note),
+    updated_at = now()
+  FROM locked
+  WHERE c.id = locked.id AND locked.status = 'pending'
+  RETURNING c.id
+)
+SELECT EXISTS (SELECT FROM applied) AS applied
+FROM locked;
 
 -- name: SupersedeCompetingIdentityMatchCandidates :exec
 UPDATE identity_match_candidates
