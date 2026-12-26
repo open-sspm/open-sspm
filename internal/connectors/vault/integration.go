@@ -323,10 +323,6 @@ func buildVaultEntitlementRows(entities []Entity, groups []Group, authRoles []Au
 		groupResource := "vault_group:" + groupRef
 		memberEntityIDs := dedupeStringSlice(group.MemberEntityIDs)
 		for _, memberID := range memberEntityIDs {
-			memberID = strings.TrimSpace(memberID)
-			if memberID == "" {
-				continue
-			}
 			add(vaultEntitlementUpsertRow{
 				AccountExternalID: "entity:" + memberID,
 				Kind:              "vault_group_member",
@@ -339,10 +335,6 @@ func buildVaultEntitlementRows(entities []Entity, groups []Group, authRoles []Au
 				}),
 			})
 			for _, policy := range dedupeStringSlice(group.Policies) {
-				policy = strings.TrimSpace(policy)
-				if policy == "" {
-					continue
-				}
 				add(vaultEntitlementUpsertRow{
 					AccountExternalID: "entity:" + memberID,
 					Kind:              "vault_group_policy",
@@ -365,10 +357,6 @@ func buildVaultEntitlementRows(entities []Entity, groups []Group, authRoles []Au
 			continue
 		}
 		for _, policy := range dedupeStringSlice(role.Policies) {
-			policy = strings.TrimSpace(policy)
-			if policy == "" {
-				continue
-			}
 			add(vaultEntitlementUpsertRow{
 				AccountExternalID: externalID,
 				Kind:              "vault_auth_role_policy",
@@ -656,9 +644,6 @@ func normalizeEmail(raw string) string {
 		return ""
 	}
 	parts := strings.Split(email, "@")
-	if len(parts) != 2 {
-		return ""
-	}
 	if strings.TrimSpace(parts[0]) == "" || strings.TrimSpace(parts[1]) == "" {
 		return ""
 	}

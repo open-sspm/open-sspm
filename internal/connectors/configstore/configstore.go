@@ -189,9 +189,6 @@ func (c DatadogConfig) Validate() error {
 	if c.AppKey == "" {
 		return errors.New("datadog app key is required")
 	}
-	if c.Site == "" {
-		return errors.New("datadog site is required")
-	}
 	return nil
 }
 
@@ -403,9 +400,6 @@ func (c VaultConfig) Validate() error {
 			return errors.New("vault token is required")
 		}
 	case VaultAuthTypeAppRole:
-		if c.AppRoleMountPath == "" {
-			return errors.New("vault approle mount path is required")
-		}
 		if c.AppRoleRoleID == "" {
 			return errors.New("vault approle role ID is required")
 		}

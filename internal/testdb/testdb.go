@@ -28,10 +28,7 @@ type Options struct {
 func WithDatabase(t *testing.T, opts Options, fn func(context.Context, *pgxpool.Pool, *migrate.Migrate)) {
 	t.Helper()
 
-	baseURL := strings.TrimSpace(databaseURLFromEnv(t, opts.DatabaseURLVars))
-	if baseURL == "" {
-		return
-	}
+	baseURL := databaseURLFromEnv(t, opts.DatabaseURLVars)
 
 	timeout := opts.Timeout
 	if timeout <= 0 {

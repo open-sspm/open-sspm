@@ -32,12 +32,8 @@ func vaultEntityAccountKind(entity Entity) string {
 }
 
 func vaultHasStrongHumanSignal(entity Entity) bool {
-	email := normalizeEmail(bestEntityEmail(entity))
-	if email != "" {
-		emailSignal := registry.ClassifyKindFromSignals(email)
-		if emailSignal == registry.AccountKindUnknown {
-			return true
-		}
+	if bestEntityEmail(entity) != "" {
+		return true
 	}
 
 	for _, alias := range entity.Aliases {

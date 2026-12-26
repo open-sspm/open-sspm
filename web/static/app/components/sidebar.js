@@ -130,8 +130,7 @@ export const wireSidebarToggle = (root = document) => {
     if (isMobileViewport()) return;
     if (!isSidebarComponentReady()) return;
 
-    const applied = applyDesktopPreference();
-    if (!applied) return;
+    applyDesktopPreference();
 
     desktopPersistenceReady = true;
     persistDesktopPreference(isSidebarOpen());

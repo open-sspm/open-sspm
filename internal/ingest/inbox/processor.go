@@ -320,9 +320,6 @@ func newProcessingClaim(store *Store, deliveries []Delivery, leaseOwner string, 
 }
 
 func (c *processingClaim) RenewActive(ctx context.Context) error {
-	if c == nil {
-		return nil
-	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	ids := c.activeIDsLocked()
@@ -375,9 +372,6 @@ func (c *processingClaim) MarkRetry(ctx context.Context, id int64, availableAt t
 }
 
 func (c *processingClaim) releaseLocked(id int64) {
-	if c == nil || id <= 0 {
-		return
-	}
 	delete(c.active, id)
 }
 

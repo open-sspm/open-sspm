@@ -72,13 +72,7 @@ func fallbackHumanized(value string) string {
 		return r == '_' || r == ':' || r == '-'
 	})
 	for idx, part := range parts {
-		if part == "" {
-			continue
-		}
 		runes := []rune(part)
-		if len(runes) == 0 {
-			continue
-		}
 		runes[0] = unicode.ToUpper(runes[0])
 		parts[idx] = string(runes)
 	}

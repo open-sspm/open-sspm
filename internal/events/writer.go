@@ -238,9 +238,9 @@ func (w *Writer) writeEventsChunk(ctx context.Context, chunk []records.EventReco
 			evParams.ActorIds = append(evParams.ActorIds, strings.TrimSpace(rec.Actor.ID))
 			evParams.ActorEmails = append(evParams.ActorEmails, strings.TrimSpace(rec.Actor.Email))
 			evParams.ActorDisplayNames = append(evParams.ActorDisplayNames, strings.TrimSpace(rec.Actor.DisplayName))
-			evParams.TargetKinds = append(evParams.TargetKinds, strings.TrimSpace(primaryTarget.Kind))
-			evParams.TargetIds = append(evParams.TargetIds, strings.TrimSpace(primaryTarget.ID))
-			evParams.TargetNames = append(evParams.TargetNames, strings.TrimSpace(primaryTarget.Name))
+			evParams.TargetKinds = append(evParams.TargetKinds, primaryTarget.Kind)
+			evParams.TargetIds = append(evParams.TargetIds, primaryTarget.ID)
+			evParams.TargetNames = append(evParams.TargetNames, primaryTarget.Name)
 			evParams.TargetRefs = append(evParams.TargetRefs, mustJSON(primaryTarget))
 			evParams.Outcomes = append(evParams.Outcomes, string(rec.Outcome))
 			evParams.IpTexts = append(evParams.IpTexts, ipText)
@@ -255,7 +255,7 @@ func (w *Writer) writeEventsChunk(ctx context.Context, chunk []records.EventReco
 			evalParams.EventIds = append(evalParams.EventIds, evID)
 
 			for ord, target := range rec.Targets {
-				role := strings.TrimSpace(target.Role)
+				role := target.Role
 				if role == "" {
 					role = "target"
 				}
@@ -270,10 +270,10 @@ func (w *Writer) writeEventsChunk(ctx context.Context, chunk []records.EventReco
 				targetParams.EventIds = append(targetParams.EventIds, evID)
 				targetParams.Ordinals = append(targetParams.Ordinals, int32(ord))
 				targetParams.Roles = append(targetParams.Roles, role)
-				targetParams.TargetKinds = append(targetParams.TargetKinds, strings.TrimSpace(target.Kind))
-				targetParams.TargetIds = append(targetParams.TargetIds, strings.TrimSpace(target.ID))
-				targetParams.TargetNames = append(targetParams.TargetNames, strings.TrimSpace(target.Name))
-				targetParams.TargetEmails = append(targetParams.TargetEmails, strings.TrimSpace(target.Email))
+				targetParams.TargetKinds = append(targetParams.TargetKinds, target.Kind)
+				targetParams.TargetIds = append(targetParams.TargetIds, target.ID)
+				targetParams.TargetNames = append(targetParams.TargetNames, target.Name)
+				targetParams.TargetEmails = append(targetParams.TargetEmails, target.Email)
 				targetParams.IdentityIds = append(targetParams.IdentityIds, tIdentID)
 				targetParams.SaasAppIds = append(targetParams.SaasAppIds, tAppID)
 				targetParams.Envelopes = append(targetParams.Envelopes, mustJSON(target.Envelope))
@@ -462,9 +462,9 @@ func insertEventParams(eventID uuid.UUID, dedupeHash []byte, record normalizedEv
 		ActorID:          strings.TrimSpace(record.Actor.ID),
 		ActorEmail:       strings.TrimSpace(record.Actor.Email),
 		ActorDisplayName: strings.TrimSpace(record.Actor.DisplayName),
-		TargetKind:       strings.TrimSpace(primaryTarget.Kind),
-		TargetID:         strings.TrimSpace(primaryTarget.ID),
-		TargetName:       strings.TrimSpace(primaryTarget.Name),
+		TargetKind:       primaryTarget.Kind,
+		TargetID:         primaryTarget.ID,
+		TargetName:       primaryTarget.Name,
 		TargetRef:        mustJSON(primaryTarget),
 		Outcome:          string(record.Outcome),
 		Ip:               optionalAddr(record.Client.IP),
@@ -478,7 +478,7 @@ func insertEventParams(eventID uuid.UUID, dedupeHash []byte, record normalizedEv
 }
 
 func insertTargetParams(eventID uuid.UUID, receivedAt time.Time, idx int, target records.TargetRef) gen.InsertEventTargetParams {
-	role := strings.TrimSpace(target.Role)
+	role := target.Role
 	if role == "" {
 		role = "target"
 	}
@@ -487,10 +487,10 @@ func insertTargetParams(eventID uuid.UUID, receivedAt time.Time, idx int, target
 		EventID:         pgUUID(eventID),
 		Ordinal:         int32(idx),
 		Role:            role,
-		TargetKind:      strings.TrimSpace(target.Kind),
-		TargetID:        strings.TrimSpace(target.ID),
-		TargetName:      strings.TrimSpace(target.Name),
-		TargetEmail:     strings.TrimSpace(target.Email),
+		TargetKind:      target.Kind,
+		TargetID:        target.ID,
+		TargetName:      target.Name,
+		TargetEmail:     target.Email,
 		IdentityID:      pgInt8Ptr(target.IdentityID),
 		SaasAppID:       pgInt8Ptr(target.SaaSAppID),
 		Envelope:        mustJSON(target.Envelope),

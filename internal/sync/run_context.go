@@ -74,9 +74,5 @@ func ConnectorScopeFromContext(ctx context.Context) (connectorKind, sourceName s
 	if !ok {
 		return "", "", false
 	}
-	req = req.Normalized()
-	if !req.HasConnectorScope() {
-		return "", "", false
-	}
 	return req.ConnectorKind, req.SourceName, true
 }

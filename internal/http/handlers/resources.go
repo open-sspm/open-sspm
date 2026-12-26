@@ -30,13 +30,8 @@ func (h *Handlers) HandleResourceShow(c *echo.Context) error {
 		return h.RenderPageNotFound(c)
 	}
 	externalID := strings.TrimPrefix(path.Clean("/"+rawExternalID), "/")
-	if externalID == "" || externalID == "." {
+	if externalID == "" {
 		return h.RenderPageNotFound(c)
-	}
-	for seg := range strings.SplitSeq(externalID, "/") {
-		if seg == "" || seg == "." || seg == ".." {
-			return h.RenderPageNotFound(c)
-		}
 	}
 
 	resourceKind = strings.ToLower(strings.TrimSpace(resourceKind))
@@ -112,9 +107,6 @@ func (h *Handlers) HandleResourceShow(c *echo.Context) error {
 	}
 
 	title := ConnectorDisplayName(sourceKind) + " resource"
-	if strings.TrimSpace(title) == "resource" {
-		title = "Resource"
-	}
 	layout, _, err := h.LayoutData(ctx, c, title)
 	if err != nil {
 		return h.RenderError(c, err)

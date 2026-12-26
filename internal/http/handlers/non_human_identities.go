@@ -85,15 +85,8 @@ func (h *Handlers) HandleNonHumanIdentities(c *echo.Context) error {
 	sourcePairs := availableIdentitySourcePairs(stateView)
 	sourceKindOptions := identitySourceKindOptions(sourcePairs)
 	queryValues := c.Request().URL.Query()
-	if queryValues.Has("source_name") {
-		clonedValues := make(url.Values, len(queryValues))
-		for key, values := range queryValues {
-			clonedValues[key] = append([]string(nil), values...)
-		}
-		queryValues = clonedValues
-		// Non-human identities no longer expose source_name, so drop stale/manual params.
-		queryValues.Del("source_name")
-	}
+	// Non-human identities no longer expose source_name, so drop stale/manual params.
+	queryValues.Del("source_name")
 	queryState := querystate.ParseNonHumanIdentitiesQuery(queryValues, programmaticQuerySources(sourcePairs))
 	queryParams := newNonHumanIdentitiesInventoryQuery(queryState, sourcePairs)
 	pagination := newPaginatedListState(0, queryState.Page, nonHumanIdentitiesPerPage)
@@ -270,7 +263,7 @@ func (h *Handlers) HandleNonHumanIdentityShow(c *echo.Context) error {
 	if owner := preferredNonHumanRelationshipOwner(relationships); owner != nil && summary.OwnerPresence == "unknown" {
 		summary.OwnerPresence = "owned"
 		summary.RelationshipRole = owner.RelationshipType
-		summary.AccountableOwner = nonHumanRelationshipIdentityLabel(*owner)
+		summary.AccountableOwner = owner.IdentityDisplayName
 		summary.AccountableOwnerHref = owner.IdentityHref
 	}
 
@@ -552,16 +545,6 @@ func preferredNonHumanRelationshipOwner(items []viewmodels.NonHumanIdentityRelat
 		}
 	}
 	return best
-}
-
-func nonHumanRelationshipIdentityLabel(item viewmodels.NonHumanIdentityRelationshipItem) string {
-	if label := strings.TrimSpace(item.IdentityDisplayName); label != "" {
-		return label
-	}
-	if email := strings.TrimSpace(item.IdentityPrimaryEmail); email != "" {
-		return email
-	}
-	return "Identity #" + views.FormatInt64(item.IdentityID)
 }
 
 func nonHumanRelationshipActionPath(principalRef string) string {

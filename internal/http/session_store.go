@@ -5,8 +5,6 @@ import (
 	"crypto/sha256"
 	"sync"
 	"time"
-
-	"github.com/alexedwards/scs/pgxstore"
 )
 
 const (
@@ -41,16 +39,6 @@ type throttledSessionStore struct {
 
 	mu      sync.RWMutex
 	entries map[string]sessionTouchEntry
-}
-
-func newThrottledSessionStore(base *pgxstore.PostgresStore) *throttledSessionStore {
-	if base == nil {
-		return &throttledSessionStore{
-			touchInterval: sessionTouchInterval,
-			entries:       make(map[string]sessionTouchEntry, 128),
-		}
-	}
-	return newThrottledSessionStoreWithBase(base, sessionTouchInterval)
 }
 
 func newThrottledSessionStoreWithBase(base sessionBackingStore, touchInterval time.Duration) *throttledSessionStore {

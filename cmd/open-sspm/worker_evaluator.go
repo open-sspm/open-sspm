@@ -55,12 +55,6 @@ func (eventEvaluatorLane) Start(ctx context.Context, host *workerHostRun, deps *
 }
 
 func runEventEvaluatorLoop(ctx context.Context, host *workerHostRun, processor *evaluator.EventQueueProcessor, deps *runtimeDependencies, batchSize int32, pollInterval time.Duration) error {
-	if batchSize <= 0 {
-		batchSize = 100
-	}
-	if pollInterval <= 0 {
-		pollInterval = 5 * time.Second
-	}
 	nextStaleRecovery := time.Now().Add(eventEvaluatorStaleRecoveryInterval)
 
 	for {
@@ -86,9 +80,7 @@ func runEventEvaluatorLoop(ctx context.Context, host *workerHostRun, processor *
 }
 
 func processEventEvaluatorBatch(ctx context.Context, host *workerHostRun, processor *evaluator.EventQueueProcessor, batchSize int32) int {
-	if host != nil {
-		host.ObserveClaimAttempt()
-	}
+	host.ObserveClaimAttempt()
 	result, err := processor.ProcessQueued(ctx, batchSize)
 	observeEvaluatorBatchResult(host, result, err)
 	if err != nil {
@@ -103,9 +95,6 @@ func processEventEvaluatorBatch(ctx context.Context, host *workerHostRun, proces
 }
 
 func observeEvaluatorBatchResult(host *workerHostRun, result evaluator.EventQueueProcessResult, err error) {
-	if host == nil {
-		return
-	}
 	for range result.LeaseLost {
 		host.ObserveLeaseLost()
 	}
@@ -115,9 +104,6 @@ func observeEvaluatorBatchResult(host *workerHostRun, result evaluator.EventQueu
 }
 
 func requeueStaleEventEvaluations(ctx context.Context, deps *runtimeDependencies) {
-	if deps == nil || deps.queries == nil {
-		return
-	}
 	if _, err := deps.queries.RequeueStaleEventEvaluations(ctx); err != nil {
 		slog.Warn("event evaluator stale queue recovery failed", "err", err)
 	}

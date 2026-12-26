@@ -443,8 +443,7 @@ func (h *Handlers) validateDiscoveryGovernanceUpdate(ctx context.Context, summar
 			}, nil
 		}
 
-		replacement, err := h.Q.GetSaaSAppReplacementCandidateByID(ctx, form.replacementSaaSAppIDInput)
-		if err != nil {
+		if _, err := h.Q.GetSaaSAppReplacementCandidateByID(ctx, form.replacementSaaSAppIDInput); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				return validated, &viewmodels.AlertViewData{
 					Title:       "Replacement not found",
@@ -453,13 +452,6 @@ func (h *Handlers) validateDiscoveryGovernanceUpdate(ctx context.Context, summar
 				}, nil
 			}
 			return validated, nil, err
-		}
-		if !strings.EqualFold(strings.TrimSpace(replacement.ManagedState), "managed") {
-			return validated, &viewmodels.AlertViewData{
-				Title:       "Replacement must be managed",
-				Message:     "Choose a replacement target that is currently managed.",
-				Destructive: true,
-			}, nil
 		}
 
 		validated.replacementRef = pgtype.Int8{Int64: form.replacementSaaSAppIDInput, Valid: true}
@@ -810,11 +802,7 @@ func (h *Handlers) buildDiscoveryReplacementCandidatesViewData(ctx context.Conte
 	}
 
 	query = strings.TrimSpace(query)
-	switch {
-	case query == "":
-		data.EmptyStateMsg = "Type at least 2 characters to search managed discovery apps."
-		return data, nil
-	case len([]rune(query)) < 2:
+	if len([]rune(query)) < 2 {
 		data.EmptyStateMsg = "Type at least 2 characters to search managed discovery apps."
 		return data, nil
 	}
@@ -830,9 +818,6 @@ func (h *Handlers) buildDiscoveryReplacementCandidatesViewData(ctx context.Conte
 
 	candidates := make([]viewmodels.DiscoveryReplacementCandidateItem, 0, len(rows))
 	for _, row := range rows {
-		if data.SelectedCandidate != nil && row.ID == data.SelectedCandidate.ID {
-			data.SelectedCandidate.IsSelected = true
-		}
 		candidates = append(candidates, discoveryReplacementCandidateItem(
 			row.ID,
 			row.DisplayName,

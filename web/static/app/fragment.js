@@ -32,10 +32,7 @@ const HX_LAZY_STATE_LOADED = "loaded";
 // stale pending marker with no active request.
 const lazyHxStates = new WeakMap();
 
-const getLazyHxState = (element) => {
-  if (!(element instanceof HTMLElement)) return "";
-  return lazyHxStates.get(element) || "";
-};
+const getLazyHxState = (element) => lazyHxStates.get(element) || "";
 
 export const isManagedLazyHx = (element) => element instanceof HTMLElement && element.hasAttribute("data-hx-lazy-load");
 
@@ -54,7 +51,6 @@ export const markLazyHxLoaded = (element) => {
 };
 
 export const clearLazyHxPending = (element) => {
-  if (!isManagedLazyHx(element)) return;
   if (!isLazyHxPending(element)) return;
   lazyHxStates.delete(element);
 };

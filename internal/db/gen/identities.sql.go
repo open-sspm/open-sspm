@@ -94,7 +94,6 @@ privileged_counts AS (
         e.kind = 'datadog_role'
         AND (
           lower(trim(COALESCE(NULLIF(e.raw_json->>'role_name', ''), NULLIF(split_part(e.resource, ':', 2), '')))) LIKE '%admin%'
-          OR lower(trim(COALESCE(NULLIF(e.raw_json->>'role_name', ''), NULLIF(split_part(e.resource, ':', 2), '')))) LIKE '%administrator%'
           OR lower(trim(COALESCE(NULLIF(e.raw_json->>'role_name', ''), NULLIF(split_part(e.resource, ':', 2), '')))) LIKE '%owner%'
         )
       )
@@ -102,7 +101,6 @@ privileged_counts AS (
         e.kind = 'aws_permission_set'
         AND (
           lower(trim(e.permission)) LIKE '%admin%'
-          OR lower(trim(e.permission)) LIKE '%administrator%'
           OR lower(trim(e.permission)) LIKE '%poweruser%'
           OR lower(trim(e.permission)) LIKE '%owner%'
           OR lower(trim(e.permission)) LIKE '%root%'
@@ -119,7 +117,6 @@ base_metrics AS (
     COALESCE(pc.privileged_roles, 0)::bigint AS privileged_roles,
     ar.last_seen_at::timestamptz AS last_seen_at,
     CASE
-      WHEN COALESCE(ar.account_count, 0) = 0 THEN 'orphaned'
       WHEN COALESCE(ar.has_active, FALSE) THEN 'active'
       WHEN COALESCE(ar.all_deleted, FALSE) THEN 'deleted'
       WHEN COALESCE(ar.has_suspended, FALSE) THEN 'suspended'
@@ -508,7 +505,6 @@ privileged_counts AS (
         e.kind = 'datadog_role'
         AND (
           lower(trim(COALESCE(NULLIF(e.raw_json->>'role_name', ''), NULLIF(split_part(e.resource, ':', 2), '')))) LIKE '%admin%'
-          OR lower(trim(COALESCE(NULLIF(e.raw_json->>'role_name', ''), NULLIF(split_part(e.resource, ':', 2), '')))) LIKE '%administrator%'
           OR lower(trim(COALESCE(NULLIF(e.raw_json->>'role_name', ''), NULLIF(split_part(e.resource, ':', 2), '')))) LIKE '%owner%'
         )
       )
@@ -516,7 +512,6 @@ privileged_counts AS (
         e.kind = 'aws_permission_set'
         AND (
           lower(trim(e.permission)) LIKE '%admin%'
-          OR lower(trim(e.permission)) LIKE '%administrator%'
           OR lower(trim(e.permission)) LIKE '%poweruser%'
           OR lower(trim(e.permission)) LIKE '%owner%'
           OR lower(trim(e.permission)) LIKE '%root%'
@@ -539,7 +534,6 @@ base_metrics AS (
     ar.last_seen_at::timestamptz AS last_seen_at,
     COALESCE(ar.first_seen_at, i.created_at)::timestamptz AS first_seen_at,
     CASE
-      WHEN COALESCE(ar.account_count, 0) = 0 THEN 'orphaned'
       WHEN COALESCE(ar.has_active, FALSE) THEN 'active'
       WHEN COALESCE(ar.all_deleted, FALSE) THEN 'deleted'
       WHEN COALESCE(ar.has_suspended, FALSE) THEN 'suspended'
@@ -1101,7 +1095,6 @@ privileged_counts AS (
         e.kind = 'datadog_role'
         AND (
           lower(trim(COALESCE(NULLIF(e.raw_json->>'role_name', ''), NULLIF(split_part(e.resource, ':', 2), '')))) LIKE '%admin%'
-          OR lower(trim(COALESCE(NULLIF(e.raw_json->>'role_name', ''), NULLIF(split_part(e.resource, ':', 2), '')))) LIKE '%administrator%'
           OR lower(trim(COALESCE(NULLIF(e.raw_json->>'role_name', ''), NULLIF(split_part(e.resource, ':', 2), '')))) LIKE '%owner%'
         )
       )
@@ -1109,7 +1102,6 @@ privileged_counts AS (
         e.kind = 'aws_permission_set'
         AND (
           lower(trim(e.permission)) LIKE '%admin%'
-          OR lower(trim(e.permission)) LIKE '%administrator%'
           OR lower(trim(e.permission)) LIKE '%poweruser%'
           OR lower(trim(e.permission)) LIKE '%owner%'
           OR lower(trim(e.permission)) LIKE '%root%'
@@ -1125,7 +1117,6 @@ base_metrics AS (
     COALESCE(ar.has_authoritative_anchor, FALSE)::boolean AS has_authoritative_anchor,
     COALESCE(pc.privileged_roles, 0)::bigint AS privileged_roles,
     CASE
-      WHEN COALESCE(ar.account_count, 0) = 0 THEN 'orphaned'
       WHEN COALESCE(ar.has_active, FALSE) THEN 'active'
       WHEN COALESCE(ar.all_deleted, FALSE) THEN 'deleted'
       WHEN COALESCE(ar.has_suspended, FALSE) THEN 'suspended'

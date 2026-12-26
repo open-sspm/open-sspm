@@ -44,9 +44,6 @@ func (h *Handlers) HandleConnectorHealth(c *echo.Context) error {
 
 // HandleConnectorHealthSync queues a manual sync for a single connector.
 func (h *Handlers) HandleConnectorHealthSync(c *echo.Context) error {
-	if c.Request().Method != http.MethodPost {
-		return c.NoContent(http.StatusMethodNotAllowed)
-	}
 	addVary(c, "HX-Request")
 
 	if h.Syncer == nil {
@@ -173,9 +170,6 @@ func (h *Handlers) buildConnectorHealthViewDataForRequest(c *echo.Context) (view
 
 // HandleConnectorHealthErrorDetails renders the latest failed sync runs for a connector source.
 func (h *Handlers) HandleConnectorHealthErrorDetails(c *echo.Context) error {
-	if c.Request().Method != http.MethodGet {
-		return c.NoContent(http.StatusMethodNotAllowed)
-	}
 	addVary(c, "HX-Request", "HX-Target")
 
 	sourceKinds := normalizeConnectorHealthSourceKinds(c.QueryParams()["source_kind"])

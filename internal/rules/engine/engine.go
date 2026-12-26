@@ -32,7 +32,6 @@ type runCache struct {
 	datasets     map[string]*ast.Term
 	overrides    map[int64]*gen.RuleOverride
 	attestations map[int64]*gen.RuleAttestation
-	hasBulkMeta  bool
 	specRuleset  *osspecv2.Ruleset
 }
 
@@ -97,7 +96,6 @@ func (e *Engine) Run(ctx context.Context, evalCtx Context) error {
 			datasets:     datasetCache,
 			overrides:    make(map[int64]*gen.RuleOverride),
 			attestations: make(map[int64]*gen.RuleAttestation),
-			hasBulkMeta:  true,
 		}
 		if overrides, err := e.Q.ListRuleOverridesByRulesetAndScope(ctx, gen.ListRuleOverridesByRulesetAndScopeParams{
 			RulesetID:  rs.ID,
@@ -141,9 +139,6 @@ func (e *Engine) Run(ctx context.Context, evalCtx Context) error {
 			ev, err := e.evaluateRuleWithCache(ctx, rs, rule, evalCtx, rc)
 			if err != nil {
 				errs = append(errs, fmt.Errorf("%s/%s: %w", strings.TrimSpace(rs.Key), strings.TrimSpace(rule.Key), err))
-				continue
-			}
-			if ev == nil {
 				continue
 			}
 			pending = append(pending, pendingWrite{rule: rule, ev: *ev})
@@ -214,8 +209,6 @@ func (e *Engine) evaluateRuleWithCache(ctx context.Context, ruleset gen.Ruleset,
 	status := "error"
 	if err == nil && ev != nil {
 		status = ev.Status
-	} else if err == nil && ev == nil {
-		status = "skipped"
 	}
 	metrics.PolicyChecksTotal.WithLabelValues(ruleset.Key, status).Inc()
 
@@ -261,7 +254,7 @@ func (e *Engine) evaluateRuleInternal(ctx context.Context, ruleset gen.Ruleset, 
 	sourceName := strings.TrimSpace(evalCtx.SourceName)
 
 	var override *gen.RuleOverride
-	if rc != nil && rc.hasBulkMeta {
+	if rc != nil {
 		override = rc.overrides[rule.ID]
 	} else {
 		override, err = e.getRuleOverride(ctx, rule.ID, scopeKind, sourceKind, sourceName)
@@ -296,7 +289,7 @@ func (e *Engine) evaluateRuleInternal(ctx context.Context, ruleset gen.Ruleset, 
 	}
 
 	var att *gen.RuleAttestation
-	if rc != nil && rc.hasBulkMeta {
+	if rc != nil {
 		if candidate := rc.attestations[rule.ID]; candidate != nil {
 			if !candidate.ExpiresAt.Valid || !now.After(candidate.ExpiresAt.Time) {
 				att = candidate
@@ -707,18 +700,6 @@ func normalizeEvaluateOutcome(result osspecv2.EvaluateResult, evalErr error) (st
 
 	if evalErr == nil {
 		return status, ""
-	}
-
-	reason := strings.TrimSpace(result.ReasonCode)
-	if reason == "missing_param" {
-		return "error", "invalid_params"
-	}
-	if after, ok := strings.CutPrefix(reason, "dataset_"); ok {
-		kind := after
-		if kind == "" {
-			kind = "engine_error"
-		}
-		return "error", kind
 	}
 
 	return "error", "engine_error"

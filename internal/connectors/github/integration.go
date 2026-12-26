@@ -451,9 +451,6 @@ func (i *GitHubIntegration) Run(ctx context.Context, q *gen.Queries, pool *pgxpo
 		if display == "" {
 			display = strings.TrimSpace(team.Slug)
 		}
-		if display == "" {
-			display = externalID
-		}
 		externalIDs = append(externalIDs, externalID)
 		emails = append(emails, "")
 		displayNames = append(displayNames, display)
@@ -796,16 +793,12 @@ func buildGitHubInstallationRows(installations []AppInstallation) ([]githubAppAs
 		if ownerExternalID == "" {
 			continue
 		}
-		ownerDisplayName := strings.TrimSpace(installation.AccountLogin)
-		if ownerDisplayName == "" {
-			ownerDisplayName = ownerExternalID
-		}
 		ownerRows = append(ownerRows, githubAppAssetOwnerUpsertRow{
 			AssetKind:        "github_app_installation",
 			AssetExternalID:  externalID,
 			OwnerKind:        githubInstallationOwnerKind(installation.AccountType),
 			OwnerExternalID:  ownerExternalID,
-			OwnerDisplayName: ownerDisplayName,
+			OwnerDisplayName: ownerExternalID,
 			OwnerEmail:       "",
 			RawJSON: registry.MarshalJSON(map[string]any{
 				"account_login": strings.TrimSpace(installation.AccountLogin),

@@ -1618,10 +1618,7 @@ func parseGraphTime(raw string) pgtype.Timestamptz {
 	}
 	parsed, err := time.Parse(time.RFC3339Nano, raw)
 	if err != nil {
-		parsed, err = time.Parse(time.RFC3339, raw)
-		if err != nil {
-			return pgtype.Timestamptz{}
-		}
+		return pgtype.Timestamptz{}
 	}
 	return pgtype.Timestamptz{Time: parsed, Valid: true}
 }

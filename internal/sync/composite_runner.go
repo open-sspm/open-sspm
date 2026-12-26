@@ -25,11 +25,10 @@ func (r *compositeRunner) RunOnce(ctx context.Context) error {
 	}
 
 	var (
-		hardErrs       []error
-		anySuccess     bool
-		anyQueued      bool
-		busyCount      int
-		disabledOrIdle int
+		hardErrs   []error
+		anySuccess bool
+		anyQueued  bool
+		busyCount  int
 	)
 
 	for _, runner := range r.runners {
@@ -42,7 +41,6 @@ func (r *compositeRunner) RunOnce(ctx context.Context) error {
 		case errors.Is(err, ErrSyncAlreadyRunning):
 			busyCount++
 		case isOnlyNoWorkError(err):
-			disabledOrIdle++
 		default:
 			hardErrs = append(hardErrs, err)
 		}
@@ -56,12 +54,6 @@ func (r *compositeRunner) RunOnce(ctx context.Context) error {
 	}
 	if anyQueued {
 		return ErrSyncQueued
-	}
-	if busyCount > 0 && busyCount+disabledOrIdle == len(r.runners) {
-		return ErrSyncAlreadyRunning
-	}
-	if disabledOrIdle == len(r.runners) {
-		return ErrNoEnabledConnectors
 	}
 	if busyCount > 0 {
 		return ErrSyncAlreadyRunning

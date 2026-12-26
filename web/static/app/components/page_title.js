@@ -43,12 +43,8 @@ const init = (el) => {
   viewTarget?.addEventListener("popstate", sync);
 
   return () => {
-    if (typeof doc.removeEventListener === "function") {
-      doc.removeEventListener("htmx:afterSettle", sync);
-    }
-    if (typeof viewTarget?.removeEventListener === "function") {
-      viewTarget.removeEventListener("popstate", sync);
-    }
+    doc.removeEventListener("htmx:afterSettle", sync);
+    viewTarget?.removeEventListener("popstate", sync);
   };
 };
 

@@ -124,10 +124,10 @@ stats_7d AS (
     r.source_kind,
     r.source_name,
     r.run_mode,
-    count(*) FILTER (WHERE r.finished_at >= now() - interval '7 days') AS finished_count_7d,
-    count(*) FILTER (WHERE r.finished_at >= now() - interval '7 days' AND r.status = 'success') AS success_count_7d,
+    count(*) AS finished_count_7d,
+    count(*) FILTER (WHERE r.status = 'success') AS success_count_7d,
     avg(EXTRACT(EPOCH FROM (r.finished_at - r.started_at)) * 1000.0)
-      FILTER (WHERE r.finished_at >= now() - interval '7 days' AND r.status = 'success') AS avg_success_duration_ms_7d
+      FILTER (WHERE r.status = 'success') AS avg_success_duration_ms_7d
   FROM sync_runs r
   JOIN requested q
     ON r.source_kind = q.source_kind

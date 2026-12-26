@@ -179,9 +179,6 @@ func (d *Dispatcher) CompleteSnapshot(ctx context.Context, record records.Snapsh
 }
 
 func validateInbound(record records.InboundRecord) error {
-	if record == nil {
-		return errors.New("record is required")
-	}
 	if strings.TrimSpace(record.SourceKind()) == "" {
 		return errors.New("record source kind is required")
 	}

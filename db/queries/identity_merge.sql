@@ -121,24 +121,11 @@ WHERE source_email.identity_id = sqlc.arg(source_identity_id)::bigint;
 -- name: MoveIdentityAnchorsToIdentity :exec
 -- Rewrites every source-identity anchor row to the merge target, regardless of
 -- lifecycle_state, so the merged shell ends up with no anchor rows. Active
--- rows that would collide with an existing active anchor on the target are
--- demoted to historical in place so their provenance survives the merge.
+-- anchors are globally unique per (anchor_kind, issuer, normalized_anchor_value),
+-- so distinct identities cannot collide on active rows during a merge.
 UPDATE identity_anchors source_anchor
 SET
   identity_id = sqlc.arg(target_identity_id)::bigint,
-  lifecycle_state = CASE
-    WHEN source_anchor.lifecycle_state = 'active'
-      AND EXISTS (
-        SELECT 1
-        FROM identity_anchors target_anchor
-        WHERE target_anchor.identity_id = sqlc.arg(target_identity_id)::bigint
-          AND target_anchor.anchor_kind = source_anchor.anchor_kind
-          AND target_anchor.issuer = source_anchor.issuer
-          AND target_anchor.normalized_anchor_value = source_anchor.normalized_anchor_value
-          AND target_anchor.lifecycle_state = 'active'
-      ) THEN 'historical'
-    ELSE source_anchor.lifecycle_state
-  END,
   reviewed_by = NULLIF(trim(sqlc.narg(reviewed_by)::text), ''),
   reviewed_at = now(),
   updated_at = now()

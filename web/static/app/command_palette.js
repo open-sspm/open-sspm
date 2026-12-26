@@ -63,7 +63,6 @@ const handleShortcutKeydown = (e) => {
   if (!isCommandShortcut || e.defaultPrevented || otherDialogOpen()) return;
   if (
     isTextEntryElement(activeElement) &&
-    activeElement instanceof HTMLElement &&
     activeElement.id !== "command-search-input"
   ) {
     return;

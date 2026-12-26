@@ -328,27 +328,6 @@ func validate(cfg Config, opts LoadOptions) error {
 	if cfg.EventInbox.RetryDelayMax < cfg.EventInbox.RetryDelay {
 		return errors.New("EVENT_INBOX_RETRY_MAX_DELAY must be greater than or equal to EVENT_INBOX_RETRY_DELAY")
 	}
-	if cfg.SyncTailInterval <= 0 {
-		return errors.New("SYNC_TAIL_INTERVAL must be greater than zero")
-	}
-	if cfg.EventEvaluatorWorker.PollInterval <= 0 {
-		return errors.New("EVENT_EVALUATOR_WORKER_POLL_INTERVAL must be greater than zero")
-	}
-	if cfg.EventEvaluatorWorker.BatchSize <= 0 {
-		return errors.New("EVENT_EVALUATOR_WORKER_BATCH_SIZE must be greater than zero")
-	}
-	if cfg.EventEvaluatorWorker.MaxAttempts <= 0 {
-		return errors.New("EVENT_EVALUATOR_WORKER_MAX_ATTEMPTS must be greater than zero")
-	}
-	if cfg.EventPartitions.MaintenanceInterval <= 0 {
-		return errors.New("EVENT_PARTITION_MAINTENANCE_INTERVAL must be greater than zero")
-	}
-	if cfg.EventPartitions.FutureDays <= 0 {
-		return errors.New("EVENT_PARTITION_FUTURE_DAYS must be greater than zero")
-	}
-	if cfg.EventPartitions.RetentionDays <= 0 {
-		return errors.New("EVENT_RETENTION_DAYS must be greater than zero")
-	}
 
 	return nil
 }

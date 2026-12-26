@@ -166,10 +166,6 @@ func (c *Client) ListEntities(ctx context.Context) ([]Entity, error) {
 	}
 	out := make([]Entity, 0, len(ids))
 	for _, id := range ids {
-		id = strings.TrimSpace(id)
-		if id == "" {
-			continue
-		}
 		data, err := c.read(ctx, "identity/entity/id/"+pathEscape(id))
 		if err != nil {
 			return nil, err
@@ -195,10 +191,6 @@ func (c *Client) ListGroups(ctx context.Context) ([]Group, error) {
 	}
 	out := make([]Group, 0, len(ids))
 	for _, id := range ids {
-		id = strings.TrimSpace(id)
-		if id == "" {
-			continue
-		}
 		data, err := c.read(ctx, "identity/group/id/"+pathEscape(id))
 		if err != nil {
 			return nil, err
@@ -295,10 +287,6 @@ func (c *Client) ListAuthRoles(ctx context.Context, mounts []AuthMount) ([]AuthR
 			return nil, fmt.Errorf("vault list auth roles for mount %s: %w", mount.Path, err)
 		}
 		for _, roleName := range roleNames {
-			roleName = strings.TrimSpace(roleName)
-			if roleName == "" {
-				continue
-			}
 			data, err := c.read(ctx, rolePath+"/"+pathEscape(roleName))
 			if err != nil {
 				return nil, fmt.Errorf("vault read auth role %s on mount %s: %w", roleName, mount.Path, err)

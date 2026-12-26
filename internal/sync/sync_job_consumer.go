@@ -366,19 +366,7 @@ func (c *SyncJobConsumer) waitForWork(ctx context.Context) bool {
 }
 
 func (c *SyncJobConsumer) nextRetryDelay(attemptCount int32) time.Duration {
-	base := c.retryBase
-	if base <= 0 {
-		base = defaultSyncJobPollInterval
-	}
-	maxDelay := c.retryMax
-	if maxDelay <= 0 {
-		maxDelay = base * 10
-	}
-	if maxDelay < base {
-		maxDelay = base
-	}
-
-	return timing.ExponentialBackoff(int(attemptCount), base, maxDelay)
+	return timing.ExponentialBackoff(int(attemptCount), c.retryBase, c.retryMax)
 }
 
 func (c *SyncJobConsumer) observeLoopTick() {
