@@ -12,7 +12,6 @@ import (
 
 	msgraphmodels "github.com/microsoftgraph/msgraph-sdk-go/models"
 	"github.com/open-sspm/open-sspm/internal/connectors/registry"
-	"github.com/open-sspm/open-sspm/internal/db/gen"
 )
 
 const (
@@ -26,14 +25,6 @@ const (
 	entraServicePrincipalRefPrefix = "entra_service_principal:"
 	entraDirectoryRoleRefPrefix    = "entra_directory_role:"
 )
-
-type entraEntitlementUpsertRow struct {
-	AccountExternalID string
-	Kind              string
-	Resource          string
-	Permission        string
-	RawJSON           []byte
-}
 
 type entraGrantingGroup struct {
 	ID   string `json:"id"`
@@ -104,7 +95,7 @@ type entraGroupMembersResult struct {
 	Err     error
 }
 
-func (i *EntraIntegration) collectEntraEntitlements(ctx context.Context, report func(registry.Event), servicePrincipals []ServicePrincipal) ([]entraEntitlementUpsertRow, error) {
+func (i *EntraIntegration) collectEntraEntitlements(ctx context.Context, report func(registry.Event), servicePrincipals []ServicePrincipal) ([]registry.EntitlementRow, error) {
 	appRows, err := i.collectEntraAppRoleEntitlements(ctx, report, servicePrincipals)
 	if err != nil {
 		return nil, err
@@ -115,14 +106,14 @@ func (i *EntraIntegration) collectEntraEntitlements(ctx context.Context, report 
 		return nil, err
 	}
 
-	rows := make([]entraEntitlementUpsertRow, 0, len(appRows)+len(roleRows))
+	rows := make([]registry.EntitlementRow, 0, len(appRows)+len(roleRows))
 	rows = append(rows, appRows...)
 	rows = append(rows, roleRows...)
 	sortEntraEntitlementRows(rows)
 	return rows, nil
 }
 
-func (i *EntraIntegration) collectEntraAppRoleEntitlements(ctx context.Context, report func(registry.Event), servicePrincipals []ServicePrincipal) ([]entraEntitlementUpsertRow, error) {
+func (i *EntraIntegration) collectEntraAppRoleEntitlements(ctx context.Context, report func(registry.Event), servicePrincipals []ServicePrincipal) ([]registry.EntitlementRow, error) {
 	report(registry.Event{
 		Source:  "entra",
 		Stage:   "list-entitlements",
@@ -262,7 +253,7 @@ func (i *EntraIntegration) collectEntraAppRoleEntitlements(ctx context.Context, 
 	return buildEntraAppEntitlementRows(appEntitlements), nil
 }
 
-func (i *EntraIntegration) collectEntraDirectoryRoleEntitlements(ctx context.Context, report func(registry.Event)) ([]entraEntitlementUpsertRow, error) {
+func (i *EntraIntegration) collectEntraDirectoryRoleEntitlements(ctx context.Context, report func(registry.Event)) ([]registry.EntitlementRow, error) {
 	report(registry.Event{Source: "entra", Stage: "list-entitlements", Current: 0, Total: 2, Message: "listing directory role definitions"})
 	roles, err := i.client.ListDirectoryRoles(ctx)
 	if err != nil {
@@ -481,60 +472,6 @@ func fetchEntraGroupMembers(
 	return firstErr
 }
 
-func (i *EntraIntegration) upsertEntraEntitlements(ctx context.Context, q *gen.Queries, report func(registry.Event), runID int64, rows []entraEntitlementUpsertRow) error {
-	report(registry.Event{
-		Source:  "entra",
-		Stage:   "write-entitlements",
-		Current: 0,
-		Total:   int64(len(rows)),
-		Message: fmt.Sprintf("writing %d entitlements", len(rows)),
-	})
-	if len(rows) == 0 {
-		return nil
-	}
-
-	for start := 0; start < len(rows); start += entraEntitlementBatchSize {
-		end := min(start+entraEntitlementBatchSize, len(rows))
-		batch := rows[start:end]
-
-		accountExternalIDs := make([]string, 0, len(batch))
-		kinds := make([]string, 0, len(batch))
-		resources := make([]string, 0, len(batch))
-		permissions := make([]string, 0, len(batch))
-		rawJSONs := make([][]byte, 0, len(batch))
-		for _, row := range batch {
-			accountExternalIDs = append(accountExternalIDs, row.AccountExternalID)
-			kinds = append(kinds, row.Kind)
-			resources = append(resources, row.Resource)
-			permissions = append(permissions, row.Permission)
-			rawJSONs = append(rawJSONs, row.RawJSON)
-		}
-
-		if _, err := q.UpsertEntitlementsBulkBySource(ctx, gen.UpsertEntitlementsBulkBySourceParams{
-			SourceKind:         "entra",
-			SourceName:         i.tenantID,
-			SeenInRunID:        runID,
-			AccountExternalIds: accountExternalIDs,
-			Kinds:              kinds,
-			Resources:          resources,
-			Permissions:        permissions,
-			RawJsons:           rawJSONs,
-		}); err != nil {
-			return fmt.Errorf("upsert entra entitlements: %w", err)
-		}
-
-		report(registry.Event{
-			Source:  "entra",
-			Stage:   "write-entitlements",
-			Current: int64(end),
-			Total:   int64(len(rows)),
-			Message: fmt.Sprintf("entitlements %d/%d", end, len(rows)),
-		})
-	}
-
-	return nil
-}
-
 func mergeEntraAppEntitlement(
 	acc map[string]*entraAppEntitlementAccumulator,
 	accountExternalID string,
@@ -588,12 +525,12 @@ func mergeEntraAppEntitlement(
 	}
 }
 
-func buildEntraAppEntitlementRows(acc map[string]*entraAppEntitlementAccumulator) []entraEntitlementUpsertRow {
-	rows := make([]entraEntitlementUpsertRow, 0, len(acc))
+func buildEntraAppEntitlementRows(acc map[string]*entraAppEntitlementAccumulator) []registry.EntitlementRow {
+	rows := make([]registry.EntitlementRow, 0, len(acc))
 	for _, record := range acc {
 		grantingGroups := sortedEntraGrantingGroups(record.GrantingGroups)
 
-		rows = append(rows, entraEntitlementUpsertRow{
+		rows = append(rows, registry.EntitlementRow{
 			AccountExternalID: record.AccountExternalID,
 			Kind:              "entra_app_role",
 			Resource:          record.Resource,
@@ -673,15 +610,15 @@ func mergeEntraDirectoryRoleEntitlement(
 	}
 }
 
-func buildEntraDirectoryRoleEntitlementRows(acc map[string]*entraDirectoryRoleEntitlementAccumulator) []entraEntitlementUpsertRow {
-	rows := make([]entraEntitlementUpsertRow, 0, len(acc))
+func buildEntraDirectoryRoleEntitlementRows(acc map[string]*entraDirectoryRoleEntitlementAccumulator) []registry.EntitlementRow {
+	rows := make([]registry.EntitlementRow, 0, len(acc))
 	for _, record := range acc {
 		grantingGroups := sortedEntraGrantingGroups(record.GrantingGroups)
 
 		directoryScopes := slices.Sorted(maps.Keys(record.DirectoryScopes))
 		appScopes := slices.Sorted(maps.Keys(record.AppScopes))
 
-		rows = append(rows, entraEntitlementUpsertRow{
+		rows = append(rows, registry.EntitlementRow{
 			AccountExternalID: record.AccountExternalID,
 			Kind:              "entra_directory_role",
 			Resource:          record.Resource,
@@ -856,7 +793,7 @@ func entraEntitlementKey(accountExternalID, kind, resource, permission string) s
 	return strings.TrimSpace(accountExternalID) + "\x00" + strings.TrimSpace(kind) + "\x00" + strings.TrimSpace(resource) + "\x00" + strings.TrimSpace(permission)
 }
 
-func sortEntraEntitlementRows(rows []entraEntitlementUpsertRow) {
+func sortEntraEntitlementRows(rows []registry.EntitlementRow) {
 	sort.Slice(rows, func(i, j int) bool {
 		left := rows[i]
 		right := rows[j]

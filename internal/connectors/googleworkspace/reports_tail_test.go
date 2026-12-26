@@ -11,6 +11,7 @@ import (
 	"github.com/open-sspm/open-sspm/internal/connectors/configstore"
 	"github.com/open-sspm/open-sspm/internal/connectors/registry"
 	"github.com/open-sspm/open-sspm/internal/db/gen"
+	"github.com/open-sspm/open-sspm/internal/tail"
 	"github.com/open-sspm/open-sspm/internal/testdb"
 )
 
@@ -41,9 +42,9 @@ func TestGoogleWorkspaceReportsTailWritesCanonicalEventsAndAdvancesCursor(t *tes
 			},
 		}
 
-		stats, err := integration.tailReportsWithCursor(ctx, pool, runID, GoogleWorkspaceReportsTailResource)
+		stats, err := tail.TailWatermarkWithCursor(ctx, pool, runID, integration.reportsTailSpec())
 		if err != nil {
-			t.Fatalf("tailReportsWithCursor() err = %v", err)
+			t.Fatalf("TailWatermarkWithCursor() err = %v", err)
 		}
 		if requestedSince.IsZero() {
 			t.Fatal("expected lister to receive a since watermark")
@@ -94,9 +95,9 @@ func TestGoogleWorkspaceReportsTailDoesNotAdvanceCursorAfterPartialWriteFailure(
 			},
 		}
 
-		stats, err := integration.tailReportsWithCursor(ctx, pool, runID, GoogleWorkspaceReportsTailResource)
+		stats, err := tail.TailWatermarkWithCursor(ctx, pool, runID, integration.reportsTailSpec())
 		if err == nil {
-			t.Fatalf("tailReportsWithCursor() err = nil, want bad raw JSON error")
+			t.Fatalf("TailWatermarkWithCursor() err = nil, want bad raw JSON error")
 		}
 		if stats.Fetched != 2 || stats.Written != 1 {
 			t.Fatalf("tail stats = %+v, want fetched=2 written=1 before failure", stats)

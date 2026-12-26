@@ -13,7 +13,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/open-sspm/open-sspm/internal/connectors/registry"
 	"github.com/open-sspm/open-sspm/internal/db/gen"
@@ -33,63 +32,6 @@ type GitHubIntegration struct {
 	enterprise string
 	workers    int
 	scim       bool
-}
-
-type githubAppAssetUpsertRow struct {
-	AssetKind        string
-	ExternalID       string
-	ParentExternalID string
-	DisplayName      string
-	Status           string
-	CreatedAtSource  pgtype.Timestamptz
-	UpdatedAtSource  pgtype.Timestamptz
-	RawJSON          []byte
-}
-
-type githubAppAssetOwnerUpsertRow struct {
-	AssetKind        string
-	AssetExternalID  string
-	OwnerKind        string
-	OwnerExternalID  string
-	OwnerDisplayName string
-	OwnerEmail       string
-	RawJSON          []byte
-}
-
-type githubCredentialArtifactUpsertRow struct {
-	AssetRefKind          string
-	AssetRefExternalID    string
-	CredentialKind        string
-	ExternalID            string
-	DisplayName           string
-	Fingerprint           string
-	ScopeJSON             []byte
-	Status                string
-	CreatedAtSource       pgtype.Timestamptz
-	ExpiresAtSource       pgtype.Timestamptz
-	LastUsedAtSource      pgtype.Timestamptz
-	CreatedByKind         string
-	CreatedByExternalID   string
-	CreatedByDisplayName  string
-	ApprovedByKind        string
-	ApprovedByExternalID  string
-	ApprovedByDisplayName string
-	RawJSON               []byte
-}
-
-type githubCredentialAuditEventUpsertRow struct {
-	EventExternalID      string
-	EventType            string
-	EventTime            pgtype.Timestamptz
-	ActorKind            string
-	ActorExternalID      string
-	ActorDisplayName     string
-	TargetKind           string
-	TargetExternalID     string
-	TargetDisplayName    string
-	CredentialKind       string
-	CredentialExternalID string
-	RawJSON              []byte
 }
 
 type githubProgrammaticSyncSummary struct {
@@ -402,15 +344,7 @@ func (i *GitHubIntegration) Run(ctx context.Context, q *gen.Queries, pool *pgxpo
 
 	const userBatchSize = 1000
 	totalPrincipals := len(members) + len(teams)
-	externalIDs := make([]string, 0, totalPrincipals)
-	emails := make([]string, 0, totalPrincipals)
-	displayNames := make([]string, 0, totalPrincipals)
-	accountKinds := make([]string, 0, totalPrincipals)
-	entityCategories := make([]string, 0, totalPrincipals)
-	rawJSONs := make([][]byte, 0, totalPrincipals)
-	lastLoginAts := make([]pgtype.Timestamptz, 0, totalPrincipals)
-	lastLoginIps := make([]string, 0, totalPrincipals)
-	lastLoginRegions := make([]string, 0, totalPrincipals)
+	accountRows := make([]registry.SourceAccountRow, 0, totalPrincipals)
 
 	for _, member := range members {
 		externalID := strings.TrimSpace(member.Login)
@@ -421,15 +355,14 @@ func (i *GitHubIntegration) Run(ctx context.Context, q *gen.Queries, pool *pgxpo
 		if display == "" {
 			display = externalID
 		}
-		externalIDs = append(externalIDs, externalID)
-		emails = append(emails, identity.NormalizeEmail(member.Email))
-		displayNames = append(displayNames, display)
-		accountKinds = append(accountKinds, githubMemberAccountKind(member))
-		entityCategories = append(entityCategories, registry.EntityCategoryUser)
-		rawJSONs = append(rawJSONs, registry.WithEntityCategory(registry.NormalizeJSON(member.RawJSON), registry.EntityCategoryUser))
-		lastLoginAts = append(lastLoginAts, pgtype.Timestamptz{})
-		lastLoginIps = append(lastLoginIps, "")
-		lastLoginRegions = append(lastLoginRegions, "")
+		accountRows = append(accountRows, registry.SourceAccountRow{
+			ExternalID:     externalID,
+			Email:          identity.NormalizeEmail(member.Email),
+			DisplayName:    display,
+			AccountKind:    githubMemberAccountKind(member),
+			EntityCategory: registry.EntityCategoryUser,
+			RawJSON:        registry.WithEntityCategory(registry.NormalizeJSON(member.RawJSON), registry.EntityCategoryUser),
+		})
 	}
 
 	for _, team := range teams {
@@ -441,117 +374,90 @@ func (i *GitHubIntegration) Run(ctx context.Context, q *gen.Queries, pool *pgxpo
 		if display == "" {
 			display = strings.TrimSpace(team.Slug)
 		}
-		externalIDs = append(externalIDs, externalID)
-		emails = append(emails, "")
-		displayNames = append(displayNames, display)
-		accountKinds = append(accountKinds, registry.AccountKindService)
-		entityCategories = append(entityCategories, registry.EntityCategoryTeam)
-		rawJSONs = append(rawJSONs, registry.WithEntityCategory(registry.MarshalJSON(map[string]any{
-			"id":   team.ID,
-			"name": strings.TrimSpace(team.Name),
-			"slug": strings.TrimSpace(team.Slug),
-			"org":  i.org,
-		}), registry.EntityCategoryTeam))
-		lastLoginAts = append(lastLoginAts, pgtype.Timestamptz{})
-		lastLoginIps = append(lastLoginIps, "")
-		lastLoginRegions = append(lastLoginRegions, "")
+		accountRows = append(accountRows, registry.SourceAccountRow{
+			ExternalID:     externalID,
+			DisplayName:    display,
+			AccountKind:    registry.AccountKindService,
+			EntityCategory: registry.EntityCategoryTeam,
+			RawJSON: registry.WithEntityCategory(registry.MarshalJSON(map[string]any{
+				"id":   team.ID,
+				"name": strings.TrimSpace(team.Name),
+				"slug": strings.TrimSpace(team.Slug),
+				"org":  i.org,
+			}), registry.EntityCategoryTeam),
+		})
 	}
 
-	for start := 0; start < len(externalIDs); start += userBatchSize {
-		end := min(start+userBatchSize, len(externalIDs))
-		_, err := q.UpsertSourceAccountsBulkBySource(ctx, gen.UpsertSourceAccountsBulkBySourceParams{
-			SourceKind:       "github",
-			SourceName:       i.org,
-			SeenInRunID:      runID,
-			ExternalIds:      externalIDs[start:end],
-			Emails:           emails[start:end],
-			DisplayNames:     displayNames[start:end],
-			AccountKinds:     accountKinds[start:end],
-			EntityCategories: entityCategories[start:end],
-			RawJsons:         rawJSONs[start:end],
-			LastLoginAts:     lastLoginAts[start:end],
-			LastLoginIps:     lastLoginIps[start:end],
-			LastLoginRegions: lastLoginRegions[start:end],
-		})
-		if err != nil {
-			report(registry.Event{Source: "github", Stage: "write-members", Message: err.Error(), Err: err})
-			return registry.FailSyncRun(ctx, q, runID, err, registry.SyncErrorKindDB)
-		}
-		report(registry.Event{
-			Source:  "github",
-			Stage:   "write-members",
-			Current: int64(end),
-			Total:   int64(len(externalIDs)),
-			Message: fmt.Sprintf("principals %d/%d", end, len(externalIDs)),
-		})
+	if _, err := registry.WriteSourceAccountRows(ctx, q, registry.WriteSourceAccountRowsParams{
+		SourceKind: "github",
+		SourceName: i.org,
+		RunID:      runID,
+		BatchSize:  userBatchSize,
+		Rows:       accountRows,
+		OnBatch:    registry.BatchProgressCallback(report, "github", "write-members", "principals"),
+	}); err != nil {
+		report(registry.Event{Source: "github", Stage: "write-members", Message: err.Error(), Err: err})
+		return registry.FailSyncRun(ctx, q, runID, err, registry.SyncErrorKindDB)
 	}
 
 	const entitlementBatchSize = 5000
-	entAccountExternalIDs := make([]string, 0, len(members))
-	entKinds := make([]string, 0, len(members))
-	entResources := make([]string, 0, len(members))
-	entPermissions := make([]string, 0, len(members))
-	entRawJSONs := make([][]byte, 0, len(members))
+	entitlementRows := make([]registry.EntitlementRow, 0, len(members))
 
 	for _, member := range members {
 		login := strings.TrimSpace(member.Login)
 		if login == "" {
 			continue
 		}
-		orgEntJSON := registry.MarshalJSON(map[string]string{"org": i.org, "role": member.Role})
-		entAccountExternalIDs = append(entAccountExternalIDs, login)
-		entKinds = append(entKinds, "github_org_role")
-		entResources = append(entResources, "github_org:"+i.org)
-		entPermissions = append(entPermissions, member.Role)
-		entRawJSONs = append(entRawJSONs, orgEntJSON)
+		entitlementRows = append(entitlementRows, registry.EntitlementRow{
+			AccountExternalID: login,
+			Kind:              "github_org_role",
+			Resource:          "github_org:" + i.org,
+			Permission:        member.Role,
+			RawJSON:           registry.MarshalJSON(map[string]string{"org": i.org, "role": member.Role}),
+		})
 
 		for _, teamSlug := range teamMembers[login] {
 			teamSlug = strings.TrimSpace(teamSlug)
 			if teamSlug == "" {
 				continue
 			}
-			teamJSON := registry.MarshalJSON(map[string]string{"team": teamSlug})
-			entAccountExternalIDs = append(entAccountExternalIDs, login)
-			entKinds = append(entKinds, "github_team_member")
-			entResources = append(entResources, "github_team:"+i.org+"/"+teamSlug)
-			entPermissions = append(entPermissions, "member")
-			entRawJSONs = append(entRawJSONs, teamJSON)
+			entitlementRows = append(entitlementRows, registry.EntitlementRow{
+				AccountExternalID: login,
+				Kind:              "github_team_member",
+				Resource:          "github_team:" + i.org + "/" + teamSlug,
+				Permission:        "member",
+				RawJSON:           registry.MarshalJSON(map[string]string{"team": teamSlug}),
+			})
 
 			for _, repo := range teamRepos[teamSlug] {
 				repoFullName := strings.TrimSpace(repo.FullName)
 				if repoFullName == "" {
 					continue
 				}
-				repoJSON := registry.MarshalJSON(map[string]string{
-					"team":       teamSlug,
-					"repo":       repoFullName,
-					"permission": repo.Permission,
+				entitlementRows = append(entitlementRows, registry.EntitlementRow{
+					AccountExternalID: login,
+					Kind:              "github_team_repo_permission",
+					Resource:          "github_repo:" + repoFullName,
+					Permission:        repo.Permission,
+					RawJSON: registry.MarshalJSON(map[string]string{
+						"team":       teamSlug,
+						"repo":       repoFullName,
+						"permission": repo.Permission,
+					}),
 				})
-				entAccountExternalIDs = append(entAccountExternalIDs, login)
-				entKinds = append(entKinds, "github_team_repo_permission")
-				entResources = append(entResources, "github_repo:"+repoFullName)
-				entPermissions = append(entPermissions, repo.Permission)
-				entRawJSONs = append(entRawJSONs, repoJSON)
 			}
 		}
 	}
 
-	for start := 0; start < len(entAccountExternalIDs); start += entitlementBatchSize {
-		end := min(start+entitlementBatchSize, len(entAccountExternalIDs))
-		_, err := q.UpsertEntitlementsBulkBySource(ctx, gen.UpsertEntitlementsBulkBySourceParams{
-			SeenInRunID:        runID,
-			SourceKind:         "github",
-			SourceName:         i.org,
-			AccountExternalIds: entAccountExternalIDs[start:end],
-			Kinds:              entKinds[start:end],
-			Resources:          entResources[start:end],
-			Permissions:        entPermissions[start:end],
-			RawJsons:           entRawJSONs[start:end],
-		})
-		if err != nil {
-			report(registry.Event{Source: "github", Stage: "write-members", Message: err.Error(), Err: err})
-			return registry.FailSyncRun(ctx, q, runID, err, registry.SyncErrorKindDB)
-		}
+	if _, err := registry.WriteEntitlementRows(ctx, q, registry.WriteEntitlementRowsParams{
+		SourceKind: "github",
+		SourceName: i.org,
+		RunID:      runID,
+		BatchSize:  entitlementBatchSize,
+		Rows:       entitlementRows,
+	}); err != nil {
+		report(registry.Event{Source: "github", Stage: "write-members", Message: err.Error(), Err: err})
+		return registry.FailSyncRun(ctx, q, runID, err, registry.SyncErrorKindDB)
 	}
 
 	programmaticSummary, err := i.syncProgrammaticAccess(ctx, q, report, runID)
@@ -598,7 +504,7 @@ func (i *GitHubIntegration) syncProgrammaticAccess(ctx context.Context, q *gen.Q
 		})
 	}
 
-	credentialRows := make([]githubCredentialArtifactUpsertRow, 0)
+	credentialRows := make([]registry.CredentialArtifactRow, 0)
 	if len(repositories) > 0 {
 		report(registry.Event{Source: "github", Stage: "list-deploy-keys", Current: 0, Total: int64(len(repositories)), Message: fmt.Sprintf("listing deploy keys for %d repositories", len(repositories))})
 		for idx, repo := range repositories {
@@ -654,33 +560,60 @@ func (i *GitHubIntegration) syncProgrammaticAccess(ctx context.Context, q *gen.Q
 	report(registry.Event{Source: "github", Stage: "list-audit-events", Current: 1, Total: 1, Message: fmt.Sprintf("found %d audit events", len(auditEvents))})
 	auditRows := buildGitHubAuditEventRows(i.org, auditEvents)
 
-	if err := i.upsertProgrammaticAppAssets(ctx, q, report, runID, installationRows); err != nil {
+	report(registry.Event{Source: "github", Stage: "write-programmatic-assets", Current: 0, Total: int64(len(installationRows)), Message: fmt.Sprintf("writing %d programmatic app assets", len(installationRows))})
+	if _, err := registry.WriteAppAssetRows(ctx, q, registry.WriteAppAssetRowsParams{
+		SourceKind: "github",
+		SourceName: i.org,
+		RunID:      runID,
+		BatchSize:  githubAppAssetBatchSize,
+		Rows:       installationRows,
+		OnBatch:    registry.BatchProgressCallback(report, "github", "write-programmatic-assets", "programmatic app assets"),
+	}); err != nil {
 		report(registry.Event{Source: "github", Stage: "write-programmatic-assets", Message: err.Error(), Err: err})
 		return summary, &programmaticSyncError{kind: registry.SyncErrorKindDB, err: fmt.Errorf("github app installation upsert failed: %w", err)}
-	} else {
-		summary.AppAssets = len(installationRows)
 	}
+	summary.AppAssets = len(installationRows)
 
-	if err := i.upsertProgrammaticAssetOwners(ctx, q, report, runID, ownerRows); err != nil {
+	report(registry.Event{Source: "github", Stage: "write-programmatic-owners", Current: 0, Total: int64(len(ownerRows)), Message: fmt.Sprintf("writing %d programmatic app owners", len(ownerRows))})
+	if _, err := registry.WriteAppAssetOwnerRows(ctx, q, registry.WriteAppAssetOwnerRowsParams{
+		SourceKind: "github",
+		SourceName: i.org,
+		RunID:      runID,
+		BatchSize:  githubOwnerBatchSize,
+		Rows:       ownerRows,
+		OnBatch:    registry.BatchProgressCallback(report, "github", "write-programmatic-owners", "programmatic owners"),
+	}); err != nil {
 		report(registry.Event{Source: "github", Stage: "write-programmatic-owners", Message: err.Error(), Err: err})
 		return summary, &programmaticSyncError{kind: registry.SyncErrorKindDB, err: fmt.Errorf("github app installation owner upsert failed: %w", err)}
-	} else {
-		summary.Owners = len(ownerRows)
 	}
+	summary.Owners = len(ownerRows)
 
-	if err := i.upsertProgrammaticCredentials(ctx, q, report, runID, credentialRows); err != nil {
+	report(registry.Event{Source: "github", Stage: "write-programmatic-credentials", Current: 0, Total: int64(len(credentialRows)), Message: fmt.Sprintf("writing %d programmatic credentials", len(credentialRows))})
+	if _, err := registry.WriteCredentialArtifactRows(ctx, q, registry.WriteCredentialArtifactRowsParams{
+		SourceKind: "github",
+		SourceName: i.org,
+		RunID:      runID,
+		BatchSize:  githubCredentialBatchSize,
+		Rows:       credentialRows,
+		OnBatch:    registry.BatchProgressCallback(report, "github", "write-programmatic-credentials", "programmatic credentials"),
+	}); err != nil {
 		report(registry.Event{Source: "github", Stage: "write-programmatic-credentials", Message: err.Error(), Err: err})
 		return summary, &programmaticSyncError{kind: registry.SyncErrorKindDB, err: fmt.Errorf("github credential metadata upsert failed: %w", err)}
-	} else {
-		summary.Credentials = len(credentialRows)
 	}
+	summary.Credentials = len(credentialRows)
 
-	if err := i.upsertProgrammaticAuditEvents(ctx, q, report, auditRows); err != nil {
+	report(registry.Event{Source: "github", Stage: "write-programmatic-audit-events", Current: 0, Total: int64(len(auditRows)), Message: fmt.Sprintf("writing %d programmatic credential audit events", len(auditRows))})
+	if _, err := registry.WriteCredentialAuditEventRows(ctx, q, registry.WriteCredentialAuditEventRowsParams{
+		SourceKind: "github",
+		SourceName: i.org,
+		BatchSize:  githubAuditEventBatchSize,
+		Rows:       auditRows,
+		OnBatch:    registry.BatchProgressCallback(report, "github", "write-programmatic-audit-events", "programmatic audit events"),
+	}); err != nil {
 		report(registry.Event{Source: "github", Stage: "write-programmatic-audit-events", Message: err.Error(), Err: err})
 		return summary, &programmaticSyncError{kind: registry.SyncErrorKindDB, err: fmt.Errorf("github credential audit-event upsert failed: %w", err)}
-	} else {
-		summary.AuditEvents = len(auditRows)
 	}
+	summary.AuditEvents = len(auditRows)
 
 	return summary, nil
 }
@@ -696,9 +629,9 @@ func failProgrammaticDataset(report func(registry.Event), stage, datasetLabel st
 	return &programmaticSyncError{kind: registry.SyncErrorKindAPI, err: wrapped}
 }
 
-func buildGitHubInstallationRows(installations []AppInstallation) ([]githubAppAssetUpsertRow, []githubAppAssetOwnerUpsertRow) {
-	assetRows := make([]githubAppAssetUpsertRow, 0, len(installations))
-	ownerRows := make([]githubAppAssetOwnerUpsertRow, 0, len(installations))
+func buildGitHubInstallationRows(installations []AppInstallation) ([]registry.AppAssetRow, []registry.AppAssetOwnerRow) {
+	assetRows := make([]registry.AppAssetRow, 0, len(installations))
+	ownerRows := make([]registry.AppAssetOwnerRow, 0, len(installations))
 
 	for _, installation := range installations {
 		externalID := strconv.FormatInt(installation.ID, 10)
@@ -727,7 +660,7 @@ func buildGitHubInstallationRows(installations []AppInstallation) ([]githubAppAs
 			status = "suspended"
 		}
 
-		assetRows = append(assetRows, githubAppAssetUpsertRow{
+		assetRows = append(assetRows, registry.AppAssetRow{
 			AssetKind:        "github_app_installation",
 			ExternalID:       externalID,
 			ParentExternalID: parentExternalID,
@@ -758,7 +691,7 @@ func buildGitHubInstallationRows(installations []AppInstallation) ([]githubAppAs
 		if ownerExternalID == "" {
 			continue
 		}
-		ownerRows = append(ownerRows, githubAppAssetOwnerUpsertRow{
+		ownerRows = append(ownerRows, registry.AppAssetOwnerRow{
 			AssetKind:        "github_app_installation",
 			AssetExternalID:  externalID,
 			OwnerKind:        githubInstallationOwnerKind(installation.AccountType),
@@ -787,8 +720,8 @@ func githubInstallationOwnerKind(accountType string) string {
 	}
 }
 
-func buildGitHubDeployKeyCredentialRows(org string, repo Repository, keys []DeployKey) []githubCredentialArtifactUpsertRow {
-	rows := make([]githubCredentialArtifactUpsertRow, 0, len(keys))
+func buildGitHubDeployKeyCredentialRows(org string, repo Repository, keys []DeployKey) []registry.CredentialArtifactRow {
+	rows := make([]registry.CredentialArtifactRow, 0, len(keys))
 	repository := strings.TrimSpace(repo.FullName)
 	if repository == "" {
 		repoName := strings.TrimSpace(repo.Name)
@@ -830,7 +763,7 @@ func buildGitHubDeployKeyCredentialRows(org string, repo Repository, keys []Depl
 			createdByKind = "github_user"
 		}
 
-		rows = append(rows, githubCredentialArtifactUpsertRow{
+		rows = append(rows, registry.CredentialArtifactRow{
 			AssetRefKind:       "repository",
 			AssetRefExternalID: repository,
 			CredentialKind:     "github_deploy_key",
@@ -845,7 +778,6 @@ func buildGitHubDeployKeyCredentialRows(org string, repo Repository, keys []Depl
 			}),
 			Status:               "active",
 			CreatedAtSource:      registry.ParseRFC3339Timestamptz(key.CreatedAtRaw),
-			ExpiresAtSource:      pgtype.Timestamptz{},
 			LastUsedAtSource:     registry.ParseRFC3339Timestamptz(key.LastUsedAtRaw),
 			CreatedByKind:        createdByKind,
 			CreatedByExternalID:  createdBy,
@@ -865,8 +797,8 @@ func buildGitHubDeployKeyCredentialRows(org string, repo Repository, keys []Depl
 	return rows
 }
 
-func buildGitHubPATRequestCredentialRows(org string, requests []PersonalAccessTokenRequest) []githubCredentialArtifactUpsertRow {
-	rows := make([]githubCredentialArtifactUpsertRow, 0, len(requests))
+func buildGitHubPATRequestCredentialRows(org string, requests []PersonalAccessTokenRequest) []registry.CredentialArtifactRow {
+	rows := make([]registry.CredentialArtifactRow, 0, len(requests))
 	organization := strings.TrimSpace(org)
 	if organization == "" {
 		return rows
@@ -923,7 +855,7 @@ func buildGitHubPATRequestCredentialRows(org string, requests []PersonalAccessTo
 			})
 		}
 
-		rows = append(rows, githubCredentialArtifactUpsertRow{
+		rows = append(rows, registry.CredentialArtifactRow{
 			AssetRefKind:       "organization",
 			AssetRefExternalID: organization,
 			CredentialKind:     "github_pat_request",
@@ -954,8 +886,8 @@ func buildGitHubPATRequestCredentialRows(org string, requests []PersonalAccessTo
 	return rows
 }
 
-func buildGitHubPATCredentialRows(org string, pats []PersonalAccessToken) []githubCredentialArtifactUpsertRow {
-	rows := make([]githubCredentialArtifactUpsertRow, 0, len(pats))
+func buildGitHubPATCredentialRows(org string, pats []PersonalAccessToken) []registry.CredentialArtifactRow {
+	rows := make([]registry.CredentialArtifactRow, 0, len(pats))
 	organization := strings.TrimSpace(org)
 	if organization == "" {
 		return rows
@@ -1006,7 +938,7 @@ func buildGitHubPATCredentialRows(org string, pats []PersonalAccessToken) []gith
 			})
 		}
 
-		rows = append(rows, githubCredentialArtifactUpsertRow{
+		rows = append(rows, registry.CredentialArtifactRow{
 			AssetRefKind:       "organization",
 			AssetRefExternalID: organization,
 			CredentialKind:     "github_pat_fine_grained",
@@ -1119,8 +1051,8 @@ func repositoryOwner(fullName string) string {
 	return strings.TrimSpace(parts[0])
 }
 
-func buildGitHubAuditEventRows(org string, events []AuditLogEvent) []githubCredentialAuditEventUpsertRow {
-	rows := make([]githubCredentialAuditEventUpsertRow, 0, len(events))
+func buildGitHubAuditEventRows(org string, events []AuditLogEvent) []registry.CredentialAuditEventRow {
+	rows := make([]registry.CredentialAuditEventRow, 0, len(events))
 
 	for _, event := range events {
 		eventTime := registry.ParseRFC3339Timestamptz(event.CreatedAtRaw)
@@ -1198,7 +1130,7 @@ func buildGitHubAuditEventRows(org string, events []AuditLogEvent) []githubCrede
 			})
 		}
 
-		rows = append(rows, githubCredentialAuditEventUpsertRow{
+		rows = append(rows, registry.CredentialAuditEventRow{
 			EventExternalID:      eventExternalID,
 			EventType:            eventType,
 			EventTime:            eventTime,
@@ -1241,246 +1173,4 @@ func syntheticGitHubAuditID(prefix string, parts ...string) string {
 		_, _ = h.Write([]byte(strings.TrimSpace(part)))
 	}
 	return fmt.Sprintf("github:%s:%x", strings.TrimSpace(prefix), h.Sum64())
-}
-
-func (i *GitHubIntegration) upsertProgrammaticAppAssets(ctx context.Context, q *gen.Queries, report func(registry.Event), runID int64, rows []githubAppAssetUpsertRow) error {
-	report(registry.Event{Source: "github", Stage: "write-programmatic-assets", Current: 0, Total: int64(len(rows)), Message: fmt.Sprintf("writing %d programmatic app assets", len(rows))})
-	if len(rows) == 0 {
-		return nil
-	}
-
-	for start := 0; start < len(rows); start += githubAppAssetBatchSize {
-		end := min(start+githubAppAssetBatchSize, len(rows))
-
-		batch := rows[start:end]
-		assetKinds := make([]string, 0, len(batch))
-		externalIDs := make([]string, 0, len(batch))
-		parentExternalIDs := make([]string, 0, len(batch))
-		displayNames := make([]string, 0, len(batch))
-		statuses := make([]string, 0, len(batch))
-		createdAtSources := make([]pgtype.Timestamptz, 0, len(batch))
-		updatedAtSources := make([]pgtype.Timestamptz, 0, len(batch))
-		rawJSONs := make([][]byte, 0, len(batch))
-		for _, row := range batch {
-			assetKinds = append(assetKinds, row.AssetKind)
-			externalIDs = append(externalIDs, row.ExternalID)
-			parentExternalIDs = append(parentExternalIDs, row.ParentExternalID)
-			displayNames = append(displayNames, row.DisplayName)
-			statuses = append(statuses, row.Status)
-			createdAtSources = append(createdAtSources, row.CreatedAtSource)
-			updatedAtSources = append(updatedAtSources, row.UpdatedAtSource)
-			rawJSONs = append(rawJSONs, row.RawJSON)
-		}
-
-		if _, err := q.UpsertAppAssetsBulkBySource(ctx, gen.UpsertAppAssetsBulkBySourceParams{
-			SourceKind:        "github",
-			SourceName:        i.org,
-			SeenInRunID:       runID,
-			AssetKinds:        assetKinds,
-			ExternalIds:       externalIDs,
-			ParentExternalIds: parentExternalIDs,
-			DisplayNames:      displayNames,
-			Statuses:          statuses,
-			CreatedAtSources:  createdAtSources,
-			UpdatedAtSources:  updatedAtSources,
-			RawJsons:          rawJSONs,
-		}); err != nil {
-			return err
-		}
-
-		report(registry.Event{Source: "github", Stage: "write-programmatic-assets", Current: int64(end), Total: int64(len(rows)), Message: fmt.Sprintf("programmatic app assets %d/%d", end, len(rows))})
-	}
-
-	return nil
-}
-
-func (i *GitHubIntegration) upsertProgrammaticAssetOwners(ctx context.Context, q *gen.Queries, report func(registry.Event), runID int64, rows []githubAppAssetOwnerUpsertRow) error {
-	report(registry.Event{Source: "github", Stage: "write-programmatic-owners", Current: 0, Total: int64(len(rows)), Message: fmt.Sprintf("writing %d programmatic app owners", len(rows))})
-	if len(rows) == 0 {
-		return nil
-	}
-
-	for start := 0; start < len(rows); start += githubOwnerBatchSize {
-		end := min(start+githubOwnerBatchSize, len(rows))
-
-		batch := rows[start:end]
-		assetKinds := make([]string, 0, len(batch))
-		assetExternalIDs := make([]string, 0, len(batch))
-		ownerKinds := make([]string, 0, len(batch))
-		ownerExternalIDs := make([]string, 0, len(batch))
-		ownerDisplayNames := make([]string, 0, len(batch))
-		ownerEmails := make([]string, 0, len(batch))
-		rawJSONs := make([][]byte, 0, len(batch))
-		for _, row := range batch {
-			assetKinds = append(assetKinds, row.AssetKind)
-			assetExternalIDs = append(assetExternalIDs, row.AssetExternalID)
-			ownerKinds = append(ownerKinds, row.OwnerKind)
-			ownerExternalIDs = append(ownerExternalIDs, row.OwnerExternalID)
-			ownerDisplayNames = append(ownerDisplayNames, row.OwnerDisplayName)
-			ownerEmails = append(ownerEmails, row.OwnerEmail)
-			rawJSONs = append(rawJSONs, row.RawJSON)
-		}
-
-		if _, err := q.UpsertAppAssetOwnersBulkBySource(ctx, gen.UpsertAppAssetOwnersBulkBySourceParams{
-			SeenInRunID:       runID,
-			SourceKind:        "github",
-			SourceName:        i.org,
-			AssetKinds:        assetKinds,
-			AssetExternalIds:  assetExternalIDs,
-			OwnerKinds:        ownerKinds,
-			OwnerExternalIds:  ownerExternalIDs,
-			OwnerDisplayNames: ownerDisplayNames,
-			OwnerEmails:       ownerEmails,
-			RawJsons:          rawJSONs,
-		}); err != nil {
-			return err
-		}
-
-		report(registry.Event{Source: "github", Stage: "write-programmatic-owners", Current: int64(end), Total: int64(len(rows)), Message: fmt.Sprintf("programmatic owners %d/%d", end, len(rows))})
-	}
-
-	return nil
-}
-
-func (i *GitHubIntegration) upsertProgrammaticCredentials(ctx context.Context, q *gen.Queries, report func(registry.Event), runID int64, rows []githubCredentialArtifactUpsertRow) error {
-	report(registry.Event{Source: "github", Stage: "write-programmatic-credentials", Current: 0, Total: int64(len(rows)), Message: fmt.Sprintf("writing %d programmatic credentials", len(rows))})
-	if len(rows) == 0 {
-		return nil
-	}
-
-	for start := 0; start < len(rows); start += githubCredentialBatchSize {
-		end := min(start+githubCredentialBatchSize, len(rows))
-
-		batch := rows[start:end]
-		assetRefKinds := make([]string, 0, len(batch))
-		assetRefExternalIDs := make([]string, 0, len(batch))
-		credentialKinds := make([]string, 0, len(batch))
-		externalIDs := make([]string, 0, len(batch))
-		displayNames := make([]string, 0, len(batch))
-		fingerprints := make([]string, 0, len(batch))
-		scopeJSONs := make([][]byte, 0, len(batch))
-		statuses := make([]string, 0, len(batch))
-		createdAtSources := make([]pgtype.Timestamptz, 0, len(batch))
-		expiresAtSources := make([]pgtype.Timestamptz, 0, len(batch))
-		lastUsedAtSources := make([]pgtype.Timestamptz, 0, len(batch))
-		createdByKinds := make([]string, 0, len(batch))
-		createdByExternalIDs := make([]string, 0, len(batch))
-		createdByDisplayNames := make([]string, 0, len(batch))
-		approvedByKinds := make([]string, 0, len(batch))
-		approvedByExternalIDs := make([]string, 0, len(batch))
-		approvedByDisplayNames := make([]string, 0, len(batch))
-		rawJSONs := make([][]byte, 0, len(batch))
-		for _, row := range batch {
-			assetRefKinds = append(assetRefKinds, row.AssetRefKind)
-			assetRefExternalIDs = append(assetRefExternalIDs, row.AssetRefExternalID)
-			credentialKinds = append(credentialKinds, row.CredentialKind)
-			externalIDs = append(externalIDs, row.ExternalID)
-			displayNames = append(displayNames, row.DisplayName)
-			fingerprints = append(fingerprints, row.Fingerprint)
-			scopeJSONs = append(scopeJSONs, row.ScopeJSON)
-			statuses = append(statuses, row.Status)
-			createdAtSources = append(createdAtSources, row.CreatedAtSource)
-			expiresAtSources = append(expiresAtSources, row.ExpiresAtSource)
-			lastUsedAtSources = append(lastUsedAtSources, row.LastUsedAtSource)
-			createdByKinds = append(createdByKinds, row.CreatedByKind)
-			createdByExternalIDs = append(createdByExternalIDs, row.CreatedByExternalID)
-			createdByDisplayNames = append(createdByDisplayNames, row.CreatedByDisplayName)
-			approvedByKinds = append(approvedByKinds, row.ApprovedByKind)
-			approvedByExternalIDs = append(approvedByExternalIDs, row.ApprovedByExternalID)
-			approvedByDisplayNames = append(approvedByDisplayNames, row.ApprovedByDisplayName)
-			rawJSONs = append(rawJSONs, row.RawJSON)
-		}
-
-		if _, err := q.UpsertCredentialArtifactsBulkBySource(ctx, gen.UpsertCredentialArtifactsBulkBySourceParams{
-			SourceKind:             "github",
-			SourceName:             i.org,
-			SeenInRunID:            runID,
-			AssetRefKinds:          assetRefKinds,
-			AssetRefExternalIds:    assetRefExternalIDs,
-			CredentialKinds:        credentialKinds,
-			ExternalIds:            externalIDs,
-			DisplayNames:           displayNames,
-			Fingerprints:           fingerprints,
-			ScopeJsons:             scopeJSONs,
-			Statuses:               statuses,
-			CreatedAtSources:       createdAtSources,
-			ExpiresAtSources:       expiresAtSources,
-			LastUsedAtSources:      lastUsedAtSources,
-			CreatedByKinds:         createdByKinds,
-			CreatedByExternalIds:   createdByExternalIDs,
-			CreatedByDisplayNames:  createdByDisplayNames,
-			ApprovedByKinds:        approvedByKinds,
-			ApprovedByExternalIds:  approvedByExternalIDs,
-			ApprovedByDisplayNames: approvedByDisplayNames,
-			RawJsons:               rawJSONs,
-		}); err != nil {
-			return err
-		}
-
-		report(registry.Event{Source: "github", Stage: "write-programmatic-credentials", Current: int64(end), Total: int64(len(rows)), Message: fmt.Sprintf("programmatic credentials %d/%d", end, len(rows))})
-	}
-
-	return nil
-}
-
-func (i *GitHubIntegration) upsertProgrammaticAuditEvents(ctx context.Context, q *gen.Queries, report func(registry.Event), rows []githubCredentialAuditEventUpsertRow) error {
-	report(registry.Event{Source: "github", Stage: "write-programmatic-audit-events", Current: 0, Total: int64(len(rows)), Message: fmt.Sprintf("writing %d programmatic credential audit events", len(rows))})
-	if len(rows) == 0 {
-		return nil
-	}
-
-	for start := 0; start < len(rows); start += githubAuditEventBatchSize {
-		end := min(start+githubAuditEventBatchSize, len(rows))
-
-		batch := rows[start:end]
-		eventExternalIDs := make([]string, 0, len(batch))
-		eventTypes := make([]string, 0, len(batch))
-		eventTimes := make([]pgtype.Timestamptz, 0, len(batch))
-		actorKinds := make([]string, 0, len(batch))
-		actorExternalIDs := make([]string, 0, len(batch))
-		actorDisplayNames := make([]string, 0, len(batch))
-		targetKinds := make([]string, 0, len(batch))
-		targetExternalIDs := make([]string, 0, len(batch))
-		targetDisplayNames := make([]string, 0, len(batch))
-		credentialKinds := make([]string, 0, len(batch))
-		credentialExternalIDs := make([]string, 0, len(batch))
-		rawJSONs := make([][]byte, 0, len(batch))
-		for _, row := range batch {
-			eventExternalIDs = append(eventExternalIDs, row.EventExternalID)
-			eventTypes = append(eventTypes, row.EventType)
-			eventTimes = append(eventTimes, row.EventTime)
-			actorKinds = append(actorKinds, row.ActorKind)
-			actorExternalIDs = append(actorExternalIDs, row.ActorExternalID)
-			actorDisplayNames = append(actorDisplayNames, row.ActorDisplayName)
-			targetKinds = append(targetKinds, row.TargetKind)
-			targetExternalIDs = append(targetExternalIDs, row.TargetExternalID)
-			targetDisplayNames = append(targetDisplayNames, row.TargetDisplayName)
-			credentialKinds = append(credentialKinds, row.CredentialKind)
-			credentialExternalIDs = append(credentialExternalIDs, row.CredentialExternalID)
-			rawJSONs = append(rawJSONs, row.RawJSON)
-		}
-
-		if _, err := q.UpsertCredentialAuditEventsBulkBySource(ctx, gen.UpsertCredentialAuditEventsBulkBySourceParams{
-			SourceKind:            "github",
-			SourceName:            i.org,
-			EventExternalIds:      eventExternalIDs,
-			EventTypes:            eventTypes,
-			EventTimes:            eventTimes,
-			ActorKinds:            actorKinds,
-			ActorExternalIds:      actorExternalIDs,
-			ActorDisplayNames:     actorDisplayNames,
-			TargetKinds:           targetKinds,
-			TargetExternalIds:     targetExternalIDs,
-			TargetDisplayNames:    targetDisplayNames,
-			CredentialKinds:       credentialKinds,
-			CredentialExternalIds: credentialExternalIDs,
-			RawJsons:              rawJSONs,
-		}); err != nil {
-			return err
-		}
-
-		report(registry.Event{Source: "github", Stage: "write-programmatic-audit-events", Current: int64(end), Total: int64(len(rows)), Message: fmt.Sprintf("programmatic audit events %d/%d", end, len(rows))})
-	}
-
-	return nil
 }
