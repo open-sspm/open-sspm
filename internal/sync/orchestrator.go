@@ -19,6 +19,7 @@ import (
 	"github.com/open-sspm/open-sspm/internal/readmodels"
 	"github.com/open-sspm/open-sspm/internal/rules/datasets"
 	"github.com/open-sspm/open-sspm/internal/rules/engine"
+	"github.com/open-sspm/open-sspm/internal/timing"
 	"golang.org/x/sync/errgroup"
 )
 
@@ -398,8 +399,8 @@ func (o *Orchestrator) runIntegrationWithRetry(ctx context.Context, integration 
 				"retry_delay", delay,
 				"err", runErr,
 			)
-			if err := sleepWithContext(ctx, delay); err != nil {
-				return errors.Join(runErr, err)
+			if !timing.SleepContext(ctx, delay) {
+				return errors.Join(runErr, ctx.Err())
 			}
 		}
 
@@ -441,21 +442,6 @@ func isRetryableTimeoutError(err error) bool {
 		Timeout() bool
 	}
 	return errors.As(err, &timeoutErr) && timeoutErr.Timeout()
-}
-
-func sleepWithContext(ctx context.Context, d time.Duration) error {
-	if d <= 0 {
-		return nil
-	}
-
-	timer := time.NewTimer(d)
-	defer timer.Stop()
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-timer.C:
-		return nil
-	}
 }
 
 func (o *Orchestrator) withConnectorLock(ctx context.Context, kind, name string, fn func(context.Context) error) error {

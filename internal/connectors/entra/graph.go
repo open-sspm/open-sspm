@@ -30,6 +30,8 @@ import (
 	"github.com/microsoftgraph/msgraph-sdk-go/rolemanagement"
 	"github.com/microsoftgraph/msgraph-sdk-go/serviceprincipals"
 	"github.com/microsoftgraph/msgraph-sdk-go/users"
+	"github.com/open-sspm/open-sspm/internal/connectors/configstore"
+	"github.com/open-sspm/open-sspm/internal/connectors/registry"
 )
 
 const (
@@ -74,8 +76,8 @@ func init() {
 }
 
 func New(tenantID, clientID, clientSecret string) (*Client, error) {
-	tenantID = normalizeGUID(tenantID)
-	clientID = normalizeGUID(clientID)
+	tenantID = configstore.NormalizeGUID(tenantID)
+	clientID = configstore.NormalizeGUID(clientID)
 	clientSecret = strings.TrimSpace(clientSecret)
 
 	if tenantID == "" {
@@ -131,33 +133,25 @@ func newClientFromAdapter(adapter abstractions.RequestAdapter) (*Client, error) 
 }
 
 func (c *Client) DeltaUsers(ctx context.Context, deltaLink string) (DeltaResult[User], error) {
-	fetch := func(ctx context.Context, link string) (users.DeltaGetResponseable, error) {
-		if strings.TrimSpace(link) != "" {
-			result, err := c.graph.Users().Delta().WithUrl(link).GetAsDeltaGetResponse(ctx, nil)
-			if err != nil {
-				return nil, normalizeDeltaError(err)
-			}
-			return result, nil
-		}
-		result, err := c.graph.Users().Delta().GetAsDeltaGetResponse(ctx, &users.DeltaRequestBuilderGetRequestConfiguration{
-			QueryParameters: &users.DeltaRequestBuilderGetQueryParameters{
-				Select: []string{"id", "displayName", "mail", "userPrincipalName", "otherMails", "proxyAddresses", "userType", "accountEnabled", "createdDateTime"},
-			},
-		})
-		if err != nil {
-			return nil, normalizeDeltaError(err)
-		}
-		return result, nil
-	}
-	result, err := fetch(ctx, strings.TrimSpace(deltaLink))
-	if err != nil {
-		return DeltaResult[User]{}, fmt.Errorf("delta entra users: %w", err)
-	}
-	return collectDeltaItems[User](ctx, result, fetch)
+	return runEntraDelta[User, users.DeltaGetResponseable](
+		ctx,
+		"users",
+		deltaLink,
+		func(ctx context.Context) (users.DeltaGetResponseable, error) {
+			return c.graph.Users().Delta().GetAsDeltaGetResponse(ctx, &users.DeltaRequestBuilderGetRequestConfiguration{
+				QueryParameters: &users.DeltaRequestBuilderGetQueryParameters{
+					Select: []string{"id", "displayName", "mail", "userPrincipalName", "otherMails", "proxyAddresses", "userType", "accountEnabled", "createdDateTime"},
+				},
+			})
+		},
+		func(ctx context.Context, link string) (users.DeltaGetResponseable, error) {
+			return c.graph.Users().Delta().WithUrl(link).GetAsDeltaGetResponse(ctx, nil)
+		},
+	)
 }
 
 func (c *Client) LookupUsersByIDs(ctx context.Context, ids []string) ([]User, error) {
-	distinctIDs := distinctNonEmptyStrings(ids)
+	distinctIDs := registry.DistinctNonEmptyStrings(ids)
 	if len(distinctIDs) == 0 {
 		return []User{}, nil
 	}
@@ -213,30 +207,22 @@ func (c *Client) ListApplications(ctx context.Context) ([]Application, error) {
 }
 
 func (c *Client) DeltaApplications(ctx context.Context, deltaLink string) (DeltaResult[Application], error) {
-	fetch := func(ctx context.Context, link string) (applications.DeltaGetResponseable, error) {
-		if strings.TrimSpace(link) != "" {
-			result, err := c.graph.Applications().Delta().WithUrl(link).GetAsDeltaGetResponse(ctx, nil)
-			if err != nil {
-				return nil, normalizeDeltaError(err)
-			}
-			return result, nil
-		}
-		result, err := c.graph.Applications().Delta().GetAsDeltaGetResponse(ctx, &applications.DeltaRequestBuilderGetRequestConfiguration{
-			QueryParameters: &applications.DeltaRequestBuilderGetQueryParameters{
-				Select: []string{"id", "appId", "displayName", "publisherDomain", "verifiedPublisher", "createdDateTime", "passwordCredentials", "keyCredentials"},
-				Top:    new(defaultPageSize),
-			},
-		})
-		if err != nil {
-			return nil, normalizeDeltaError(err)
-		}
-		return result, nil
-	}
-	result, err := fetch(ctx, strings.TrimSpace(deltaLink))
-	if err != nil {
-		return DeltaResult[Application]{}, fmt.Errorf("delta entra applications: %w", err)
-	}
-	return collectDeltaItems[Application](ctx, result, fetch)
+	return runEntraDelta[Application, applications.DeltaGetResponseable](
+		ctx,
+		"applications",
+		deltaLink,
+		func(ctx context.Context) (applications.DeltaGetResponseable, error) {
+			return c.graph.Applications().Delta().GetAsDeltaGetResponse(ctx, &applications.DeltaRequestBuilderGetRequestConfiguration{
+				QueryParameters: &applications.DeltaRequestBuilderGetQueryParameters{
+					Select: []string{"id", "appId", "displayName", "publisherDomain", "verifiedPublisher", "createdDateTime", "passwordCredentials", "keyCredentials"},
+					Top:    new(defaultPageSize),
+				},
+			})
+		},
+		func(ctx context.Context, link string) (applications.DeltaGetResponseable, error) {
+			return c.graph.Applications().Delta().WithUrl(link).GetAsDeltaGetResponse(ctx, nil)
+		},
+	)
 }
 
 func (c *Client) ListServicePrincipals(ctx context.Context) ([]ServicePrincipal, error) {
@@ -253,30 +239,22 @@ func (c *Client) ListServicePrincipals(ctx context.Context) ([]ServicePrincipal,
 }
 
 func (c *Client) DeltaServicePrincipals(ctx context.Context, deltaLink string) (DeltaResult[ServicePrincipal], error) {
-	fetch := func(ctx context.Context, link string) (serviceprincipals.DeltaGetResponseable, error) {
-		if strings.TrimSpace(link) != "" {
-			result, err := c.graph.ServicePrincipals().Delta().WithUrl(link).GetAsDeltaGetResponse(ctx, nil)
-			if err != nil {
-				return nil, normalizeDeltaError(err)
-			}
-			return result, nil
-		}
-		result, err := c.graph.ServicePrincipals().Delta().GetAsDeltaGetResponse(ctx, &serviceprincipals.DeltaRequestBuilderGetRequestConfiguration{
-			QueryParameters: &serviceprincipals.DeltaRequestBuilderGetQueryParameters{
-				Select: []string{"id", "appId", "displayName", "publisherName", "verifiedPublisher", "accountEnabled", "servicePrincipalType", "createdDateTime", "appRoles", "passwordCredentials", "keyCredentials"},
-				Top:    new(defaultPageSize),
-			},
-		})
-		if err != nil {
-			return nil, normalizeDeltaError(err)
-		}
-		return result, nil
-	}
-	result, err := fetch(ctx, strings.TrimSpace(deltaLink))
-	if err != nil {
-		return DeltaResult[ServicePrincipal]{}, fmt.Errorf("delta entra service principals: %w", err)
-	}
-	return collectDeltaItems[ServicePrincipal](ctx, result, fetch)
+	return runEntraDelta[ServicePrincipal, serviceprincipals.DeltaGetResponseable](
+		ctx,
+		"service principals",
+		deltaLink,
+		func(ctx context.Context) (serviceprincipals.DeltaGetResponseable, error) {
+			return c.graph.ServicePrincipals().Delta().GetAsDeltaGetResponse(ctx, &serviceprincipals.DeltaRequestBuilderGetRequestConfiguration{
+				QueryParameters: &serviceprincipals.DeltaRequestBuilderGetQueryParameters{
+					Select: []string{"id", "appId", "displayName", "publisherName", "verifiedPublisher", "accountEnabled", "servicePrincipalType", "createdDateTime", "appRoles", "passwordCredentials", "keyCredentials"},
+					Top:    new(defaultPageSize),
+				},
+			})
+		},
+		func(ctx context.Context, link string) (serviceprincipals.DeltaGetResponseable, error) {
+			return c.graph.ServicePrincipals().Delta().WithUrl(link).GetAsDeltaGetResponse(ctx, nil)
+		},
+	)
 }
 
 func (c *Client) ListServicePrincipalAssignedTo(ctx context.Context, servicePrincipalID string) ([]ServicePrincipalAppRoleAssignment, error) {
@@ -297,29 +275,21 @@ func (c *Client) ListServicePrincipalAssignedTo(ctx context.Context, servicePrin
 }
 
 func (c *Client) DeltaGroups(ctx context.Context, deltaLink string) (DeltaResult[Group], error) {
-	fetch := func(ctx context.Context, link string) (groups.DeltaGetResponseable, error) {
-		if strings.TrimSpace(link) != "" {
-			result, err := c.graph.Groups().Delta().WithUrl(link).GetAsDeltaGetResponse(ctx, nil)
-			if err != nil {
-				return nil, normalizeDeltaError(err)
-			}
-			return result, nil
-		}
-		result, err := c.graph.Groups().Delta().GetAsDeltaGetResponse(ctx, &groups.DeltaRequestBuilderGetRequestConfiguration{
-			QueryParameters: &groups.DeltaRequestBuilderGetQueryParameters{
-				Select: []string{"id", "displayName", "mail", "mailEnabled", "securityEnabled", "groupTypes"},
-			},
-		})
-		if err != nil {
-			return nil, normalizeDeltaError(err)
-		}
-		return result, nil
-	}
-	result, err := fetch(ctx, strings.TrimSpace(deltaLink))
-	if err != nil {
-		return DeltaResult[Group]{}, fmt.Errorf("delta entra groups: %w", err)
-	}
-	return collectDeltaItems[Group](ctx, result, fetch)
+	return runEntraDelta[Group, groups.DeltaGetResponseable](
+		ctx,
+		"groups",
+		deltaLink,
+		func(ctx context.Context) (groups.DeltaGetResponseable, error) {
+			return c.graph.Groups().Delta().GetAsDeltaGetResponse(ctx, &groups.DeltaRequestBuilderGetRequestConfiguration{
+				QueryParameters: &groups.DeltaRequestBuilderGetQueryParameters{
+					Select: []string{"id", "displayName", "mail", "mailEnabled", "securityEnabled", "groupTypes"},
+				},
+			})
+		},
+		func(ctx context.Context, link string) (groups.DeltaGetResponseable, error) {
+			return c.graph.Groups().Delta().WithUrl(link).GetAsDeltaGetResponse(ctx, nil)
+		},
+	)
 }
 
 func (c *Client) ListGroupUserMembers(ctx context.Context, groupID string) ([]User, error) {
@@ -482,6 +452,36 @@ type deltaResponse[T msgraphmodels.Entityable] interface {
 	GetOdataDeltaLink() *string
 }
 
+func runEntraDelta[T msgraphmodels.Entityable, R deltaResponse[T]](
+	ctx context.Context,
+	label string,
+	deltaLink string,
+	fetchInitial func(context.Context) (R, error),
+	fetchByURL func(context.Context, string) (R, error),
+) (DeltaResult[T], error) {
+	fetch := func(ctx context.Context, link string) (R, error) {
+		var (
+			result R
+			err    error
+		)
+		if strings.TrimSpace(link) != "" {
+			result, err = fetchByURL(ctx, link)
+		} else {
+			result, err = fetchInitial(ctx)
+		}
+		if err != nil {
+			var zero R
+			return zero, normalizeDeltaError(err)
+		}
+		return result, nil
+	}
+	result, err := fetch(ctx, strings.TrimSpace(deltaLink))
+	if err != nil {
+		return DeltaResult[T]{}, fmt.Errorf("delta entra %s: %w", label, err)
+	}
+	return collectDeltaItems[T](ctx, result, fetch)
+}
+
 func collectDeltaItems[T msgraphmodels.Entityable, R deltaResponse[T]](ctx context.Context, first R, fetch func(context.Context, string) (R, error)) (DeltaResult[T], error) {
 	return collectDeltaItemsWithPageLimit(ctx, first, fetch, maxDeltaPages)
 }
@@ -621,30 +621,6 @@ func collectPagedItems[T any](ctx context.Context, result any, adapter abstracti
 		return nil, err
 	}
 	return items, nil
-}
-
-func normalizeGUID(s string) string {
-	s = strings.ToLower(strings.TrimSpace(s))
-	s = strings.TrimPrefix(s, "{")
-	s = strings.TrimSuffix(s, "}")
-	return strings.TrimSpace(s)
-}
-
-func distinctNonEmptyStrings(values []string) []string {
-	out := make([]string, 0, len(values))
-	seen := make(map[string]struct{}, len(values))
-	for _, value := range values {
-		value = strings.TrimSpace(value)
-		if value == "" {
-			continue
-		}
-		if _, ok := seen[value]; ok {
-			continue
-		}
-		seen[value] = struct{}{}
-		out = append(out, value)
-	}
-	return out
 }
 
 func entityID(entity msgraphmodels.Entityable) string {

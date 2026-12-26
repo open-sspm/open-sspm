@@ -2,7 +2,6 @@ package tail
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -10,8 +9,8 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/open-sspm/open-sspm/internal/db"
 	"github.com/open-sspm/open-sspm/internal/db/gen"
 )
 
@@ -42,9 +41,9 @@ func (s *Scheduler) Wake(ctx context.Context, wakeup Wakeup) (bool, error) {
 		return false, err
 	}
 	_, err := s.q.GetActiveTailSyncJobByScope(ctx, gen.GetActiveTailSyncJobByScopeParams{
-		ConnectorKind: pgText(wakeup.SourceKind),
-		SourceName:    pgText(wakeup.SourceName),
-		Resource:      pgText(wakeup.Resource),
+		ConnectorKind: db.NullableText(wakeup.SourceKind),
+		SourceName:    db.NullableText(wakeup.SourceName),
+		Resource:      db.NullableText(wakeup.Resource),
 	})
 	if err == nil {
 		return false, nil
@@ -58,17 +57,17 @@ func (s *Scheduler) Wake(ctx context.Context, wakeup Wakeup) (bool, error) {
 		return false, fmt.Errorf("generate tail job id: %w", err)
 	}
 	_, err = s.q.CreateTailSyncJob(ctx, gen.CreateTailSyncJobParams{
-		ID:            pgUUID(id),
+		ID:            db.UUIDFromGoogle(id),
 		ConnectorKind: wakeup.SourceKind,
 		SourceName:    wakeup.SourceName,
 		Resource:      wakeup.Resource,
 		AvailableAt:   pgTimestamptz(wakeup.RunAfter),
-		Payload:       mustJSON(wakeup.Payload),
+		Payload:       db.MustJSON(wakeup.Payload),
 		Priority:      wakeup.Priority,
 		CreatedReason: wakeup.Reason,
 	})
 	if err != nil {
-		if isUniqueViolation(err) {
+		if db.IsUniqueViolation(err) {
 			return false, nil
 		}
 		return false, fmt.Errorf("create tail job: %w", err)
@@ -107,37 +106,9 @@ func validateWakeup(w Wakeup) error {
 	return nil
 }
 
-func mustJSON(value any) []byte {
-	if value == nil {
-		return []byte("{}")
-	}
-	b, err := json.Marshal(value)
-	if err != nil {
-		return []byte("{}")
-	}
-	return b
-}
-
-func pgText(value string) pgtype.Text {
-	value = strings.TrimSpace(value)
-	if value == "" {
-		return pgtype.Text{}
-	}
-	return pgtype.Text{String: value, Valid: true}
-}
-
-func pgUUID(id uuid.UUID) pgtype.UUID {
-	return pgtype.UUID{Bytes: [16]byte(id), Valid: true}
-}
-
 func pgTimestamptz(t time.Time) pgtype.Timestamptz {
 	if t.IsZero() {
 		t = time.Now()
 	}
 	return pgtype.Timestamptz{Time: t.UTC(), Valid: true}
-}
-
-func isUniqueViolation(err error) bool {
-	var pgErr *pgconn.PgError
-	return errors.As(err, &pgErr) && pgErr.Code == "23505"
 }

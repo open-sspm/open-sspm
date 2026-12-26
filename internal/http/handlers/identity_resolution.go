@@ -13,6 +13,8 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/labstack/echo/v5"
+	"github.com/open-sspm/open-sspm/internal/connectors/registry"
+	"github.com/open-sspm/open-sspm/internal/db"
 	"github.com/open-sspm/open-sspm/internal/db/gen"
 	"github.com/open-sspm/open-sspm/internal/http/authn"
 	"github.com/open-sspm/open-sspm/internal/http/events"
@@ -203,8 +205,8 @@ func (h *Handlers) HandleIdentityResolutionCandidateAccept(c *echo.Context) erro
 	}
 	if err := qtx.AcceptIdentityMatchCandidate(ctx, gen.AcceptIdentityMatchCandidateParams{
 		ID:         candidate.ID,
-		ReviewedBy: nullableText(reviewedBy),
-		ReviewNote: nullableText(reviewNote),
+		ReviewedBy: db.NullableText(reviewedBy),
+		ReviewNote: db.NullableText(reviewNote),
 	}); err != nil {
 		return h.RenderError(c, err)
 	}
@@ -267,7 +269,7 @@ func (h *Handlers) applyProvisionalIdentityMerge(ctx context.Context, qtx *gen.Q
 		TargetIdentityID: targetIdentityID,
 		Status:           "pending",
 		Reason:           "manual_review",
-		ReviewedBy:       nullableText(reviewedBy),
+		ReviewedBy:       db.NullableText(reviewedBy),
 		Metadata:         metadata,
 	})
 	if err != nil {
@@ -276,21 +278,21 @@ func (h *Handlers) applyProvisionalIdentityMerge(ctx context.Context, qtx *gen.Q
 	if err := qtx.MoveIdentityAccountsToIdentity(ctx, gen.MoveIdentityAccountsToIdentityParams{
 		TargetIdentityID: targetIdentityID,
 		LinkReason:       "manual_merge",
-		ReviewedBy:       nullableText(reviewedBy),
+		ReviewedBy:       db.NullableText(reviewedBy),
 		SourceIdentityID: sourceIdentityID,
 	}); err != nil {
 		return err
 	}
 	if err := qtx.MoveIdentityEmailsToIdentity(ctx, gen.MoveIdentityEmailsToIdentityParams{
 		TargetIdentityID: targetIdentityID,
-		ReviewedBy:       nullableText(reviewedBy),
+		ReviewedBy:       db.NullableText(reviewedBy),
 		SourceIdentityID: sourceIdentityID,
 	}); err != nil {
 		return err
 	}
 	if err := qtx.MoveIdentityAnchorsToIdentity(ctx, gen.MoveIdentityAnchorsToIdentityParams{
 		TargetIdentityID: targetIdentityID,
-		ReviewedBy:       nullableText(reviewedBy),
+		ReviewedBy:       db.NullableText(reviewedBy),
 		SourceIdentityID: sourceIdentityID,
 	}); err != nil {
 		return err
@@ -352,8 +354,8 @@ func (h *Handlers) HandleIdentityResolutionCandidateReject(c *echo.Context) erro
 	reviewNote := identityResolutionReviewNote(c)
 	if err := qtx.RejectIdentityMatchCandidate(ctx, gen.RejectIdentityMatchCandidateParams{
 		ID:         candidateID,
-		ReviewedBy: nullableText(reviewedBy),
-		ReviewNote: nullableText(reviewNote),
+		ReviewedBy: db.NullableText(reviewedBy),
+		ReviewNote: db.NullableText(reviewNote),
 	}); err != nil {
 		return h.RenderError(c, err)
 	}
@@ -485,8 +487,8 @@ func (h *Handlers) handleIdentityResolutionCandidateMarkServiceLike(c *echo.Cont
 	}
 	if err := qtx.RejectPendingIdentityMatchCandidatesForAccount(ctx, gen.RejectPendingIdentityMatchCandidatesForAccountParams{
 		AccountID:  candidate.AccountID,
-		ReviewedBy: nullableText(reviewedBy),
-		ReviewNote: nullableText(reviewNote),
+		ReviewedBy: db.NullableText(reviewedBy),
+		ReviewNote: db.NullableText(reviewNote),
 	}); err != nil {
 		return h.RenderError(c, err)
 	}
@@ -508,10 +510,10 @@ func identityResolutionCandidateItem(now time.Time, row gen.ListIdentityMatchCan
 		AccountSourceName:           strings.TrimSpace(row.AccountSourceName),
 		AccountExternalID:           strings.TrimSpace(row.AccountExternalID),
 		AccountEmail:                strings.TrimSpace(row.AccountEmail),
-		AccountDisplayName:          fallbackNonEmpty(row.AccountDisplayName, row.AccountEmail, row.AccountExternalID),
+		AccountDisplayName:          registry.FirstNonEmptyTrimmed(row.AccountDisplayName, row.AccountEmail, row.AccountExternalID),
 		AccountKind:                 strings.TrimSpace(row.AccountKind),
 		EntityCategory:              strings.TrimSpace(row.EntityCategory),
-		CandidateDisplayName:        fallbackNonEmpty(row.CandidateDisplayName, row.CandidatePrimaryEmail, strconv.FormatInt(row.CandidateIdentityID, 10)),
+		CandidateDisplayName:        registry.FirstNonEmptyTrimmed(row.CandidateDisplayName, row.CandidatePrimaryEmail, strconv.FormatInt(row.CandidateIdentityID, 10)),
 		CandidatePrimaryEmail:       strings.TrimSpace(row.CandidatePrimaryEmail),
 		CandidateResolutionState:    strings.TrimSpace(row.CandidateResolutionState),
 		CandidateIdentityKind:       strings.TrimSpace(row.CandidateIdentityKind),
@@ -536,11 +538,11 @@ func identityResolutionCandidateItem(now time.Time, row gen.ListIdentityMatchCan
 		CanMarkShared:               strings.TrimSpace(row.Status) == "pending" && row.CurrentIdentityID.Valid,
 		CanMergeProvisional:         strings.TrimSpace(row.Status) == "pending" && row.ProvisionalIdentityID.Valid && row.ProvisionalIdentityID.Int64 != row.CandidateIdentityID && canMergeResolutionState(row.ProvisionalResolutionState.String),
 		RelationshipCount:           row.RelationshipCount,
-		CurrentIdentityDisplayName:  fallbackNonEmpty(row.CurrentIdentityDisplayName.String, row.CurrentIdentityPrimaryEmail.String),
+		CurrentIdentityDisplayName:  registry.FirstNonEmptyTrimmed(row.CurrentIdentityDisplayName.String, row.CurrentIdentityPrimaryEmail.String),
 		CurrentIdentityPrimaryEmail: strings.TrimSpace(row.CurrentIdentityPrimaryEmail.String),
 		CurrentLinkState:            strings.TrimSpace(row.CurrentLinkState.String),
 		CurrentLinkReason:           strings.TrimSpace(row.CurrentLinkReason.String),
-		ProvisionalDisplayName:      fallbackNonEmpty(row.ProvisionalDisplayName.String, row.ProvisionalPrimaryEmail.String),
+		ProvisionalDisplayName:      registry.FirstNonEmptyTrimmed(row.ProvisionalDisplayName.String, row.ProvisionalPrimaryEmail.String),
 		ProvisionalPrimaryEmail:     strings.TrimSpace(row.ProvisionalPrimaryEmail.String),
 	}
 	if row.CurrentIdentityID.Valid {
@@ -779,19 +781,4 @@ func (h *Handlers) identityResolutionConflict(c *echo.Context, message string) e
 		return c.NoContent(http.StatusConflict)
 	}
 	return c.Redirect(http.StatusSeeOther, "/identity-resolution")
-}
-
-func fallbackNonEmpty(values ...string) string {
-	for _, value := range values {
-		value = strings.TrimSpace(value)
-		if value != "" {
-			return value
-		}
-	}
-	return ""
-}
-
-func nullableText(value string) pgtype.Text {
-	value = strings.TrimSpace(value)
-	return pgtype.Text{String: value, Valid: value != ""}
 }

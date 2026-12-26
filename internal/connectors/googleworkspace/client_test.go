@@ -189,9 +189,9 @@ func TestSignedAssertionADCUsesSignJWT(t *testing.T) {
 		HTTPClient:            server.Client(),
 		TokenURL:              "https://oauth2.googleapis.com/token",
 		IAMCredentialsBaseURL: server.URL,
-		ADCTokenSource: staticTokenSource{
-			token: &oauth2.Token{AccessToken: "adc-access-token", Expiry: time.Now().Add(10 * time.Minute)},
-		},
+		ADCTokenSource: oauth2.StaticTokenSource(
+			&oauth2.Token{AccessToken: "adc-access-token", Expiry: time.Now().Add(10 * time.Minute)},
+		),
 	})
 	if err != nil {
 		t.Fatalf("NewClientWithOptions() error = %v", err)
@@ -237,21 +237,6 @@ func TestListGroupMembersReturnsEmptyOnNotFound(t *testing.T) {
 	if len(members) != 0 {
 		t.Fatalf("len(members) = %d, want 0", len(members))
 	}
-}
-
-type staticTokenSource struct {
-	token *oauth2.Token
-	err   error
-}
-
-func (s staticTokenSource) Token() (*oauth2.Token, error) {
-	if s.err != nil {
-		return nil, s.err
-	}
-	if s.token == nil {
-		return &oauth2.Token{}, nil
-	}
-	return s.token, nil
 }
 
 func newTestServiceAccountClient(t *testing.T, handler http.HandlerFunc) (*Client, *atomic.Int32, string) {

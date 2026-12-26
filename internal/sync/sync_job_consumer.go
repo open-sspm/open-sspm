@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"os"
 	"strings"
 	"sync"
 	"time"
@@ -79,16 +78,7 @@ func NewSyncJobConsumer(store syncJobStore, locks LockManager, runner Runner, cf
 
 	claimedBy := strings.TrimSpace(cfg.ClaimedBy)
 	if claimedBy == "" {
-		host := strings.TrimSpace(os.Getenv("HOSTNAME"))
-		if host == "" {
-			if resolved, err := os.Hostname(); err == nil {
-				host = strings.TrimSpace(resolved)
-			}
-		}
-		if host == "" {
-			host = "unknown"
-		}
-		claimedBy = fmt.Sprintf("%s/%s/%s", host, SyncJobLaneForMode(mode), uuid.NewString())
+		claimedBy = fmt.Sprintf("%s/%s/%s", defaultInstanceHostname(), SyncJobLaneForMode(mode), uuid.NewString())
 	}
 
 	return &SyncJobConsumer{
@@ -98,7 +88,7 @@ func NewSyncJobConsumer(store syncJobStore, locks LockManager, runner Runner, cf
 		lane:              SyncJobLaneForMode(mode),
 		consumerScopeName: SyncJobConsumerScopeNameForMode(mode),
 		pollInterval:      pollInterval,
-		leaseSeconds:      durationSecondsCeil(leaseTTL),
+		leaseSeconds:      timing.DurationSecondsCeil(leaseTTL),
 		heartbeatEvery:    heartbeatEvery,
 		retryBase:         retryBase,
 		retryMax:          retryMax,

@@ -4,10 +4,6 @@ import (
 	"strings"
 )
 
-func normalizeEmail(email string) string {
-	return strings.ToLower(strings.TrimSpace(email))
-}
-
 func looksLikeEmail(s string) bool {
 	s = strings.TrimSpace(s)
 	if s == "" {

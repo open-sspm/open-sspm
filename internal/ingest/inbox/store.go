@@ -3,7 +3,6 @@ package inbox
 import (
 	"context"
 	"crypto/sha256"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strconv"
@@ -11,8 +10,10 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/open-sspm/open-sspm/internal/db"
 	"github.com/open-sspm/open-sspm/internal/db/gen"
 	"github.com/open-sspm/open-sspm/internal/records"
+	"github.com/open-sspm/open-sspm/internal/timing"
 )
 
 var ErrLeaseLost = errors.New("event inbox lease lost")
@@ -69,17 +70,17 @@ func (s *Store) Enqueue(ctx context.Context, delivery Delivery) (EnqueueResult, 
 	}
 	row, err := s.q.UpsertEventInboxDelivery(ctx, gen.UpsertEventInboxDeliveryParams{
 		SourceKind:      delivery.Source.Kind,
-		SourceID:        pgInt8Ptr(delivery.Source.ID),
+		SourceID:        db.Int8FromPtr(delivery.Source.ID),
 		SourceName:      delivery.Source.Name,
 		Channel:         delivery.Channel,
 		ExternalEventID: delivery.ExternalEventID,
 		DedupeKey:       delivery.DedupeKey,
 		DedupeHash:      delivery.DedupeHash,
 		PayloadHash:     delivery.PayloadHash,
-		Headers:         mustJSON(delivery.Headers),
-		Query:           mustJSON(delivery.Query),
+		Headers:         db.MustJSON(delivery.Headers),
+		Query:           db.MustJSON(delivery.Query),
 		RawBody:         delivery.RawBody,
-		DecodedSummary:  mustJSON(delivery.DecodedSummary),
+		DecodedSummary:  db.MustJSON(delivery.DecodedSummary),
 		TraceID:         delivery.TraceID,
 	})
 	if err != nil {
@@ -104,7 +105,7 @@ func (s *Store) ClaimQueued(ctx context.Context, limit int32, leaseOwner string,
 	}
 	rows, err := s.q.ClaimQueuedEventInboxDeliveries(ctx, gen.ClaimQueuedEventInboxDeliveriesParams{
 		LeaseOwner:   leaseOwner,
-		LeaseSeconds: durationSecondsCeil(leaseTTL),
+		LeaseSeconds: timing.DurationSecondsCeil(leaseTTL),
 		LimitRows:    limit,
 	})
 	if err != nil {
@@ -131,14 +132,14 @@ func (s *Store) RenewLease(ctx context.Context, leaseOwner string, ids []int64, 
 	rows, err := s.q.RenewEventInboxLease(ctx, gen.RenewEventInboxLeaseParams{
 		Ids:          ids,
 		LeaseOwner:   strings.TrimSpace(leaseOwner),
-		LeaseSeconds: durationSecondsCeil(leaseTTL),
+		LeaseSeconds: timing.DurationSecondsCeil(leaseTTL),
 	})
 	return expectMarkedRows("renew event inbox lease", rows, len(ids), err)
 }
 
 func (s *Store) MarkProcessed(ctx context.Context, leaseOwner string, ids []int64, summary map[string]any) error {
 	rows, err := s.q.MarkEventInboxProcessed(ctx, gen.MarkEventInboxProcessedParams{
-		DecodedSummary: mustJSON(summary),
+		DecodedSummary: db.MustJSON(summary),
 		Ids:            ids,
 		LeaseOwner:     strings.TrimSpace(leaseOwner),
 	})
@@ -154,7 +155,7 @@ func (s *Store) MarkProcessedBulk(ctx context.Context, leaseOwner string, ids []
 	}
 	encoded := make([][]byte, len(summaries))
 	for i, summary := range summaries {
-		encoded[i] = mustJSON(summary)
+		encoded[i] = db.MustJSON(summary)
 	}
 	rows, err := s.q.MarkEventInboxProcessedBulk(ctx, gen.MarkEventInboxProcessedBulkParams{
 		Ids:              ids,
@@ -167,7 +168,7 @@ func (s *Store) MarkProcessedBulk(ctx context.Context, leaseOwner string, ids []
 func (s *Store) MarkIgnored(ctx context.Context, leaseOwner string, ids []int64, reason string, summary map[string]any) error {
 	rows, err := s.q.MarkEventInboxIgnored(ctx, gen.MarkEventInboxIgnoredParams{
 		IgnoreReason:   strings.TrimSpace(reason),
-		DecodedSummary: mustJSON(summary),
+		DecodedSummary: db.MustJSON(summary),
 		Ids:            ids,
 		LeaseOwner:     strings.TrimSpace(leaseOwner),
 	})
@@ -256,15 +257,15 @@ func deliveryFromClaimRow(row gen.ClaimQueuedEventInboxDeliveriesRow) Delivery {
 		DedupeHash:      row.DedupeHash,
 		PayloadHash:     row.PayloadHash,
 		Status:          row.Status,
-		ReceivedAt:      timeFromPG(row.ReceivedAt),
+		ReceivedAt:      db.TimeFromPG(row.ReceivedAt),
 		AttemptCount:    row.AttemptCount,
 		MaxAttempts:     row.MaxAttempts,
-		LeaseOwner:      textFromPG(row.LeaseOwner),
-		LeaseUntil:      timeFromPG(row.LeaseUntil),
-		Headers:         jsonMap(row.Headers),
-		Query:           jsonMap(row.Query),
+		LeaseOwner:      db.TextFromPG(row.LeaseOwner),
+		LeaseUntil:      db.TimeFromPG(row.LeaseUntil),
+		Headers:         db.JSONObject(row.Headers),
+		Query:           db.JSONObject(row.Query),
 		RawBody:         row.RawBody,
-		DecodedSummary:  jsonMap(row.DecodedSummary),
+		DecodedSummary:  db.JSONObject(row.DecodedSummary),
 		IgnoreReason:    row.IgnoreReason,
 		LastError:       row.LastError,
 		TraceID:         row.TraceID,
@@ -300,49 +301,6 @@ func uniquePositiveIDs(ids []int64) []int64 {
 	return out
 }
 
-func durationSecondsCeil(d time.Duration) int64 {
-	if d <= 0 {
-		return 0
-	}
-	seconds := d / time.Second
-	if d%time.Second != 0 {
-		seconds++
-	}
-	if seconds <= 0 {
-		return 1
-	}
-	return int64(seconds)
-}
-
-func mustJSON(value any) []byte {
-	if value == nil {
-		return []byte("{}")
-	}
-	b, err := json.Marshal(value)
-	if err != nil {
-		return []byte("{}")
-	}
-	return b
-}
-
-func jsonMap(raw []byte) map[string]any {
-	if len(raw) == 0 {
-		return map[string]any{}
-	}
-	var out map[string]any
-	if err := json.Unmarshal(raw, &out); err != nil || out == nil {
-		return map[string]any{}
-	}
-	return out
-}
-
-func pgInt8Ptr(value *int64) pgtype.Int8 {
-	if value == nil {
-		return pgtype.Int8{}
-	}
-	return pgtype.Int8{Int64: *value, Valid: true}
-}
-
 func int8Ptr(value pgtype.Int8) *int64 {
 	if !value.Valid {
 		return nil
@@ -355,18 +313,4 @@ func pgTimestamptz(t time.Time) pgtype.Timestamptz {
 		t = time.Now()
 	}
 	return pgtype.Timestamptz{Time: t.UTC(), Valid: true}
-}
-
-func timeFromPG(t pgtype.Timestamptz) time.Time {
-	if !t.Valid {
-		return time.Time{}
-	}
-	return t.Time.UTC()
-}
-
-func textFromPG(t pgtype.Text) string {
-	if !t.Valid {
-		return ""
-	}
-	return strings.TrimSpace(t.String)
 }

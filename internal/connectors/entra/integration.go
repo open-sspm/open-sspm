@@ -16,6 +16,7 @@ import (
 	"github.com/open-sspm/open-sspm/internal/connectors/registry"
 	"github.com/open-sspm/open-sspm/internal/db/gen"
 	"github.com/open-sspm/open-sspm/internal/discovery"
+	"github.com/open-sspm/open-sspm/internal/identity"
 	"github.com/open-sspm/open-sspm/internal/metrics"
 )
 
@@ -219,7 +220,7 @@ func (i *EntraIntegration) writeUsers(ctx context.Context, q *gen.Queries, repor
 			continue
 		}
 
-		email := normalizeEmail(preferredEmail(user))
+		email := identity.NormalizeEmail(preferredEmail(user))
 
 		display := stringValue(user.GetDisplayName())
 		if display == "" {
@@ -310,7 +311,7 @@ func (i *EntraIntegration) writeGroups(ctx context.Context, q *gen.Queries, repo
 		}
 
 		externalIDs = append(externalIDs, externalID)
-		emails = append(emails, normalizeEmail(stringValue(group.GetMail())))
+		emails = append(emails, identity.NormalizeEmail(stringValue(group.GetMail())))
 		displayNames = append(displayNames, display)
 		accountKinds = append(accountKinds, registry.AccountKindService)
 		entityCategories = append(entityCategories, registry.EntityCategoryGroup)
@@ -471,12 +472,12 @@ func buildEntraAssetAndCredentialRows(applications []Application, servicePrincip
 			ParentExternalID: "",
 			DisplayName:      displayName,
 			Status:           "",
-			CreatedAtSource:  parseGraphTime(timeValueString(app.GetCreatedDateTime())),
+			CreatedAtSource:  registry.ParseRFC3339Timestamptz(timeValueString(app.GetCreatedDateTime())),
 			UpdatedAtSource:  pgtype.Timestamptz{},
 			RawJSON:          registry.NormalizeJSON(rawJSON),
 		})
 
-		assetRefExternalID := appAssetRefExternalID("entra_application", externalID)
+		assetRefExternalID := registry.AppAssetRefExternalID("entra_application", externalID)
 		for _, credential := range app.GetPasswordCredentials() {
 			row, err := buildEntraPasswordCredentialRow("entra_application", externalID, assetRefExternalID, credential)
 			if err != nil {
@@ -514,12 +515,12 @@ func buildEntraAssetAndCredentialRows(applications []Application, servicePrincip
 			ParentExternalID: stringValue(sp.GetAppId()),
 			DisplayName:      displayName,
 			Status:           entraAccountStatus(sp.GetAccountEnabled()),
-			CreatedAtSource:  parseGraphTime(entityAdditionalTimeString(sp, "createdDateTime")),
+			CreatedAtSource:  registry.ParseRFC3339Timestamptz(entityAdditionalTimeString(sp, "createdDateTime")),
 			UpdatedAtSource:  pgtype.Timestamptz{},
 			RawJSON:          registry.NormalizeJSON(rawJSON),
 		})
 
-		assetRefExternalID := appAssetRefExternalID("entra_service_principal", externalID)
+		assetRefExternalID := registry.AppAssetRefExternalID("entra_service_principal", externalID)
 		for _, credential := range sp.GetPasswordCredentials() {
 			row, err := buildEntraPasswordCredentialRow("entra_service_principal", externalID, assetRefExternalID, credential)
 			if err != nil {
@@ -540,8 +541,8 @@ func buildEntraAssetAndCredentialRows(applications []Application, servicePrincip
 }
 
 func buildEntraPasswordCredentialRow(assetKind, assetExternalID, assetRefExternalID string, credential PasswordCredential) (credentialArtifactUpsertRow, error) {
-	createdAt := parseGraphTime(timeValueString(credential.GetStartDateTime()))
-	expiresAt := parseGraphTime(timeValueString(credential.GetEndDateTime()))
+	createdAt := registry.ParseRFC3339Timestamptz(timeValueString(credential.GetStartDateTime()))
+	expiresAt := registry.ParseRFC3339Timestamptz(timeValueString(credential.GetEndDateTime()))
 	externalID := uuidValueString(credential.GetKeyId())
 	if externalID == "" {
 		externalID = syntheticCredentialExternalID("entra_client_secret", assetExternalID,
@@ -584,8 +585,8 @@ func buildEntraPasswordCredentialRow(assetKind, assetExternalID, assetRefExterna
 }
 
 func buildEntraCertificateCredentialRow(assetKind, assetExternalID, assetRefExternalID string, credential KeyCredential) (credentialArtifactUpsertRow, error) {
-	createdAt := parseGraphTime(timeValueString(credential.GetStartDateTime()))
-	expiresAt := parseGraphTime(timeValueString(credential.GetEndDateTime()))
+	createdAt := registry.ParseRFC3339Timestamptz(timeValueString(credential.GetStartDateTime()))
+	expiresAt := registry.ParseRFC3339Timestamptz(timeValueString(credential.GetEndDateTime()))
 	externalID := uuidValueString(credential.GetKeyId())
 	if externalID == "" {
 		externalID = syntheticCredentialExternalID("entra_certificate", assetExternalID,
@@ -691,9 +692,9 @@ func buildOwnerRows(assetKind, assetExternalID string, owners []DirectoryOwner) 
 		if ownerDisplayName == "" {
 			ownerDisplayName = ownerExternalID
 		}
-		ownerEmail := normalizeEmail(entraOwnerMail(owner))
+		ownerEmail := identity.NormalizeEmail(entraOwnerMail(owner))
 		if ownerEmail == "" {
-			ownerEmail = normalizeEmail(entraOwnerUserPrincipalName(owner))
+			ownerEmail = identity.NormalizeEmail(entraOwnerUserPrincipalName(owner))
 		}
 
 		rawJSON, err := serializeSDKModel(owner)
@@ -901,7 +902,7 @@ func buildCredentialAuditEventRows(events []DirectoryAuditEvent) ([]credentialAu
 			continue
 		}
 
-		eventTime := parseGraphTime(timeValueString(event.GetActivityDateTime()))
+		eventTime := registry.ParseRFC3339Timestamptz(timeValueString(event.GetActivityDateTime()))
 		if !eventTime.Valid {
 			continue
 		}
@@ -982,7 +983,7 @@ func entraAuditActor(initiatedBy DirectoryAuditInitiatedBy) (string, string, str
 	if initiatedBy.GetUser() != nil {
 		externalID := stringValue(initiatedBy.GetUser().GetId())
 		if externalID == "" {
-			externalID = normalizeEmail(stringValue(initiatedBy.GetUser().GetUserPrincipalName()))
+			externalID = identity.NormalizeEmail(stringValue(initiatedBy.GetUser().GetUserPrincipalName()))
 		}
 		displayName := stringValue(initiatedBy.GetUser().GetDisplayName())
 		if displayName == "" {
@@ -1273,7 +1274,7 @@ func (i *EntraIntegration) resolveGrantActors(ctx context.Context, report func(r
 	for _, grant := range grants {
 		actorIDs = append(actorIDs, stringValue(grant.GetPrincipalId()))
 	}
-	actorIDs = distinctNonEmptyStrings(actorIDs)
+	actorIDs = registry.DistinctNonEmptyStrings(actorIDs)
 	if len(actorIDs) == 0 {
 		return nil
 	}
@@ -1432,7 +1433,7 @@ func normalizeEntraDiscovery(signIns []SignInEvent, grants []OAuth2PermissionGra
 			SourceVendorName: metadata.VendorName,
 			SourceCategory:   metadata.Category,
 			ActorExternalID:  stringValue(signIn.GetUserId()),
-			ActorEmail:       normalizeEmail(stringValue(signIn.GetUserPrincipalName())),
+			ActorEmail:       identity.NormalizeEmail(stringValue(signIn.GetUserPrincipalName())),
 			ActorDisplayName: stringValue(signIn.GetUserDisplayName()),
 			ObservedAt:       observedAt,
 			Scopes:           nil,
@@ -1512,7 +1513,7 @@ func normalizeEntraDiscovery(signIns []SignInEvent, grants []OAuth2PermissionGra
 		actorDisplayName := ""
 		if actorExternalID != "" {
 			if user, ok := userByID[actorExternalID]; ok {
-				actorEmail = normalizeEmail(preferredEmail(user))
+				actorEmail = identity.NormalizeEmail(preferredEmail(user))
 				actorDisplayName = stringValue(user.GetDisplayName())
 				if actorDisplayName == "" {
 					actorDisplayName = actorEmail
@@ -1581,18 +1582,6 @@ func (i *EntraIntegration) seedEntraAutoBindings(ctx context.Context, q *gen.Que
 	return registry.UpsertAndRecomputeSaaSAppBindings(ctx, q, bindings)
 }
 
-func appAssetRefExternalID(assetKind, externalID string) string {
-	assetKind = strings.TrimSpace(assetKind)
-	externalID = strings.TrimSpace(externalID)
-	if assetKind == "" {
-		return externalID
-	}
-	if externalID == "" {
-		return assetKind
-	}
-	return assetKind + ":" + externalID
-}
-
 func directoryAuditResultString(event DirectoryAuditEvent) string {
 	if event.GetResult() == nil {
 		return ""
@@ -1600,20 +1589,8 @@ func directoryAuditResultString(event DirectoryAuditEvent) string {
 	return strings.TrimSpace((*event.GetResult()).String())
 }
 
-func parseGraphTime(raw string) pgtype.Timestamptz {
-	raw = strings.TrimSpace(raw)
-	if raw == "" {
-		return pgtype.Timestamptz{}
-	}
-	parsed, err := time.Parse(time.RFC3339Nano, raw)
-	if err != nil {
-		return pgtype.Timestamptz{}
-	}
-	return pgtype.Timestamptz{Time: parsed, Valid: true}
-}
-
 func graphObservedAtOrNow(raw string, fallback time.Time) time.Time {
-	parsed := parseGraphTime(raw)
+	parsed := registry.ParseRFC3339Timestamptz(raw)
 	if !parsed.Valid {
 		return fallback.UTC()
 	}
@@ -1653,7 +1630,7 @@ func servicePrincipalVendorName(servicePrincipal ServicePrincipal) string {
 		verifiedPublisherName = stringValue(servicePrincipal.GetVerifiedPublisher().GetDisplayName())
 	}
 
-	return firstNonEmptyTrimmed(verifiedPublisherName, entityAdditionalString(servicePrincipal, "publisherName"))
+	return registry.FirstNonEmptyTrimmed(verifiedPublisherName, entityAdditionalString(servicePrincipal, "publisherName"))
 }
 
 func entityAdditionalString(entity msgraphmodels.Entityable, key string) string {

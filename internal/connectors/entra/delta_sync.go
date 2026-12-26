@@ -298,21 +298,21 @@ func (d entraInventoryDelta) changedCredentialAssetRefs() []string {
 	refs := make([]string, 0, len(d.Applications)+len(d.ServicePrincipals)+len(d.DeletedApplications)+len(d.DeletedServicePrincipals))
 	for _, app := range d.Applications {
 		if id := entityID(app); id != "" {
-			refs = append(refs, appAssetRefExternalID("entra_application", id))
+			refs = append(refs, registry.AppAssetRefExternalID("entra_application", id))
 		}
 	}
 	for _, sp := range d.ServicePrincipals {
 		if id := entityID(sp); id != "" {
-			refs = append(refs, appAssetRefExternalID("entra_service_principal", id))
+			refs = append(refs, registry.AppAssetRefExternalID("entra_service_principal", id))
 		}
 	}
 	for _, id := range d.DeletedApplications {
-		refs = append(refs, appAssetRefExternalID("entra_application", id))
+		refs = append(refs, registry.AppAssetRefExternalID("entra_application", id))
 	}
 	for _, id := range d.DeletedServicePrincipals {
-		refs = append(refs, appAssetRefExternalID("entra_service_principal", id))
+		refs = append(refs, registry.AppAssetRefExternalID("entra_service_principal", id))
 	}
-	return distinctNonEmptyStrings(refs)
+	return registry.DistinctNonEmptyStrings(refs)
 }
 
 func (i *EntraIntegration) loadCurrentAppAssetsForReconcile(ctx context.Context, q *gen.Queries, runID int64, deletedApplications, deletedServicePrincipals []string) ([]Application, []ServicePrincipal, error) {

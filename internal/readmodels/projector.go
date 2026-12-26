@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -83,18 +84,6 @@ func marshalRiskSignals(signals []evaluator.RiskSignal) ([]byte, error) {
 		return emptyJSONArray, nil
 	}
 	return json.Marshal(signals)
-}
-
-func samePolicyPacks(a, b []evaluator.PolicyPackRef) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		if a[i] != b[i] {
-			return false
-		}
-	}
-	return true
 }
 
 type Projector struct {
@@ -407,98 +396,8 @@ type credentialArtifactRiskInputRow struct {
 	scopeJSON             []byte
 }
 
-func refreshAllSaaSAppRiskReadModels(ctx context.Context, q *gen.Queries) error {
-	rows, err := q.ListAllSaaSAppRiskInputs(ctx)
-	if err != nil {
-		return err
-	}
-	inputs := make([]saasAppRiskInputRow, 0, len(rows))
-	for _, row := range rows {
-		inputs = append(inputs, saasAppRiskInputRow{
-			saasAppID:                     row.SaasAppID,
-			canonicalKey:                  row.CanonicalKey,
-			displayName:                   row.DisplayName,
-			primaryDomain:                 row.PrimaryDomain,
-			vendorName:                    row.VendorName,
-			category:                      row.Category,
-			sourceKind:                    row.SourceKind,
-			sourceName:                    row.SourceName,
-			actors30d:                     row.Actors30d,
-			hasPrivilegedScope:            row.HasPrivilegedScope,
-			hasConfidentialScope:          row.HasConfidentialScope,
-			managedState:                  row.ManagedState,
-			managedReason:                 row.ManagedReason,
-			ownerIdentityID:               row.OwnerIdentityID,
-			governanceState:               row.GovernanceState,
-			reviewDisposition:             row.ReviewDisposition,
-			followUpDueDate:               row.FollowUpDueDate,
-			configuredBusinessCriticality: row.ConfiguredBusinessCriticality,
-			configuredDataClassification:  row.ConfiguredDataClassification,
-			connectorBindingConfigured:    row.ConnectorBindingConfigured,
-			connectorBindingEnabled:       row.ConnectorBindingEnabled,
-			connectorBindingStale:         row.ConnectorBindingStale,
-			connectorBindingHealthy:       row.ConnectorBindingHealthy,
-		})
-	}
-	return refreshSaaSAppRiskReadModels(ctx, q, inputs)
-}
-
-func refreshSaaSAppRiskReadModelsBySource(ctx context.Context, q *gen.Queries, sourceKind, sourceName string) error {
-	sourceKind = normalizeSourceKind(sourceKind)
-	sourceName = strings.TrimSpace(sourceName)
-	if sourceKind == "" || sourceName == "" {
-		return nil
-	}
-	rows, err := q.ListSaaSAppRiskInputsBySource(ctx, gen.ListSaaSAppRiskInputsBySourceParams{
-		SourceKind: sourceKind,
-		SourceName: sourceName,
-	})
-	if err != nil {
-		return err
-	}
-	inputs := make([]saasAppRiskInputRow, 0, len(rows))
-	for _, row := range rows {
-		inputs = append(inputs, saasAppRiskInputRow{
-			saasAppID:                     row.SaasAppID,
-			canonicalKey:                  row.CanonicalKey,
-			displayName:                   row.DisplayName,
-			primaryDomain:                 row.PrimaryDomain,
-			vendorName:                    row.VendorName,
-			category:                      row.Category,
-			sourceKind:                    row.SourceKind,
-			sourceName:                    row.SourceName,
-			actors30d:                     row.Actors30d,
-			hasPrivilegedScope:            row.HasPrivilegedScope,
-			hasConfidentialScope:          row.HasConfidentialScope,
-			managedState:                  row.ManagedState,
-			managedReason:                 row.ManagedReason,
-			ownerIdentityID:               row.OwnerIdentityID,
-			governanceState:               row.GovernanceState,
-			reviewDisposition:             row.ReviewDisposition,
-			followUpDueDate:               row.FollowUpDueDate,
-			configuredBusinessCriticality: row.ConfiguredBusinessCriticality,
-			configuredDataClassification:  row.ConfiguredDataClassification,
-			connectorBindingConfigured:    row.ConnectorBindingConfigured,
-			connectorBindingEnabled:       row.ConnectorBindingEnabled,
-			connectorBindingStale:         row.ConnectorBindingStale,
-			connectorBindingHealthy:       row.ConnectorBindingHealthy,
-		})
-	}
-	return refreshSaaSAppRiskReadModels(ctx, q, inputs)
-}
-
-func refreshSaaSAppRiskReadModelByID(ctx context.Context, q *gen.Queries, saasAppID int64) error {
-	if saasAppID <= 0 {
-		return nil
-	}
-	row, err := q.GetSaaSAppRiskInputByID(ctx, saasAppID)
-	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil
-		}
-		return err
-	}
-	return refreshSaaSAppRiskReadModels(ctx, q, []saasAppRiskInputRow{{
+func saasAppRiskInputRowFromAllRow(row gen.ListAllSaaSAppRiskInputsRow) saasAppRiskInputRow {
+	return saasAppRiskInputRow{
 		saasAppID:                     row.SaasAppID,
 		canonicalKey:                  row.CanonicalKey,
 		displayName:                   row.DisplayName,
@@ -522,7 +421,55 @@ func refreshSaaSAppRiskReadModelByID(ctx context.Context, q *gen.Queries, saasAp
 		connectorBindingEnabled:       row.ConnectorBindingEnabled,
 		connectorBindingStale:         row.ConnectorBindingStale,
 		connectorBindingHealthy:       row.ConnectorBindingHealthy,
-	}})
+	}
+}
+
+func refreshAllSaaSAppRiskReadModels(ctx context.Context, q *gen.Queries) error {
+	rows, err := q.ListAllSaaSAppRiskInputs(ctx)
+	if err != nil {
+		return err
+	}
+	inputs := make([]saasAppRiskInputRow, 0, len(rows))
+	for _, row := range rows {
+		inputs = append(inputs, saasAppRiskInputRowFromAllRow(row))
+	}
+	return refreshSaaSAppRiskReadModels(ctx, q, inputs)
+}
+
+func refreshSaaSAppRiskReadModelsBySource(ctx context.Context, q *gen.Queries, sourceKind, sourceName string) error {
+	sourceKind = normalizeSourceKind(sourceKind)
+	sourceName = strings.TrimSpace(sourceName)
+	if sourceKind == "" || sourceName == "" {
+		return nil
+	}
+	rows, err := q.ListSaaSAppRiskInputsBySource(ctx, gen.ListSaaSAppRiskInputsBySourceParams{
+		SourceKind: sourceKind,
+		SourceName: sourceName,
+	})
+	if err != nil {
+		return err
+	}
+	inputs := make([]saasAppRiskInputRow, 0, len(rows))
+	for _, row := range rows {
+		inputs = append(inputs, saasAppRiskInputRowFromAllRow(gen.ListAllSaaSAppRiskInputsRow(row)))
+	}
+	return refreshSaaSAppRiskReadModels(ctx, q, inputs)
+}
+
+func refreshSaaSAppRiskReadModelByID(ctx context.Context, q *gen.Queries, saasAppID int64) error {
+	if saasAppID <= 0 {
+		return nil
+	}
+	row, err := q.GetSaaSAppRiskInputByID(ctx, saasAppID)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		return err
+	}
+	return refreshSaaSAppRiskReadModels(ctx, q, []saasAppRiskInputRow{
+		saasAppRiskInputRowFromAllRow(gen.ListAllSaaSAppRiskInputsRow(row)),
+	})
 }
 
 func refreshSaaSAppRiskReadModels(ctx context.Context, q *gen.Queries, rows []saasAppRiskInputRow) error {
@@ -578,7 +525,7 @@ func refreshSaaSAppRiskReadModels(ctx context.Context, q *gen.Queries, rows []sa
 			j := i - start
 			res := results[i]
 			packsJSON := firstPacksJSON
-			if !samePolicyPacks(res.PolicyPacks, firstPacks) {
+			if !slices.Equal(res.PolicyPacks, firstPacks) {
 				packsJSON, err = json.Marshal(res.PolicyPacks)
 				if err != nil {
 					return err
@@ -664,7 +611,7 @@ func refreshCredentialArtifactRiskReadModelsBySource(ctx context.Context, q *gen
 	}
 	inputs := make([]credentialArtifactRiskInputRow, 0, len(rows))
 	for _, row := range rows {
-		inputs = append(inputs, credentialArtifactRiskInputRowFromSourceRow(row))
+		inputs = append(inputs, credentialArtifactRiskInputRowFromAllRow(gen.ListAllCredentialArtifactRiskInputsRow(row)))
 	}
 	evaluated, err := evaluateCredentialArtifactRiskReadModels(inputs)
 	if err != nil {
@@ -746,7 +693,7 @@ func upsertCredentialArtifactRiskReadModels(ctx context.Context, q *gen.Queries,
 			j := i - start
 			res := ev.results[i]
 			packsJSON := ev.firstPacksJSON
-			if !samePolicyPacks(res.PolicyPacks, ev.firstPacks) {
+			if !slices.Equal(res.PolicyPacks, ev.firstPacks) {
 				var err error
 				packsJSON, err = json.Marshal(res.PolicyPacks)
 				if err != nil {
@@ -787,26 +734,6 @@ func credentialArtifactPolicyInput(row credentialArtifactRiskInputRow, evaluated
 }
 
 func credentialArtifactRiskInputRowFromAllRow(row gen.ListAllCredentialArtifactRiskInputsRow) credentialArtifactRiskInputRow {
-	return credentialArtifactRiskInputRow{
-		credentialArtifactID:  row.CredentialArtifactID,
-		sourceKind:            row.SourceKind,
-		sourceName:            row.SourceName,
-		credentialKind:        row.CredentialKind,
-		status:                row.Status,
-		expiresAtSource:       row.ExpiresAtSource,
-		lastUsedAtSource:      row.LastUsedAtSource,
-		createdAtSource:       row.CreatedAtSource,
-		createdByExternalID:   row.CreatedByExternalID,
-		createdByDisplayName:  row.CreatedByDisplayName,
-		approvedByExternalID:  row.ApprovedByExternalID,
-		approvedByDisplayName: row.ApprovedByDisplayName,
-		assetRefKind:          row.AssetRefKind,
-		assetRefExternalID:    row.AssetRefExternalID,
-		scopeJSON:             row.ScopeJson,
-	}
-}
-
-func credentialArtifactRiskInputRowFromSourceRow(row gen.ListCredentialArtifactRiskInputsBySourceRow) credentialArtifactRiskInputRow {
 	return credentialArtifactRiskInputRow{
 		credentialArtifactID:  row.CredentialArtifactID,
 		sourceKind:            row.SourceKind,
@@ -877,7 +804,7 @@ func refreshNonHumanPrincipalSource(ctx context.Context, q *gen.Queries, sourceK
 	}
 	inputs := make([]nonHumanPrincipalRiskInputRow, 0, len(rows))
 	for _, row := range rows {
-		inputs = append(inputs, nonHumanPrincipalRiskInputRowFromRefsRow(row))
+		inputs = append(inputs, nonHumanPrincipalRiskInputRowFromAllRow(gen.ListAllNonHumanPrincipalRiskInputsRow(row)))
 	}
 	evaluated, err := evaluateNonHumanPrincipalReadModels(inputs)
 	if err != nil {
@@ -1001,7 +928,7 @@ func upsertNonHumanPrincipalReadModels(ctx context.Context, q *gen.Queries, ev e
 			row := ev.rows[i]
 			res := ev.results[i]
 			packsJSON := ev.firstPacksJSON
-			if !samePolicyPacks(res.PolicyPacks, ev.firstPacks) {
+			if !slices.Equal(res.PolicyPacks, ev.firstPacks) {
 				var err error
 				packsJSON, err = json.Marshal(res.PolicyPacks)
 				if err != nil {
@@ -1068,36 +995,6 @@ func nonHumanPrincipalPolicyInput(row nonHumanPrincipalRiskInputRow) evaluator.I
 }
 
 func nonHumanPrincipalRiskInputRowFromAllRow(row gen.ListAllNonHumanPrincipalRiskInputsRow) nonHumanPrincipalRiskInputRow {
-	return nonHumanPrincipalRiskInputRow{
-		principalRef:                 row.PrincipalRef,
-		identityID:                   row.IdentityID,
-		appAssetID:                   row.AppAssetID,
-		principalType:                row.PrincipalType,
-		sourceKind:                   row.SourceKind,
-		sourceName:                   row.SourceName,
-		displayName:                  row.DisplayName,
-		secondaryName:                row.SecondaryName,
-		primaryEmail:                 row.PrimaryEmail,
-		linkedAssetsCount:            row.LinkedAssetsCount,
-		linkedCredentialsCount:       row.LinkedCredentialsCount,
-		lastSeenAt:                   row.LastSeenAt,
-		activityState:                row.ActivityState,
-		freshnessState:               row.FreshnessState,
-		governanceState:              row.GovernanceState,
-		accountableOwnerIdentityID:   row.AccountableOwnerIdentityID,
-		accountableOwnerDisplayName:  row.AccountableOwnerDisplayName,
-		accountableOwnerPrimaryEmail: row.AccountableOwnerPrimaryEmail,
-		ownerPresence:                row.OwnerPresence,
-		hasCriticalCredential:        row.HasCriticalCredential,
-		hasHighRiskCredential:        row.HasHighRiskCredential,
-		hasExpiredCredential:         row.HasExpiredCredential,
-		hasExpiringCredential:        row.HasExpiringCredential,
-		hasUnusedCredential:          row.HasUnusedCredential,
-		hasStaleEvidence:             row.HasStaleEvidence,
-	}
-}
-
-func nonHumanPrincipalRiskInputRowFromRefsRow(row gen.ListNonHumanPrincipalRiskInputsByRefsRow) nonHumanPrincipalRiskInputRow {
 	return nonHumanPrincipalRiskInputRow{
 		principalRef:                 row.PrincipalRef,
 		identityID:                   row.IdentityID,

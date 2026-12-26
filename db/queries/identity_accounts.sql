@@ -17,12 +17,7 @@ ON CONFLICT (account_id) DO UPDATE SET
   identity_id = EXCLUDED.identity_id,
   link_reason = EXCLUDED.link_reason,
   confidence = EXCLUDED.confidence,
-  link_state = CASE
-    WHEN lower(trim(EXCLUDED.link_reason)) IN ('manual', 'manual_merge', 'manual_service', 'manual_shared') THEN 'manual_confirmed'
-    WHEN lower(trim(EXCLUDED.link_reason)) IN ('auto_provisional_ambiguous_email', 'auto_provisional_conflicting_anchor') THEN 'needs_review'
-    WHEN lower(trim(EXCLUDED.link_reason)) IN ('auto_provisional_identity', 'seed_orphan') THEN 'provisional'
-    ELSE 'accepted'
-  END,
+  link_state = EXCLUDED.link_state,
   updated_at = EXCLUDED.updated_at
 RETURNING *;
 

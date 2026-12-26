@@ -180,80 +180,26 @@ func (i *OktaIntegration) syncOktaAccountsRecords(ctx context.Context, emitter c
 	return flush(len(users))
 }
 
-func (i *OktaIntegration) syncOktaGroupsRecords(ctx context.Context, emitter capabilities.RecordEmitter, report func(registry.Event)) error {
-	groups, err := i.client.ListGroups(ctx)
-	if err != nil {
-		return fmt.Errorf("okta list groups: %w", err)
-	}
-	report(registry.Event{Source: "okta", Stage: "sync-groups", Current: 0, Total: int64(len(groups)), Message: fmt.Sprintf("syncing %d groups", len(groups))})
-
-	groupBatch := make([]records.StateUpsert, 0, len(groups))
-	for _, group := range groups {
-		id := strings.TrimSpace(group.ID)
-		if id == "" {
-			continue
-		}
-		groupBatch = append(groupBatch, groupStateRecord(i.sourceName, group))
-	}
-	if err := emitStateBatch(ctx, emitter, groupBatch); err != nil {
-		return fmt.Errorf("emit okta groups state: %w", err)
-	}
-
-	workers := max(min(len(groups), i.workers), 1)
-
+func runOktaWorkerPool[T any](ctx context.Context, maxWorkers int, items []T, total int, stage, unit string, report func(registry.Event), process func(context.Context, T) error) error {
+	workers := max(min(total, maxWorkers), 1)
 	jobCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
 	var firstErr error
 	var errOnce sync.Once
 	var wg sync.WaitGroup
-	jobs := make(chan Group, len(groups))
+	jobs := make(chan T, len(items))
 	var done atomic.Int64
 
 	worker := func() {
 		defer wg.Done()
-		for group := range jobs {
+		for item := range jobs {
 			if jobCtx.Err() != nil {
 				return
 			}
-			userExternalIDs, err := i.client.ListGroupUserIDs(jobCtx, group.ID)
-			if err != nil {
+			if err := process(jobCtx, item); err != nil {
 				errOnce.Do(func() {
-					firstErr = fmt.Errorf("okta group %s users: %w", group.ID, err)
-					cancel()
-				})
-				return
-			}
-			groupID := strings.TrimSpace(group.ID)
-			groupName := strings.TrimSpace(group.Name)
-			groupRaw := rawMap(group.RawJSON)
-			now := time.Now().UTC()
-			memberships := make([]records.StateUpsert, 0, len(userExternalIDs))
-			for _, userExternalID := range userExternalIDs {
-				userExternalID = strings.TrimSpace(userExternalID)
-				if userExternalID == "" {
-					continue
-				}
-				memberships = append(memberships, records.StateUpsert{
-					Source:         records.SourceRef{Kind: "okta", Name: i.sourceName},
-					Resource:       records.ResourceEntitlement,
-					Key:            "group_membership:" + userExternalID + ":" + groupID,
-					ProviderID:     userExternalID + ":" + groupID,
-					ObservedAt:     now,
-					DedupeKeyValue: "okta:group_membership:" + userExternalID + ":" + groupID,
-					Payload: records.EntitlementPayload{
-						ExternalID: "group_membership:" + userExternalID + ":" + groupID,
-						Kind:       records.EntitlementKindOktaGroupMembership,
-						Subject:    records.ResourceRef{Resource: records.ResourceIdentity, ExternalID: userExternalID},
-						Target:     records.ResourceRef{Resource: records.ResourceGroup, ExternalID: groupID, DisplayName: groupName},
-						Permission: "member",
-						Raw:        groupRaw,
-					},
-				})
-			}
-			if err := emitStateBatch(jobCtx, emitter, memberships); err != nil {
-				errOnce.Do(func() {
-					firstErr = fmt.Errorf("emit okta group membership for group %s: %w", group.ID, err)
+					firstErr = err
 					cancel()
 				})
 				return
@@ -261,10 +207,10 @@ func (i *OktaIntegration) syncOktaGroupsRecords(ctx context.Context, emitter cap
 			n := done.Add(1)
 			report(registry.Event{
 				Source:  "okta",
-				Stage:   "sync-groups",
+				Stage:   stage,
 				Current: n,
-				Total:   int64(len(groups)),
-				Message: fmt.Sprintf("groups %d/%d", n, len(groups)),
+				Total:   int64(total),
+				Message: fmt.Sprintf("%s %d/%d", unit, n, total),
 			})
 		}
 	}
@@ -273,14 +219,71 @@ func (i *OktaIntegration) syncOktaGroupsRecords(ctx context.Context, emitter cap
 		wg.Add(1)
 		go worker()
 	}
-	for _, group := range groups {
-		if strings.TrimSpace(group.ID) != "" {
-			jobs <- group
-		}
+	for _, item := range items {
+		jobs <- item
 	}
 	close(jobs)
 	wg.Wait()
 	return firstErr
+}
+
+func (i *OktaIntegration) syncOktaGroupsRecords(ctx context.Context, emitter capabilities.RecordEmitter, report func(registry.Event)) error {
+	groups, err := i.client.ListGroups(ctx)
+	if err != nil {
+		return fmt.Errorf("okta list groups: %w", err)
+	}
+	report(registry.Event{Source: "okta", Stage: "sync-groups", Current: 0, Total: int64(len(groups)), Message: fmt.Sprintf("syncing %d groups", len(groups))})
+
+	validGroups := make([]Group, 0, len(groups))
+	groupBatch := make([]records.StateUpsert, 0, len(groups))
+	for _, group := range groups {
+		if strings.TrimSpace(group.ID) == "" {
+			continue
+		}
+		validGroups = append(validGroups, group)
+		groupBatch = append(groupBatch, groupStateRecord(i.sourceName, group))
+	}
+	if err := emitStateBatch(ctx, emitter, groupBatch); err != nil {
+		return fmt.Errorf("emit okta groups state: %w", err)
+	}
+
+	return runOktaWorkerPool(ctx, i.workers, validGroups, len(groups), "sync-groups", "groups", report, func(jobCtx context.Context, group Group) error {
+		userExternalIDs, err := i.client.ListGroupUserIDs(jobCtx, group.ID)
+		if err != nil {
+			return fmt.Errorf("okta group %s users: %w", group.ID, err)
+		}
+		groupID := strings.TrimSpace(group.ID)
+		groupName := strings.TrimSpace(group.Name)
+		groupRaw := rawMap(group.RawJSON)
+		now := time.Now().UTC()
+		memberships := make([]records.StateUpsert, 0, len(userExternalIDs))
+		for _, userExternalID := range userExternalIDs {
+			userExternalID = strings.TrimSpace(userExternalID)
+			if userExternalID == "" {
+				continue
+			}
+			memberships = append(memberships, records.StateUpsert{
+				Source:         records.SourceRef{Kind: "okta", Name: i.sourceName},
+				Resource:       records.ResourceEntitlement,
+				Key:            "group_membership:" + userExternalID + ":" + groupID,
+				ProviderID:     userExternalID + ":" + groupID,
+				ObservedAt:     now,
+				DedupeKeyValue: "okta:group_membership:" + userExternalID + ":" + groupID,
+				Payload: records.EntitlementPayload{
+					ExternalID: "group_membership:" + userExternalID + ":" + groupID,
+					Kind:       records.EntitlementKindOktaGroupMembership,
+					Subject:    records.ResourceRef{Resource: records.ResourceIdentity, ExternalID: userExternalID},
+					Target:     records.ResourceRef{Resource: records.ResourceGroup, ExternalID: groupID, DisplayName: groupName},
+					Permission: "member",
+					Raw:        groupRaw,
+				},
+			})
+		}
+		if err := emitStateBatch(jobCtx, emitter, memberships); err != nil {
+			return fmt.Errorf("emit okta group membership for group %s: %w", group.ID, err)
+		}
+		return nil
+	})
 }
 
 func (i *OktaIntegration) syncOktaAppAssignmentsRecords(ctx context.Context, emitter capabilities.RecordEmitter, report func(registry.Event)) ([]string, error) {
@@ -309,67 +312,25 @@ func (i *OktaIntegration) syncOktaAppAssignmentsRecords(ctx context.Context, emi
 		return appExternalIDs, nil
 	}
 
-	workers := max(min(len(validApps), i.workers), 1)
-
-	jobCtx, cancel := context.WithCancel(ctx)
-	defer cancel()
-
-	var firstErr error
-	var errOnce sync.Once
-	var wg sync.WaitGroup
-	jobs := make(chan App, len(validApps))
-	var done atomic.Int64
-
-	worker := func() {
-		defer wg.Done()
-		for app := range jobs {
-			if jobCtx.Err() != nil {
-				return
-			}
-			assignments, err := i.client.ListApplicationAccounts(jobCtx, app.ID)
-			if err != nil {
-				errOnce.Do(func() {
-					firstErr = fmt.Errorf("okta app %s accounts: %w", app.ID, err)
-					cancel()
-				})
-				return
-			}
-			assignmentBatch := make([]records.StateUpsert, 0, len(assignments))
-			for _, assignment := range assignments {
-				accountID := strings.TrimSpace(assignment.AccountID)
-				if accountID == "" {
-					continue
-				}
-				assignmentBatch = append(assignmentBatch, appUserAssignmentRecord(i.sourceName, app, assignment))
-			}
-			if err := emitStateBatch(jobCtx, emitter, assignmentBatch); err != nil {
-				errOnce.Do(func() {
-					firstErr = fmt.Errorf("emit okta app assignment for app %s: %w", app.ID, err)
-					cancel()
-				})
-				return
-			}
-			n := done.Add(1)
-			report(registry.Event{
-				Source:  "okta",
-				Stage:   "sync-app-assignments",
-				Current: n,
-				Total:   int64(len(validApps)),
-				Message: fmt.Sprintf("apps %d/%d", n, len(validApps)),
-			})
+	err = runOktaWorkerPool(ctx, i.workers, validApps, len(validApps), "sync-app-assignments", "apps", report, func(jobCtx context.Context, app App) error {
+		assignments, err := i.client.ListApplicationAccounts(jobCtx, app.ID)
+		if err != nil {
+			return fmt.Errorf("okta app %s accounts: %w", app.ID, err)
 		}
-	}
-
-	for j := 0; j < workers; j++ {
-		wg.Add(1)
-		go worker()
-	}
-	for _, app := range validApps {
-		jobs <- app
-	}
-	close(jobs)
-	wg.Wait()
-	return appExternalIDs, firstErr
+		assignmentBatch := make([]records.StateUpsert, 0, len(assignments))
+		for _, assignment := range assignments {
+			accountID := strings.TrimSpace(assignment.AccountID)
+			if accountID == "" {
+				continue
+			}
+			assignmentBatch = append(assignmentBatch, appUserAssignmentRecord(i.sourceName, app, assignment))
+		}
+		if err := emitStateBatch(jobCtx, emitter, assignmentBatch); err != nil {
+			return fmt.Errorf("emit okta app assignment for app %s: %w", app.ID, err)
+		}
+		return nil
+	})
+	return appExternalIDs, err
 }
 
 func (i *OktaIntegration) syncOktaAppGroupAssignmentsRecords(ctx context.Context, emitter capabilities.RecordEmitter, report func(registry.Event), appExternalIDs []string) error {
@@ -379,74 +340,36 @@ func (i *OktaIntegration) syncOktaAppGroupAssignmentsRecords(ctx context.Context
 	}
 	report(registry.Event{Source: "okta", Stage: "sync-app-group-assignments", Current: 0, Total: int64(len(appExternalIDs)), Message: fmt.Sprintf("syncing %d apps", len(appExternalIDs))})
 
-	workers := max(min(len(appExternalIDs), i.workers), 1)
-
-	jobCtx, cancel := context.WithCancel(ctx)
-	defer cancel()
-
-	var firstErr error
-	var errOnce sync.Once
-	var wg sync.WaitGroup
-	jobs := make(chan string, len(appExternalIDs))
-	var done atomic.Int64
-
-	worker := func() {
-		defer wg.Done()
-		for appExternalID := range jobs {
-			if jobCtx.Err() != nil {
-				return
-			}
-			assignments, err := i.client.ListApplicationGroupAssignments(jobCtx, appExternalID)
-			if err != nil {
-				errOnce.Do(func() {
-					firstErr = fmt.Errorf("okta app %s group assignments: %w", appExternalID, err)
-					cancel()
-				})
-				return
-			}
-			batch := make([]records.StateUpsert, 0, len(assignments)*2)
-			seenInApp := make(map[string]struct{}, len(assignments))
-			for _, assignment := range assignments {
-				gid := strings.TrimSpace(assignment.Group.ID)
-				if gid == "" {
-					continue
-				}
-				if _, already := seenInApp[gid]; !already {
-					seenInApp[gid] = struct{}{}
-					batch = append(batch, groupStateRecord(i.sourceName, assignment.Group))
-				}
-				batch = append(batch, appGroupAssignmentRecord(i.sourceName, appExternalID, assignment))
-			}
-			if err := emitStateBatch(jobCtx, emitter, batch); err != nil {
-				errOnce.Do(func() {
-					firstErr = fmt.Errorf("emit okta app group assignment for app %s: %w", appExternalID, err)
-					cancel()
-				})
-				return
-			}
-			n := done.Add(1)
-			report(registry.Event{
-				Source:  "okta",
-				Stage:   "sync-app-group-assignments",
-				Current: n,
-				Total:   int64(len(appExternalIDs)),
-				Message: fmt.Sprintf("apps %d/%d", n, len(appExternalIDs)),
-			})
-		}
-	}
-
-	for j := 0; j < workers; j++ {
-		wg.Add(1)
-		go worker()
-	}
+	validIDs := make([]string, 0, len(appExternalIDs))
 	for _, externalID := range appExternalIDs {
-		if strings.TrimSpace(externalID) != "" {
-			jobs <- strings.TrimSpace(externalID)
+		if trimmed := strings.TrimSpace(externalID); trimmed != "" {
+			validIDs = append(validIDs, trimmed)
 		}
 	}
-	close(jobs)
-	wg.Wait()
-	return firstErr
+
+	return runOktaWorkerPool(ctx, i.workers, validIDs, len(appExternalIDs), "sync-app-group-assignments", "apps", report, func(jobCtx context.Context, appExternalID string) error {
+		assignments, err := i.client.ListApplicationGroupAssignments(jobCtx, appExternalID)
+		if err != nil {
+			return fmt.Errorf("okta app %s group assignments: %w", appExternalID, err)
+		}
+		batch := make([]records.StateUpsert, 0, len(assignments)*2)
+		seenInApp := make(map[string]struct{}, len(assignments))
+		for _, assignment := range assignments {
+			gid := strings.TrimSpace(assignment.Group.ID)
+			if gid == "" {
+				continue
+			}
+			if _, already := seenInApp[gid]; !already {
+				seenInApp[gid] = struct{}{}
+				batch = append(batch, groupStateRecord(i.sourceName, assignment.Group))
+			}
+			batch = append(batch, appGroupAssignmentRecord(i.sourceName, appExternalID, assignment))
+		}
+		if err := emitStateBatch(jobCtx, emitter, batch); err != nil {
+			return fmt.Errorf("emit okta app group assignment for app %s: %w", appExternalID, err)
+		}
+		return nil
+	})
 }
 
 func (i *OktaIntegration) syncDiscoveryRecords(ctx context.Context, q *gen.Queries, emitter capabilities.RecordEmitter, report func(registry.Event)) error {

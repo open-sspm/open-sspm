@@ -7,6 +7,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/open-sspm/open-sspm/internal/timing"
 )
 
 type Handler interface {
@@ -82,18 +84,18 @@ func (p *Processor) RunOnce(ctx context.Context) (RunOnceResult, error) {
 	claim := newProcessingClaim(p.store, deliveries, p.cfg.LeaseOwner, p.cfg.LeaseTTL)
 	processCtx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
-	stopHeartbeat := startProcessingLeaseHeartbeat(processCtx, claim, heartbeatInterval(p.cfg.LeaseTTL), func(err error) {
+	stopHeartbeat := timing.StartLeaseHeartbeat(processCtx, timing.LeaseHeartbeatInterval(p.cfg.LeaseTTL, 5*time.Minute), claim.RenewActive, func(err error) {
 		cancel(err)
 	})
 	defer stopHeartbeat()
 
 	var errs []error
 	if batchHandler, ok := p.handler.(BatchHandler); ok && len(deliveries) > 1 {
-		if err := processingContextError(processCtx); err != nil {
+		if err := timing.ContextCauseError(processCtx); err != nil {
 			return out, err
 		}
 		outcomes := batchHandler.ProcessInboxBatch(processCtx, deliveries)
-		if lost := processingContextError(processCtx); lost != nil {
+		if lost := timing.ContextCauseError(processCtx); lost != nil {
 			return out, lost
 		}
 		processedIDs := make([]int64, 0, len(deliveries))
@@ -103,47 +105,15 @@ func (p *Processor) RunOnce(ctx context.Context) (RunOnceResult, error) {
 			if idx < len(outcomes) {
 				outcome = outcomes[idx]
 			}
-			if outcome.Err != nil {
-				deadLettered, markErr := p.retryOrDead(processCtx, claim, delivery, outcome.Err)
-				if markErr != nil {
-					errs = append(errs, errors.Join(outcome.Err, markErr))
-					if errors.Is(markErr, ErrLeaseLost) {
-						cancel(markErr)
-						return out, errors.Join(errs...)
-					}
-				} else if deadLettered {
-					out.Dead++
-				} else {
-					out.Retried++
-				}
-				continue
+			processed, outcomeErr, leaseLost := p.handleDeliveryOutcome(processCtx, claim, delivery, outcome.Result, outcome.Err, &out)
+			if outcomeErr != nil {
+				errs = append(errs, outcomeErr)
 			}
-			switch outcome.Result.normalizedStatus() {
-			case ProcessStatusIgnored:
-				if err := claim.MarkIgnored(processCtx, delivery.ID, outcome.Result.IgnoreReason, outcome.Result.DecodedSummary); err != nil {
-					errs = append(errs, err)
-					if errors.Is(err, ErrLeaseLost) {
-						cancel(err)
-						return out, errors.Join(errs...)
-					}
-					continue
-				}
-				out.Ignored++
-			case ProcessStatusDead:
-				msg := strings.TrimSpace(outcome.Result.LastError)
-				if msg == "" {
-					msg = "delivery rejected by processor"
-				}
-				if err := claim.MarkDead(processCtx, delivery.ID, msg); err != nil {
-					errs = append(errs, err)
-					if errors.Is(err, ErrLeaseLost) {
-						cancel(err)
-						return out, errors.Join(errs...)
-					}
-					continue
-				}
-				out.Dead++
-			default:
+			if leaseLost != nil {
+				cancel(leaseLost)
+				return out, errors.Join(errs...)
+			}
+			if processed {
 				processedIDs = append(processedIDs, delivery.ID)
 				processedSummaries = append(processedSummaries, outcome.Result.DecodedSummary)
 			}
@@ -160,70 +130,82 @@ func (p *Processor) RunOnce(ctx context.Context) (RunOnceResult, error) {
 		}
 		return out, errors.Join(errs...)
 	}
-processLoop:
 	for _, delivery := range deliveries {
-		if err := processingContextError(processCtx); err != nil {
+		if err := timing.ContextCauseError(processCtx); err != nil {
 			errs = append(errs, err)
-			break processLoop
+			break
 		}
 		result, err := p.handler.ProcessInboxDelivery(processCtx, delivery)
-		if lost := processingContextError(processCtx); lost != nil {
+		if lost := timing.ContextCauseError(processCtx); lost != nil {
 			errs = append(errs, lost)
-			break processLoop
+			break
 		}
-		if err != nil {
-			deadLettered, markErr := p.retryOrDead(processCtx, claim, delivery, err)
-			if markErr != nil {
-				errs = append(errs, errors.Join(err, markErr))
-				if errors.Is(markErr, ErrLeaseLost) {
-					cancel(markErr)
-					break processLoop
-				}
-			} else if deadLettered {
-				out.Dead++
-			} else {
-				out.Retried++
+		processed, outcomeErr, leaseLost := p.handleDeliveryOutcome(processCtx, claim, delivery, result, err, &out)
+		if outcomeErr != nil {
+			errs = append(errs, outcomeErr)
+		}
+		if leaseLost != nil {
+			cancel(leaseLost)
+			break
+		}
+		if !processed {
+			continue
+		}
+		if err := claim.MarkProcessed(processCtx, delivery.ID, result.DecodedSummary); err != nil {
+			errs = append(errs, err)
+			if errors.Is(err, ErrLeaseLost) {
+				cancel(err)
+				break
 			}
 			continue
 		}
-		switch result.normalizedStatus() {
-		case ProcessStatusIgnored:
-			if err := claim.MarkIgnored(processCtx, delivery.ID, result.IgnoreReason, result.DecodedSummary); err != nil {
-				errs = append(errs, err)
-				if errors.Is(err, ErrLeaseLost) {
-					cancel(err)
-					break processLoop
-				}
-				continue
-			}
-			out.Ignored++
-		case ProcessStatusDead:
-			msg := strings.TrimSpace(result.LastError)
-			if msg == "" {
-				msg = "delivery rejected by processor"
-			}
-			if err := claim.MarkDead(processCtx, delivery.ID, msg); err != nil {
-				errs = append(errs, err)
-				if errors.Is(err, ErrLeaseLost) {
-					cancel(err)
-					break processLoop
-				}
-				continue
-			}
-			out.Dead++
-		default:
-			if err := claim.MarkProcessed(processCtx, delivery.ID, result.DecodedSummary); err != nil {
-				errs = append(errs, err)
-				if errors.Is(err, ErrLeaseLost) {
-					cancel(err)
-					break processLoop
-				}
-				continue
-			}
-			out.Processed++
-		}
+		out.Processed++
 	}
 	return out, errors.Join(errs...)
+}
+
+func (p *Processor) handleDeliveryOutcome(ctx context.Context, claim *processingClaim, delivery Delivery, result ProcessResult, err error, out *RunOnceResult) (processed bool, outcomeErr error, leaseLost error) {
+	if err != nil {
+		deadLettered, markErr := p.retryOrDead(ctx, claim, delivery, err)
+		if markErr != nil {
+			if errors.Is(markErr, ErrLeaseLost) {
+				return false, errors.Join(err, markErr), markErr
+			}
+			return false, errors.Join(err, markErr), nil
+		}
+		if deadLettered {
+			out.Dead++
+		} else {
+			out.Retried++
+		}
+		return false, nil, nil
+	}
+	switch result.normalizedStatus() {
+	case ProcessStatusIgnored:
+		if err := claim.MarkIgnored(ctx, delivery.ID, result.IgnoreReason, result.DecodedSummary); err != nil {
+			if errors.Is(err, ErrLeaseLost) {
+				return false, err, err
+			}
+			return false, err, nil
+		}
+		out.Ignored++
+		return false, nil, nil
+	case ProcessStatusDead:
+		msg := strings.TrimSpace(result.LastError)
+		if msg == "" {
+			msg = "delivery rejected by processor"
+		}
+		if err := claim.MarkDead(ctx, delivery.ID, msg); err != nil {
+			if errors.Is(err, ErrLeaseLost) {
+				return false, err, err
+			}
+			return false, err, nil
+		}
+		out.Dead++
+		return false, nil, nil
+	default:
+		return true, nil, nil
+	}
 }
 
 func (p *Processor) retryOrDead(ctx context.Context, claim *processingClaim, delivery Delivery, cause error) (bool, error) {
@@ -235,7 +217,7 @@ func (p *Processor) retryOrDead(ctx context.Context, claim *processingClaim, del
 	if maxAttempts > 0 && delivery.AttemptCount >= maxAttempts {
 		return true, claim.MarkDead(ctx, delivery.ID, msg)
 	}
-	return false, claim.MarkRetry(ctx, delivery.ID, time.Now().Add(p.retryDelay(delivery.AttemptCount)), msg)
+	return false, claim.MarkRetry(ctx, delivery.ID, time.Now().Add(timing.ExponentialBackoff(int(delivery.AttemptCount), p.cfg.RetryDelay, p.cfg.MaxRetryDelay)), msg)
 }
 
 func (p *Processor) maxAttempts(delivery Delivery) int32 {
@@ -243,17 +225,6 @@ func (p *Processor) maxAttempts(delivery Delivery) int32 {
 		return p.cfg.MaxAttempts
 	}
 	return delivery.MaxAttempts
-}
-
-func (p *Processor) retryDelay(attempt int32) time.Duration {
-	delay := p.cfg.RetryDelay
-	for i := int32(1); i < attempt; i++ {
-		delay *= 2
-		if delay >= p.cfg.MaxRetryDelay {
-			return p.cfg.MaxRetryDelay
-		}
-	}
-	return delay
 }
 
 func (r ProcessResult) normalizedStatus() ProcessStatus {
@@ -381,65 +352,4 @@ func (c *processingClaim) activeIDsLocked() []int64 {
 		ids = append(ids, id)
 	}
 	return ids
-}
-
-func startProcessingLeaseHeartbeat(ctx context.Context, claim *processingClaim, interval time.Duration, onLost func(error)) func() {
-	if claim == nil || interval <= 0 {
-		return func() {}
-	}
-	hbCtx, cancel := context.WithCancel(ctx)
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		ticker := time.NewTicker(interval)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-hbCtx.Done():
-				return
-			case <-ticker.C:
-			}
-			timeout := max(interval, time.Second)
-			renewCtx, renewCancel := context.WithTimeout(hbCtx, timeout)
-			err := claim.RenewActive(renewCtx)
-			renewCancel()
-			if hbCtx.Err() != nil {
-				return
-			}
-			if err != nil {
-				if onLost != nil {
-					onLost(err)
-				}
-				return
-			}
-		}
-	}()
-	return func() {
-		cancel()
-		<-done
-	}
-}
-
-func heartbeatInterval(leaseTTL time.Duration) time.Duration {
-	if leaseTTL <= 0 {
-		leaseTTL = 5 * time.Minute
-	}
-	interval := leaseTTL / 2
-	if interval <= 0 {
-		interval = time.Second
-	}
-	if interval > time.Minute {
-		return time.Minute
-	}
-	return interval
-}
-
-func processingContextError(ctx context.Context) error {
-	if err := ctx.Err(); err == nil {
-		return nil
-	}
-	if cause := context.Cause(ctx); cause != nil && !errors.Is(cause, context.Canceled) {
-		return cause
-	}
-	return ctx.Err()
 }

@@ -7,18 +7,12 @@ import (
 )
 
 func entraUserAccountKind(user User) string {
-	signal := registry.ClassifyKindFromSignals(
+	return registry.ClassifyHumanOrNonHumanFromSignals(
 		stringValue(user.GetDisplayName()),
 		stringValue(user.GetMail()),
 		stringValue(user.GetUserPrincipalName()),
 		stringValue(user.GetUserType()),
 	)
-	switch signal {
-	case registry.AccountKindBot, registry.AccountKindService:
-		return signal
-	default:
-		return registry.AccountKindHuman
-	}
 }
 
 func entraServicePrincipalExternalID(id string) string {

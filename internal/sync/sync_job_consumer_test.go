@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/open-sspm/open-sspm/internal/connectors/registry"
+	"github.com/open-sspm/open-sspm/internal/db"
 )
 
 type capturingRunner struct {
@@ -236,7 +237,7 @@ func TestSyncJobConsumer_ProcessJob(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			jobID := pgUUID(uuid.New())
+			jobID := db.UUIDFromGoogle(uuid.New())
 			running := tc.runningJob
 			running.ID = jobID
 			store := &consumerStoreStub{
@@ -317,7 +318,7 @@ func TestSyncJobConsumer_ProcessJobLeavesCanceledJobRecoverable(t *testing.T) {
 
 	store := &consumerStoreStub{
 		runningJob: syncJobRecord{
-			ID:          pgUUID(uuid.New()),
+			ID:          db.UUIDFromGoogle(uuid.New()),
 			Lane:        syncJobLaneFull,
 			TriggerKind: syncJobTriggerKindManual,
 		},
@@ -332,7 +333,7 @@ func TestSyncJobConsumer_ProcessJobLeavesCanceledJobRecoverable(t *testing.T) {
 		LeaseTTL:          time.Minute,
 		ClaimedBy:         "claimant",
 	})
-	job := syncJobRecord{ID: pgUUID(uuid.New()), Lane: syncJobLaneFull}
+	job := syncJobRecord{ID: db.UUIDFromGoogle(uuid.New()), Lane: syncJobLaneFull}
 
 	done := make(chan error, 1)
 	go func() {
@@ -368,7 +369,7 @@ func TestSyncJobConsumer_HeartbeatRenewalCancelsWithParent(t *testing.T) {
 		ClaimedBy:         "claimant",
 	})
 	lostCh := make(chan error, 1)
-	stopHeartbeat := consumer.startHeartbeat(ctx, syncJobRecord{ID: pgUUID(uuid.New())}, func(err error) {
+	stopHeartbeat := consumer.startHeartbeat(ctx, syncJobRecord{ID: db.UUIDFromGoogle(uuid.New())}, func(err error) {
 		lostCh <- err
 	})
 	defer stopHeartbeat()

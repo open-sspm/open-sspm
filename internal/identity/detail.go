@@ -1,7 +1,6 @@
 package identity
 
 import (
-	"encoding/json"
 	"net/url"
 	"slices"
 	"sort"
@@ -407,7 +406,7 @@ func IsPrivilegedEntitlement(permission string, rawJSON []byte) bool {
 	if hasPrivilegedRoleText(permission) {
 		return true
 	}
-	raw := decodeRawJSONObject(rawJSON)
+	raw := rawJSONMap(rawJSON)
 	rawLabel := firstJSONText(raw,
 		"role_name",
 		"roleName",
@@ -487,17 +486,6 @@ func hasAnyToken(tokens []string, wants ...string) bool {
 		}
 	}
 	return false
-}
-
-func decodeRawJSONObject(raw []byte) map[string]any {
-	if len(raw) == 0 {
-		return nil
-	}
-	var out map[string]any
-	if err := json.Unmarshal(raw, &out); err != nil {
-		return nil
-	}
-	return out
 }
 
 func firstJSONText(raw map[string]any, keys ...string) string {

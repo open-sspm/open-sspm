@@ -9,7 +9,6 @@ import (
 	"github.com/open-sspm/open-sspm/internal/config"
 	"github.com/open-sspm/open-sspm/internal/connectors/registry"
 	"github.com/open-sspm/open-sspm/internal/metrics"
-	"github.com/open-sspm/open-sspm/internal/readmodels"
 	"github.com/open-sspm/open-sspm/internal/sync"
 )
 
@@ -141,36 +140,16 @@ func (l syncWorkerLane) Start(ctx context.Context, host *workerHostRun, deps *ru
 		}
 	}
 
-	locks, err := sync.NewLockManager(deps.pool, sync.LockManagerConfig{
-		Mode:              cfg.SyncLockMode,
-		InstanceID:        cfg.SyncLockInstanceID,
-		TTL:               cfg.SyncLockTTL,
-		HeartbeatInterval: cfg.SyncLockHeartbeatInterval,
-		HeartbeatTimeout:  cfg.SyncLockHeartbeatTimeout,
-	})
+	locks, err := newSyncLockManager(deps.pool, cfg, cfg.SyncLockMode)
 	if err != nil {
 		return err
 	}
-	consumerLocks, err := sync.NewLockManager(deps.pool, sync.LockManagerConfig{
-		Mode:              sync.LockModeLease,
-		InstanceID:        cfg.SyncLockInstanceID,
-		TTL:               cfg.SyncLockTTL,
-		HeartbeatInterval: cfg.SyncLockHeartbeatInterval,
-		HeartbeatTimeout:  cfg.SyncLockHeartbeatTimeout,
-	})
+	consumerLocks, err := newSyncLockManager(deps.pool, cfg, sync.LockModeLease)
 	if err != nil {
 		return err
 	}
 
-	dbRunner := sync.NewDBRunner(deps.pool, reg)
-	dbRunner.SetReporter(&sync.LogReporter{})
-	dbRunner.SetLockManager(locks)
-	dbRunner.SetRunMode(l.mode)
-	dbRunner.SetGlobalEvalMode(cfg.GlobalEvalMode)
-	dbRunner.SetReadModelConfig(readmodels.RefreshConfigFromConfig(cfg))
-	if l.enableDiscoveryMetrics {
-		dbRunner.EnableDiscoveryMetricsRefresh()
-	}
+	dbRunner := newConfiguredDBRunner(deps.pool, reg, locks, cfg, l.mode, true, l.enableDiscoveryMetrics)
 
 	interval := l.interval(cfg)
 	backoffMax := cfg.SyncFailureBackoffMax

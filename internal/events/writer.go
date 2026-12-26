@@ -3,7 +3,6 @@ package events
 import (
 	"context"
 	"crypto/sha256"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/netip"
@@ -14,6 +13,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/open-sspm/open-sspm/internal/db"
 	"github.com/open-sspm/open-sspm/internal/db/gen"
 	"github.com/open-sspm/open-sspm/internal/records"
 )
@@ -103,7 +103,7 @@ func (w *Writer) writeEventsChunk(ctx context.Context, chunk []records.EventReco
 		sourceNames[i] = norm.SourceName()
 		dedupeKeys[i] = norm.DedupeKeyValue
 		receivedAts[i] = pgTimestamptz(norm.ReceivedAt)
-		pgEventIDs[i] = pgUUID(id)
+		pgEventIDs[i] = db.UUIDFromGoogle(id)
 	}
 
 	tx, err := w.db.Begin(ctx)
@@ -140,7 +140,7 @@ func (w *Writer) writeEventsChunk(ctx context.Context, chunk []records.EventReco
 		}
 		results[idx] = WriteResult{
 			EventID:    uuidFromPG(row.EventID),
-			ReceivedAt: timeFromPG(row.EventReceivedAt),
+			ReceivedAt: db.TimeFromPG(row.EventReceivedAt),
 			Inserted:   row.Inserted,
 		}
 		if row.Inserted {
@@ -241,14 +241,14 @@ func (w *Writer) writeEventsChunk(ctx context.Context, chunk []records.EventReco
 			evParams.TargetKinds = append(evParams.TargetKinds, primaryTarget.Kind)
 			evParams.TargetIds = append(evParams.TargetIds, primaryTarget.ID)
 			evParams.TargetNames = append(evParams.TargetNames, primaryTarget.Name)
-			evParams.TargetRefs = append(evParams.TargetRefs, mustJSON(primaryTarget))
+			evParams.TargetRefs = append(evParams.TargetRefs, db.MustJSON(primaryTarget))
 			evParams.Outcomes = append(evParams.Outcomes, string(rec.Outcome))
 			evParams.IpTexts = append(evParams.IpTexts, ipText)
 			evParams.UserAgents = append(evParams.UserAgents, strings.TrimSpace(rec.Client.UserAgent))
 			evParams.IdentityIds = append(evParams.IdentityIds, identIDVal)
 			evParams.SaasAppIds = append(evParams.SaasAppIds, appIDVal)
-			evParams.Envelopes = append(evParams.Envelopes, mustJSON(rec.Envelope))
-			evParams.Raws = append(evParams.Raws, mustJSON(rec.Raw))
+			evParams.Envelopes = append(evParams.Envelopes, db.MustJSON(rec.Envelope))
+			evParams.Raws = append(evParams.Raws, db.MustJSON(rec.Raw))
 			evParams.TraceIds = append(evParams.TraceIds, rec.TraceID)
 
 			evalParams.EventReceivedAts = append(evalParams.EventReceivedAts, recvAt)
@@ -276,7 +276,7 @@ func (w *Writer) writeEventsChunk(ctx context.Context, chunk []records.EventReco
 				targetParams.TargetEmails = append(targetParams.TargetEmails, target.Email)
 				targetParams.IdentityIds = append(targetParams.IdentityIds, tIdentID)
 				targetParams.SaasAppIds = append(targetParams.SaasAppIds, tAppID)
-				targetParams.Envelopes = append(targetParams.Envelopes, mustJSON(target.Envelope))
+				targetParams.Envelopes = append(targetParams.Envelopes, db.MustJSON(target.Envelope))
 			}
 		}
 
@@ -325,12 +325,12 @@ func (w *Writer) WriteEvent(ctx context.Context, record records.EventRecord, opt
 	q := gen.New(tx)
 	dedupe, err := q.InsertEventDedupeKey(ctx, gen.InsertEventDedupeKeyParams{
 		SourceKind:      normalized.SourceKind(),
-		SourceID:        pgInt8Ptr(normalized.Source.ID),
+		SourceID:        db.Int8FromPtr(normalized.Source.ID),
 		SourceName:      normalized.SourceName(),
 		DedupeHash:      dedupeHash,
 		DedupeKey:       normalized.DedupeKeyValue,
 		EventReceivedAt: pgTimestamptz(normalized.ReceivedAt),
-		EventID:         pgUUID(eventID),
+		EventID:         db.UUIDFromGoogle(eventID),
 	})
 	if err != nil {
 		return WriteResult{}, fmt.Errorf("insert event dedupe key: %w", err)
@@ -339,7 +339,7 @@ func (w *Writer) WriteEvent(ctx context.Context, record records.EventRecord, opt
 		if err := tx.Commit(ctx); err != nil {
 			return WriteResult{}, fmt.Errorf("commit duplicate event write: %w", err)
 		}
-		return WriteResult{EventID: uuidFromPG(dedupe.EventID), ReceivedAt: timeFromPG(dedupe.EventReceivedAt), Inserted: false}, nil
+		return WriteResult{EventID: uuidFromPG(dedupe.EventID), ReceivedAt: db.TimeFromPG(dedupe.EventReceivedAt), Inserted: false}, nil
 	}
 
 	if err := q.InsertEvent(ctx, insertEventParams(eventID, dedupeHash, normalized, opts)); err != nil {
@@ -350,9 +350,9 @@ func (w *Writer) WriteEvent(ctx context.Context, record records.EventRecord, opt
 			return WriteResult{}, fmt.Errorf("insert event target %d: %w", idx, err)
 		}
 	}
-	if err := q.EnqueueEventEvaluation(ctx, gen.EnqueueEventEvaluationParams{
-		EventReceivedAt: pgTimestamptz(normalized.ReceivedAt),
-		EventID:         pgUUID(eventID),
+	if err := q.EnqueueEventEvaluationsBulk(ctx, gen.EnqueueEventEvaluationsBulkParams{
+		EventReceivedAts: []pgtype.Timestamptz{pgTimestamptz(normalized.ReceivedAt)},
+		EventIds:         []pgtype.UUID{db.UUIDFromGoogle(eventID)},
 	}); err != nil {
 		return WriteResult{}, fmt.Errorf("enqueue event evaluation: %w", err)
 	}
@@ -442,13 +442,13 @@ func insertEventParams(eventID uuid.UUID, dedupeHash []byte, record normalizedEv
 		primaryTarget = *record.PrimaryTarget
 	}
 	return gen.InsertEventParams{
-		ID:               pgUUID(eventID),
+		ID:               db.UUIDFromGoogle(eventID),
 		ReceivedAt:       pgTimestamptz(record.ReceivedAt),
 		OccurredAt:       pgTimestamptz(record.OccurredAt),
 		ObservedAt:       pgOptionalTimestamptz(record.ObservedAt),
-		IngestID:         pgInt8Ptr(opts.IngestID),
+		IngestID:         db.Int8FromPtr(opts.IngestID),
 		SourceKind:       record.SourceKind(),
-		SourceID:         pgInt8Ptr(record.Source.ID),
+		SourceID:         db.Int8FromPtr(record.Source.ID),
 		SourceName:       record.SourceName(),
 		Channel:          record.Channel,
 		ProviderEventID:  record.ProviderEventID,
@@ -465,14 +465,14 @@ func insertEventParams(eventID uuid.UUID, dedupeHash []byte, record normalizedEv
 		TargetKind:       primaryTarget.Kind,
 		TargetID:         primaryTarget.ID,
 		TargetName:       primaryTarget.Name,
-		TargetRef:        mustJSON(primaryTarget),
+		TargetRef:        db.MustJSON(primaryTarget),
 		Outcome:          string(record.Outcome),
 		Ip:               optionalAddr(record.Client.IP),
 		UserAgent:        strings.TrimSpace(record.Client.UserAgent),
-		IdentityID:       pgInt8Ptr(record.IdentityID),
-		SaasAppID:        pgInt8Ptr(record.SaaSAppID),
-		Envelope:         mustJSON(record.Envelope),
-		Raw:              mustJSON(record.Raw),
+		IdentityID:       db.Int8FromPtr(record.IdentityID),
+		SaasAppID:        db.Int8FromPtr(record.SaaSAppID),
+		Envelope:         db.MustJSON(record.Envelope),
+		Raw:              db.MustJSON(record.Raw),
 		TraceID:          record.TraceID,
 	}
 }
@@ -484,16 +484,16 @@ func insertTargetParams(eventID uuid.UUID, receivedAt time.Time, idx int, target
 	}
 	return gen.InsertEventTargetParams{
 		EventReceivedAt: pgTimestamptz(receivedAt),
-		EventID:         pgUUID(eventID),
+		EventID:         db.UUIDFromGoogle(eventID),
 		Ordinal:         int32(idx),
 		Role:            role,
 		TargetKind:      target.Kind,
 		TargetID:        target.ID,
 		TargetName:      target.Name,
 		TargetEmail:     target.Email,
-		IdentityID:      pgInt8Ptr(target.IdentityID),
-		SaasAppID:       pgInt8Ptr(target.SaaSAppID),
-		Envelope:        mustJSON(target.Envelope),
+		IdentityID:      db.Int8FromPtr(target.IdentityID),
+		SaasAppID:       db.Int8FromPtr(target.SaaSAppID),
+		Envelope:        db.MustJSON(target.Envelope),
 	}
 }
 
@@ -519,17 +519,6 @@ func EventDedupeHash(source records.SourceRef, dedupeKey string) []byte {
 	return sum[:]
 }
 
-func mustJSON(value any) []byte {
-	if value == nil {
-		return []byte("{}")
-	}
-	b, err := json.Marshal(value)
-	if err != nil {
-		return []byte("{}")
-	}
-	return b
-}
-
 func optionalAddr(value string) *netip.Addr {
 	value = strings.TrimSpace(value)
 	if value == "" {
@@ -540,10 +529,6 @@ func optionalAddr(value string) *netip.Addr {
 		return nil
 	}
 	return &addr
-}
-
-func pgUUID(id uuid.UUID) pgtype.UUID {
-	return pgtype.UUID{Bytes: [16]byte(id), Valid: true}
 }
 
 func uuidFromPG(id pgtype.UUID) uuid.UUID {
@@ -557,23 +542,9 @@ func pgTimestamptz(t time.Time) pgtype.Timestamptz {
 	return pgtype.Timestamptz{Time: t.UTC(), Valid: true}
 }
 
-func timeFromPG(t pgtype.Timestamptz) time.Time {
-	if !t.Valid {
-		return time.Time{}
-	}
-	return t.Time.UTC()
-}
-
 func pgOptionalTimestamptz(t time.Time) pgtype.Timestamptz {
 	if t.IsZero() {
 		return pgtype.Timestamptz{}
 	}
 	return pgTimestamptz(t)
-}
-
-func pgInt8Ptr(value *int64) pgtype.Int8 {
-	if value == nil {
-		return pgtype.Int8{}
-	}
-	return pgtype.Int8{Int64: *value, Valid: true}
 }

@@ -533,16 +533,17 @@ func (p *OktaStateProjector) upsertApplication(ctx context.Context, record recor
 }
 
 func (p *OktaStateProjector) upsertEntitlement(ctx context.Context, record records.StateUpsert, payload records.EntitlementPayload) error {
-	switch strings.TrimSpace(payload.Kind) {
-	case records.EntitlementKindOktaGroupMembership:
-		return p.upsertGroupMembership(ctx, record.SourceName(), payload)
-	case records.EntitlementKindOktaAppUserAssignment:
-		return p.upsertAppUserAssignment(ctx, record.SourceName(), payload)
-	case records.EntitlementKindOktaAppGroupAssignment:
-		return p.upsertAppGroupAssignment(ctx, record.SourceName(), payload)
-	default:
-		return fmt.Errorf("unsupported okta entitlement kind %q", payload.Kind)
+	row, err := entitlementRowFromPayload(payload)
+	if err != nil {
+		return err
 	}
+	_, err = registry.WriteEntitlementRows(ctx, p.q, registry.WriteEntitlementRowsParams{
+		SourceKind: "okta",
+		SourceName: record.SourceName(),
+		RunID:      p.runID,
+		Rows:       []registry.EntitlementRow{row},
+	})
+	return err
 }
 
 func (p *OktaStateProjector) upsertDiscoveryEvidence(ctx context.Context, record records.StateUpsert, payload records.DiscoveryEvidencePayload) error {
@@ -553,32 +554,9 @@ func (p *OktaStateProjector) upsertDiscoveryEvidence(ctx context.Context, record
 	}
 	switch strings.TrimSpace(payload.Kind) {
 	case records.DiscoveryEvidenceKindSource:
-		params.Sources = []discovery.SourceRow{{
-			CanonicalKey:     strings.TrimSpace(payload.CanonicalKey),
-			SourceAppID:      strings.TrimSpace(payload.SourceAppID),
-			SourceAppName:    strings.TrimSpace(payload.SourceAppName),
-			SourceAppDomain:  strings.TrimSpace(payload.SourceAppDomain),
-			SourceVendorName: strings.TrimSpace(payload.SourceVendorName),
-			SourceCategory:   strings.TrimSpace(payload.SourceCategory),
-			SeenAt:           observedAt(record.ObservedAt, payload.ObservedAt),
-		}}
+		params.Sources = []discovery.SourceRow{discoverySourceRow(record, payload)}
 	case records.DiscoveryEvidenceKindEvent:
-		params.Events = []discovery.EventRow{{
-			CanonicalKey:     strings.TrimSpace(payload.CanonicalKey),
-			SignalKind:       strings.TrimSpace(payload.SignalKind),
-			EventExternalID:  strings.TrimSpace(payload.EventExternalID),
-			SourceAppID:      strings.TrimSpace(payload.SourceAppID),
-			SourceAppName:    strings.TrimSpace(payload.SourceAppName),
-			SourceAppDomain:  strings.TrimSpace(payload.SourceAppDomain),
-			SourceVendorName: strings.TrimSpace(payload.SourceVendorName),
-			SourceCategory:   strings.TrimSpace(payload.SourceCategory),
-			ActorExternalID:  strings.TrimSpace(payload.ActorExternalID),
-			ActorEmail:       strings.TrimSpace(payload.ActorEmail),
-			ActorDisplayName: strings.TrimSpace(payload.ActorDisplayName),
-			ObservedAt:       observedAt(record.ObservedAt, payload.ObservedAt),
-			Scopes:           payload.Scopes,
-			RawJSON:          payloadRaw(payload.ToEnvelope()),
-		}}
+		params.Events = []discovery.EventRow{discoveryEventRow(record, payload)}
 	default:
 		return fmt.Errorf("unsupported okta discovery evidence kind %q", payload.Kind)
 	}
@@ -593,58 +571,6 @@ func observedAt(fallback, preferred time.Time) time.Time {
 		return fallback.UTC()
 	}
 	return time.Now().UTC()
-}
-
-func (p *OktaStateProjector) upsertGroupMembership(ctx context.Context, sourceName string, payload records.EntitlementPayload) error {
-	permission := strings.TrimSpace(payload.Permission)
-	if permission == "" {
-		permission = "member"
-	}
-	_, err := registry.WriteEntitlementRows(ctx, p.q, registry.WriteEntitlementRowsParams{
-		SourceKind: "okta",
-		SourceName: sourceName,
-		RunID:      p.runID,
-		Rows: []registry.EntitlementRow{{
-			AccountExternalID: strings.TrimSpace(payload.Subject.ExternalID),
-			Kind:              "group_membership",
-			Resource:          oktaGroupAccountExternalID(payload.Target.ExternalID),
-			Permission:        permission,
-			RawJSON:           jsonBytes(payload.ToEnvelope()),
-		}},
-	})
-	return err
-}
-
-func (p *OktaStateProjector) upsertAppUserAssignment(ctx context.Context, sourceName string, payload records.EntitlementPayload) error {
-	_, err := registry.WriteEntitlementRows(ctx, p.q, registry.WriteEntitlementRowsParams{
-		SourceKind: "okta",
-		SourceName: sourceName,
-		RunID:      p.runID,
-		Rows: []registry.EntitlementRow{{
-			AccountExternalID: strings.TrimSpace(payload.Subject.ExternalID),
-			Kind:              "application_assignment",
-			Resource:          strings.TrimSpace(payload.Target.ExternalID),
-			Permission:        strings.TrimSpace(payload.Scope),
-			RawJSON:           jsonBytes(payload.ToEnvelope()),
-		}},
-	})
-	return err
-}
-
-func (p *OktaStateProjector) upsertAppGroupAssignment(ctx context.Context, sourceName string, payload records.EntitlementPayload) error {
-	_, err := registry.WriteEntitlementRows(ctx, p.q, registry.WriteEntitlementRowsParams{
-		SourceKind: "okta",
-		SourceName: sourceName,
-		RunID:      p.runID,
-		Rows: []registry.EntitlementRow{{
-			AccountExternalID: oktaGroupAccountExternalID(payload.Subject.ExternalID),
-			Kind:              "application_assignment",
-			Resource:          strings.TrimSpace(payload.Target.ExternalID),
-			Permission:        strconv.Itoa(payload.Priority),
-			RawJSON:           jsonBytes(payload.ToEnvelope()),
-		}},
-	})
-	return err
 }
 
 func (p *OktaStateProjector) upsertAccount(ctx context.Context, sourceName string, row registry.SourceAccountRow) error {

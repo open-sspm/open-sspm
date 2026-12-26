@@ -66,25 +66,6 @@ ON CONFLICT (source_kind, source_name, asset_kind, external_id) DO UPDATE SET
   seen_at = EXCLUDED.seen_at,
   updated_at = now();
 
--- name: CountAppAssetsBySourceAndQueryAndKind :one
-SELECT count(*)
-FROM app_assets aa
-WHERE
-  aa.source_kind = sqlc.arg(source_kind)::text
-  AND aa.source_name = sqlc.arg(source_name)::text
-  AND aa.expired_at IS NULL
-  AND aa.last_observed_run_id IS NOT NULL
-  AND (
-    sqlc.arg(asset_kind)::text = ''
-    OR aa.asset_kind = sqlc.arg(asset_kind)::text
-  )
-  AND (
-    sqlc.arg(query)::text = ''
-    OR aa.display_name ILIKE ('%' || sqlc.arg(query)::text || '%')
-    OR aa.external_id ILIKE ('%' || sqlc.arg(query)::text || '%')
-    OR aa.parent_external_id ILIKE ('%' || sqlc.arg(query)::text || '%')
-  );
-
 -- name: CountAppAssetsBySourcesAndQueryAndKind :one
 WITH configured_sources AS (
   SELECT
@@ -111,30 +92,6 @@ WHERE
     OR aa.external_id ILIKE ('%' || sqlc.arg(query)::text || '%')
     OR aa.parent_external_id ILIKE ('%' || sqlc.arg(query)::text || '%')
   );
-
--- name: ListAppAssetsPageBySourceAndQueryAndKind :many
-SELECT aa.*
-FROM app_assets aa
-WHERE
-  aa.source_kind = sqlc.arg(source_kind)::text
-  AND aa.source_name = sqlc.arg(source_name)::text
-  AND aa.expired_at IS NULL
-  AND aa.last_observed_run_id IS NOT NULL
-  AND (
-    sqlc.arg(asset_kind)::text = ''
-    OR aa.asset_kind = sqlc.arg(asset_kind)::text
-  )
-  AND (
-    sqlc.arg(query)::text = ''
-    OR aa.display_name ILIKE ('%' || sqlc.arg(query)::text || '%')
-    OR aa.external_id ILIKE ('%' || sqlc.arg(query)::text || '%')
-    OR aa.parent_external_id ILIKE ('%' || sqlc.arg(query)::text || '%')
-  )
-ORDER BY
-  lower(COALESCE(NULLIF(trim(aa.display_name), ''), aa.external_id)) ASC,
-  aa.id ASC
-LIMIT sqlc.arg(page_limit)::int
-OFFSET sqlc.arg(page_offset)::int;
 
 -- name: ListAppAssetsPageBySourcesAndQueryAndKind :many
 WITH configured_sources AS (

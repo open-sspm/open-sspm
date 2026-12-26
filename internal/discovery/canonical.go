@@ -220,38 +220,7 @@ func normalizeGUIDLike(raw string) string {
 }
 
 func normalizeKeyName(raw string) string {
-	raw = strings.TrimSpace(raw)
-	if raw == "" {
-		return ""
-	}
-	for i := 0; i < len(raw); i++ {
-		if raw[i] >= 0x80 {
-			raw = strings.ToLower(raw)
-			break
-		}
-	}
-	var b strings.Builder
-	b.Grow(min(len(raw), 64))
-	needDash := false
-	for i := 0; i < len(raw) && b.Len() < 64; i++ {
-		c := raw[i]
-		if c >= 'A' && c <= 'Z' {
-			c += 'a' - 'A'
-		}
-		if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') {
-			if needDash && b.Len() > 0 {
-				b.WriteByte('-')
-				if b.Len() >= 64 {
-					break
-				}
-			}
-			b.WriteByte(c)
-			needDash = false
-		} else if b.Len() > 0 {
-			needDash = true
-		}
-	}
-	return b.String()
+	return tokenizeASCII('-', 64, raw)
 }
 
 func inferAppCategory(input CanonicalInput, domain, vendorName string) string {
@@ -275,40 +244,16 @@ func inferAppCategory(input CanonicalInput, domain, vendorName string) string {
 }
 
 func normalizeAppCategory(raw string) string {
-	raw = strings.TrimSpace(raw)
-	if raw == "" {
-		return ""
-	}
-	for i := 0; i < len(raw); i++ {
-		if raw[i] >= 0x80 {
-			raw = strings.ToLower(raw)
-			break
-		}
-	}
-	var b strings.Builder
-	b.Grow(len(raw))
-	needUnderscore := false
-	for i := 0; i < len(raw); i++ {
-		c := raw[i]
-		if c >= 'A' && c <= 'Z' {
-			c += 'a' - 'A'
-		}
-		if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') {
-			if needUnderscore && b.Len() > 0 {
-				b.WriteByte('_')
-			}
-			b.WriteByte(c)
-			needUnderscore = false
-		} else if b.Len() > 0 {
-			needUnderscore = true
-		}
-	}
-	return b.String()
+	return tokenizeASCII('_', 0, raw)
 }
 
 func categoryMatchText(parts ...string) string {
+	return tokenizeASCII(' ', 0, parts...)
+}
+
+func tokenizeASCII(sep byte, maxLen int, parts ...string) string {
 	var b strings.Builder
-	needSpace := false
+	needSep := false
 	for _, part := range parts {
 		part = strings.TrimSpace(part)
 		if part == "" {
@@ -320,23 +265,26 @@ func categoryMatchText(parts ...string) string {
 				break
 			}
 		}
-		for i := 0; i < len(part); i++ {
+		for i := 0; i < len(part) && (maxLen <= 0 || b.Len() < maxLen); i++ {
 			c := part[i]
 			if c >= 'A' && c <= 'Z' {
 				c += 'a' - 'A'
 			}
 			if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') {
-				if needSpace && b.Len() > 0 {
-					b.WriteByte(' ')
+				if needSep && b.Len() > 0 {
+					b.WriteByte(sep)
+					if maxLen > 0 && b.Len() >= maxLen {
+						break
+					}
 				}
 				b.WriteByte(c)
-				needSpace = false
+				needSep = false
 			} else if b.Len() > 0 {
-				needSpace = true
+				needSep = true
 			}
 		}
 		if b.Len() > 0 {
-			needSpace = true
+			needSep = true
 		}
 	}
 	return b.String()

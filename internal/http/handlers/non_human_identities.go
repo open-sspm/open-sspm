@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/labstack/echo/v5"
+	"github.com/open-sspm/open-sspm/internal/connectors/registry"
 	"github.com/open-sspm/open-sspm/internal/db/gen"
 	"github.com/open-sspm/open-sspm/internal/http/querystate"
 	"github.com/open-sspm/open-sspm/internal/http/viewmodels"
@@ -505,12 +506,12 @@ func nonHumanIdentitiesRelatedCredentialItemFromRow(linkResolver *identityLinkRe
 
 func nonHumanIdentityRelationshipItemFromRow(row gen.ListIdentityScopedAccountRelationshipsRow) viewmodels.NonHumanIdentityRelationshipItem {
 	return viewmodels.NonHumanIdentityRelationshipItem{
-		AccountDisplayName:       fallbackNonEmpty(row.AccountDisplayName, row.AccountExternalID),
+		AccountDisplayName:       registry.FirstNonEmptyTrimmed(row.AccountDisplayName, row.AccountExternalID),
 		AccountExternalID:        strings.TrimSpace(row.AccountExternalID),
 		AccountSourceKind:        strings.TrimSpace(row.AccountSourceKind),
 		IdentityID:               row.IdentityID,
 		IdentityHref:             nonHumanIdentityHref(row.IdentityID),
-		IdentityDisplayName:      fallbackNonEmpty(row.RelationshipDisplayName, row.RelationshipPrimaryEmail, views.FormatInt64(row.IdentityID)),
+		IdentityDisplayName:      registry.FirstNonEmptyTrimmed(row.RelationshipDisplayName, row.RelationshipPrimaryEmail, views.FormatInt64(row.IdentityID)),
 		IdentityPrimaryEmail:     strings.TrimSpace(row.RelationshipPrimaryEmail),
 		RelationshipType:         strings.TrimSpace(row.RelationshipType),
 		RelationshipIdentityKind: strings.TrimSpace(row.RelationshipIdentityKind),

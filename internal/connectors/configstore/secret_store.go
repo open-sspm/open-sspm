@@ -587,77 +587,15 @@ func SplitConfig(kind string, cfg any) (any, SecretValues, error) {
 }
 
 func ResolveConfig(kind string, publicRaw []byte, secretValues SecretValues) ([]byte, error) {
-	switch normalizeKind(kind) {
-	case KindOkta:
-		cfg, err := DecodeOktaConfig(publicRaw)
-		if err != nil {
-			return nil, err
-		}
-		cfg.Token = strings.TrimSpace(secretValues[secretNameToken])
-		cfg.EventHookSecret = strings.TrimSpace(secretValues[secretNameEventHookSecret])
-		cfg.EventBridgeSecret = strings.TrimSpace(secretValues[secretNameEventBridgeSecret])
-		return json.Marshal(cfg.Normalized())
-	case KindGitHub:
-		cfg, err := DecodeGitHubConfig(publicRaw)
-		if err != nil {
-			return nil, err
-		}
-		cfg.Token = strings.TrimSpace(secretValues[secretNameToken])
-		return json.Marshal(cfg.Normalized())
-	case KindDatadog:
-		cfg, err := DecodeDatadogConfig(publicRaw)
-		if err != nil {
-			return nil, err
-		}
-		cfg.APIKey = strings.TrimSpace(secretValues[secretNameAPIKey])
-		cfg.AppKey = strings.TrimSpace(secretValues[secretNameAppKey])
-		return json.Marshal(cfg.Normalized())
-	case KindAWSIdentityCenter:
-		cfg, err := DecodeAWSIdentityCenterConfig(publicRaw)
-		if err != nil {
-			return nil, err
-		}
-		cfg = cfg.Normalized()
-		if cfg.AuthType == AWSIdentityCenterAuthTypeAccessKey {
-			cfg.SecretAccessKey = strings.TrimSpace(secretValues[secretNameSecretAccessKey])
-			cfg.SessionToken = strings.TrimSpace(secretValues[secretNameSessionToken])
-		}
-		return json.Marshal(cfg.Normalized())
-	case KindEntra:
-		cfg, err := DecodeEntraConfig(publicRaw)
-		if err != nil {
-			return nil, err
-		}
-		cfg.ClientSecret = strings.TrimSpace(secretValues[secretNameClientSecret])
-		return json.Marshal(cfg.Normalized())
-	case KindGoogleWorkspace:
-		cfg, err := DecodeGoogleWorkspaceConfig(publicRaw)
-		if err != nil {
-			return nil, err
-		}
-		cfg = cfg.Normalized()
-		if cfg.AuthType == GoogleWorkspaceAuthTypeServiceAccountJSON {
-			cfg.ServiceAccountJSON = strings.TrimSpace(secretValues[secretNameServiceAccountJSON])
-		}
-		return json.Marshal(cfg.Normalized())
-	case KindVault:
-		cfg, err := DecodeVaultConfig(publicRaw)
-		if err != nil {
-			return nil, err
-		}
-		cfg = cfg.Normalized()
-		switch cfg.AuthType {
-		case VaultAuthTypeToken:
-			cfg.Token = strings.TrimSpace(secretValues[secretNameToken])
-			cfg.AppRoleSecretID = ""
-		case VaultAuthTypeAppRole:
-			cfg.Token = ""
-			cfg.AppRoleSecretID = strings.TrimSpace(secretValues[secretNameAppRoleSecretID])
-		}
-		return json.Marshal(cfg.Normalized())
-	default:
-		return nil, fmt.Errorf("unknown connector kind %q", kind)
+	cfg, err := decodeTypedConfig(kind, publicRaw)
+	if err != nil {
+		return nil, err
 	}
+	resolved, err := applySecretsToTypedConfig(kind, cfg, secretValues)
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(resolved)
 }
 
 func ResolveConfigWithSecretPresence(kind string, publicRaw []byte, presence map[string]bool) ([]byte, error) {

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -77,5 +78,5 @@ func workerClaimedBy(cfg config.Config, lane string) string {
 	if instanceID == "" {
 		instanceID = "pid"
 	}
-	return fmt.Sprintf("%s/%s/%d", instanceID, stringsTrimDefault(lane, "worker"), os.Getpid())
+	return fmt.Sprintf("%s/%s/%d", instanceID, cmp.Or(strings.TrimSpace(lane), "worker"), os.Getpid())
 }

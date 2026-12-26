@@ -325,7 +325,7 @@ func TestEntraRunFullPersistsEffectiveEntitlements(t *testing.T) {
 				SourceKind:         "entra",
 				SourceName:         fullSyncTenantID,
 				AssetRefKind:       "app_asset",
-				AssetRefExternalID: appAssetRefExternalID(assetKind, externalID),
+				AssetRefExternalID: registry.AppAssetRefExternalID(assetKind, externalID),
 			})
 			if err != nil {
 				t.Fatalf("ListCredentialArtifactsForAssetRef(%s): %v", assetKind, err)
@@ -544,7 +544,7 @@ func TestEntraRunFullDeltaDeleteExpiresApplicationAndServicePrincipalAssets(t *t
 				WHERE source_kind = 'entra' AND source_name = $1
 				  AND asset_ref_kind = 'app_asset' AND asset_ref_external_id = $2
 				  AND expired_at IS NULL AND last_observed_run_id IS NOT NULL
-			`, fullSyncTenantID, appAssetRefExternalID(asset.kind, asset.id)).Scan(&activeCredentials); err != nil {
+			`, fullSyncTenantID, registry.AppAssetRefExternalID(asset.kind, asset.id)).Scan(&activeCredentials); err != nil {
 				t.Fatalf("count active credentials for %s: %v", asset.kind, err)
 			}
 			if activeCredentials != 0 {

@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/labstack/echo/v5"
 	"github.com/open-sspm/open-sspm/internal/connectors/configstore"
+	"github.com/open-sspm/open-sspm/internal/connectors/registry"
 	"github.com/open-sspm/open-sspm/internal/db/gen"
 	"github.com/open-sspm/open-sspm/internal/http/querystate"
 	"github.com/open-sspm/open-sspm/internal/http/viewmodels"
@@ -410,7 +411,7 @@ func oktaAppSummaryView(app gen.GetOktaAppBySourceAndExternalIDWithIntegrationRo
 	return viewmodels.OktaAppSummaryView{
 		SourceName: strings.TrimSpace(app.SourceName),
 		ExternalID: strings.TrimSpace(app.ExternalID),
-		Label:      firstNonEmpty(app.Label, app.ExternalID),
+		Label:      registry.FirstNonEmptyTrimmed(app.Label, app.ExternalID),
 		Name:       strings.TrimSpace(app.Name),
 		Status:     fallbackDisplayValue(app.Status),
 		SignOnMode: fallbackDisplayValue(app.SignOnMode),
@@ -429,7 +430,7 @@ func oktaAppDetailPath(sourceName, externalID string) string {
 func oktaAppAssignedAccountView(assignment gen.ListOktaAppAssignedAccountsFromEntitlementsPageByQueryRow, grantingGroups []string) viewmodels.OktaAppAssignedAccountView {
 	return viewmodels.OktaAppAssignedAccountView{
 		AccountHref:           fmt.Sprintf("/accounts/okta/%d", assignment.OktaAccountID),
-		AccountDisplayName:    firstNonEmpty(assignment.OktaAccountDisplayName, assignment.OktaAccountEmail, assignment.OktaAccountExternalID, "—"),
+		AccountDisplayName:    registry.FirstNonEmptyTrimmed(assignment.OktaAccountDisplayName, assignment.OktaAccountEmail, assignment.OktaAccountExternalID, "—"),
 		AccountEmail:          strings.TrimSpace(assignment.OktaAccountEmail),
 		OktaAccountExternalID: strings.TrimSpace(assignment.OktaAccountExternalID),
 		OktaAccountStatus:     fallbackDisplayValue(assignment.OktaAccountStatus),
@@ -526,15 +527,6 @@ func fallbackDisplayValue(value string) string {
 		return trimmed
 	}
 	return "—"
-}
-
-func firstNonEmpty(values ...string) string {
-	for _, value := range values {
-		if trimmed := strings.TrimSpace(value); trimmed != "" {
-			return trimmed
-		}
-	}
-	return ""
 }
 
 // HandleAppsMap handles mapping an Okta app to an integration.

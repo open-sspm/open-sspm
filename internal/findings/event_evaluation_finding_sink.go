@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/open-sspm/open-sspm/internal/db"
 	"github.com/open-sspm/open-sspm/internal/db/gen"
 	"github.com/open-sspm/open-sspm/internal/evaluator"
 )
@@ -51,7 +52,7 @@ func (s *EventEvaluationFindingSink) WriteEventSignals(ctx context.Context, sign
 func eventEvaluationFindingResult(signal evaluator.EventSignal) FindingResult {
 	evalOut := signal.OutputMap
 	if evalOut == nil {
-		evalOut = JSONObject(signal.Output)
+		evalOut = db.JSONObject(signal.Output)
 	}
 	output := map[string]any{
 		"signal_id":         strings.TrimSpace(signal.Signal.ID),

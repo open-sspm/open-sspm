@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/open-sspm/open-sspm/internal/connectors/configstore"
+	"github.com/open-sspm/open-sspm/internal/connectors/registry"
 	"golang.org/x/oauth2"
 	"golang.org/x/oauth2/google"
 )
@@ -189,7 +190,7 @@ func NewClientWithOptions(cfg configstore.GoogleWorkspaceConfig, opts ClientOpti
 		iamBaseURL = defaultGoogleIAMBaseURL
 	}
 
-	scopes := normalizeScopes(opts.Scopes)
+	scopes := registry.DistinctNonEmptyStrings(opts.Scopes)
 	if len(scopes) == 0 {
 		scopes = append([]string(nil), googleWorkspaceDefaultScopes...)
 	}
@@ -216,26 +217,6 @@ func NewClientWithOptions(cfg configstore.GoogleWorkspaceConfig, opts ClientOpti
 	}
 
 	return client, nil
-}
-
-func normalizeScopes(scopes []string) []string {
-	if len(scopes) == 0 {
-		return nil
-	}
-	out := make([]string, 0, len(scopes))
-	seen := make(map[string]struct{}, len(scopes))
-	for _, scope := range scopes {
-		scope = strings.TrimSpace(scope)
-		if scope == "" {
-			continue
-		}
-		if _, ok := seen[scope]; ok {
-			continue
-		}
-		seen[scope] = struct{}{}
-		out = append(out, scope)
-	}
-	return out
 }
 
 func (c *Client) initServiceAccountJSON() error {
@@ -632,7 +613,7 @@ func (c *Client) doAuthorizedJSONRequest(ctx context.Context, method, requestURL
 				return nil, statusCode, ctx.Err()
 			case <-time.After(backoff):
 			}
-			backoff = minDuration(backoff*2, 8*time.Second)
+			backoff = min(backoff*2, 8*time.Second)
 		}
 
 		accessToken, err := c.accessToken(ctx)
@@ -680,13 +661,6 @@ func (c *Client) doAuthorizedJSONRequest(ctx context.Context, method, requestURL
 	}
 
 	return nil, statusCode, lastErr
-}
-
-func minDuration(a, b time.Duration) time.Duration {
-	if a < b {
-		return a
-	}
-	return b
 }
 
 func shouldRetryGoogleStatus(statusCode int) bool {

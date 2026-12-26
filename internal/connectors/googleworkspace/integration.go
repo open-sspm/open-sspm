@@ -16,6 +16,7 @@ import (
 	"github.com/open-sspm/open-sspm/internal/connectors/registry"
 	"github.com/open-sspm/open-sspm/internal/db/gen"
 	"github.com/open-sspm/open-sspm/internal/discovery"
+	"github.com/open-sspm/open-sspm/internal/identity"
 	"github.com/open-sspm/open-sspm/internal/metrics"
 )
 
@@ -320,7 +321,7 @@ func buildGoogleWorkspaceAccountRows(users []WorkspaceUser, groups []WorkspaceGr
 		if externalID == "" {
 			continue
 		}
-		email := normalizeEmail(strings.TrimSpace(user.PrimaryEmail))
+		email := identity.NormalizeEmail(strings.TrimSpace(user.PrimaryEmail))
 		displayName := strings.TrimSpace(user.Name.FullName)
 		if displayName == "" {
 			displayName = email
@@ -356,7 +357,7 @@ func buildGoogleWorkspaceAccountRows(users []WorkspaceUser, groups []WorkspaceGr
 		if externalID == "" {
 			continue
 		}
-		email := normalizeEmail(strings.TrimSpace(group.Email))
+		email := identity.NormalizeEmail(strings.TrimSpace(group.Email))
 		displayName := strings.TrimSpace(group.Name)
 		if displayName == "" {
 			displayName = email
@@ -389,7 +390,7 @@ func googleWorkspaceUserAccountKind(user WorkspaceUser) string {
 	if signal != registry.AccountKindUnknown {
 		return signal
 	}
-	email := normalizeEmail(user.PrimaryEmail)
+	email := identity.NormalizeEmail(user.PrimaryEmail)
 	if strings.HasSuffix(email, ".gserviceaccount.com") {
 		return registry.AccountKindService
 	}
@@ -647,7 +648,7 @@ func (i *GoogleWorkspaceIntegration) buildOAuthInventoryRows(grants []WorkspaceO
 		ownerEmail := ""
 		ownerDisplayName := ownerExternalID
 		if user, ok := userByID[ownerExternalID]; ok {
-			ownerEmail = normalizeEmail(strings.TrimSpace(user.PrimaryEmail))
+			ownerEmail = identity.NormalizeEmail(strings.TrimSpace(user.PrimaryEmail))
 			ownerDisplayName = strings.TrimSpace(user.Name.FullName)
 			if ownerDisplayName == "" {
 				ownerDisplayName = ownerEmail
@@ -657,7 +658,7 @@ func (i *GoogleWorkspaceIntegration) buildOAuthInventoryRows(grants []WorkspaceO
 			ownerDisplayName = ownerExternalID
 		}
 		if ownerEmail == "" {
-			ownerEmail = normalizeEmail(ownerExternalID)
+			ownerEmail = identity.NormalizeEmail(ownerExternalID)
 		}
 
 		if ownerExternalID != "" {
@@ -677,7 +678,7 @@ func (i *GoogleWorkspaceIntegration) buildOAuthInventoryRows(grants []WorkspaceO
 
 		credentialRows = append(credentialRows, googleWorkspaceCredentialArtifactRow{
 			AssetRefKind:          "google_oauth_client",
-			AssetRefExternalID:    appAssetRefExternalID("google_oauth_client", clientExternalID),
+			AssetRefExternalID:    registry.AppAssetRefExternalID("google_oauth_client", clientExternalID),
 			CredentialKind:        "google_oauth_grant",
 			ExternalID:            googleWorkspaceGrantExternalID(clientExternalID, ownerExternalID),
 			DisplayName:           displayName,
@@ -735,18 +736,6 @@ func googleWorkspaceGrantExternalID(clientExternalID, userKey string) string {
 	_, _ = h.Write([]byte{0})
 	_, _ = h.Write([]byte(userKey))
 	return fmt.Sprintf("grant:%s:%x", clientExternalID, h.Sum64())
-}
-
-func appAssetRefExternalID(assetKind, externalID string) string {
-	assetKind = strings.TrimSpace(assetKind)
-	externalID = strings.TrimSpace(externalID)
-	if assetKind == "" {
-		return externalID
-	}
-	if externalID == "" {
-		return assetKind
-	}
-	return assetKind + ":" + externalID
 }
 
 func (i *GoogleWorkspaceIntegration) upsertAppAssets(ctx context.Context, q *gen.Queries, report func(registry.Event), runID int64, rows []googleWorkspaceAppAssetRow) error {
@@ -936,7 +925,7 @@ func buildGoogleWorkspaceAuditEventRows(activities []WorkspaceActivity) []google
 			observedAt = now
 		}
 		actorExternalID := strings.TrimSpace(activity.Actor.ProfileID)
-		actorEmail := normalizeEmail(strings.TrimSpace(activity.Actor.Email))
+		actorEmail := identity.NormalizeEmail(strings.TrimSpace(activity.Actor.Email))
 		if actorExternalID == "" {
 			actorExternalID = actorEmail
 		}
@@ -1141,76 +1130,49 @@ func (i *GoogleWorkspaceIntegration) normalizeDiscovery(loginActivities, tokenAc
 		return metadata, true
 	}
 
-	for _, activity := range loginActivities {
-		sourceAppID, sourceAppName, sourceDomain := discoverySourceFromActivity(activity)
-		observedAt := parseGoogleTime(activity.ID.Time)
-		if observedAt.IsZero() {
-			observedAt = now
-		}
-		metadata, ok := upsertSource(sourceAppID, sourceAppName, sourceDomain, sourceAppName, observedAt)
-		if !ok {
-			continue
-		}
-		actorExternalID := strings.TrimSpace(activity.Actor.ProfileID)
-		actorEmail := normalizeEmail(strings.TrimSpace(activity.Actor.Email))
-		if actorExternalID == "" {
-			actorExternalID = actorEmail
-		}
-		for idx := range activity.Events {
-			events = append(events, discovery.EventRow{
-				CanonicalKey:     metadata.CanonicalKey,
-				SignalKind:       discovery.SignalKindIDPSSO,
-				EventExternalID:  activityEventExternalID("login", activity, idx),
-				SourceAppID:      sourceAppID,
-				SourceAppName:    sourceAppName,
-				SourceAppDomain:  metadata.Domain,
-				SourceVendorName: metadata.VendorName,
-				SourceCategory:   metadata.Category,
-				ActorExternalID:  actorExternalID,
-				ActorEmail:       actorEmail,
-				ActorDisplayName: actorEmail,
-				ObservedAt:       observedAt,
-				Scopes:           nil,
-				RawJSON:          registry.NormalizeJSON(activity.RawJSON),
-			})
+	appendActivityEvents := func(activities []WorkspaceActivity, signalKind, eventPrefix string, withScopes bool) {
+		for _, activity := range activities {
+			sourceAppID, sourceAppName, sourceDomain := discoverySourceFromActivity(activity)
+			observedAt := parseGoogleTime(activity.ID.Time)
+			if observedAt.IsZero() {
+				observedAt = now
+			}
+			metadata, ok := upsertSource(sourceAppID, sourceAppName, sourceDomain, sourceAppName, observedAt)
+			if !ok {
+				continue
+			}
+			actorExternalID := strings.TrimSpace(activity.Actor.ProfileID)
+			actorEmail := identity.NormalizeEmail(strings.TrimSpace(activity.Actor.Email))
+			if actorExternalID == "" {
+				actorExternalID = actorEmail
+			}
+			var scopes []string
+			if withScopes {
+				scopes = discovery.NormalizeScopes(append(activity.ParameterValues("scope"), activity.ParameterValues("scopes")...))
+			}
+			for idx := range activity.Events {
+				events = append(events, discovery.EventRow{
+					CanonicalKey:     metadata.CanonicalKey,
+					SignalKind:       signalKind,
+					EventExternalID:  activityEventExternalID(eventPrefix, activity, idx),
+					SourceAppID:      sourceAppID,
+					SourceAppName:    sourceAppName,
+					SourceAppDomain:  metadata.Domain,
+					SourceVendorName: metadata.VendorName,
+					SourceCategory:   metadata.Category,
+					ActorExternalID:  actorExternalID,
+					ActorEmail:       actorEmail,
+					ActorDisplayName: actorEmail,
+					ObservedAt:       observedAt,
+					Scopes:           scopes,
+					RawJSON:          registry.NormalizeJSON(activity.RawJSON),
+				})
+			}
 		}
 	}
 
-	for _, activity := range tokenActivities {
-		sourceAppID, sourceAppName, sourceDomain := discoverySourceFromActivity(activity)
-		observedAt := parseGoogleTime(activity.ID.Time)
-		if observedAt.IsZero() {
-			observedAt = now
-		}
-		metadata, ok := upsertSource(sourceAppID, sourceAppName, sourceDomain, sourceAppName, observedAt)
-		if !ok {
-			continue
-		}
-		actorExternalID := strings.TrimSpace(activity.Actor.ProfileID)
-		actorEmail := normalizeEmail(strings.TrimSpace(activity.Actor.Email))
-		if actorExternalID == "" {
-			actorExternalID = actorEmail
-		}
-		scopes := discovery.NormalizeScopes(append(activity.ParameterValues("scope"), activity.ParameterValues("scopes")...))
-		for idx := range activity.Events {
-			events = append(events, discovery.EventRow{
-				CanonicalKey:     metadata.CanonicalKey,
-				SignalKind:       discovery.SignalKindOAuth,
-				EventExternalID:  activityEventExternalID("token", activity, idx),
-				SourceAppID:      sourceAppID,
-				SourceAppName:    sourceAppName,
-				SourceAppDomain:  metadata.Domain,
-				SourceVendorName: metadata.VendorName,
-				SourceCategory:   metadata.Category,
-				ActorExternalID:  actorExternalID,
-				ActorEmail:       actorEmail,
-				ActorDisplayName: actorEmail,
-				ObservedAt:       observedAt,
-				Scopes:           scopes,
-				RawJSON:          registry.NormalizeJSON(activity.RawJSON),
-			})
-		}
-	}
+	appendActivityEvents(loginActivities, discovery.SignalKindIDPSSO, "login", false)
+	appendActivityEvents(tokenActivities, discovery.SignalKindOAuth, "token", true)
 
 	for _, grant := range tokenGrants {
 		sourceAppID := googleWorkspaceClientExternalID(grant)
@@ -1220,7 +1182,7 @@ func (i *GoogleWorkspaceIntegration) normalizeDiscovery(loginActivities, tokenAc
 			continue
 		}
 		userKey := strings.TrimSpace(grant.UserKey)
-		actorEmail := normalizeEmail(userKey)
+		actorEmail := identity.NormalizeEmail(userKey)
 		events = append(events, discovery.EventRow{
 			CanonicalKey:     metadata.CanonicalKey,
 			SignalKind:       discovery.SignalKindOAuth,
@@ -1247,26 +1209,29 @@ func (i *GoogleWorkspaceIntegration) normalizeDiscovery(loginActivities, tokenAc
 }
 
 func discoverySourceFromActivity(activity WorkspaceActivity) (string, string, string) {
-	sourceAppID := firstNonEmpty(
-		activity.ParameterValues("client_id"),
-		activity.ParameterValues("clientId"),
-		activity.ParameterValues("oauth_client_id"),
-		activity.ParameterValues("app_id"),
-		activity.ParameterValues("application_id"),
-		activity.ParameterValues("applicationName"),
+	sourceAppID := firstGoogleWorkspaceActivityParam(
+		activity,
+		"client_id",
+		"clientId",
+		"oauth_client_id",
+		"app_id",
+		"application_id",
+		"applicationName",
 	)
-	sourceAppName := firstNonEmpty(
-		activity.ParameterValues("display_name"),
-		activity.ParameterValues("application_name"),
-		activity.ParameterValues("app_name"),
-		activity.ParameterValues("client_name"),
-		activity.ParameterValues("target_app_name"),
+	sourceAppName := firstGoogleWorkspaceActivityParam(
+		activity,
+		"display_name",
+		"application_name",
+		"app_name",
+		"client_name",
+		"target_app_name",
 	)
-	sourceDomain := firstNonEmpty(
-		activity.ParameterValues("app_domain"),
-		activity.ParameterValues("domain"),
-		activity.ParameterValues("host"),
-		activity.ParameterValues("url"),
+	sourceDomain := firstGoogleWorkspaceActivityParam(
+		activity,
+		"app_domain",
+		"domain",
+		"host",
+		"url",
 	)
 	if sourceAppID == "" {
 		sourceAppID = sourceAppName
@@ -1275,18 +1240,6 @@ func discoverySourceFromActivity(activity WorkspaceActivity) (string, string, st
 		sourceAppName = sourceAppID
 	}
 	return strings.TrimSpace(sourceAppID), strings.TrimSpace(sourceAppName), strings.TrimSpace(sourceDomain)
-}
-
-func firstNonEmpty(candidates ...[]string) string {
-	for _, values := range candidates {
-		for _, value := range values {
-			value = strings.TrimSpace(value)
-			if value != "" {
-				return value
-			}
-		}
-	}
-	return ""
 }
 
 func activityEventExternalID(prefix string, activity WorkspaceActivity, idx int) string {
@@ -1369,8 +1322,4 @@ func (i *GoogleWorkspaceIntegration) seedGoogleWorkspaceAutoBindings(ctx context
 	}
 
 	return registry.UpsertAndRecomputeSaaSAppBindings(ctx, q, bindings)
-}
-
-func normalizeEmail(raw string) string {
-	return strings.ToLower(strings.TrimSpace(raw))
 }

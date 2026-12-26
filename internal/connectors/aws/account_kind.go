@@ -7,13 +7,7 @@ import (
 )
 
 func awsUserAccountKind(user User) string {
-	signal := registry.ClassifyKindFromSignals(user.DisplayName, user.Email, user.ID)
-	switch signal {
-	case registry.AccountKindBot, registry.AccountKindService:
-		return signal
-	default:
-		return registry.AccountKindHuman
-	}
+	return registry.ClassifyHumanOrNonHumanFromSignals(user.DisplayName, user.Email, user.ID)
 }
 
 func awsGroupExternalID(groupID string) string {

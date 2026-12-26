@@ -1,19 +1,3 @@
--- name: EnqueueEventEvaluation :exec
-INSERT INTO event_evaluation_queue (
-  event_received_at,
-  event_id,
-  status,
-  available_at,
-  updated_at
-) VALUES (
-  sqlc.arg(event_received_at)::timestamptz,
-  sqlc.arg(event_id)::uuid,
-  'queued',
-  now(),
-  now()
-)
-ON CONFLICT (event_received_at, event_id) DO NOTHING;
-
 -- name: ClaimEventEvaluations :many
 WITH next_jobs AS (
   SELECT id
@@ -57,20 +41,6 @@ SET
 WHERE status = 'processing'
   AND lease_until IS NOT NULL
   AND lease_until < clock_timestamp();
-
--- name: MarkEventEvaluationProcessed :execrows
-UPDATE event_evaluation_queue
-SET
-  status = 'processed',
-  claimed_by = NULL,
-  claimed_at = NULL,
-  lease_until = NULL,
-  last_error = '',
-  updated_at = clock_timestamp()
-WHERE id = sqlc.arg(id)::bigint
-  AND claimed_by = sqlc.arg(claimed_by)::text
-  AND status = 'processing'
-  AND lease_until > clock_timestamp();
 
 -- name: MarkEventEvaluationRetry :execrows
 UPDATE event_evaluation_queue

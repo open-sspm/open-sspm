@@ -264,25 +264,8 @@ func (r Resolver) resolveMissingIdentityLinkForAccount(ctx context.Context, acco
 		return out, err
 	}
 
-	_, isAuthoritativeSource := authoritativeSources[sourceKey(account.SourceKind, account.SourceName)]
-	emailVerification := "observed"
-	if isAuthoritativeSource {
-		emailVerification = "verified_authoritative"
-	}
-	updatedEmail, err := r.persistIdentityEmailForAccountWithHint(ctx, identityID, account, emailVerification, createdIdentity)
-	if err != nil {
+	if err := r.persistLinkedEmailAndAnchors(ctx, identityID, account, anchors, authoritativeSources, createdIdentity, &out); err != nil {
 		return out, err
-	}
-	if updatedEmail {
-		out.UpdatedIdentityEmails++
-	}
-
-	if isAuthoritativeSource {
-		updated, err := r.persistIdentityAnchorsFromExtracted(ctx, identityID, account, anchors, "authoritative")
-		if err != nil {
-			return out, err
-		}
-		out.UpdatedIdentityAnchors += updated
 	}
 
 	if reason == linkReasonAutoEmail {
@@ -387,24 +370,8 @@ func (r Resolver) upgradeProvisionalLinkByAnchors(ctx context.Context, account g
 		if _, err := r.mergeEmptyProvisionalIdentity(ctx, existing.IdentityID, identityID, "resolver_anchor_upgrade"); err != nil {
 			return out, err
 		}
-		_, isAuthoritativeSource := authoritativeSources[sourceKey(account.SourceKind, account.SourceName)]
-		emailVerification := "observed"
-		if isAuthoritativeSource {
-			emailVerification = "verified_authoritative"
-		}
-		updatedEmail, err := r.persistIdentityEmailForAccountWithHint(ctx, identityID, account, emailVerification, false)
-		if err != nil {
+		if err := r.persistLinkedEmailAndAnchors(ctx, identityID, account, anchors, authoritativeSources, false, &out); err != nil {
 			return out, err
-		}
-		if updatedEmail {
-			out.UpdatedIdentityEmails++
-		}
-		if isAuthoritativeSource {
-			updated, err := r.persistIdentityAnchorsFromExtracted(ctx, identityID, account, anchors, "authoritative")
-			if err != nil {
-				return out, err
-			}
-			out.UpdatedIdentityAnchors += updated
 		}
 		out.UpgradedProvisionalLinks++
 		out.AnchorMatchedLinks++
@@ -533,7 +500,7 @@ func (r Resolver) resolveIdentityIDForAccountWithAnchors(ctx context.Context, ac
 		return 0, "", false, nil, err
 	}
 
-	email := normalizeEmail(account.Email)
+	email := NormalizeEmail(account.Email)
 	accountKind := registry.NormalizeAccountKind(account.AccountKind)
 	anchors = preExtractedAnchors
 	if len(anchors) > 0 {
@@ -775,8 +742,31 @@ func flushIdentityAnchorsBulk(ctx context.Context, q queryRunner, all gen.Upsert
 	return updated, nil
 }
 
+func (r Resolver) persistLinkedEmailAndAnchors(ctx context.Context, identityID int64, account gen.Account, anchors []accountAnchor, authoritativeSources map[string]struct{}, isNewIdentity bool, out *Stats) error {
+	_, isAuthoritativeSource := authoritativeSources[sourceKey(account.SourceKind, account.SourceName)]
+	emailVerification := "observed"
+	if isAuthoritativeSource {
+		emailVerification = "verified_authoritative"
+	}
+	updatedEmail, err := r.persistIdentityEmailForAccountWithHint(ctx, identityID, account, emailVerification, isNewIdentity)
+	if err != nil {
+		return err
+	}
+	if updatedEmail {
+		out.UpdatedIdentityEmails++
+	}
+	if isAuthoritativeSource {
+		updated, err := r.persistIdentityAnchorsFromExtracted(ctx, identityID, account, anchors, "authoritative")
+		if err != nil {
+			return err
+		}
+		out.UpdatedIdentityAnchors += updated
+	}
+	return nil
+}
+
 func (r Resolver) persistIdentityEmailForAccountWithHint(ctx context.Context, identityID int64, account gen.Account, verificationState string, isNewIdentity bool) (bool, error) {
-	email := normalizeEmail(account.Email)
+	email := NormalizeEmail(account.Email)
 	if email == "" {
 		return false, nil
 	}
@@ -812,7 +802,7 @@ func (r Resolver) persistIdentityEmailForAccountWithHint(ctx context.Context, id
 }
 
 func identityEmailWouldChange(existingEmails []gen.IdentityEmail, params gen.UpsertIdentityEmailParams) bool {
-	normalized := normalizeEmail(params.NormalizedEmail)
+	normalized := NormalizeEmail(params.NormalizedEmail)
 	for _, existing := range existingEmails {
 		if existing.NormalizedEmail != normalized || existing.LifecycleState != "active" {
 			continue
@@ -1214,9 +1204,9 @@ func extractAccountAnchors(sourceKind, sourceName, externalID, accountKind, enti
 
 	switch sourceKind {
 	case "okta":
-		add("okta_user_id", "okta:"+sourceName, firstNonEmptyString(rawString(raw, "id"), externalID), "connector")
+		add("okta_user_id", "okta:"+sourceName, registry.FirstNonEmptyTrimmed(rawString(raw, "id"), externalID), "connector")
 	case "entra":
-		value := firstNonEmptyString(rawString(raw, "id"), rawString(raw, "objectId"), rawString(raw, "object_id"), stripKnownExternalIDPrefix(externalID))
+		value := registry.FirstNonEmptyTrimmed(rawString(raw, "id"), rawString(raw, "objectId"), rawString(raw, "object_id"), stripKnownExternalIDPrefix(externalID))
 		switch {
 		case entityCategory == registry.EntityCategoryServicePrincipal || strings.HasPrefix(strings.ToLower(externalID), "sp:"):
 			add("entra_service_principal_object_id", "entra:"+sourceName, value, "connector")
@@ -1226,7 +1216,7 @@ func extractAccountAnchors(sourceKind, sourceName, externalID, accountKind, enti
 			add("entra_object_id", "entra:"+sourceName, value, "connector")
 		}
 	case "google_workspace":
-		value := firstNonEmptyString(rawString(raw, "id"), externalID)
+		value := registry.FirstNonEmptyTrimmed(rawString(raw, "id"), externalID)
 		if entityCategory == registry.EntityCategoryGroup {
 			add("google_group_id", "google_workspace:"+sourceName, value, "connector")
 		} else {
@@ -1234,26 +1224,26 @@ func extractAccountAnchors(sourceKind, sourceName, externalID, accountKind, enti
 		}
 	case "github":
 		if entityCategory == registry.EntityCategoryTeam || strings.HasPrefix(strings.ToLower(externalID), "team:") {
-			add("github_team_id", "github:org:"+sourceName, firstNonEmptyString(rawString(raw, "id"), stripKnownExternalIDPrefix(externalID)), "connector")
+			add("github_team_id", "github:org:"+sourceName, registry.FirstNonEmptyTrimmed(rawString(raw, "id"), stripKnownExternalIDPrefix(externalID)), "connector")
 		} else {
 			add("github_user_id", "github:org:"+sourceName, rawString(raw, "id"), "connector")
 		}
 	case "aws_identity_center", "aws":
-		value := firstNonEmptyString(rawString(raw, "UserId"), rawString(raw, "user_id"), rawString(raw, "id"), stripKnownExternalIDPrefix(externalID))
+		value := registry.FirstNonEmptyTrimmed(rawString(raw, "UserId"), rawString(raw, "user_id"), rawString(raw, "id"), stripKnownExternalIDPrefix(externalID))
 		if entityCategory == registry.EntityCategoryGroup || strings.HasPrefix(strings.ToLower(externalID), "group:") {
 			add("aws_identity_center_group_id", "aws_identity_center:"+sourceName, value, "connector")
 		} else {
 			add("aws_identity_center_user_id", "aws_identity_center:"+sourceName, value, "connector")
 		}
 	case "datadog":
-		value := firstNonEmptyString(rawString(raw, "id"), stripKnownExternalIDPrefix(externalID))
+		value := registry.FirstNonEmptyTrimmed(rawString(raw, "id"), stripKnownExternalIDPrefix(externalID))
 		if entityCategory == registry.EntityCategoryServiceAccount || strings.HasPrefix(strings.ToLower(externalID), "service_account:") {
 			add("datadog_service_account_id", "datadog:"+sourceName, value, "connector")
 		} else if accountKind == registry.AccountKindHuman || entityCategory == registry.EntityCategoryUser {
 			add("datadog_user_id", "datadog:"+sourceName, value, "connector")
 		}
 	case "vault":
-		add("vault_entity_id", "vault:"+sourceName, firstNonEmptyString(rawString(raw, "id"), externalID), "connector")
+		add("vault_entity_id", "vault:"+sourceName, registry.FirstNonEmptyTrimmed(rawString(raw, "id"), externalID), "connector")
 	}
 
 	addEmbeddedAnchors(raw, add)
@@ -1264,22 +1254,22 @@ func addEmbeddedAnchors(raw map[string]any, add func(kind, issuer, value, method
 	if len(raw) == 0 {
 		return
 	}
-	if value := firstNonEmptyString(rawString(raw, "okta_user_id"), rawString(raw, "oktaUserId"), rawString(raw, "okta_id"), rawString(raw, "oktaId")); value != "" {
+	if value := registry.FirstNonEmptyTrimmed(rawString(raw, "okta_user_id"), rawString(raw, "oktaUserId"), rawString(raw, "okta_id"), rawString(raw, "oktaId")); value != "" {
 		if issuer := issuerFromRaw(raw, "okta", "okta_issuer", "okta_source_name", "okta_domain"); issuer != "" {
 			add("okta_user_id", issuer, value, "raw_json")
 		}
 	}
-	if value := firstNonEmptyString(rawString(raw, "entra_object_id"), rawString(raw, "entraObjectId"), rawString(raw, "azure_ad_object_id"), rawString(raw, "aad_object_id")); value != "" {
+	if value := registry.FirstNonEmptyTrimmed(rawString(raw, "entra_object_id"), rawString(raw, "entraObjectId"), rawString(raw, "azure_ad_object_id"), rawString(raw, "aad_object_id")); value != "" {
 		if issuer := issuerFromRaw(raw, "entra", "entra_issuer", "entra_tenant_id", "tenant_id"); issuer != "" {
 			add("entra_object_id", issuer, value, "raw_json")
 		}
 	}
-	if value := firstNonEmptyString(rawString(raw, "scim_external_id"), rawString(raw, "scimExternalId"), rawString(raw, "externalId")); value != "" {
+	if value := registry.FirstNonEmptyTrimmed(rawString(raw, "scim_external_id"), rawString(raw, "scimExternalId"), rawString(raw, "externalId")); value != "" {
 		if issuer := issuerFromRaw(raw, "scim", "scim_issuer", "scim_source", "scim_source_name"); issuer != "" {
 			add("scim_external_id", issuer, value, "raw_json")
 		}
 	}
-	if value := firstNonEmptyString(rawString(raw, "saml_nameid_persistent"), rawString(raw, "samlNameID"), rawString(raw, "saml_name_id"), rawString(raw, "name_id")); value != "" {
+	if value := registry.FirstNonEmptyTrimmed(rawString(raw, "saml_nameid_persistent"), rawString(raw, "samlNameID"), rawString(raw, "saml_name_id"), rawString(raw, "name_id")); value != "" {
 		if issuer := issuerFromRaw(raw, "saml", "saml_issuer", "saml_idp_entity_id", "idp_entity_id"); issuer != "" {
 			add("saml_nameid_persistent", issuer, value, "raw_json")
 		}
@@ -1338,15 +1328,6 @@ func stripKnownExternalIDPrefix(value string) string {
 		}
 	}
 	return value
-}
-
-func firstNonEmptyString(values ...string) string {
-	for _, value := range values {
-		if value = strings.TrimSpace(value); value != "" {
-			return value
-		}
-	}
-	return ""
 }
 
 func (r Resolver) refreshIdentityAttributes(ctx context.Context, authoritative map[string]struct{}) (int64, error) {
@@ -1439,8 +1420,8 @@ func chooseIdentityAttributes(candidates []gen.ListIdentityAccountAttributesByCo
 		if leftAuth != rightAuth {
 			return leftAuth
 		}
-		leftEmail := normalizeEmail(left.Email)
-		rightEmail := normalizeEmail(right.Email)
+		leftEmail := NormalizeEmail(left.Email)
+		rightEmail := NormalizeEmail(right.Email)
 		if (leftEmail != "") != (rightEmail != "") {
 			return leftEmail != ""
 		}
@@ -1449,7 +1430,7 @@ func chooseIdentityAttributes(candidates []gen.ListIdentityAccountAttributesByCo
 
 	for _, candidate := range sorted {
 		if email == "" {
-			email = normalizeEmail(candidate.Email)
+			email = NormalizeEmail(candidate.Email)
 		}
 		if displayName == "" {
 			displayName = strings.TrimSpace(candidate.DisplayName)
@@ -1483,7 +1464,7 @@ func chooseIdentityKindByHeuristic(candidates []gen.ListIdentityAccountAttribute
 	hasEmail := false
 	hasServiceSignal := false
 	for _, candidate := range candidates {
-		email := normalizeEmail(candidate.Email)
+		email := NormalizeEmail(candidate.Email)
 		if email != "" {
 			hasEmail = true
 		}
@@ -1524,8 +1505,4 @@ func buildIdentityClassifierText(candidate gen.ListIdentityAccountAttributesByCo
 
 func sourceKey(kind, name string) string {
 	return strings.ToLower(strings.TrimSpace(kind)) + "::" + strings.ToLower(strings.TrimSpace(name))
-}
-
-func normalizeEmail(email string) string {
-	return strings.ToLower(strings.TrimSpace(email))
 }
