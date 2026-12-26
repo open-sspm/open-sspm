@@ -80,14 +80,25 @@ func (s *CursorStore) WithLockedCursor(ctx context.Context, key CursorKey, fn Lo
 	if err := validateCursorKey(key); err != nil {
 		return err
 	}
-	baseQ := gen.New(s.pool)
-	if err := ensureCursorState(ctx, baseQ, key); err != nil {
+	missing, err := s.tryLockedCursor(ctx, key, fn)
+	if !missing {
 		return err
 	}
 
+	// The first transaction has released its connection. Initialize outside
+	// the retry so the row survives a callback rollback, even with a pool of one.
+	if err := ensureCursorState(ctx, gen.New(s.pool), key); err != nil {
+		return err
+	}
+	_, err = s.tryLockedCursor(ctx, key, fn)
+	return err
+}
+
+// Only the locking read can report a missing cursor. Never replay the callback.
+func (s *CursorStore) tryLockedCursor(ctx context.Context, key CursorKey, fn LockedCursorFunc) (missing bool, err error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
-		return fmt.Errorf("begin cursor lock: %w", err)
+		return false, fmt.Errorf("begin cursor lock: %w", err)
 	}
 	defer func() {
 		_ = tx.Rollback(ctx)
@@ -99,15 +110,15 @@ func (s *CursorStore) WithLockedCursor(ctx context.Context, key CursorKey, fn Lo
 		Resource:   key.Resource,
 	})
 	if err != nil {
-		return fmt.Errorf("lock cursor state: %w", err)
+		return errors.Is(err, pgx.ErrNoRows), fmt.Errorf("lock cursor state: %w", err)
 	}
 	if err := fn(ctx, qtx, state); err != nil {
-		return err
+		return false, err
 	}
 	if err := tx.Commit(ctx); err != nil {
-		return fmt.Errorf("commit cursor lock: %w", err)
+		return false, fmt.Errorf("commit cursor lock: %w", err)
 	}
-	return nil
+	return false, nil
 }
 
 func ensureCursorState(ctx context.Context, q *gen.Queries, key CursorKey) error {
