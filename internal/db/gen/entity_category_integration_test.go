@@ -118,6 +118,37 @@ func TestGenericAccountQueriesFilterEntityCategory(t *testing.T) {
 	})
 }
 
+func TestSourceAccountsNeedingAnchorOrderAndLimit(t *testing.T) {
+	t.Parallel()
+
+	withEntityCategoryTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, q *Queries) {
+		runID := insertSyncRun(t, ctx, pool, "github", "acme")
+		add := func(externalID, displayName, email string) ListSourceAccountsNeedingAnchorPageBySourceAndQueryRow {
+			t.Helper()
+			id := insertAccount(t, ctx, pool, runID, accountSeed{
+				SourceKind: "github", SourceName: "acme", ExternalID: externalID, DisplayName: displayName, Email: email,
+				Status: "active", AccountKind: "human", EntityCategory: "user", RawJSON: "{}",
+			})
+			return ListSourceAccountsNeedingAnchorPageBySourceAndQueryRow{ID: id, DisplayName: displayName, Email: email, ExternalID: externalID, TotalCount: 3}
+		}
+		last := add("a", "Zoe", "a@example.com")
+		second := add("b", "Alice", "z@example.com")
+		first := add("c", "Alice", "b@example.com")
+		params := ListSourceAccountsNeedingAnchorPageBySourceAndQueryParams{
+			ConfiguredSourceKinds: []string{"github"}, ConfiguredSourceNames: []string{"acme"},
+			SourceKind: "github", SourceName: "acme", EntityCategory: "user", PageLimit: 3, RequestedPage: 1,
+		}
+		want := []ListSourceAccountsNeedingAnchorPageBySourceAndQueryRow{first, second, last}
+		if got, err := q.ListSourceAccountsNeedingAnchorPageBySourceAndQuery(ctx, params); err != nil || !slices.Equal(got, want) {
+			t.Fatalf("ordered unlinked accounts = (%v, %v), want %v", got, err, want)
+		}
+		params.PageLimit = 0
+		if got, err := q.ListSourceAccountsNeedingAnchorPageBySourceAndQuery(ctx, params); err != nil || len(got) != 0 {
+			t.Fatalf("zero limit = (%v, %v), want no accounts", got, err)
+		}
+	})
+}
+
 func TestGoogleWorkspaceQueriesUseEntityCategoryColumn(t *testing.T) {
 	t.Parallel()
 

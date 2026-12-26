@@ -439,7 +439,7 @@ LIMIT $7::int
 OFFSET (
   SELECT LEAST(
     GREATEST($8::bigint, 1) - 1,
-    GREATEST(total_count - 1, 0) / $7::int
+    GREATEST(total_count - 1, 0) / GREATEST($7::int, 1)
   ) * $7::int
   FROM totals
 )

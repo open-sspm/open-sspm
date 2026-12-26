@@ -337,7 +337,7 @@ LIMIT sqlc.arg(page_limit)::int
 OFFSET (
   SELECT LEAST(
     GREATEST(sqlc.arg(requested_page)::bigint, 1) - 1,
-    GREATEST(total_count - 1, 0) / sqlc.arg(page_limit)::int
+    GREATEST(total_count - 1, 0) / GREATEST(sqlc.arg(page_limit)::int, 1)
   ) * sqlc.arg(page_limit)::int
   FROM totals
 );

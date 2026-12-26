@@ -98,6 +98,16 @@ func TestHandleGitHubAccountsNeedingAnchorPagination(t *testing.T) {
 		assertContains(t, last, "member21")
 		assertNotContains(t, last, "member20")
 
+		for i := 22; i <= 41; i++ {
+			addMember(i, "user")
+		}
+		middle := render("q=member&page=2")
+		assertContains(t, middle, "Showing 21–40 of 41")
+		assertContains(t, middle, "member21")
+		assertContains(t, middle, "member40")
+		assertNotContains(t, middle, "member20")
+		assertNotContains(t, middle, "member41")
+
 		empty := render("q=absent&page=99")
 		assertContains(t, empty, "No unlinked GitHub accounts match the current search.")
 		assertContains(t, empty, "Clear search")
