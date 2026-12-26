@@ -69,8 +69,27 @@ func (h *Handlers) HandleDiscoveryApps(c *echo.Context) error {
 	}
 
 	sourceOptions := discoverySourceOptions(stateView)
-	queryState := querystate.ParseDiscoveryAppsQuery(c.Request().URL.Query(), discoveryQuerySources(sourceOptions))
+	queryState := querystate.ParseDiscoveryAppsQuery(c.Request().URL.Query(), programmaticQuerySources(sourceOptions))
 	page := queryState.Page
+
+	countParams := gen.CountSaaSAppsByFiltersParams{
+		ManagedState:      queryState.ManagedState,
+		RiskLevel:         queryState.RiskLevel,
+		ReviewDisposition: queryState.ReviewDisposition,
+		SourceKind:        queryState.Source.Kind,
+		SourceName:        queryState.Source.Name,
+		Query:             queryState.Q,
+	}
+	listParams := gen.ListSaaSAppsPageByFiltersParams{
+		ManagedState:      queryState.ManagedState,
+		RiskLevel:         queryState.RiskLevel,
+		ReviewDisposition: queryState.ReviewDisposition,
+		PageOffset:        0,
+		PageLimit:         int32(discoveryAppsPerPage),
+		SourceKind:        queryState.Source.Kind,
+		SourceName:        queryState.Source.Name,
+		Query:             queryState.Q,
+	}
 
 	var (
 		totalCount int64
@@ -80,14 +99,7 @@ func (h *Handlers) HandleDiscoveryApps(c *echo.Context) error {
 	if page <= 1 {
 		g, gctx := errgroup.WithContext(ctx)
 		g.Go(func() error {
-			cnt, err := h.Q.CountSaaSAppsByFilters(gctx, gen.CountSaaSAppsByFiltersParams{
-				ManagedState:      queryState.ManagedState,
-				RiskLevel:         queryState.RiskLevel,
-				ReviewDisposition: queryState.ReviewDisposition,
-				SourceKind:        queryState.Source.Kind,
-				SourceName:        queryState.Source.Name,
-				Query:             queryState.Q,
-			})
+			cnt, err := h.Q.CountSaaSAppsByFilters(gctx, countParams)
 			if err != nil {
 				return err
 			}
@@ -95,16 +107,7 @@ func (h *Handlers) HandleDiscoveryApps(c *echo.Context) error {
 			return nil
 		})
 		g.Go(func() error {
-			r, err := h.Q.ListSaaSAppsPageByFilters(gctx, gen.ListSaaSAppsPageByFiltersParams{
-				ManagedState:      queryState.ManagedState,
-				RiskLevel:         queryState.RiskLevel,
-				ReviewDisposition: queryState.ReviewDisposition,
-				PageOffset:        0,
-				PageLimit:         int32(discoveryAppsPerPage),
-				SourceKind:        queryState.Source.Kind,
-				SourceName:        queryState.Source.Name,
-				Query:             queryState.Q,
-			})
+			r, err := h.Q.ListSaaSAppsPageByFilters(gctx, listParams)
 			if err != nil {
 				return err
 			}
@@ -116,29 +119,14 @@ func (h *Handlers) HandleDiscoveryApps(c *echo.Context) error {
 		}
 		pagination = newPaginatedListState(totalCount, page, discoveryAppsPerPage)
 	} else {
-		totalCount, err = h.Q.CountSaaSAppsByFilters(ctx, gen.CountSaaSAppsByFiltersParams{
-			ManagedState:      queryState.ManagedState,
-			RiskLevel:         queryState.RiskLevel,
-			ReviewDisposition: queryState.ReviewDisposition,
-			SourceKind:        queryState.Source.Kind,
-			SourceName:        queryState.Source.Name,
-			Query:             queryState.Q,
-		})
+		totalCount, err = h.Q.CountSaaSAppsByFilters(ctx, countParams)
 		if err != nil {
 			return h.RenderError(c, err)
 		}
 
 		pagination = newPaginatedListState(totalCount, page, discoveryAppsPerPage)
-		rows, err = h.Q.ListSaaSAppsPageByFilters(ctx, gen.ListSaaSAppsPageByFiltersParams{
-			ManagedState:      queryState.ManagedState,
-			RiskLevel:         queryState.RiskLevel,
-			ReviewDisposition: queryState.ReviewDisposition,
-			PageOffset:        int32(pagination.Offset()),
-			PageLimit:         int32(discoveryAppsPerPage),
-			SourceKind:        queryState.Source.Kind,
-			SourceName:        queryState.Source.Name,
-			Query:             queryState.Q,
-		})
+		listParams.PageOffset = int32(pagination.Offset())
+		rows, err = h.Q.ListSaaSAppsPageByFilters(ctx, listParams)
 		if err != nil {
 			return h.RenderError(c, err)
 		}
@@ -146,32 +134,7 @@ func (h *Handlers) HandleDiscoveryApps(c *echo.Context) error {
 
 	items := make([]viewmodels.DiscoveryAppListItem, 0, len(rows))
 	for _, row := range rows {
-		displayName := strings.TrimSpace(row.DisplayName)
-		if displayName == "" {
-			displayName = strings.TrimSpace(row.CanonicalKey)
-		}
-		domainLabel, vendorLabel := discoveryAppSecondaryLabels(displayName, row.PrimaryDomain, row.VendorName)
-		ownerName, ownerEmail := discoveryOwnerNameEmail(row.OwnerDisplayName, row.OwnerPrimaryEmail)
-
-		items = append(items, viewmodels.DiscoveryAppListItem{
-			ID:                     row.ID,
-			DisplayName:            displayName,
-			Domain:                 domainLabel,
-			VendorName:             vendorLabel,
-			ManagedState:           strings.TrimSpace(row.ManagedState),
-			RiskScore:              row.RiskScore,
-			RiskLevel:              strings.TrimSpace(row.RiskLevel),
-			Owner:                  ownerName,
-			OwnerEmail:             ownerEmail,
-			ReviewOwner:            discoveryOwnerLabel(row.ReviewOwnerDisplayName, row.ReviewOwnerPrimaryEmail),
-			ReviewDisposition:      normalizeDiscoveryReviewDisposition(row.ReviewDisposition),
-			FollowUpDueDate:        dateDisplay(row.FollowUpDueDate),
-			IsFollowUpOverdue:      row.IsFollowUpOverdue,
-			ReplacementDisplayName: strings.TrimSpace(row.ReplacementDisplayName),
-			TicketRef:              strings.TrimSpace(row.TicketRef),
-			Actors30d:              row.Actors30d,
-			LastSeen:               calendarDateDisplay(row.LastSeenAt),
-		})
+		items = append(items, discoveryAppListItemFromRow(row))
 	}
 
 	data := viewmodels.DiscoveryAppsViewData{
@@ -201,7 +164,7 @@ func (h *Handlers) HandleDiscoveryHotspots(c *echo.Context) error {
 	}
 
 	sourceOptions := discoverySourceOptions(stateView)
-	queryState := querystate.ParseDiscoveryHotspotsQuery(c.Request().URL.Query(), discoveryQuerySources(sourceOptions))
+	queryState := querystate.ParseDiscoveryHotspotsQuery(c.Request().URL.Query(), programmaticQuerySources(sourceOptions))
 
 	rows, err := h.Q.ListSaaSAppHotspots(ctx, gen.ListSaaSAppHotspotsParams{
 		LimitRows:  discoveryHotspotsLimit,
@@ -214,31 +177,7 @@ func (h *Handlers) HandleDiscoveryHotspots(c *echo.Context) error {
 
 	items := make([]viewmodels.DiscoveryAppListItem, 0, len(rows))
 	for _, row := range rows {
-		displayName := strings.TrimSpace(row.DisplayName)
-		if displayName == "" {
-			displayName = strings.TrimSpace(row.CanonicalKey)
-		}
-		domainLabel, vendorLabel := discoveryAppSecondaryLabels(displayName, row.PrimaryDomain, row.VendorName)
-		ownerName, ownerEmail := discoveryOwnerNameEmail(row.OwnerDisplayName, row.OwnerPrimaryEmail)
-		items = append(items, viewmodels.DiscoveryAppListItem{
-			ID:                     row.ID,
-			DisplayName:            displayName,
-			Domain:                 domainLabel,
-			VendorName:             vendorLabel,
-			LastSeen:               calendarDateDisplay(row.LastSeenAt),
-			ManagedState:           strings.TrimSpace(row.ManagedState),
-			RiskScore:              row.RiskScore,
-			RiskLevel:              strings.TrimSpace(row.RiskLevel),
-			Owner:                  ownerName,
-			OwnerEmail:             ownerEmail,
-			ReviewOwner:            discoveryOwnerLabel(row.ReviewOwnerDisplayName, row.ReviewOwnerPrimaryEmail),
-			ReviewDisposition:      normalizeDiscoveryReviewDisposition(row.ReviewDisposition),
-			FollowUpDueDate:        dateDisplay(row.FollowUpDueDate),
-			IsFollowUpOverdue:      row.IsFollowUpOverdue,
-			ReplacementDisplayName: strings.TrimSpace(row.ReplacementDisplayName),
-			TicketRef:              strings.TrimSpace(row.TicketRef),
-			Actors30d:              row.Actors30d,
-		})
+		items = append(items, discoveryAppListItemFromRow(gen.ListSaaSAppsPageByFiltersRow(row)))
 	}
 
 	data := viewmodels.DiscoveryHotspotsViewData{
@@ -342,6 +281,7 @@ func (h *Handlers) HandleDiscoveryAppGovernanceUpdate(c *echo.Context) error {
 }
 
 func parseDiscoveryGovernanceForm(c *echo.Context) discoveryGovernanceFormInput {
+	replacementSaaSAppID, _ := parsePositiveInt64Param(c.FormValue("replacement_saas_app_id"))
 	return discoveryGovernanceFormInput{
 		accountableOwnerEmailInput: strings.TrimSpace(c.FormValue("owner_email")),
 		reviewOwnerEmailInput:      strings.TrimSpace(c.FormValue("review_owner_email")),
@@ -350,7 +290,7 @@ func parseDiscoveryGovernanceForm(c *echo.Context) discoveryGovernanceFormInput 
 		ticketRefInput:             strings.TrimSpace(c.FormValue("ticket_ref")),
 		notesInput:                 strings.TrimSpace(c.FormValue("notes")),
 		replacementQueryInput:      strings.TrimSpace(c.FormValue("replacement_query")),
-		replacementSaaSAppIDInput:  parseOptionalPositiveInt64(c.FormValue("replacement_saas_app_id")),
+		replacementSaaSAppIDInput:  replacementSaaSAppID,
 	}
 }
 
@@ -517,8 +457,8 @@ func (h *Handlers) HandleDiscoveryReplacementCandidates(c *echo.Context) error {
 	if query == "" {
 		query = strings.TrimSpace(c.QueryParam("q"))
 	}
-	excludeID := parseOptionalPositiveInt64(c.QueryParam("exclude_id"))
-	selectedReplacementID := parseOptionalPositiveInt64(c.QueryParam("replacement_saas_app_id"))
+	excludeID, _ := parsePositiveInt64Param(c.QueryParam("exclude_id"))
+	selectedReplacementID, _ := parsePositiveInt64Param(c.QueryParam("replacement_saas_app_id"))
 
 	data, err := h.buildDiscoveryReplacementCandidatesViewData(ctx, excludeID, query, selectedReplacementID)
 	if err != nil {
@@ -828,11 +768,39 @@ func (h *Handlers) buildDiscoveryReplacementCandidatesViewData(ctx context.Conte
 	return data, nil
 }
 
-func discoverySourceOptions(stateView connectorStateView) []viewmodels.DiscoverySourceOption {
-	options := make([]viewmodels.DiscoverySourceOption, 0, 3)
+func discoveryAppListItemFromRow(row gen.ListSaaSAppsPageByFiltersRow) viewmodels.DiscoveryAppListItem {
+	displayName := strings.TrimSpace(row.DisplayName)
+	if displayName == "" {
+		displayName = strings.TrimSpace(row.CanonicalKey)
+	}
+	domainLabel, vendorLabel := discoveryAppSecondaryLabels(displayName, row.PrimaryDomain, row.VendorName)
+	ownerName, ownerEmail := discoveryOwnerNameEmail(row.OwnerDisplayName, row.OwnerPrimaryEmail)
+	return viewmodels.DiscoveryAppListItem{
+		ID:                     row.ID,
+		DisplayName:            displayName,
+		Domain:                 domainLabel,
+		VendorName:             vendorLabel,
+		ManagedState:           strings.TrimSpace(row.ManagedState),
+		RiskScore:              row.RiskScore,
+		RiskLevel:              strings.TrimSpace(row.RiskLevel),
+		Owner:                  ownerName,
+		OwnerEmail:             ownerEmail,
+		ReviewOwner:            discoveryOwnerLabel(row.ReviewOwnerDisplayName, row.ReviewOwnerPrimaryEmail),
+		ReviewDisposition:      normalizeDiscoveryReviewDisposition(row.ReviewDisposition),
+		FollowUpDueDate:        dateDisplay(row.FollowUpDueDate),
+		IsFollowUpOverdue:      row.IsFollowUpOverdue,
+		ReplacementDisplayName: strings.TrimSpace(row.ReplacementDisplayName),
+		TicketRef:              strings.TrimSpace(row.TicketRef),
+		Actors30d:              row.Actors30d,
+		LastSeen:               calendarDateDisplay(row.LastSeenAt),
+	}
+}
+
+func discoverySourceOptions(stateView connectorStateView) []viewmodels.ProgrammaticSourceOption {
+	options := make([]viewmodels.ProgrammaticSourceOption, 0, 3)
 	okta := stateView.Okta()
 	if okta.Configured() && okta.Config().DiscoveryEnabled && okta.SourceName() != "" {
-		options = append(options, viewmodels.DiscoverySourceOption{
+		options = append(options, viewmodels.ProgrammaticSourceOption{
 			SourceKind: querySourceKind("okta"),
 			SourceName: okta.SourceName(),
 			Label:      sourcePrimaryLabel("okta"),
@@ -840,7 +808,7 @@ func discoverySourceOptions(stateView connectorStateView) []viewmodels.Discovery
 	}
 	entra := stateView.Entra()
 	if entra.Configured() && entra.Config().DiscoveryEnabled && entra.SourceName() != "" {
-		options = append(options, viewmodels.DiscoverySourceOption{
+		options = append(options, viewmodels.ProgrammaticSourceOption{
 			SourceKind: querySourceKind("entra"),
 			SourceName: entra.SourceName(),
 			Label:      sourcePrimaryLabel("entra"),
@@ -848,7 +816,7 @@ func discoverySourceOptions(stateView connectorStateView) []viewmodels.Discovery
 	}
 	google := stateView.GoogleWorkspace()
 	if google.Configured() && google.Config().DiscoveryEnabled && google.SourceName() != "" {
-		options = append(options, viewmodels.DiscoverySourceOption{
+		options = append(options, viewmodels.ProgrammaticSourceOption{
 			SourceKind: configstore.KindGoogleWorkspace,
 			SourceName: google.SourceName(),
 			Label:      sourcePrimaryLabel(configstore.KindGoogleWorkspace),
@@ -857,9 +825,9 @@ func discoverySourceOptions(stateView connectorStateView) []viewmodels.Discovery
 	return options
 }
 
-func sourceKindOptions(sourceOptions []viewmodels.DiscoverySourceOption) []viewmodels.DiscoverySourceOption {
+func sourceKindOptions(sourceOptions []viewmodels.ProgrammaticSourceOption) []viewmodels.ProgrammaticSourceOption {
 	seen := map[string]struct{}{}
-	out := make([]viewmodels.DiscoverySourceOption, 0, len(sourceOptions))
+	out := make([]viewmodels.ProgrammaticSourceOption, 0, len(sourceOptions))
 	for _, option := range sourceOptions {
 		kind := normalizeDiscoverySourceKind(option.SourceKind)
 		if kind == "" {
@@ -869,7 +837,7 @@ func sourceKindOptions(sourceOptions []viewmodels.DiscoverySourceOption) []viewm
 			continue
 		}
 		seen[kind] = struct{}{}
-		out = append(out, viewmodels.DiscoverySourceOption{
+		out = append(out, viewmodels.ProgrammaticSourceOption{
 			SourceKind: kind,
 			Label:      sourcePrimaryLabel(kind),
 		})
@@ -950,18 +918,6 @@ func normalizeDiscoveryReviewDisposition(raw string) string {
 	default:
 		return ""
 	}
-}
-
-func parseOptionalPositiveInt64(value string) int64 {
-	value = strings.TrimSpace(value)
-	if value == "" {
-		return 0
-	}
-	parsed, err := strconv.ParseInt(value, 10, 64)
-	if err != nil || parsed <= 0 {
-		return 0
-	}
-	return parsed
 }
 
 func parseDateInput(value string) (pgtype.Date, error) {

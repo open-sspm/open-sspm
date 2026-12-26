@@ -9,7 +9,7 @@ import {
   markLazyHxLoaded,
   markLazyHxPending,
 } from "open-sspm-app/fragment.js";
-import { showFlashToast } from "open-sspm-app/components/toast.js";
+import { dispatchToastEvent, showFlashToast } from "open-sspm-app/components/toast.js";
 
 const htmxRequestState = new WeakMap();
 const busyElementCounts = new WeakMap();
@@ -504,20 +504,6 @@ const activateLazyFailure = (lazyElement, message) => {
   return true;
 };
 
-const dispatchFailureToast = (message) => {
-  document.dispatchEvent(
-    new CustomEvent("osspm:toast", {
-      detail: {
-        config: {
-          category: "error",
-          title: message.title,
-          description: message.description,
-        },
-      },
-    }),
-  );
-};
-
 const handleFailedRequest = (event) => {
   const xhr = event.detail?.xhr;
   if (!isRequestHandle(xhr)) return;
@@ -545,7 +531,7 @@ const handleFailedRequest = (event) => {
 
   const message = failureMessage(kind, status);
   if (activateLazyFailure(state?.lazyElement, message)) return;
-  dispatchFailureToast(message);
+  dispatchToastEvent({ category: "error", title: message.title, description: message.description });
 };
 
 const handleHtmxLoad = (event) => {

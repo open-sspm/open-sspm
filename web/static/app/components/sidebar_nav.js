@@ -19,7 +19,7 @@
  * behavior, which made it impossible to keep a section expanded while browsing
  * elsewhere).
  */
-import { register } from "./registry.js";
+import { getEventTargetView, register } from "./registry.js";
 
 const trim = (s) => (s || "").trim();
 
@@ -66,14 +66,8 @@ const applyActiveState = (root, path) => {
 
 const init = (el) => {
   const doc = el.ownerDocument;
-  const view = doc.defaultView;
-  const viewTarget =
-    view &&
-    typeof view.addEventListener === "function" &&
-    typeof view.removeEventListener === "function"
-      ? view
-      : null;
-  const loc = view?.location || location;
+  const viewTarget = getEventTargetView(doc);
+  const loc = doc.defaultView?.location || location;
   let lastPath = loc.pathname;
   const refresh = () => {
     lastPath = loc.pathname;

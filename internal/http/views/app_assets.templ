@@ -61,24 +61,7 @@ templ AppAssetsPage(data viewmodels.AppAssetsViewData) {
 }
 
 templ AppAssetsPageFilters(data viewmodels.AppAssetsViewData) {
-	<form
-		method="get"
-		action="/app-assets"
-		data-enter-only-query="q"
-		hx-get="/app-assets"
-		hx-trigger="change delay:150ms from:[data-table-query-trigger], submit"
-		hx-sync="this:replace"
-		hx-target="#app-assets-results"
-		hx-push-url="true"
-		class="osspm-list-form"
-	>
-		<div class="osspm-list-toolbar">
-			<div class="min-w-0 flex-1">
-				@AskBar(AppAssetsAskBar(data))
-			</div>
-		</div>
-		<button class="sr-only" type="submit">Apply filters</button>
-	</form>
+	@ListFilterForm("/app-assets", "app-assets-results", AppAssetsAskBar(data))
 }
 
 templ AppAssetsPageResults(data viewmodels.AppAssetsViewData) {

@@ -248,7 +248,7 @@ func HumanizeSignOnMode(mode string) string {
 	case "wsfed", "ws_fed", "ws fed", "ws_federation", "ws federation":
 		return "WS-Fed"
 	}
-	return fallbackHumanized(mode)
+	return connectordisplay.FallbackHumanized(mode)
 }
 
 func HumanizeConnectorKind(kind string) string {
@@ -468,14 +468,7 @@ func AppAssetGovernanceStateTextClass(state string) string {
 }
 
 func HumanizeDiscoveryManagedState(state string) string {
-	switch strings.ToLower(strings.TrimSpace(state)) {
-	case "managed":
-		return "Managed"
-	case "unmanaged":
-		return "Unmanaged"
-	default:
-		return fallbackHumanized(state)
-	}
+	return connectordisplay.FallbackHumanized(state)
 }
 
 func DiscoveryReviewDispositionBadgeClass(state string) string {
@@ -525,7 +518,7 @@ func HumanizeAppAssetGovernanceState(state string) string {
 	case "ticketed":
 		return "Ticketed"
 	default:
-		return fallbackHumanized(state)
+		return connectordisplay.FallbackHumanized(state)
 	}
 }
 
@@ -542,7 +535,7 @@ func HumanizeDiscoveryReviewDisposition(state string) string {
 	case "replace":
 		return "Replace"
 	default:
-		return fallbackHumanized(state)
+		return connectordisplay.FallbackHumanized(state)
 	}
 }
 
@@ -589,7 +582,7 @@ func HumanizeDiscoveryManagedReason(reason string) string {
 	case "stale_sync":
 		return "Linked connector sync is stale"
 	default:
-		return fallbackHumanized(reason)
+		return connectordisplay.FallbackHumanized(reason)
 	}
 }
 
@@ -602,42 +595,16 @@ func HumanizeDiscoverySignalKind(kind string) string {
 	case "app_assignment":
 		return "App assignment"
 	default:
-		return fallbackHumanized(kind)
+		return connectordisplay.FallbackHumanized(kind)
 	}
 }
 
 func HumanizeBusinessCriticality(value string) string {
-	switch strings.ToLower(strings.TrimSpace(value)) {
-	case "unknown":
-		return "Unknown"
-	case "low":
-		return "Low"
-	case "medium":
-		return "Medium"
-	case "high":
-		return "High"
-	case "critical":
-		return "Critical"
-	default:
-		return fallbackHumanized(value)
-	}
+	return connectordisplay.FallbackHumanized(value)
 }
 
 func HumanizeDataClassification(value string) string {
-	switch strings.ToLower(strings.TrimSpace(value)) {
-	case "unknown":
-		return "Unknown"
-	case "public":
-		return "Public"
-	case "internal":
-		return "Internal"
-	case "confidential":
-		return "Confidential"
-	case "restricted":
-		return "Restricted"
-	default:
-		return fallbackHumanized(value)
-	}
+	return connectordisplay.FallbackHumanized(value)
 }
 
 func HumanizeCredentialRisk(risk string) string {
@@ -679,19 +646,10 @@ func HumanizeCredentialStatus(status string) string {
 	if value == "" || value == "—" {
 		return "Unknown"
 	}
-	switch strings.ToLower(value) {
-	case "pending_approval":
+	if strings.EqualFold(value, "pending_approval") {
 		return "Pending approval"
 	}
-	// Convert snake_case to "Title case".
-	parts := strings.Split(value, "_")
-	for i, part := range parts {
-		if part == "" {
-			continue
-		}
-		parts[i] = strings.ToUpper(part[:1]) + strings.ToLower(part[1:])
-	}
-	return strings.Join(parts, " ")
+	return connectordisplay.FallbackHumanized(value)
 }
 
 // RiskSeverityDotClass returns a small colored dot class for severity markers.
@@ -739,18 +697,7 @@ func AppAssetEvidenceFreshnessBadgeClass(value string) string {
 }
 
 func HumanizeAppAssetEvidenceFreshness(value string) string {
-	switch strings.ToLower(strings.TrimSpace(value)) {
-	case "fresh":
-		return "Fresh"
-	case "aging":
-		return "Aging"
-	case "stale":
-		return "Stale"
-	case "unknown":
-		return "Unknown"
-	default:
-		return fallbackHumanized(value)
-	}
+	return connectordisplay.FallbackHumanized(value)
 }
 
 func HumanizeAppAssetEvidenceConfidence(value string) string {
@@ -762,36 +709,16 @@ func HumanizeAppAssetEvidenceConfidence(value string) string {
 	case "low":
 		return "Low confidence"
 	default:
-		return fallbackHumanized(value)
+		return connectordisplay.FallbackHumanized(value)
 	}
 }
 
 func HumanizeIdentityType(identityType string) string {
-	switch strings.ToLower(strings.TrimSpace(identityType)) {
-	case "human":
-		return "Human"
-	case "service":
-		return "Service"
-	case "bot":
-		return "Bot"
-	case "unknown":
-		return "Unknown"
-	default:
-		return fallbackHumanized(identityType)
-	}
+	return connectordisplay.FallbackHumanized(identityType)
 }
 
 func HumanizeNonHumanPrincipalType(value string) string {
-	switch strings.ToLower(strings.TrimSpace(value)) {
-	case "service":
-		return "Service"
-	case "bot":
-		return "Bot"
-	case "app":
-		return "App"
-	default:
-		return fallbackHumanized(value)
-	}
+	return connectordisplay.FallbackHumanized(value)
 }
 
 func HumanizeNonHumanOwnerPresence(value string) string {
@@ -801,7 +728,7 @@ func HumanizeNonHumanOwnerPresence(value string) string {
 	case "unknown":
 		return "Unassigned"
 	default:
-		return fallbackHumanized(value)
+		return connectordisplay.FallbackHumanized(value)
 	}
 }
 
@@ -816,7 +743,7 @@ func HumanizeNonHumanActivityState(value string) string {
 	case "never_seen":
 		return "Never seen"
 	default:
-		return fallbackHumanized(value)
+		return connectordisplay.FallbackHumanized(value)
 	}
 }
 
@@ -842,25 +769,12 @@ func HumanizeNonHumanFreshnessState(value string) string {
 	case "unknown":
 		return "Freshness unknown"
 	default:
-		return fallbackHumanized(value)
+		return connectordisplay.FallbackHumanized(value)
 	}
 }
 
 func HumanizeAccountStatus(status string) string {
-	switch strings.ToUpper(strings.TrimSpace(status)) {
-	case "ACTIVE":
-		return "Active"
-	case "SUSPENDED":
-		return "Suspended"
-	case "INACTIVE":
-		return "Inactive"
-	case "DEPROVISIONED":
-		return "Deprovisioned"
-	case "DISABLED":
-		return "Disabled"
-	default:
-		return fallbackHumanized(status)
-	}
+	return connectordisplay.FallbackHumanized(status)
 }
 
 func AccountStatusBadgeClass(status string) string {
@@ -877,18 +791,7 @@ func AccountStatusBadgeClass(status string) string {
 }
 
 func HumanizeIdentityStatus(status string) string {
-	switch strings.ToLower(strings.TrimSpace(status)) {
-	case "active":
-		return "Active"
-	case "suspended":
-		return "Suspended"
-	case "deleted":
-		return "Deleted"
-	case "unknown":
-		return "Unknown"
-	default:
-		return fallbackHumanized(status)
-	}
+	return connectordisplay.FallbackHumanized(status)
 }
 
 func HumanizeIdentityRowState(state string) string {
@@ -900,7 +803,7 @@ func HumanizeIdentityRowState(state string) string {
 	case "healthy":
 		return "Healthy"
 	default:
-		return fallbackHumanized(state)
+		return connectordisplay.FallbackHumanized(state)
 	}
 }
 
@@ -913,7 +816,7 @@ func HumanizeIdentityAnchorState(state string) string {
 	case "not_applicable":
 		return "No link needed"
 	default:
-		return fallbackHumanized(state)
+		return connectordisplay.FallbackHumanized(state)
 	}
 }
 
@@ -1096,39 +999,6 @@ func HumanizeRuleStatus(status string) string {
 	}
 }
 
-func fallbackHumanized(value string) string {
-	value = strings.TrimSpace(value)
-	if value == "" {
-		return "—"
-	}
-	parts := strings.FieldsFunc(strings.ToLower(value), func(r rune) bool {
-		return r == '_' || r == ':' || r == '-'
-	})
-	for idx, part := range parts {
-		if part == "" {
-			continue
-		}
-		runes := []rune(part)
-		if len(runes) == 0 {
-			continue
-		}
-		runes[0] = unicode.ToUpper(runes[0])
-		parts[idx] = string(runes)
-	}
-	if len(parts) == 0 {
-		return value
-	}
-	return strings.Join(parts, " ")
-}
-
-func IsAlertDestructive(class string) bool {
-	class = strings.ToLower(strings.TrimSpace(class))
-	if class == "" {
-		return false
-	}
-	return strings.Contains(class, "error") || strings.Contains(class, "destructive")
-}
-
 func AlertRole(destructive bool) string {
 	if destructive {
 		return "alert"
@@ -1288,15 +1158,7 @@ func HumanizeStatus(status string) string {
 }
 
 // Pluralize returns singular when n == 1, otherwise plural.
-func Pluralize(n int64, singular, plural string) string {
-	if n == 1 {
-		return singular
-	}
-	return plural
-}
-
-// pluralizeSuffix is an int convenience for templ that returns singular when n == 1.
-func pluralizeSuffix(n int, singular, plural string) string {
+func Pluralize[T ~int | ~int64](n T, singular, plural string) string {
 	if n == 1 {
 		return singular
 	}
@@ -1351,22 +1213,11 @@ func OktaAppSummaryParts(summary viewmodels.OktaAppAssignmentSummary) []string {
 	return parts
 }
 
-// GlobalViewActiveCards returns cards that are configured, enabled, and error-free.
-func GlobalViewActiveCards(cards []viewmodels.GlobalViewAppCard) []viewmodels.GlobalViewAppCard {
+// GlobalViewCardsByActive filters GlobalView cards by their active state.
+func GlobalViewCardsByActive(cards []viewmodels.GlobalViewAppCard, active bool) []viewmodels.GlobalViewAppCard {
 	out := make([]viewmodels.GlobalViewAppCard, 0, len(cards))
 	for _, card := range cards {
-		if card.IsActive {
-			out = append(out, card)
-		}
-	}
-	return out
-}
-
-// GlobalViewInactiveCards returns cards that still need setup or attention.
-func GlobalViewInactiveCards(cards []viewmodels.GlobalViewAppCard) []viewmodels.GlobalViewAppCard {
-	out := make([]viewmodels.GlobalViewAppCard, 0, len(cards))
-	for _, card := range cards {
-		if !card.IsActive {
+		if card.IsActive == active {
 			out = append(out, card)
 		}
 	}

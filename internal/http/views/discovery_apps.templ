@@ -10,24 +10,7 @@ templ DiscoveryAppsPage(data viewmodels.DiscoveryAppsViewData) {
 }
 
 templ DiscoveryAppsPageFilters(data viewmodels.DiscoveryAppsViewData) {
-	<form
-		method="get"
-		action="/discovery/apps"
-		data-enter-only-query="q"
-		hx-get="/discovery/apps"
-		hx-trigger="change delay:150ms from:[data-table-query-trigger], submit"
-		hx-sync="this:replace"
-		hx-target="#discovery-apps-results"
-		hx-push-url="true"
-		class="osspm-list-form"
-	>
-		<div class="osspm-list-toolbar">
-			<div class="min-w-0 flex-1">
-				@AskBar(DiscoveryAppsAskBar(data))
-			</div>
-		</div>
-		<button class="sr-only" type="submit">Apply filters</button>
-	</form>
+	@ListFilterForm("/discovery/apps", "discovery-apps-results", DiscoveryAppsAskBar(data))
 }
 
 templ discoveryAppName(item viewmodels.DiscoveryAppListItem) {
@@ -220,7 +203,7 @@ templ DiscoveryAppsPageResults(data viewmodels.DiscoveryAppsViewData) {
 		if data.HasItems {
 			@discoveryAppRows(data.Items, nil)
 			if data.TotalPages > 1 {
-				@ListPagination("discovery-apps-results", data.Page, data.TotalPages, func(page int) string { return data.Query.WithPage(page).Href() })
+				@ListPagination("discovery-apps-results", data.Page, data.TotalPages, PageHref(data.Query))
 			}
 		} else if len(data.SourceOptions)>0 || len(data.Layout.UnreadableConnectors)==0 {
 			@EmptyState("No discovered apps", data.EmptyStateMsg) {

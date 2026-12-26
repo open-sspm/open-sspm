@@ -49,20 +49,26 @@ type SyncRunner interface {
 	RunOnce(context.Context) error
 }
 
-type rulesetsNavCache struct {
-	mu        sync.RWMutex
-	items     []viewmodels.FindingsRulesetItem
+type sliceTTLCacheEntry[T any] struct {
+	items     []T
 	expiresAt time.Time
 }
 
-func (c *rulesetsNavCache) get(ttl time.Duration, fetch func() ([]viewmodels.FindingsRulesetItem, error)) ([]viewmodels.FindingsRulesetItem, error) {
+type sliceTTLCache[T any] struct {
+	mu      sync.RWMutex
+	entries map[string]sliceTTLCacheEntry[T]
+	now     func() time.Time
+}
+
+func (c *sliceTTLCache[T]) get(key string, ttl time.Duration, fetch func() ([]T, error)) ([]T, error) {
 	if ttl <= 0 {
 		return fetch()
 	}
-	now := time.Now()
+	now := c.timeNow()
+
 	c.mu.RLock()
-	if now.Before(c.expiresAt) {
-		out := append([]viewmodels.FindingsRulesetItem(nil), c.items...)
+	if entry, ok := c.entries[key]; ok && now.Before(entry.expiresAt) {
+		out := append([]T(nil), entry.items...)
 		c.mu.RUnlock()
 		return out, nil
 	}
@@ -70,17 +76,32 @@ func (c *rulesetsNavCache) get(ttl time.Duration, fetch func() ([]viewmodels.Fin
 
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	now = time.Now()
-	if now.Before(c.expiresAt) {
-		return append([]viewmodels.FindingsRulesetItem(nil), c.items...), nil
+
+	now = c.timeNow()
+	if entry, ok := c.entries[key]; ok && now.Before(entry.expiresAt) {
+		return append([]T(nil), entry.items...), nil
 	}
+
 	items, err := fetch()
 	if err != nil {
 		return nil, err
 	}
-	c.items = append([]viewmodels.FindingsRulesetItem(nil), items...)
-	c.expiresAt = now.Add(ttl)
-	return append([]viewmodels.FindingsRulesetItem(nil), c.items...), nil
+
+	if c.entries == nil {
+		c.entries = make(map[string]sliceTTLCacheEntry[T])
+	}
+	c.entries[key] = sliceTTLCacheEntry[T]{
+		items:     append([]T(nil), items...),
+		expiresAt: now.Add(ttl),
+	}
+	return append([]T(nil), items...), nil
+}
+
+func (c *sliceTTLCache[T]) timeNow() time.Time {
+	if c.now != nil {
+		return c.now()
+	}
+	return time.Now().UTC()
 }
 
 // Handlers groups all HTTP handlers and shared dependencies.
@@ -95,8 +116,8 @@ type Handlers struct {
 	AsyncAnalytics   bool
 	RulesetsCacheTTL time.Duration
 
-	oktaAppStatusesCache oktaAppStatusesCache
-	rulesetsCache        rulesetsNavCache
+	oktaAppStatusesCache sliceTTLCache[string]
+	rulesetsCache        sliceTTLCache[viewmodels.FindingsRulesetItem]
 	nhiAnalyticsMu       sync.Mutex
 	nhiAnalyticsCh       chan gen.InsertNonHumanAccessEventParams
 	nhiAnalyticsCancel   context.CancelFunc
@@ -180,7 +201,7 @@ func (h *Handlers) PartialLayoutData(c *echo.Context, title string) viewmodels.L
 }
 
 func (h *Handlers) listFindingsRulesetNavItems(ctx context.Context) ([]viewmodels.FindingsRulesetItem, error) {
-	return h.rulesetsCache.get(h.RulesetsCacheTTL, func() ([]viewmodels.FindingsRulesetItem, error) {
+	return h.rulesetsCache.get("", h.RulesetsCacheTTL, func() ([]viewmodels.FindingsRulesetItem, error) {
 		rulesets, err := h.Q.ListRulesets(ctx)
 		if err != nil {
 			return nil, err
@@ -524,12 +545,7 @@ func ConnectorDisplayName(kind string) string {
 
 // IsKnownConnectorKind checks if the kind is a recognized connector.
 func IsKnownConnectorKind(kind string) bool {
-	switch NormalizeConnectorKind(kind) {
-	case configstore.KindOkta, configstore.KindGoogleWorkspace, configstore.KindGitHub, configstore.KindDatadog, configstore.KindAWSIdentityCenter, configstore.KindEntra, configstore.KindVault:
-		return true
-	default:
-		return false
-	}
+	return ConnectorDisplayName(kind) != ""
 }
 
 // IntegratedAppHref returns the navigation href for an integrated app.
@@ -638,19 +654,4 @@ func truncateProfileValue(value string, max int) string {
 		return value
 	}
 	return string(runes[:max]) + "..."
-}
-
-// DedupeStrings removes duplicate consecutive strings from a sorted slice.
-func DedupeStrings(sorted []string) []string {
-	if len(sorted) == 0 {
-		return nil
-	}
-	out := make([]string, 0, len(sorted))
-	for _, s := range sorted {
-		if len(out) > 0 && out[len(out)-1] == s {
-			continue
-		}
-		out = append(out, s)
-	}
-	return out
 }

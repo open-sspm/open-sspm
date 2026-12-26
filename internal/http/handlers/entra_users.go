@@ -15,20 +15,15 @@ func (h *Handlers) HandleEntraUsers(c *echo.Context) error {
 		DistinctResourceKind2: "entra_app_role",
 	})
 	inventory, err := h.buildSourceAccountInventoryPage(c, sourceAccountInventoryOptions{
-		Title:              "Microsoft Entra ID Users",
-		BasePath:           "/accounts/entra",
-		ConnectorName:      "Microsoft Entra ID",
-		ConnectorKind:      "entra",
-		SyncedEmptyState:   "No Microsoft Entra ID users synced yet.",
-		FilteredEmptyState: "No Microsoft Entra ID users match the current search.",
-		UnavailableMessageFn: func(configured, enabled bool) string {
-			if configured && !enabled {
-				return "Microsoft Entra ID sync is disabled. Enable it in Connectors."
-			}
-			return "Microsoft Entra ID is not configured yet. Add settings in Connectors."
-		},
-		Count: queries.Count,
-		List:  queries.List,
+		Title:                "Microsoft Entra ID Users",
+		BasePath:             "/accounts/entra",
+		ConnectorName:        "Microsoft Entra ID",
+		ConnectorKind:        "entra",
+		SyncedEmptyState:     "No Microsoft Entra ID users synced yet.",
+		FilteredEmptyState:   "No Microsoft Entra ID users match the current search.",
+		UnavailableMessageFn: entraUnavailableMessage,
+		Count:                queries.Count,
+		List:                 queries.List,
 	})
 	if err != nil {
 		return h.RenderError(c, err)
@@ -48,7 +43,6 @@ func (h *Handlers) HandleEntraUsers(c *echo.Context) error {
 	data := viewmodels.EntraUsersViewData{
 		SourceAccountInventoryPageData: inventory.PageData,
 		Users:                          items,
-		HasUsers:                       inventory.PageData.HasAccounts,
 	}
 
 	return h.renderListWithHX(c, "entra-users-results", views.EntraUsersPageResults(data), views.EntraUsersPage(data))
@@ -56,19 +50,21 @@ func (h *Handlers) HandleEntraUsers(c *echo.Context) error {
 
 func (h *Handlers) HandleEntraAccountsNeedingAnchor(c *echo.Context) error {
 	return h.renderSourceAccountsNeedingAnchor(c, sourceAccountsNeedingAnchorOptions{
-		Title:              "Unlinked Microsoft Entra ID Users",
-		BasePath:           "/accounts/needs-anchor/entra",
-		ConnectorName:      "Microsoft Entra ID",
-		ConnectorKind:      "entra",
-		SourceKind:         "entra",
-		EntityCategory:     registry.EntityCategoryUser,
-		SyncedEmptyState:   "All Microsoft Entra ID users are linked to an identity.",
-		FilteredEmptyState: "No unlinked Microsoft Entra ID users match the current search.",
-		UnavailableMessageFn: func(configured, enabled bool) string {
-			if configured && !enabled {
-				return "Microsoft Entra ID sync is disabled. Enable it in Connectors."
-			}
-			return "Microsoft Entra ID is not configured yet. Add settings in Connectors."
-		},
+		Title:                "Unlinked Microsoft Entra ID Users",
+		BasePath:             "/accounts/needs-anchor/entra",
+		ConnectorName:        "Microsoft Entra ID",
+		ConnectorKind:        "entra",
+		SourceKind:           "entra",
+		EntityCategory:       registry.EntityCategoryUser,
+		SyncedEmptyState:     "All Microsoft Entra ID users are linked to an identity.",
+		FilteredEmptyState:   "No unlinked Microsoft Entra ID users match the current search.",
+		UnavailableMessageFn: entraUnavailableMessage,
 	})
+}
+
+func entraUnavailableMessage(configured, enabled bool) string {
+	if configured && !enabled {
+		return "Microsoft Entra ID sync is disabled. Enable it in Connectors."
+	}
+	return "Microsoft Entra ID is not configured yet. Add settings in Connectors."
 }

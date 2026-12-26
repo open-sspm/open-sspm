@@ -22,6 +22,7 @@ import (
 	"github.com/open-sspm/open-sspm/internal/http/querystate"
 	"github.com/open-sspm/open-sspm/internal/http/viewmodels"
 	"github.com/open-sspm/open-sspm/internal/http/views"
+	"github.com/open-sspm/open-sspm/internal/identity"
 	"golang.org/x/sync/errgroup"
 )
 
@@ -160,7 +161,7 @@ func (h *Handlers) HandleAppAssets(c *echo.Context) error {
 
 		assetSourceKind := strings.TrimSpace(asset.SourceKind)
 		assetSourceName := strings.TrimSpace(asset.SourceName)
-		groupKey := sourceKey(assetSourceKind, assetSourceName)
+		groupKey := identity.SourceKey(assetSourceKind, assetSourceName)
 		group := refGroups[groupKey]
 		if group == nil {
 			group = &sourceCredentialRefs{
@@ -323,7 +324,7 @@ func (h *Handlers) HandleAppAssetShow(c *echo.Context) error {
 			RiskLevel:      strings.TrimSpace(credential.RiskLevel),
 			ExpiresAt:      calendarDateDisplay(credential.ExpiresAtSource),
 			LastUsedAt:     calendarDateDisplay(credential.LastUsedAtSource),
-			CreatedBy:      fallbackDash(actorDisplayName(credential.CreatedByDisplayName, credential.CreatedByExternalID)),
+			CreatedBy:      fallbackDash(registry.FirstNonEmptyTrimmed(credential.CreatedByDisplayName, credential.CreatedByExternalID)),
 			CreatedByHref:  linkResolver.Resolve(strings.TrimSpace(credential.SourceKind), strings.TrimSpace(credential.SourceName), credential.CreatedByExternalID, "", credential.CreatedByDisplayName),
 		})
 		credentialDisplayByRef[credentialRefKey(strings.TrimSpace(credential.CredentialKind), strings.TrimSpace(credential.ExternalID))] = displayName
@@ -348,8 +349,8 @@ func (h *Handlers) HandleAppAssetShow(c *echo.Context) error {
 		auditItems = append(auditItems, viewmodels.ProgrammaticAuditEventItem{
 			EventType:             fallbackDash(strings.TrimSpace(event.EventType)),
 			EventTime:             calendarDateDisplay(event.EventTime),
-			Actor:                 fallbackDash(actorDisplayName(event.ActorDisplayName, event.ActorExternalID)),
-			Target:                fallbackDash(actorDisplayName(event.TargetDisplayName, event.TargetExternalID)),
+			Actor:                 fallbackDash(registry.FirstNonEmptyTrimmed(event.ActorDisplayName, event.ActorExternalID)),
+			Target:                fallbackDash(registry.FirstNonEmptyTrimmed(event.TargetDisplayName, event.TargetExternalID)),
 			CredentialKind:        fallbackDash(credentialKind),
 			CredentialExternalID:  fallbackDash(credentialExternalID),
 			CredentialDisplayName: fallbackDash(credentialName),
@@ -726,8 +727,8 @@ func credentialExportRecordFromRow(row credentialListRow) credentialExportRecord
 		RiskLevel:      defangCSVCell(strings.TrimSpace(row.RiskLevel)),
 		ExpiresAt:      credentialExportTime(row.ExpiresAtSource),
 		LastUsedAt:     credentialExportTime(row.LastUsedAtSource),
-		CreatedBy:      defangCSVCell(actorDisplayName(row.CreatedByDisplayName, row.CreatedByExternalID)),
-		ApprovedBy:     defangCSVCell(actorDisplayName(row.ApprovedByDisplayName, row.ApprovedByExternalID)),
+		CreatedBy:      defangCSVCell(registry.FirstNonEmptyTrimmed(row.CreatedByDisplayName, row.CreatedByExternalID)),
+		ApprovedBy:     defangCSVCell(registry.FirstNonEmptyTrimmed(row.ApprovedByDisplayName, row.ApprovedByExternalID)),
 	}
 }
 
@@ -841,8 +842,8 @@ func (h *Handlers) HandleCredentialShow(c *echo.Context) error {
 		eventItems = append(eventItems, viewmodels.ProgrammaticAuditEventItem{
 			EventType:            fallbackDash(strings.TrimSpace(event.EventType)),
 			EventTime:            calendarDateDisplay(event.EventTime),
-			Actor:                fallbackDash(actorDisplayName(event.ActorDisplayName, event.ActorExternalID)),
-			Target:               fallbackDash(actorDisplayName(event.TargetDisplayName, event.TargetExternalID)),
+			Actor:                fallbackDash(registry.FirstNonEmptyTrimmed(event.ActorDisplayName, event.ActorExternalID)),
+			Target:               fallbackDash(registry.FirstNonEmptyTrimmed(event.TargetDisplayName, event.TargetExternalID)),
 			CredentialKind:       fallbackDash(strings.TrimSpace(event.CredentialKind)),
 			CredentialExternalID: fallbackDash(strings.TrimSpace(event.CredentialExternalID)),
 		})
@@ -887,9 +888,9 @@ func (h *Handlers) HandleCredentialShow(c *echo.Context) error {
 			CreatedAtSource:    calendarDateWithRelativeDisplay(credential.CreatedAtSource),
 			ExpiresAtSource:    calendarDateWithRelativeDisplay(credential.ExpiresAtSource),
 			LastUsedAtSource:   calendarDateWithRelativeDisplay(credential.LastUsedAtSource),
-			CreatedBy:          fallbackDash(actorDisplayName(credential.CreatedByDisplayName, credential.CreatedByExternalID)),
+			CreatedBy:          fallbackDash(registry.FirstNonEmptyTrimmed(credential.CreatedByDisplayName, credential.CreatedByExternalID)),
 			CreatedByHref:      linkResolver.Resolve(strings.TrimSpace(credential.SourceKind), strings.TrimSpace(credential.SourceName), credential.CreatedByExternalID, "", credential.CreatedByDisplayName),
-			ApprovedBy:         fallbackDash(actorDisplayName(credential.ApprovedByDisplayName, credential.ApprovedByExternalID)),
+			ApprovedBy:         fallbackDash(registry.FirstNonEmptyTrimmed(credential.ApprovedByDisplayName, credential.ApprovedByExternalID)),
 			ApprovedByHref:     linkResolver.Resolve(strings.TrimSpace(credential.SourceKind), strings.TrimSpace(credential.SourceName), credential.ApprovedByExternalID, "", credential.ApprovedByDisplayName),
 			AssetHref:          assetHref,
 			AssetName:          strings.TrimSpace(asset.DisplayName),
@@ -1020,14 +1021,6 @@ func fallbackDash(value string) string {
 		return "—"
 	}
 	return value
-}
-
-func actorDisplayName(displayName, externalID string) string {
-	displayName = strings.TrimSpace(displayName)
-	if displayName != "" {
-		return displayName
-	}
-	return strings.TrimSpace(externalID)
 }
 
 func pgTimestamptz(ts time.Time) pgtype.Timestamptz {
@@ -1354,7 +1347,7 @@ func credentialRefKey(kind, externalID string) string {
 }
 
 func credentialSourceRefKey(sourceKind, sourceName, kind, externalID string) string {
-	return sourceKey(sourceKind, sourceName) + "|" + credentialRefKey(kind, externalID)
+	return identity.SourceKey(sourceKind, sourceName) + "|" + credentialRefKey(kind, externalID)
 }
 
 func appAssetCredentialRef(asset gen.AppAsset) (string, string) {

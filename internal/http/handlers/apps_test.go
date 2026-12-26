@@ -8,7 +8,7 @@ import (
 
 func TestOktaAppStatusesCache(t *testing.T) {
 	current := time.Date(2026, time.April, 12, 10, 0, 0, 0, time.UTC)
-	cache := oktaAppStatusesCache{now: func() time.Time { return current }}
+	cache := sliceTTLCache[string]{now: func() time.Time { return current }}
 
 	calls := 0
 	wantErr := errors.New("boom")
@@ -25,16 +25,16 @@ func TestOktaAppStatusesCache(t *testing.T) {
 	}
 
 	// Error is not cached.
-	if _, err := cache.get("acme.okta.com", fetch); !errors.Is(err, wantErr) {
+	if _, err := cache.get("acme.okta.com", oktaAppStatusesCacheTTL, fetch); !errors.Is(err, wantErr) {
 		t.Fatalf("cache.get() error = %v, want %v", err, wantErr)
 	}
 
 	// Fresh values are cached per source and returned as defensive copies.
-	first, err := cache.get("acme.okta.com", fetch)
+	first, err := cache.get("acme.okta.com", oktaAppStatusesCacheTTL, fetch)
 	if err != nil {
 		t.Fatalf("cache.get() first = %v", err)
 	}
-	second, err := cache.get("acme.okta.com", fetch)
+	second, err := cache.get("acme.okta.com", oktaAppStatusesCacheTTL, fetch)
 	if err != nil {
 		t.Fatalf("cache.get() second = %v", err)
 	}
@@ -42,7 +42,7 @@ func TestOktaAppStatusesCache(t *testing.T) {
 		t.Fatalf("fetch calls = %d, want 2", calls)
 	}
 	first[0] = "mutated"
-	third, err := cache.get("acme.okta.com", fetch)
+	third, err := cache.get("acme.okta.com", oktaAppStatusesCacheTTL, fetch)
 	if err != nil {
 		t.Fatalf("cache.get() third = %v", err)
 	}
@@ -51,7 +51,7 @@ func TestOktaAppStatusesCache(t *testing.T) {
 	}
 
 	// Different source name does not reuse another source's cached entry.
-	other, err := cache.get("other.okta.com", func() ([]string, error) {
+	other, err := cache.get("other.okta.com", oktaAppStatusesCacheTTL, func() ([]string, error) {
 		return []string{"staged"}, nil
 	})
 	if err != nil || len(other) != 1 || other[0] != "staged" {
@@ -60,7 +60,7 @@ func TestOktaAppStatusesCache(t *testing.T) {
 
 	// Entry refreshes after TTL expiry.
 	current = current.Add(oktaAppStatusesCacheTTL)
-	refreshed, err := cache.get("acme.okta.com", fetch)
+	refreshed, err := cache.get("acme.okta.com", oktaAppStatusesCacheTTL, fetch)
 	if err != nil {
 		t.Fatalf("cache.get() after ttl = %v", err)
 	}

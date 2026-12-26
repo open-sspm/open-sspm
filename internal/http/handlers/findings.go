@@ -372,26 +372,26 @@ func (h *Handlers) HandleFindingsRulesetOverride(c *echo.Context) error {
 	return redirectWithFlash(c, "/findings/rulesets/"+rulesetKey, toast)
 }
 
-func (h *Handlers) HandleFindingsRule(c *echo.Context) error {
+func (h *Handlers) loadFindingsRuleContext(c *echo.Context) (string, string, gen.Ruleset, findingsScope, gen.GetFindingRuleCurrentByRulesetKeyAndRuleKeyRow, bool, error) {
 	ctx := c.Request().Context()
 
 	rulesetKey := strings.TrimSpace(c.Param("rulesetKey"))
 	ruleKey := strings.TrimSpace(c.Param("ruleKey"))
 	if rulesetKey == "" || ruleKey == "" {
-		return h.RenderPageNotFound(c)
+		return "", "", gen.Ruleset{}, findingsScope{}, gen.GetFindingRuleCurrentByRulesetKeyAndRuleKeyRow{}, false, h.RenderPageNotFound(c)
 	}
 
 	rs, err := h.Q.GetRulesetByKey(ctx, rulesetKey)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return h.RenderPageNotFound(c)
+			return "", "", gen.Ruleset{}, findingsScope{}, gen.GetFindingRuleCurrentByRulesetKeyAndRuleKeyRow{}, false, h.RenderPageNotFound(c)
 		}
-		return h.RenderError(c, err)
+		return "", "", gen.Ruleset{}, findingsScope{}, gen.GetFindingRuleCurrentByRulesetKeyAndRuleKeyRow{}, false, h.RenderError(c, err)
 	}
 
 	scope, err := h.findingsConcreteScopeForRuleset(ctx, rs)
 	if err != nil {
-		return h.RenderError(c, err)
+		return "", "", gen.Ruleset{}, findingsScope{}, gen.GetFindingRuleCurrentByRulesetKeyAndRuleKeyRow{}, false, h.RenderError(c, err)
 	}
 
 	r, err := h.Q.GetFindingRuleCurrentByRulesetKeyAndRuleKey(ctx, gen.GetFindingRuleCurrentByRulesetKeyAndRuleKeyParams{
@@ -403,12 +403,21 @@ func (h *Handlers) HandleFindingsRule(c *echo.Context) error {
 	})
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return h.RenderPageNotFound(c)
+			return "", "", gen.Ruleset{}, findingsScope{}, gen.GetFindingRuleCurrentByRulesetKeyAndRuleKeyRow{}, false, h.RenderPageNotFound(c)
 		}
-		return h.RenderError(c, err)
+		return "", "", gen.Ruleset{}, findingsScope{}, gen.GetFindingRuleCurrentByRulesetKeyAndRuleKeyRow{}, false, h.RenderError(c, err)
 	}
 
-	data, err := h.buildFindingsRuleViewData(ctx, c, rs, r, scope, nil)
+	return rulesetKey, ruleKey, rs, scope, r, true, nil
+}
+
+func (h *Handlers) HandleFindingsRule(c *echo.Context) error {
+	_, _, rs, scope, r, ok, err := h.loadFindingsRuleContext(c)
+	if !ok {
+		return err
+	}
+
+	data, err := h.buildFindingsRuleViewData(c.Request().Context(), c, rs, r, scope, nil)
 	if err != nil {
 		return h.RenderError(c, err)
 	}
@@ -445,40 +454,11 @@ func (h *Handlers) renderFindingsRuleMutationResponse(c *echo.Context, rs gen.Ru
 }
 
 func (h *Handlers) HandleFindingsRuleOverride(c *echo.Context) error {
+	rulesetKey, ruleKey, rs, scope, r, ok, err := h.loadFindingsRuleContext(c)
+	if !ok {
+		return err
+	}
 	ctx := c.Request().Context()
-
-	rulesetKey := strings.TrimSpace(c.Param("rulesetKey"))
-	ruleKey := strings.TrimSpace(c.Param("ruleKey"))
-	if rulesetKey == "" || ruleKey == "" {
-		return h.RenderPageNotFound(c)
-	}
-
-	rs, err := h.Q.GetRulesetByKey(ctx, rulesetKey)
-	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return h.RenderPageNotFound(c)
-		}
-		return h.RenderError(c, err)
-	}
-
-	scope, err := h.findingsConcreteScopeForRuleset(ctx, rs)
-	if err != nil {
-		return h.RenderError(c, err)
-	}
-
-	r, err := h.Q.GetFindingRuleCurrentByRulesetKeyAndRuleKey(ctx, gen.GetFindingRuleCurrentByRulesetKeyAndRuleKeyParams{
-		RulesetKey: rulesetKey,
-		RuleKey:    ruleKey,
-		ScopeKind:  scope.ScopeKind,
-		SourceKind: scope.SourceKind,
-		SourceName: scope.SourceName,
-	})
-	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return h.RenderPageNotFound(c)
-		}
-		return h.RenderError(c, err)
-	}
 
 	defaults := parseRuleParameters(r.DefinitionJson)
 	params, err := parseOverrideParamsFromForm(c, defaults)
@@ -522,40 +502,11 @@ func (h *Handlers) HandleFindingsRuleOverride(c *echo.Context) error {
 }
 
 func (h *Handlers) HandleFindingsRuleAttestation(c *echo.Context) error {
+	rulesetKey, ruleKey, rs, scope, r, ok, err := h.loadFindingsRuleContext(c)
+	if !ok {
+		return err
+	}
 	ctx := c.Request().Context()
-
-	rulesetKey := strings.TrimSpace(c.Param("rulesetKey"))
-	ruleKey := strings.TrimSpace(c.Param("ruleKey"))
-	if rulesetKey == "" || ruleKey == "" {
-		return h.RenderPageNotFound(c)
-	}
-
-	rs, err := h.Q.GetRulesetByKey(ctx, rulesetKey)
-	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return h.RenderPageNotFound(c)
-		}
-		return h.RenderError(c, err)
-	}
-
-	scope, err := h.findingsConcreteScopeForRuleset(ctx, rs)
-	if err != nil {
-		return h.RenderError(c, err)
-	}
-
-	r, err := h.Q.GetFindingRuleCurrentByRulesetKeyAndRuleKey(ctx, gen.GetFindingRuleCurrentByRulesetKeyAndRuleKeyParams{
-		RulesetKey: rulesetKey,
-		RuleKey:    ruleKey,
-		ScopeKind:  scope.ScopeKind,
-		SourceKind: scope.SourceKind,
-		SourceName: scope.SourceName,
-	})
-	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return h.RenderPageNotFound(c)
-		}
-		return h.RenderError(c, err)
-	}
 
 	status := strings.ToLower(strings.TrimSpace(c.FormValue("status")))
 	switch status {
@@ -817,16 +768,7 @@ func buildRuleOverrideView(defaults map[string]any, override *gen.RuleOverride) 
 		}
 
 		if v, ok := overrideParams[key]; ok {
-			switch vv := v.(type) {
-			case bool:
-				if vv {
-					field.OverrideValue = "true"
-				} else {
-					field.OverrideValue = "false"
-				}
-			default:
-				field.OverrideValue = formatParameterValue(vv)
-			}
+			field.OverrideValue = formatParameterValue(v)
 		}
 
 		out.Fields = append(out.Fields, field)

@@ -16,6 +16,7 @@ import (
 	"github.com/open-sspm/open-sspm/internal/auth"
 	"github.com/open-sspm/open-sspm/internal/connectors/configstore"
 	"github.com/open-sspm/open-sspm/internal/connectors/googleworkspace"
+	"github.com/open-sspm/open-sspm/internal/connectors/registry"
 	"github.com/open-sspm/open-sspm/internal/db/gen"
 	"github.com/open-sspm/open-sspm/internal/http/authn"
 	"github.com/open-sspm/open-sspm/internal/http/querystate"
@@ -46,44 +47,54 @@ func (h *Handlers) HandleConnectedApps(c *echo.Context) error {
 	return c.Redirect(http.StatusSeeOther, query.Href())
 }
 
-func (h *Handlers) HandleConnectedAppShow(c *echo.Context) error {
-	appID, err := parsePositiveInt64Param(c.Param("id"))
-	if err != nil {
+func (h *Handlers) loadGoogleConnectedApp(c *echo.Context, raw bool) (int64, gen.GetAppAssetPostureByIDRow, bool, error) {
+	renderNotFound := func() error {
+		if raw {
+			return RenderNotFound(c)
+		}
 		return h.RenderPageNotFound(c)
 	}
-
-	ctx := c.Request().Context()
-	summary, err := h.Q.GetAppAssetPostureByID(ctx, appID)
-	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return h.RenderPageNotFound(c)
+	renderErr := func(err error) error {
+		if raw {
+			return h.RenderRawError(c, err)
 		}
 		return h.RenderError(c, err)
 	}
+
+	appID, err := parsePositiveInt64Param(c.Param("id"))
+	if err != nil {
+		return 0, gen.GetAppAssetPostureByIDRow{}, false, renderNotFound()
+	}
+
+	summary, err := h.Q.GetAppAssetPostureByID(c.Request().Context(), appID)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return 0, gen.GetAppAssetPostureByIDRow{}, false, renderNotFound()
+		}
+		return 0, gen.GetAppAssetPostureByIDRow{}, false, renderErr(err)
+	}
 	if !isGoogleConnectedApp(summary.SourceKind, summary.AssetKind) {
-		return h.RenderPageNotFound(c)
+		return 0, gen.GetAppAssetPostureByIDRow{}, false, renderNotFound()
+	}
+	return appID, summary, true, nil
+}
+
+func (h *Handlers) HandleConnectedAppShow(c *echo.Context) error {
+	appID, _, ok, err := h.loadGoogleConnectedApp(c, false)
+	if !ok {
+		return err
 	}
 
 	return c.Redirect(http.StatusSeeOther, canonicalAppAssetDetailURL(appID))
 }
 
 func (h *Handlers) HandleAppAssetGovernanceUpdate(c *echo.Context) error {
-	appID, err := parsePositiveInt64Param(c.Param("id"))
-	if err != nil {
-		return h.RenderPageNotFound(c)
+	appID, _, ok, err := h.loadGoogleConnectedApp(c, false)
+	if !ok {
+		return err
 	}
 
 	ctx := c.Request().Context()
-	summary, err := h.Q.GetAppAssetPostureByID(ctx, appID)
-	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return h.RenderPageNotFound(c)
-		}
-		return h.RenderError(c, err)
-	}
-	if !isGoogleConnectedApp(summary.SourceKind, summary.AssetKind) {
-		return h.RenderPageNotFound(c)
-	}
 
 	governanceState := querystate.NormalizeConnectedAppGovernanceState(c.FormValue("governance_state"))
 	if governanceState == "" {
@@ -179,22 +190,12 @@ func (h *Handlers) HandleAppAssetGovernanceUpdate(c *echo.Context) error {
 }
 
 func (h *Handlers) HandleAppAssetExport(c *echo.Context) error {
-	appID, err := parsePositiveInt64Param(c.Param("id"))
-	if err != nil {
-		return RenderNotFound(c)
+	appID, summary, ok, err := h.loadGoogleConnectedApp(c, true)
+	if !ok {
+		return err
 	}
 
 	ctx := c.Request().Context()
-	summary, err := h.Q.GetAppAssetPostureByID(ctx, appID)
-	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return RenderNotFound(c)
-		}
-		return h.RenderRawError(c, err)
-	}
-	if !isGoogleConnectedApp(summary.SourceKind, summary.AssetKind) {
-		return RenderNotFound(c)
-	}
 
 	owners, err := h.Q.ListAppAssetOwnersByAssetID(ctx, appID)
 	if err != nil {
@@ -267,47 +268,26 @@ func (h *Handlers) HandleAppAssetExport(c *echo.Context) error {
 }
 
 func (h *Handlers) HandleConnectedAppExport(c *echo.Context) error {
-	appID, err := parsePositiveInt64Param(c.Param("id"))
-	if err != nil {
-		return RenderNotFound(c)
-	}
-
-	ctx := c.Request().Context()
-	summary, err := h.Q.GetAppAssetPostureByID(ctx, appID)
-	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return RenderNotFound(c)
-		}
-		return h.RenderRawError(c, err)
-	}
-	if !isGoogleConnectedApp(summary.SourceKind, summary.AssetKind) {
-		return RenderNotFound(c)
+	appID, _, ok, err := h.loadGoogleConnectedApp(c, true)
+	if !ok {
+		return err
 	}
 
 	return c.Redirect(http.StatusSeeOther, canonicalAppAssetDetailURL(appID)+"/export")
 }
 
 func (h *Handlers) HandleAppAssetGrantRevoke(c *echo.Context) error {
-	appID, err := parsePositiveInt64Param(c.Param("id"))
-	if err != nil {
-		return h.RenderPageNotFound(c)
-	}
 	credentialID, err := parsePositiveInt64Param(c.Param("credentialID"))
 	if err != nil {
 		return h.RenderPageNotFound(c)
 	}
 
+	appID, summary, ok, err := h.loadGoogleConnectedApp(c, false)
+	if !ok {
+		return err
+	}
+
 	ctx := c.Request().Context()
-	summary, err := h.Q.GetAppAssetPostureByID(ctx, appID)
-	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return h.RenderPageNotFound(c)
-		}
-		return h.RenderError(c, err)
-	}
-	if !isGoogleConnectedApp(summary.SourceKind, summary.AssetKind) {
-		return h.RenderPageNotFound(c)
-	}
 
 	credential, err := h.Q.GetCredentialArtifactByID(ctx, credentialID)
 	if err != nil {
@@ -324,6 +304,24 @@ func (h *Handlers) HandleAppAssetGrantRevoke(c *echo.Context) error {
 		return h.RenderPageNotFound(c)
 	}
 
+	revokeError := func(title, message string) error {
+		if isHX(c) {
+			return h.renderAppAssetShow(c, appID, connectedAppShowOptions{
+				alert: &viewmodels.AlertViewData{
+					Title:       title,
+					Message:     message,
+					Destructive: true,
+				},
+			})
+		}
+		setResponseToast(c, viewmodels.ToastViewData{
+			Category:    "error",
+			Title:       title,
+			Description: message,
+		})
+		return c.Redirect(http.StatusSeeOther, canonicalAppAssetDetailURL(appID))
+	}
+
 	var raw googleGrantRaw
 	if len(credential.RawJson) > 0 {
 		_ = json.Unmarshal(credential.RawJson, &raw)
@@ -331,21 +329,7 @@ func (h *Handlers) HandleAppAssetGrantRevoke(c *echo.Context) error {
 	raw.UserKey = strings.TrimSpace(raw.UserKey)
 	raw.ClientID = strings.TrimSpace(raw.ClientID)
 	if raw.UserKey == "" || raw.ClientID == "" {
-		if isHX(c) {
-			return h.renderAppAssetShow(c, appID, connectedAppShowOptions{
-				alert: &viewmodels.AlertViewData{
-					Title:       "Unable to revoke grant",
-					Message:     "The synced grant record is missing the Google user or client identifier.",
-					Destructive: true,
-				},
-			})
-		}
-		setResponseToast(c, viewmodels.ToastViewData{
-			Category:    "error",
-			Title:       "Unable to revoke grant",
-			Description: "The synced grant record is missing the Google user or client identifier.",
-		})
-		return c.Redirect(http.StatusSeeOther, canonicalAppAssetDetailURL(appID))
+		return revokeError("Unable to revoke grant", "The synced grant record is missing the Google user or client identifier.")
 	}
 
 	stateView, err := h.LoadConnectorStateView(ctx)
@@ -354,21 +338,7 @@ func (h *Handlers) HandleAppAssetGrantRevoke(c *echo.Context) error {
 	}
 	google := stateView.GoogleWorkspace()
 	if !google.Configured() || !google.Enabled() {
-		if isHX(c) {
-			return h.renderAppAssetShow(c, appID, connectedAppShowOptions{
-				alert: &viewmodels.AlertViewData{
-					Title:       "Google Workspace unavailable",
-					Message:     "Enable the Google Workspace connector before revoking grants.",
-					Destructive: true,
-				},
-			})
-		}
-		setResponseToast(c, viewmodels.ToastViewData{
-			Category:    "error",
-			Title:       "Google Workspace unavailable",
-			Description: "Enable the Google Workspace connector before revoking grants.",
-		})
-		return c.Redirect(http.StatusSeeOther, canonicalAppAssetDetailURL(appID))
+		return revokeError("Google Workspace unavailable", "Enable the Google Workspace connector before revoking grants.")
 	}
 
 	client, err := googleworkspace.NewClient(google.Config())
@@ -377,22 +347,7 @@ func (h *Handlers) HandleAppAssetGrantRevoke(c *echo.Context) error {
 	}
 	if err := client.DeleteOAuthTokenGrant(ctx, raw.UserKey, raw.ClientID); err != nil {
 		slog.Warn("google workspace grant revoke failed", "error", err, "app_id", appID)
-		userMessage := "Google Workspace could not revoke the grant. Check connector permissions and try again."
-		if isHX(c) {
-			return h.renderAppAssetShow(c, appID, connectedAppShowOptions{
-				alert: &viewmodels.AlertViewData{
-					Title:       "Grant revoke failed",
-					Message:     userMessage,
-					Destructive: true,
-				},
-			})
-		}
-		setResponseToast(c, viewmodels.ToastViewData{
-			Category:    "error",
-			Title:       "Grant revoke failed",
-			Description: userMessage,
-		})
-		return c.Redirect(http.StatusSeeOther, canonicalAppAssetDetailURL(appID))
+		return revokeError("Grant revoke failed", "Google Workspace could not revoke the grant. Check connector permissions and try again.")
 	}
 
 	setResponseToast(c, viewmodels.ToastViewData{
@@ -534,7 +489,7 @@ func (h *Handlers) buildConnectedAppShowViewData(ctx context.Context, layout vie
 		if displayName == "" {
 			displayName = strings.TrimSpace(row.ExternalID)
 		}
-		actor := fallbackDash(actorDisplayName(row.CreatedByDisplayName, row.CreatedByExternalID))
+		actor := fallbackDash(registry.FirstNonEmptyTrimmed(row.CreatedByDisplayName, row.CreatedByExternalID))
 		email := auth.NormalizeEmail(strings.TrimSpace(row.CreatedByDisplayName))
 		if strings.Contains(email, " ") || !strings.Contains(email, "@") {
 			email = ""

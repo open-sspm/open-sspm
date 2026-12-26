@@ -207,3 +207,26 @@ func TestBuildSummaryTiles(t *testing.T) {
 		t.Fatalf("unexpected dormant tile: %+v", byLabel["Dormant accounts"])
 	}
 }
+
+func TestBuildShowHref(t *testing.T) {
+	t.Parallel()
+
+	if got := BuildShowHref("/identities/42", ShowQuery{
+		AccountSort: LinkedAccountSortGrants,
+	}); got != "/identities/42" {
+		t.Fatalf("default href = %q, want base path", got)
+	}
+
+	got := BuildShowHref("/identities/42", ShowQuery{
+		AccountQuery:       "alice@example.com",
+		EntitlementQuery:   "admin role",
+		AccountSort:        LinkedAccountSortActivity,
+		EntitlementAdmin:   true,
+		EntitlementDormant: true,
+		EntitlementSource:  "entra",
+	})
+	want := "/identities/42?account_q=alice%40example.com&account_sort=activity&admin=1&dormant=1&entitlement_q=admin+role&source_kind=entra"
+	if got != want {
+		t.Fatalf("filtered href = %q, want %q", got, want)
+	}
+}

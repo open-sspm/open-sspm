@@ -8,6 +8,5 @@ type GitHubUserListItem struct {
 
 type GitHubUsersViewData struct {
 	SourceAccountInventoryPageData
-	Users    []GitHubUserListItem
-	HasUsers bool
+	Users []GitHubUserListItem
 }

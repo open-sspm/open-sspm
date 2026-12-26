@@ -29,12 +29,7 @@ templ GitHubUsersPage(data viewmodels.GitHubUsersViewData) {
 			}
 		}
 		if !(data.Layout.GitHubConfigured && data.Layout.GitHubEnabled) {
-			@Alert("Accounts unavailable", true) {
-				<p>{ data.EmptyStateMsg }</p>
-				if data.Layout.IsAdmin {
-					<a class="underline" href="/settings/connectors">Check connectors</a>
-				}
-			}
+			@AccountsUnavailableAlert(data.EmptyStateMsg, data.Layout.IsAdmin)
 		} else {
 			@GitHubUsersPageFilters(data)
 			@GitHubUsersPageResults(data)
@@ -43,29 +38,12 @@ templ GitHubUsersPage(data viewmodels.GitHubUsersViewData) {
 }
 
 templ GitHubUsersPageFilters(data viewmodels.GitHubUsersViewData) {
-	<form
-		method="get"
-		action="/accounts/github"
-		data-enter-only-query="q"
-		hx-get="/accounts/github"
-		hx-trigger="change delay:150ms from:[data-table-query-trigger], submit"
-		hx-sync="this:replace"
-		hx-target="#github-users-results"
-		hx-push-url="true"
-		class="osspm-list-form"
-	>
-		<div class="osspm-list-toolbar">
-			<div class="min-w-0 flex-1">
-				@AskBar(SearchOnlyAskBar(data.Query, "Find an account", "#github-users-results"))
-			</div>
-		</div>
-		<button class="sr-only" type="submit">Apply filters</button>
-	</form>
+	@ListFilterForm("/accounts/github", "github-users-results", SearchOnlyAskBar(data.Query, "Find an account", "#github-users-results"))
 }
 
 templ GitHubUsersPageResults(data viewmodels.GitHubUsersViewData) {
 	<div id="github-users-results" class="space-y-5">
-		if !data.HasUsers {
+		if !data.HasAccounts {
 			@providerEmpty("No users found", connectorEmptyStateMsg(data.Layout.GitHubConfigured && data.Layout.GitHubEnabled, data.EmptyStateMsg), data.Query.BasePath, data.Query.HasFilters())
 		} else {
 			@listResultCount(data.PaginatedListPageData)
@@ -99,7 +77,7 @@ templ GitHubUsersPageResults(data viewmodels.GitHubUsersViewData) {
 					</table>
 				}
 				if data.TotalPages > 1 {
-					@ListPagination("github-users-results", data.Page, data.TotalPages, BasicListPageHref(data.Query))
+					@ListPagination("github-users-results", data.Page, data.TotalPages, PageHref(data.Query))
 				}
 			</section>
 		}

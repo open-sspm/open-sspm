@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"strconv"
 	"strings"
 	"time"
 
@@ -31,7 +30,7 @@ type settingsUsersPageOptions struct {
 
 func (h *Handlers) HandleSettingsUsers(c *echo.Context) error {
 	open := strings.ToLower(strings.TrimSpace(c.QueryParam("open")))
-	id, _ := parseInt64(c.QueryParam("id"))
+	id, _ := parsePositiveInt64Param(c.QueryParam("id"))
 
 	opts := settingsUsersPageOptions{
 		openAdd:    open == "add",
@@ -48,16 +47,16 @@ func (h *Handlers) HandleSettingsUsersNewDialog(c *echo.Context) error {
 }
 
 func (h *Handlers) HandleSettingsUserEditDialog(c *echo.Context) error {
-	userID, ok := parseInt64(c.Param("id"))
-	if !ok || userID <= 0 {
+	userID, err := parsePositiveInt64Param(c.Param("id"))
+	if err != nil {
 		return h.RenderPageNotFound(c)
 	}
 	return h.renderSettingsUsersPage(c, settingsUsersPageOptions{openEdit: true, editUserID: userID})
 }
 
 func (h *Handlers) HandleSettingsUserDeleteDialog(c *echo.Context) error {
-	userID, ok := parseInt64(c.Param("id"))
-	if !ok || userID <= 0 {
+	userID, err := parsePositiveInt64Param(c.Param("id"))
+	if err != nil {
 		return h.RenderPageNotFound(c)
 	}
 	return h.renderSettingsUsersPage(c, settingsUsersPageOptions{openDelete: true, editUserID: userID})
@@ -164,8 +163,8 @@ func (h *Handlers) HandleSettingsUsersCreate(c *echo.Context) error {
 }
 
 func (h *Handlers) HandleSettingsUserUpdate(c *echo.Context) error {
-	userID, ok := parseInt64(c.Param("id"))
-	if !ok || userID <= 0 {
+	userID, err := parsePositiveInt64Param(c.Param("id"))
+	if err != nil {
 		return h.RenderPageNotFound(c)
 	}
 
@@ -374,8 +373,8 @@ func settingsUserUpdateSuccessTitle(changeRole, changePassword bool) string {
 }
 
 func (h *Handlers) HandleSettingsUserDelete(c *echo.Context) error {
-	userID, ok := parseInt64(c.Param("id"))
-	if !ok || userID <= 0 {
+	userID, err := parsePositiveInt64Param(c.Param("id"))
+	if err != nil {
 		return h.RenderPageNotFound(c)
 	}
 
@@ -661,16 +660,4 @@ func (h *Handlers) buildSettingsUsersViewData(ctx context.Context, c *echo.Conte
 	}
 
 	return data, nil
-}
-
-func parseInt64(raw string) (int64, bool) {
-	raw = strings.TrimSpace(raw)
-	if raw == "" {
-		return 0, false
-	}
-	n, err := strconv.ParseInt(raw, 10, 64)
-	if err != nil {
-		return 0, false
-	}
-	return n, true
 }

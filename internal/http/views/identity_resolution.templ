@@ -42,7 +42,7 @@ templ IdentityResolutionPageResults(data viewmodels.IdentityResolutionViewData) 
 		</section>
 		if data.HasItems {
 			<div class="flex flex-wrap items-baseline justify-between gap-2">
-				@resultCount(FormatInt64(data.TotalCount) + pluralizeSuffix(int(data.TotalCount), " candidate", " candidates"))
+				@resultCount(FormatInt64(data.TotalCount) + Pluralize(data.TotalCount, " candidate", " candidates"))
 				if !data.Layout.IsAdmin && data.Status=="pending" {
 					<p class="text-sm text-muted-foreground">Only admins can review candidates.</p>
 				}
@@ -72,7 +72,7 @@ templ IdentityResolutionPageResults(data viewmodels.IdentityResolutionViewData) 
 										@externalIdentifier(item.AccountExternalID, "Copy account ID")
 									}
 									if item.RelationshipCount>0 {
-										<span>{ FormatInt64(item.RelationshipCount) }{ pluralizeSuffix(int(item.RelationshipCount)," relationship"," relationships") }</span>
+										<span>{ FormatInt64(item.RelationshipCount) }{ Pluralize(item.RelationshipCount, " relationship", " relationships") }</span>
 									}
 								</div>
 							</div>
@@ -166,21 +166,7 @@ templ IdentityResolutionPageResults(data viewmodels.IdentityResolutionViewData) 
 				}
 			</section>
 			if data.TotalPages > 1 {
-				<div class="osspm-list-pagination-split">
-					<p class="text-sm text-muted-foreground">Page { FormatInt(data.Page) }{ " of " }{ FormatInt(data.TotalPages) }</p>
-					<div class="flex items-center gap-2">
-						if data.Page > 1 {
-							<a class="btn-sm-outline" href={ identityResolutionPageHref(data.Page-1, data.Status, data.Group) } hx-get={ identityResolutionPageHref(data.Page-1, data.Status, data.Group) } hx-target="#identity-resolution-results" hx-swap="outerHTML show:top" hx-push-url="true">Previous</a>
-						} else {
-							<span class="btn-sm-outline opacity-50" aria-disabled="true">Previous</span>
-						}
-						if data.Page < data.TotalPages {
-							<a class="btn-sm-outline" href={ identityResolutionPageHref(data.Page+1, data.Status, data.Group) } hx-get={ identityResolutionPageHref(data.Page+1, data.Status, data.Group) } hx-target="#identity-resolution-results" hx-swap="outerHTML show:top" hx-push-url="true">Next</a>
-						} else {
-							<span class="btn-sm-outline opacity-50" aria-disabled="true">Next</span>
-						}
-					</div>
-				</div>
+				@ListPagination("identity-resolution-results", data.Page, data.TotalPages, func(page int) string { return identityResolutionPageHref(page, data.Status, data.Group) })
 			}
 		} else {
 			<div class="flex flex-wrap items-baseline gap-3 border-t py-8 text-sm text-muted-foreground">

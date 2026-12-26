@@ -10,24 +10,7 @@ templ AppsPage(data viewmodels.AppsViewData) {
 }
 
 templ AppsPageFilters(data viewmodels.AppsViewData) {
-	<form
-		method="get"
-		action="/assigned-apps"
-		data-enter-only-query="q"
-		hx-get="/assigned-apps"
-		hx-trigger="change delay:150ms from:[data-table-query-trigger], submit"
-		hx-sync="this:replace"
-		hx-target="#apps-results"
-		hx-push-url="true"
-		class="osspm-list-form"
-	>
-		<div class="osspm-list-toolbar">
-			<div class="min-w-0 flex-1">
-				@AskBar(AppsAskBar(data))
-			</div>
-		</div>
-		<button class="sr-only" type="submit">Apply filters</button>
-	</form>
+	@ListFilterForm("/assigned-apps", "apps-results", AppsAskBar(data))
 }
 
 templ AppsPageResults(data viewmodels.AppsViewData) {
@@ -71,7 +54,7 @@ templ AppsPageResults(data viewmodels.AppsViewData) {
 			@providerEmpty("No apps found", data.EmptyStateMsg, "/assigned-apps", data.Query.HasFilters())
 		}
 		if data.TotalPages > 1 {
-			@ListPagination("apps-results", data.Page, data.TotalPages, func(page int) string { return data.Query.WithPage(page).Href() })
+			@ListPagination("apps-results", data.Page, data.TotalPages, PageHref(data.Query))
 		}
 	</div>
 }

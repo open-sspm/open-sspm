@@ -459,7 +459,7 @@ func SourceAccountsNeedingAnchorResults(data viewmodels.SourceAccountsNeedingAnc
 				return templ_7745c5c3_Err
 			}
 			if data.TotalPages > 1 {
-				templ_7745c5c3_Err = ListPagination(data.ResultsID, data.Page, data.TotalPages, BasicListPageHref(data.Query)).Render(ctx, templ_7745c5c3_Buffer)
+				templ_7745c5c3_Err = ListPagination(data.ResultsID, data.Page, data.TotalPages, PageHref(data.Query)).Render(ctx, templ_7745c5c3_Buffer)
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}

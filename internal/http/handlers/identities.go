@@ -2,7 +2,6 @@ package handlers
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -19,6 +18,7 @@ import (
 	"github.com/labstack/echo/v5"
 	"github.com/open-sspm/open-sspm/internal/connectors/configstore"
 	"github.com/open-sspm/open-sspm/internal/connectors/registry"
+	"github.com/open-sspm/open-sspm/internal/db"
 	"github.com/open-sspm/open-sspm/internal/db/gen"
 	"github.com/open-sspm/open-sspm/internal/http/querystate"
 	"github.com/open-sspm/open-sspm/internal/http/viewmodels"
@@ -66,7 +66,7 @@ func (h *Handlers) HandleIdentities(c *echo.Context) error {
 		return renderIdentities()
 	}
 
-	configuredSourceKinds, configuredSourceNames := identityConfiguredSourcePairs(sourcePairs)
+	configuredSourceKinds, configuredSourceNames := programmaticConfiguredSourcePairs(sourcePairs)
 
 	listParams := func(offset int32) gen.ListIdentitiesInventoryPageByFiltersParams {
 		return gen.ListIdentitiesInventoryPageByFiltersParams{
@@ -296,18 +296,8 @@ func identitySourceKindOptions(sourcePairs []viewmodels.ProgrammaticSourceOption
 	return out
 }
 
-func identityConfiguredSourcePairs(sourcePairs []viewmodels.ProgrammaticSourceOption) ([]string, []string) {
-	kinds := make([]string, 0, len(sourcePairs))
-	names := make([]string, 0, len(sourcePairs))
-	for _, source := range sourcePairs {
-		kinds = append(kinds, source.SourceKind)
-		names = append(names, source.SourceName)
-	}
-	return kinds, names
-}
-
 func configuredIdentitySourcePairsFromView(stateView connectorStateView) ([]string, []string) {
-	return identityConfiguredSourcePairs(availableIdentitySourcePairs(stateView))
+	return programmaticConfiguredSourcePairs(availableIdentitySourcePairs(stateView))
 }
 
 func (h *Handlers) loadConfiguredIdentitySourcePairs(ctx context.Context) ([]string, []string, error) {
@@ -580,13 +570,13 @@ func (h *Handlers) HandleIdentityShow(c *echo.Context) error {
 	accountSortMode := viewmodels.ParseLinkedAccountSortMode(c.QueryParam("account_sort"))
 	accountQuery := strings.TrimSpace(c.QueryParam("account_q"))
 	entitlementQuery := strings.TrimSpace(c.QueryParam("entitlement_q"))
-	entitlementAdminOnly := isTruthyParam(c.QueryParam("admin"))
-	entitlementDormantOnly := isTruthyParam(c.QueryParam("dormant"))
+	entitlementAdminOnly := ParseBoolForm(c.QueryParam("admin"))
+	entitlementDormantOnly := ParseBoolForm(c.QueryParam("dormant"))
 	rawEntitlementSourceFilter := strings.TrimSpace(c.QueryParam("source_kind"))
 	basePath := "/identities/" + strconv.FormatInt(summary.ID, 10)
 	loadHref := identityShowLoadHref(c, basePath)
 
-	query := viewmodels.IdentityShowQuery{
+	query := identitydomain.ShowQuery{
 		AccountQuery:       accountQuery,
 		EntitlementQuery:   entitlementQuery,
 		AccountSort:        accountSortMode,
@@ -759,7 +749,7 @@ func (h *Handlers) HandleIdentityShow(c *echo.Context) error {
 			lastActive := relativeWithTitleDisplay(now, maxIdentityActivity(accounts), "—", "No activity observed")
 			reviewSummary := identityReviewSummary(summary.AnchorState, adminCount, dormantAccountCount)
 			if adminCount > 0 {
-				reviewSummary.GrantsHref = viewmodels.BuildIdentityShowHref(basePath, viewmodels.IdentityShowQuery{
+				reviewSummary.GrantsHref = identitydomain.BuildShowHref(basePath, identitydomain.ShowQuery{
 					AccountQuery: accountQuery, AccountSort: accountSortMode, EntitlementAdmin: true,
 				}) + "#identity-entitlements-section"
 			}
@@ -796,7 +786,7 @@ func (h *Handlers) HandleIdentityShow(c *echo.Context) error {
 				Visible:        len(filteredLinkedAccounts),
 				Items:          filteredLinkedAccounts,
 				Query:          accountQuery,
-				QueryClearHref: viewmodels.BuildIdentityShowHref(basePath, clearAccountSearchQuery),
+				QueryClearHref: identitydomain.BuildShowHref(basePath, clearAccountSearchQuery),
 				SortMode:       accountSortMode,
 				HasItems:       len(filteredLinkedAccounts) > 0,
 				HasFilter:      accountQuery != "",
@@ -827,7 +817,7 @@ func (h *Handlers) HandleIdentityShow(c *echo.Context) error {
 				withoutAdmin.EntitlementAdmin = false
 				entitlementFilterChips = append(entitlementFilterChips, viewmodels.IdentityFilterChip{
 					Label:     "Admin only",
-					ClearHref: viewmodels.BuildIdentityShowHref(basePath, withoutAdmin),
+					ClearHref: identitydomain.BuildShowHref(basePath, withoutAdmin),
 				})
 			}
 			if entitlementDormantOnly {
@@ -835,7 +825,7 @@ func (h *Handlers) HandleIdentityShow(c *echo.Context) error {
 				withoutDormant.EntitlementDormant = false
 				entitlementFilterChips = append(entitlementFilterChips, viewmodels.IdentityFilterChip{
 					Label:     "Dormant account grants",
-					ClearHref: viewmodels.BuildIdentityShowHref(basePath, withoutDormant),
+					ClearHref: identitydomain.BuildShowHref(basePath, withoutDormant),
 				})
 			}
 			if entitlementSourceFilter != "" {
@@ -843,7 +833,7 @@ func (h *Handlers) HandleIdentityShow(c *echo.Context) error {
 				withoutSource.EntitlementSource = ""
 				entitlementFilterChips = append(entitlementFilterChips, viewmodels.IdentityFilterChip{
 					Label:     "Source: " + entitlementSourceFilterLabel(entitlementSourceOptions, entitlementSourceFilter),
-					ClearHref: viewmodels.BuildIdentityShowHref(basePath, withoutSource),
+					ClearHref: identitydomain.BuildShowHref(basePath, withoutSource),
 				})
 			}
 
@@ -869,14 +859,14 @@ func (h *Handlers) HandleIdentityShow(c *echo.Context) error {
 				Visible:          len(filteredEntitlements),
 				Items:            filteredEntitlements,
 				Query:            entitlementQuery,
-				QueryClearHref:   viewmodels.BuildIdentityShowHref(basePath, clearSearchQuery),
+				QueryClearHref:   identitydomain.BuildShowHref(basePath, clearSearchQuery),
 				AdminOnly:        entitlementAdminOnly,
 				DormantOnly:      entitlementDormantOnly,
 				SourceFilter:     entitlementSourceFilter,
 				SourceOptions:    entitlementSourceOptions,
 				FilterCount:      entitlementFilterCount,
 				FilterChips:      entitlementFilterChips,
-				ClearFiltersHref: viewmodels.BuildIdentityShowHref(basePath, clearFiltersQuery),
+				ClearFiltersHref: identitydomain.BuildShowHref(basePath, clearFiltersQuery),
 				FormHiddenInputs: entitlementFormHiddenInputs,
 				Groups:           identitydomain.BuildEntitlementGroups(filteredEntitlements),
 				HasItems:         len(filteredEntitlements) > 0,
@@ -1069,7 +1059,7 @@ func identityProfileHints(accounts []gen.Account) identityProfileHintSet {
 	}
 
 	for _, account := range accounts {
-		raw := decodeRawJSONObject(account.RawJson)
+		raw := db.JSONObject(account.RawJson)
 		if len(raw) == 0 {
 			continue
 		}
@@ -1126,17 +1116,6 @@ func identityProfileHints(accounts []gen.Account) identityProfileHintSet {
 	return hints
 }
 
-func decodeRawJSONObject(raw []byte) map[string]any {
-	if len(raw) == 0 {
-		return nil
-	}
-	var out map[string]any
-	if err := json.Unmarshal(raw, &out); err != nil {
-		return nil
-	}
-	return out
-}
-
 func firstJSONText(raw map[string]any, keys ...string) string {
 	for _, key := range keys {
 		if value, ok := raw[key]; ok {
@@ -1160,22 +1139,6 @@ func firstMFAText(raw map[string]any, keys ...string) string {
 				return "Enabled"
 			}
 			return "Not enrolled"
-		case []any:
-			labels := make([]string, 0, 2)
-			for _, item := range typed {
-				if text := jsonValueText(item); text != "" {
-					labels = append(labels, text)
-				}
-				if len(labels) == 2 {
-					break
-				}
-			}
-			if len(labels) > 0 {
-				if len(typed) > len(labels) {
-					return strings.Join(labels, " · ") + " · +" + strconv.Itoa(len(typed)-len(labels))
-				}
-				return strings.Join(labels, " · ")
-			}
 		default:
 			if text := jsonValueText(value); text != "" {
 				return text
@@ -1335,15 +1298,6 @@ func filterIdentityEntitlements(entitlements []viewmodels.IdentityEntitlementVie
 		out = append(out, ent)
 	}
 	return out
-}
-
-func isTruthyParam(raw string) bool {
-	switch strings.ToLower(strings.TrimSpace(raw)) {
-	case "1", "true", "yes", "on":
-		return true
-	default:
-		return false
-	}
 }
 
 func normalizeSourceKindFilter(raw string, allowed []string) string {

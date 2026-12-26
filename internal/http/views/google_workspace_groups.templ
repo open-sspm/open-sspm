@@ -32,12 +32,7 @@ templ GoogleWorkspaceGroupsPage(data viewmodels.GoogleWorkspaceGroupsViewData) {
 			<a class="btn-sm-outline" href={ querystate.ConnectedAppsQuery{}.Href() }>OAuth apps</a>
 		}
 		if !data.Layout.GoogleWorkspaceConfigured || !data.Layout.GoogleWorkspaceEnabled {
-			@Alert("Accounts unavailable", true) {
-				<p>{ data.EmptyStateMsg }</p>
-				if data.Layout.IsAdmin {
-					<a class="underline" href="/settings/connectors">Check connectors</a>
-				}
-			}
+			@AccountsUnavailableAlert(data.EmptyStateMsg, data.Layout.IsAdmin)
 		} else {
 			@GoogleWorkspaceGroupsPageFilters(data)
 			@GoogleWorkspaceGroupsPageResults(data)
@@ -46,24 +41,7 @@ templ GoogleWorkspaceGroupsPage(data viewmodels.GoogleWorkspaceGroupsViewData) {
 }
 
 templ GoogleWorkspaceGroupsPageFilters(data viewmodels.GoogleWorkspaceGroupsViewData) {
-	<form
-		method="get"
-		action="/accounts/google-workspace/groups"
-		data-enter-only-query="q"
-		hx-get="/accounts/google-workspace/groups"
-		hx-trigger="change delay:150ms from:[data-table-query-trigger], submit"
-		hx-sync="this:replace"
-		hx-target="#google-workspace-groups-results"
-		hx-push-url="true"
-		class="osspm-list-form"
-	>
-		<div class="osspm-list-toolbar">
-			<div class="min-w-0 flex-1">
-				@AskBar(SearchOnlyAskBar(data.Query, "Find a group", "#google-workspace-groups-results"))
-			</div>
-		</div>
-		<button class="sr-only" type="submit">Apply filters</button>
-	</form>
+	@ListFilterForm("/accounts/google-workspace/groups", "google-workspace-groups-results", SearchOnlyAskBar(data.Query, "Find a group", "#google-workspace-groups-results"))
 }
 
 templ GoogleWorkspaceGroupsPageResults(data viewmodels.GoogleWorkspaceGroupsViewData) {
@@ -106,7 +84,7 @@ templ GoogleWorkspaceGroupsPageResults(data viewmodels.GoogleWorkspaceGroupsView
 					</table>
 				}
 				if data.TotalPages > 1 {
-					@ListPagination("google-workspace-groups-results", data.Page, data.TotalPages, BasicListPageHref(data.Query))
+					@ListPagination("google-workspace-groups-results", data.Page, data.TotalPages, PageHref(data.Query))
 				}
 			</section>
 		}

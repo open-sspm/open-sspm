@@ -165,7 +165,7 @@ func (h *Handlers) dashboardIdentitySummary(ctx context.Context, stateView conne
 		return 0, 0, nil
 	}
 
-	configuredKinds, configuredNames := identityConfiguredSourcePairs(sourcePairs)
+	configuredKinds, configuredNames := programmaticConfiguredSourcePairs(sourcePairs)
 	summary, err := h.Q.SummarizeIdentitiesForDashboard(ctx, gen.SummarizeIdentitiesForDashboardParams{
 		ConfiguredSourceKinds: configuredKinds,
 		ConfiguredSourceNames: configuredNames,

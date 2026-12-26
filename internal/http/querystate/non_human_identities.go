@@ -1,8 +1,11 @@
 package querystate
 
 import (
+	"maps"
 	"net/url"
 	"strings"
+
+	"github.com/open-sspm/open-sspm/internal/connectors/configstore"
 )
 
 const NonHumanIdentitiesBasePath = "/non-human-identities"
@@ -26,12 +29,12 @@ func ParseNonHumanIdentitiesQuery(values url.Values, sources []SourceSelection) 
 	return NonHumanIdentitiesQuery{
 		Source:          parseIdentitySourceSelection(values, sources),
 		Q:               strings.TrimSpace(values.Get("q")),
-		PrincipalType:   normalizeNonHumanIdentitiesPrincipalType(values.Get("principal_type")),
-		OwnerPresence:   normalizeNonHumanIdentitiesOwnerPresence(values.Get("owner_presence")),
-		GovernanceState: normalizeNonHumanIdentitiesGovernanceState(values.Get("governance_state")),
+		PrincipalType:   normalizeAllowed(values.Get("principal_type"), "service", "bot", "app"),
+		OwnerPresence:   normalizeAllowed(values.Get("owner_presence"), "owned", "unknown"),
+		GovernanceState: normalizeAllowed(values.Get("governance_state"), "unreviewed", "in_review", "approved", "action_required", "ticketed"),
 		RiskLevel:       NormalizeCredentialRiskLevel(values.Get("risk_level")),
 		ActivityState:   normalizeIdentityActivityState(values.Get("activity_state")),
-		FreshnessState:  normalizeNonHumanIdentitiesFreshnessState(values.Get("freshness_state")),
+		FreshnessState:  normalizeAllowed(values.Get("freshness_state"), "current", "stale", "unknown"),
 		SortBy:          sortBy,
 		SortDir:         normalizeNonHumanIdentitiesSortDir(values.Get("sort_dir"), sortBy),
 		Page:            parsePage(values.Get("page")),
@@ -40,7 +43,7 @@ func ParseNonHumanIdentitiesQuery(values url.Values, sources []SourceSelection) 
 
 func (q NonHumanIdentitiesQuery) Values() url.Values {
 	values := url.Values{}
-	setIfNotEmpty(values, "source_kind", normalizeSourceKind(q.Source.Kind))
+	setIfNotEmpty(values, "source_kind", configstore.NormalizeSourceKind(q.Source.Kind))
 	setIfNotEmpty(values, "source_name", q.Source.Name)
 	setIfNotEmpty(values, "q", q.Q)
 	setIfNotEmpty(values, "principal_type", q.PrincipalType)
@@ -70,10 +73,7 @@ func NonHumanIdentitiesTrackingSignature(values url.Values) string {
 		return ""
 	}
 
-	cloned := make(url.Values, len(values))
-	for key, entries := range values {
-		cloned[key] = append([]string(nil), entries...)
-	}
+	cloned := maps.Clone(values)
 	cloned.Del("page")
 	return cloned.Encode()
 }
@@ -95,81 +95,8 @@ func (q NonHumanIdentitiesQuery) HasFilters() bool {
 		q.FreshnessState != ""
 }
 
-func normalizeNonHumanIdentitiesPrincipalType(raw string) string {
-	switch strings.ToLower(strings.TrimSpace(raw)) {
-	case "service":
-		return "service"
-	case "bot":
-		return "bot"
-	case "app":
-		return "app"
-	default:
-		return ""
-	}
-}
-
-func normalizeNonHumanIdentitiesOwnerPresence(raw string) string {
-	switch strings.ToLower(strings.TrimSpace(raw)) {
-	case "owned":
-		return "owned"
-	case "unknown":
-		return "unknown"
-	default:
-		return ""
-	}
-}
-
-func normalizeNonHumanIdentitiesGovernanceState(raw string) string {
-	switch strings.ToLower(strings.TrimSpace(raw)) {
-	case "unreviewed":
-		return "unreviewed"
-	case "in_review":
-		return "in_review"
-	case "approved":
-		return "approved"
-	case "action_required":
-		return "action_required"
-	case "ticketed":
-		return "ticketed"
-	default:
-		return ""
-	}
-}
-
-func normalizeNonHumanIdentitiesFreshnessState(raw string) string {
-	switch strings.ToLower(strings.TrimSpace(raw)) {
-	case "current":
-		return "current"
-	case "stale":
-		return "stale"
-	case "unknown":
-		return "unknown"
-	default:
-		return ""
-	}
-}
-
 func normalizeNonHumanIdentitiesSortBy(raw string) string {
-	switch strings.ToLower(strings.TrimSpace(raw)) {
-	case "principal":
-		return "principal"
-	case "principal_type":
-		return "principal_type"
-	case "source":
-		return "source"
-	case "owner":
-		return "owner"
-	case "governance":
-		return "governance"
-	case "risk":
-		return "risk"
-	case "last_seen":
-		return "last_seen"
-	case "freshness":
-		return "freshness"
-	default:
-		return ""
-	}
+	return normalizeAllowed(raw, "principal", "principal_type", "source", "owner", "governance", "risk", "last_seen", "freshness")
 }
 
 func normalizeNonHumanIdentitiesSortDir(raw, sortBy string) string {

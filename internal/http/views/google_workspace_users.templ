@@ -35,12 +35,7 @@ templ GoogleWorkspaceUsersPage(data viewmodels.GoogleWorkspaceUsersViewData) {
 			}
 		}
 		if !(data.Layout.GoogleWorkspaceConfigured && data.Layout.GoogleWorkspaceEnabled) {
-			@Alert("Accounts unavailable", true) {
-				<p>{ data.EmptyStateMsg }</p>
-				if data.Layout.IsAdmin {
-					<a class="underline" href="/settings/connectors">Check connectors</a>
-				}
-			}
+			@AccountsUnavailableAlert(data.EmptyStateMsg, data.Layout.IsAdmin)
 		} else {
 			@GoogleWorkspaceUsersPageFilters(data)
 			@GoogleWorkspaceUsersPageResults(data)
@@ -49,29 +44,12 @@ templ GoogleWorkspaceUsersPage(data viewmodels.GoogleWorkspaceUsersViewData) {
 }
 
 templ GoogleWorkspaceUsersPageFilters(data viewmodels.GoogleWorkspaceUsersViewData) {
-	<form
-		method="get"
-		action="/accounts/google-workspace"
-		data-enter-only-query="q"
-		hx-get="/accounts/google-workspace"
-		hx-trigger="change delay:150ms from:[data-table-query-trigger], submit"
-		hx-sync="this:replace"
-		hx-target="#google-workspace-users-results"
-		hx-push-url="true"
-		class="osspm-list-form"
-	>
-		<div class="osspm-list-toolbar">
-			<div class="min-w-0 flex-1">
-				@AskBar(SearchOnlyAskBar(data.Query, "Find an account", "#google-workspace-users-results"))
-			</div>
-		</div>
-		<button class="sr-only" type="submit">Apply filters</button>
-	</form>
+	@ListFilterForm("/accounts/google-workspace", "google-workspace-users-results", SearchOnlyAskBar(data.Query, "Find an account", "#google-workspace-users-results"))
 }
 
 templ GoogleWorkspaceUsersPageResults(data viewmodels.GoogleWorkspaceUsersViewData) {
 	<div id="google-workspace-users-results" class="space-y-5">
-		if !data.HasUsers {
+		if !data.HasAccounts {
 			@providerEmpty("No users found", connectorEmptyStateMsg(data.Layout.GoogleWorkspaceConfigured && data.Layout.GoogleWorkspaceEnabled, data.EmptyStateMsg), data.Query.BasePath, data.Query.HasFilters())
 		} else {
 			@listResultCount(data.PaginatedListPageData)
@@ -105,7 +83,7 @@ templ GoogleWorkspaceUsersPageResults(data viewmodels.GoogleWorkspaceUsersViewDa
 					</table>
 				}
 				if data.TotalPages > 1 {
-					@ListPagination("google-workspace-users-results", data.Page, data.TotalPages, BasicListPageHref(data.Query))
+					@ListPagination("google-workspace-users-results", data.Page, data.TotalPages, PageHref(data.Query))
 				}
 			</section>
 		}

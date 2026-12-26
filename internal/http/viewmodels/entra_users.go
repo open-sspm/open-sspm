@@ -11,6 +11,5 @@ type EntraUserListItem struct {
 
 type EntraUsersViewData struct {
 	SourceAccountInventoryPageData
-	Users    []EntraUserListItem
-	HasUsers bool
+	Users []EntraUserListItem
 }

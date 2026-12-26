@@ -53,7 +53,7 @@ func (h *Handlers) HandleCommandSearch(c *echo.Context) error {
 		return h.RenderComponent(c, views.CommandSearch(data))
 	}
 
-	identityKinds, identityNames := identityConfiguredSourcePairs(availableIdentitySourcePairs(stateView))
+	identityKinds, identityNames := programmaticConfiguredSourcePairs(availableIdentitySourcePairs(stateView))
 	programmaticSources := availableProgrammaticSources(stateView)
 	hasDiscoverySources := len(discoverySourceOptions(stateView)) > 0
 
@@ -339,21 +339,21 @@ func commandOktaAppItems(rows []gen.SearchOktaAppsForCommandRow) []viewmodels.Co
 func commandActionSection(stateView connectorStateView, query string) viewmodels.CommandSectionView {
 	query = strings.TrimSpace(query)
 	items := make([]viewmodels.CommandItemView, 0, 5)
-	if commandHasIdentitySurface(stateView) {
-		items = append(items, commandActionItem(
-			"cmd-action-identities",
-			fmt.Sprintf("Search Identities for “%s”", query),
-			commandQueryURL("/identities", query),
-		))
+	if len(availableIdentitySourcePairs(stateView)) > 0 {
+		items = append(items,
+			commandActionItem(
+				"cmd-action-identities",
+				fmt.Sprintf("Search Identities for “%s”", query),
+				commandQueryURL("/identities", query),
+			),
+			commandActionItem(
+				"cmd-action-non-human-identities",
+				fmt.Sprintf("Search Non-Human Identities for “%s”", query),
+				commandQueryURL("/non-human-identities", query),
+			),
+		)
 	}
-	if commandHasNonHumanIdentitiesSurface(stateView) {
-		items = append(items, commandActionItem(
-			"cmd-action-non-human-identities",
-			fmt.Sprintf("Search Non-Human Identities for “%s”", query),
-			commandQueryURL("/non-human-identities", query),
-		))
-	}
-	if commandHasDiscoverySurface(stateView) {
+	if len(discoverySourceOptions(stateView)) > 0 {
 		items = append(items, commandActionItem(
 			"cmd-action-discovery-apps",
 			fmt.Sprintf("Search Apps & Discovery for “%s”", query),
@@ -384,18 +384,6 @@ func commandActionItem(id, label, href string) viewmodels.CommandItemView {
 		Disabled:     false,
 		ForceVisible: true,
 	}
-}
-
-func commandHasIdentitySurface(stateView connectorStateView) bool {
-	return len(availableIdentitySourcePairs(stateView)) > 0
-}
-
-func commandHasNonHumanIdentitiesSurface(stateView connectorStateView) bool {
-	return len(availableIdentitySourcePairs(stateView)) > 0
-}
-
-func commandHasDiscoverySurface(stateView connectorStateView) bool {
-	return len(discoverySourceOptions(stateView)) > 0
 }
 
 func commandOktaAppsAvailable(stateView connectorStateView) bool {

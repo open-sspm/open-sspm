@@ -3,6 +3,7 @@ package views
 import (
 	"strings"
 
+	"github.com/open-sspm/open-sspm/internal/connectordisplay"
 	"github.com/open-sspm/open-sspm/internal/http/querystate"
 )
 
@@ -271,6 +272,6 @@ func humanizeIdentityActivityState(state string) string {
 	case "never_seen":
 		return "never seen"
 	default:
-		return fallbackHumanized(state)
+		return connectordisplay.FallbackHumanized(state)
 	}
 }

@@ -15,7 +15,7 @@ type AppsQuery struct {
 func ParseAppsQuery(values url.Values) AppsQuery {
 	return AppsQuery{
 		Q:           strings.TrimSpace(values.Get("q")),
-		Integration: normalizeAppsIntegration(values.Get("integration")),
+		Integration: normalizeAllowed(values.Get("integration"), "connected", "not_connected"),
 		Status:      strings.ToUpper(strings.TrimSpace(values.Get("status"))),
 		Page:        parsePage(values.Get("page")),
 	}
@@ -41,15 +41,4 @@ func (q AppsQuery) WithPage(page int) AppsQuery {
 
 func (q AppsQuery) HasFilters() bool {
 	return q.Q != "" || q.Integration != "" || q.Status != ""
-}
-
-func normalizeAppsIntegration(raw string) string {
-	switch strings.ToLower(strings.TrimSpace(raw)) {
-	case "connected":
-		return "connected"
-	case "not_connected":
-		return "not_connected"
-	default:
-		return ""
-	}
 }

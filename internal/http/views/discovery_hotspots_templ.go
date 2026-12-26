@@ -108,7 +108,7 @@ func DiscoveryHotspotsPageResults(data viewmodels.DiscoveryHotspotsViewData) tem
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = resultCount(FormatInt(len(data.Items))+pluralizeSuffix(len(data.Items), " hotspot", " hotspots")).Render(ctx, templ_7745c5c3_Buffer)
+		templ_7745c5c3_Err = resultCount(FormatInt(len(data.Items))+Pluralize(len(data.Items), " hotspot", " hotspots")).Render(ctx, templ_7745c5c3_Buffer)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}

@@ -36,9 +36,7 @@ templ connectorsPanel(data viewmodels.ConnectorsViewData, oob bool) {
 		}
 	>
 		if data.Alert != nil && data.OpenKind=="" {
-			@Alert(data.Alert.Title, IsAlertDestructive(data.Alert.Class)) {
-				<p>{ data.Alert.Message }</p>
-			}
+			@formAlert(data.Alert)
 		}
 		if data.SavedName != "" {
 			@Alert(data.SavedName+" saved", false) {
@@ -151,7 +149,7 @@ templ connectorMobileCard(data viewmodels.ConnectorsViewData, item ConnectorList
 	</article>
 }
 
-templ ConnectorDialog(data viewmodels.ConnectorsViewData, kind string, htmx bool, alert *viewmodels.ConnectorAlert) {
+templ ConnectorDialog(data viewmodels.ConnectorsViewData, kind string, htmx bool, alert *viewmodels.AlertViewData) {
 	if _, unreadable := data.UnreadableEnabled[kind]; unreadable {
 		@Alert("Can’t read configuration", true) {
 			<p>Check the server’s connector encryption key and saved settings before editing this connector.</p>
@@ -188,7 +186,7 @@ templ ConnectorDialog(data viewmodels.ConnectorsViewData, kind string, htmx bool
 	}
 }
 
-templ connectorDialogFrame(id string, htmx bool, title string, description string, closeHref string, formAction string, submitLabel string, csrfToken string, alert *viewmodels.ConnectorAlert) {
+templ connectorDialogFrame(id string, htmx bool, title string, description string, closeHref string, formAction string, submitLabel string, csrfToken string, alert *viewmodels.AlertViewData) {
 	if htmx {
 		@HtmxFormDialog(id, true, title, description, formAction, submitLabel, csrfToken, false) {
 			@connectorDialogAlert(alert)
@@ -202,9 +200,9 @@ templ connectorDialogFrame(id string, htmx bool, title string, description strin
 	}
 }
 
-templ connectorDialogAlert(alert *viewmodels.ConnectorAlert) {
+templ connectorDialogAlert(alert *viewmodels.AlertViewData) {
 	if alert != nil {
-		@Alert(alert.Title, IsAlertDestructive(alert.Class)) {
+		@Alert(alert.Title, alert.Destructive) {
 			<p>{ alert.Message }</p>
 			<p>Re-enter any new credentials before saving.</p>
 		}

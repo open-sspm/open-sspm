@@ -13,8 +13,7 @@ type GoogleWorkspaceUserListItem struct {
 
 type GoogleWorkspaceUsersViewData struct {
 	SourceAccountInventoryPageData
-	Users    []GoogleWorkspaceUserListItem
-	HasUsers bool
+	Users []GoogleWorkspaceUserListItem
 }
 
 type GoogleWorkspaceGroupListItem struct {

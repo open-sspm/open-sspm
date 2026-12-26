@@ -3,7 +3,7 @@
  *
  * Popover-based dropdown with keyboard navigation for menu items.
  */
-import { register } from "./registry.js";
+import { handleMenuListKeydown, register } from "./registry.js";
 
 const init = (el) => {
   const doc = el.ownerDocument;
@@ -80,47 +80,20 @@ const init = (el) => {
     const items = getItems();
     if (items.length === 0) return;
 
-    const currentIndex = activeItem ? items.indexOf(activeItem) : -1;
-
-    switch (e.key) {
-      case "Escape":
-        e.preventDefault();
-        close();
-        trigger.focus();
-        break;
-      case "ArrowDown": {
-        e.preventDefault();
-        const next = currentIndex < items.length - 1 ? currentIndex + 1 : 0;
-        setActive(items[next]);
-        break;
-      }
-      case "ArrowUp": {
-        e.preventDefault();
-        const prev = currentIndex > 0 ? currentIndex - 1 : items.length - 1;
-        setActive(items[prev]);
-        break;
-      }
-      case "Home": {
-        e.preventDefault();
-        setActive(items[0]);
-        break;
-      }
-      case "End": {
-        e.preventDefault();
-        setActive(items[items.length - 1]);
-        break;
-      }
-      case "Enter":
-      case " ": {
-        e.preventDefault();
-        if (activeItem) {
-          const link = activeItem.querySelector("a") || activeItem;
-          link.click();
-        }
-        close();
-        break;
-      }
+    if (e.key === "Escape") {
+      e.preventDefault();
+      close();
+      trigger.focus();
+      return;
     }
+
+    handleMenuListKeydown(e, {
+      items,
+      activeItem,
+      setActive,
+      activateOnSpace: true,
+      onActivate: close,
+    });
   };
   doc.addEventListener("keydown", onKeydown);
 

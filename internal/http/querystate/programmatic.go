@@ -3,6 +3,8 @@ package querystate
 import (
 	"net/url"
 	"strings"
+
+	"github.com/open-sspm/open-sspm/internal/connectors/configstore"
 )
 
 type AppAssetsQuery struct {
@@ -15,7 +17,7 @@ type AppAssetsQuery struct {
 func ParseAppAssetsQuery(values url.Values, sources []SourceSelection) AppAssetsQuery {
 	assetKind := strings.TrimSpace(values.Get("asset_kind"))
 	source := canonicalSourceSelection(values, sources)
-	if normalizeSourceKind(values.Get("source_kind")) == connectedAppsSourceKey && assetKind == connectedAppsAssetKind {
+	if configstore.NormalizeSourceKind(values.Get("source_kind")) == connectedAppsSourceKey && assetKind == connectedAppsAssetKind {
 		source = SourceSelection{Kind: connectedAppsSourceKey}
 	}
 
@@ -29,7 +31,7 @@ func ParseAppAssetsQuery(values url.Values, sources []SourceSelection) AppAssets
 
 func (q AppAssetsQuery) Values() url.Values {
 	values := url.Values{}
-	setIfNotEmpty(values, "source_kind", normalizeSourceKind(q.Source.Kind))
+	setIfNotEmpty(values, "source_kind", configstore.NormalizeSourceKind(q.Source.Kind))
 	setIfNotEmpty(values, "q", q.Q)
 	setIfNotEmpty(values, "asset_kind", q.AssetKind)
 	setIfPage(values, q.Page)
@@ -46,7 +48,7 @@ func (q AppAssetsQuery) WithPage(page int) AppAssetsQuery {
 }
 
 func (q AppAssetsQuery) IsConnectedAppsSlice() bool {
-	return normalizeSourceKind(q.Source.Kind) == connectedAppsSourceKey &&
+	return configstore.NormalizeSourceKind(q.Source.Kind) == connectedAppsSourceKey &&
 		strings.TrimSpace(q.AssetKind) == connectedAppsAssetKind
 }
 
@@ -76,7 +78,7 @@ func ParseCredentialsQuery(values url.Values, sources []SourceSelection) Credent
 		CredentialKind: NormalizeCredentialKindFilter(values.Get("credential_kind")),
 		Status:         strings.TrimSpace(values.Get("status")),
 		RiskLevel:      NormalizeCredentialRiskLevel(values.Get("risk_level")),
-		ExpiryState:    normalizeExpiryState(values.Get("expiry_state")),
+		ExpiryState:    normalizeAllowed(values.Get("expiry_state"), "active", "expired"),
 		ExpiresInDays:  parseNonNegativeInt(values.Get("expires_in_days"), 3650),
 		Owner:          strings.TrimSpace(values.Get("owner")),
 		Asset:          strings.TrimSpace(values.Get("asset")),
@@ -173,20 +175,9 @@ func normalizeCredentialsSortBy(raw string) string {
 	return "expires_soonest"
 }
 
-func normalizeExpiryState(raw string) string {
-	switch strings.ToLower(strings.TrimSpace(raw)) {
-	case "active":
-		return "active"
-	case "expired":
-		return "expired"
-	default:
-		return ""
-	}
-}
-
 func (q CredentialsQuery) Values() url.Values {
 	values := url.Values{}
-	setIfNotEmpty(values, "source_kind", normalizeSourceKind(q.Source.Kind))
+	setIfNotEmpty(values, "source_kind", configstore.NormalizeSourceKind(q.Source.Kind))
 	setIfNotEmpty(values, "q", q.Q)
 	setIfNotEmpty(values, "credential_kind", q.CredentialKind)
 	setIfNotEmpty(values, "status", q.Status)

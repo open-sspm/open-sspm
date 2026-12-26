@@ -158,6 +158,60 @@ export const start = () => {
   startObserver();
 };
 
+export const getEventTargetView = (doc) => {
+  const view = doc?.defaultView;
+  return view &&
+    typeof view.addEventListener === "function" &&
+    typeof view.removeEventListener === "function"
+    ? view
+    : null;
+};
+
+export const handleMenuListKeydown = (
+  e,
+  { items, activeItem, setActive, activateOnSpace = false, onActivate = null },
+) => {
+  const currentIndex = activeItem ? items.indexOf(activeItem) : -1;
+
+  switch (e.key) {
+    case "ArrowDown": {
+      e.preventDefault();
+      const next = currentIndex < items.length - 1 ? currentIndex + 1 : 0;
+      setActive(items[next]);
+      return true;
+    }
+    case "ArrowUp": {
+      e.preventDefault();
+      const prev = currentIndex > 0 ? currentIndex - 1 : items.length - 1;
+      setActive(items[prev]);
+      return true;
+    }
+    case "Home": {
+      e.preventDefault();
+      setActive(items[0]);
+      return true;
+    }
+    case "End": {
+      e.preventDefault();
+      setActive(items[items.length - 1]);
+      return true;
+    }
+    case "Enter":
+    case " ": {
+      if (e.key === " " && !activateOnSpace) return false;
+      e.preventDefault();
+      if (activeItem) {
+        const link = activeItem.querySelector("a") || activeItem;
+        link.click();
+      }
+      onActivate?.();
+      return true;
+    }
+    default:
+      return false;
+  }
+};
+
 export const stop = () => {
   if (observer) {
     observer.disconnect();

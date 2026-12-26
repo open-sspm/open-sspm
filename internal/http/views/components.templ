@@ -1,10 +1,84 @@
 package views
 
 import (
-	"github.com/open-sspm/open-sspm/internal/http/viewmodels"
+	"maps"
 	"net/url"
 	"strings"
+
+	"github.com/open-sspm/open-sspm/internal/http/viewmodels"
 )
+
+templ AccountsUnavailableAlert(message string, isAdmin bool) {
+	@Alert("Accounts unavailable", true) {
+		<p>{ message }</p>
+		if isAdmin {
+			<a class="underline" href="/settings/connectors">Check connectors</a>
+		}
+	}
+}
+
+templ ListFilterForm(action, targetID string, cfg AskBarConfig) {
+	<form
+		method="get"
+		action={ action }
+		data-enter-only-query="q"
+		hx-get={ action }
+		hx-trigger="change delay:150ms from:[data-table-query-trigger], submit"
+		hx-sync="this:replace"
+		hx-target={ "#" + targetID }
+		hx-push-url="true"
+		class="osspm-list-form"
+	>
+		<div class="osspm-list-toolbar">
+			<div class="min-w-0 flex-1">
+				@AskBar(cfg)
+			</div>
+		</div>
+		<button class="sr-only" type="submit">Apply filters</button>
+	</form>
+}
+
+templ ThemeToggleButton(buttonClass string) {
+	<button type="button" aria-label="Toggle dark mode" data-tooltip="Toggle dark mode" data-side="bottom" data-align="end" data-osspm-theme-toggle class={ buttonClass }>
+		<span class="hidden dark:block">
+			<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+				<circle cx="12" cy="12" r="4"></circle>
+				<path d="M12 2v2"></path>
+				<path d="M12 20v2"></path>
+				<path d="m4.93 4.93 1.41 1.41"></path>
+				<path d="m17.66 17.66 1.41 1.41"></path>
+				<path d="M2 12h2"></path>
+				<path d="M20 12h2"></path>
+				<path d="m6.34 17.66-1.41 1.41"></path>
+				<path d="m19.07 4.93-1.41 1.41"></path>
+			</svg>
+		</span>
+		<span class="block dark:hidden">
+			<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+				<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"></path>
+			</svg>
+		</span>
+	</button>
+}
+
+templ HtmxBusyIndicator() {
+	<div
+		id="htmx-busy-indicator"
+		data-htmx-busy-indicator
+		hidden
+		aria-hidden="true"
+		role="status"
+		aria-live="polite"
+		aria-atomic="true"
+		class="pointer-events-none fixed right-4 top-4 z-50 inline-flex items-center gap-2 rounded-md border border-border bg-background px-3 py-2 text-xs font-medium text-foreground shadow-sm"
+	>
+		<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" class="h-3.5 w-3.5 animate-spin text-muted-foreground" aria-hidden="true">
+			<circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="3" fill="none" class="opacity-25"></circle>
+			<path d="M21 12a9 9 0 0 0-9-9" stroke="currentColor" stroke-width="3" stroke-linecap="round" fill="none" class="opacity-90"></path>
+		</svg>
+		<span>Updating...</span>
+	</div>
+}
 
 templ inventoryCoverage(layout viewmodels.LayoutData) {
 	if len(layout.UnreadableConnectors) > 0 {
@@ -163,7 +237,7 @@ templ FilterPopover(label string, activeCount int, open bool, panelClass string)
 				</span>
 			}
 		</summary>
-		<div class={ templ.Classes("filter-popover osspm-filter-panel-popover", templ.KV(panelClass, panelClass != "")) }>
+		<div class={ templ.Classes("osspm-filter-panel-popover", templ.KV(panelClass, panelClass != "")) }>
 			{ children... }
 		</div>
 	</details>
@@ -218,57 +292,46 @@ templ CopyTextButton(value string, label string) {
 }
 
 templ FormDialog(id string, open bool, title string, description string, closeHref string, formAction string, submitLabel string, csrfToken string) {
-	<dialog
-		id={ id }
-		class="dialog"
-		data-open?={ open }
-		data-close-href={ closeHref }
-		aria-labelledby={ id + "-title" }
-		if description != "" {
-			aria-describedby={ id + "-description" }
-		}
-	>
-		<form method="post" action={ formAction }>
-			@CSRFInput(csrfToken)
-			<button type="button" class="btn-icon-ghost" aria-label="Close" data-dialog-close>
-				@IconX("size-4")
-			</button>
-			<header>
-				<h2 id={ id + "-title" }>{ title }</h2>
-				if description != "" {
-					<p id={ id + "-description" }>{ description }</p>
-				}
-			</header>
-			<section class="space-y-4">
-				{ children... }
-			</section>
-			<footer>
-				<button type="button" class="btn-ghost" data-dialog-close>Cancel</button>
-				<button type="submit" class="btn-primary">{ submitLabel }</button>
-			</footer>
-		</form>
-	</dialog>
+	@formDialog(id, open, title, description, formAction, submitLabel, csrfToken, false, templ.Attributes{"data-close-href": closeHref}, nil, false) {
+		{ children... }
+	}
 }
 
 templ HtmxFormDialog(id string, open bool, title string, description string, formAction string, submitLabel string, csrfToken string, destructive bool) {
-	{{ mutationAttrs := MutationFormAttrs() }}
+	{{
+		formAttrs := templ.Attributes{
+			"hx-post":   formAction,
+			"hx-target": "closest dialog",
+		}
+		maps.Copy(formAttrs, MutationFormAttrs())
+	}}
+	@formDialog(id, open, title, description, formAction, submitLabel, csrfToken, destructive, templ.Attributes{"data-remove-on-close": true}, formAttrs, true) {
+		{ children... }
+	}
+}
+
+templ formDialog(id string, open bool, title string, description string, formAction string, submitLabel string, csrfToken string, destructive bool, dialogAttrs templ.Attributes, formAttrs templ.Attributes, breakTitle bool) {
 	<dialog
 		id={ id }
 		class="dialog"
 		data-open?={ open }
-		data-remove-on-close
 		aria-labelledby={ id + "-title" }
 		if description != "" {
 			aria-describedby={ id + "-description" }
 		}
+		{ dialogAttrs... }
 	>
-		<form method="post" action={ formAction } hx-post={ formAction } hx-target="closest dialog" { mutationAttrs... }>
+		<form method="post" action={ formAction } { formAttrs... }>
 			@CSRFInput(csrfToken)
 			<button type="button" class="btn-icon-ghost" aria-label="Close" data-dialog-close>
 				@IconX("size-4")
 			</button>
 			<header>
-				<h2 class="wrap-anywhere" id={ id + "-title" }>@breakableText(title)</h2>
+				if breakTitle {
+					<h2 class="wrap-anywhere" id={ id + "-title" }>@breakableText(title)</h2>
+				} else {
+					<h2 id={ id + "-title" }>{ title }</h2>
+				}
 				if description != "" {
 					<p id={ id + "-description" }>{ description }</p>
 				}
@@ -278,7 +341,7 @@ templ HtmxFormDialog(id string, open bool, title string, description string, for
 			</section>
 			<footer>
 				<button type="button" class="btn-ghost" data-dialog-close>Cancel</button>
-				<button type="submit" class={ templ.KV("btn-danger",destructive),templ.KV("btn-primary",!destructive) }>{ submitLabel }</button>
+				<button type="submit" class={ templ.KV("btn-danger", destructive), templ.KV("btn-primary", !destructive) }>{ submitLabel }</button>
 			</footer>
 		</form>
 	</dialog>

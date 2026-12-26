@@ -743,7 +743,7 @@ func flushIdentityAnchorsBulk(ctx context.Context, q queryRunner, all gen.Upsert
 }
 
 func (r Resolver) persistLinkedEmailAndAnchors(ctx context.Context, identityID int64, account gen.Account, anchors []accountAnchor, authoritativeSources map[string]struct{}, isNewIdentity bool, out *Stats) error {
-	_, isAuthoritativeSource := authoritativeSources[sourceKey(account.SourceKind, account.SourceName)]
+	_, isAuthoritativeSource := authoritativeSources[SourceKey(account.SourceKind, account.SourceName)]
 	emailVerification := "observed"
 	if isAuthoritativeSource {
 		emailVerification = "verified_authoritative"
@@ -983,7 +983,7 @@ func (r Resolver) refreshIdentityAnchors(ctx context.Context, authoritativeSourc
 		}
 		sk := strings.TrimSpace(row.SourceKind)
 		sn := strings.TrimSpace(row.SourceName)
-		_, isAuth := authoritativeSources[sourceKey(row.SourceKind, row.SourceName)]
+		_, isAuth := authoritativeSources[SourceKey(row.SourceKind, row.SourceName)]
 		promoteToIdentity := isAuth && (linkState == "accepted" || linkState == "manual_confirmed")
 
 		for _, anchor := range anchors {
@@ -1029,7 +1029,7 @@ func (r Resolver) authoritativeSourceSet(ctx context.Context) (map[string]struct
 	}
 	authoritative := make(map[string]struct{}, len(sources))
 	for _, source := range sources {
-		authoritative[sourceKey(source.SourceKind, source.SourceName)] = struct{}{}
+		authoritative[SourceKey(source.SourceKind, source.SourceName)] = struct{}{}
 	}
 	return authoritative, nil
 }
@@ -1415,8 +1415,8 @@ func chooseIdentityAttributes(candidates []gen.ListIdentityAccountAttributesByCo
 	sort.Slice(sorted, func(i, j int) bool {
 		left := sorted[i]
 		right := sorted[j]
-		_, leftAuth := authoritative[sourceKey(left.SourceKind, left.SourceName)]
-		_, rightAuth := authoritative[sourceKey(right.SourceKind, right.SourceName)]
+		_, leftAuth := authoritative[SourceKey(left.SourceKind, left.SourceName)]
+		_, rightAuth := authoritative[SourceKey(right.SourceKind, right.SourceName)]
 		if leftAuth != rightAuth {
 			return leftAuth
 		}
@@ -1503,6 +1503,6 @@ func buildIdentityClassifierText(candidate gen.ListIdentityAccountAttributesByCo
 	return registry.NormalizeClassifierText(strings.Join(parts, " "))
 }
 
-func sourceKey(kind, name string) string {
+func SourceKey(kind, name string) string {
 	return strings.ToLower(strings.TrimSpace(kind)) + "::" + strings.ToLower(strings.TrimSpace(name))
 }

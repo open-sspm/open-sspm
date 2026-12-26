@@ -68,22 +68,7 @@ func (h *Handlers) HandleOktaEventHookPost(c *echo.Context) error {
 		return c.NoContent(http.StatusNoContent)
 	}
 
-	deliveries, ignored, err := oktaEventInboxDeliveriesFromRawEvents(sourceName, oktaconnector.PushChannelEventHook, envelope.EventID, envelope.Data.Events)
-	if err != nil {
-		return err
-	}
-	if ignored > 0 {
-		metrics.EventInboxDeliveriesReceivedTotal.WithLabelValues(configstore.KindOkta, sourceName, oktaconnector.PushChannelEventHook, eventInboxStatusIgnored).Add(float64(ignored))
-	}
-	queued := len(deliveries)
-	if queued == 0 {
-		return c.NoContent(http.StatusNoContent)
-	}
-	if err := h.enqueueOktaEventInboxDeliveries(c.Request().Context(), deliveries); err != nil {
-		return echo.NewHTTPError(http.StatusServiceUnavailable, "could not persist Okta Event Hook delivery")
-	}
-	metrics.EventInboxDeliveriesReceivedTotal.WithLabelValues(configstore.KindOkta, sourceName, oktaconnector.PushChannelEventHook, eventInboxStatusQueued).Add(float64(queued))
-	return c.NoContent(http.StatusNoContent)
+	return h.ingestOktaEventInboxRawEvents(c, sourceName, oktaconnector.PushChannelEventHook, envelope.EventID, envelope.Data.Events, "could not persist Okta Event Hook delivery")
 }
 
 func (h *Handlers) HandleOktaEventBridgePost(c *echo.Context) error {
@@ -109,21 +94,25 @@ func (h *Handlers) HandleOktaEventBridgePost(c *echo.Context) error {
 		return echo.NewHTTPError(http.StatusBadRequest, "missing Okta EventBridge detail")
 	}
 
-	deliveries, ignored, err := oktaEventInboxDeliveriesFromRawEvents(sourceName, oktaconnector.PushChannelEventBridge, envelope.ID, []json.RawMessage{envelope.Detail})
+	return h.ingestOktaEventInboxRawEvents(c, sourceName, oktaconnector.PushChannelEventBridge, envelope.ID, []json.RawMessage{envelope.Detail}, "could not persist Okta EventBridge delivery")
+}
+
+func (h *Handlers) ingestOktaEventInboxRawEvents(c *echo.Context, sourceName, channel, deliveryExternalID string, rawEvents []json.RawMessage, persistErrMsg string) error {
+	deliveries, ignored, err := oktaEventInboxDeliveriesFromRawEvents(sourceName, channel, deliveryExternalID, rawEvents)
 	if err != nil {
 		return err
 	}
 	if ignored > 0 {
-		metrics.EventInboxDeliveriesReceivedTotal.WithLabelValues(configstore.KindOkta, sourceName, oktaconnector.PushChannelEventBridge, eventInboxStatusIgnored).Add(float64(ignored))
+		metrics.EventInboxDeliveriesReceivedTotal.WithLabelValues(configstore.KindOkta, sourceName, channel, eventInboxStatusIgnored).Add(float64(ignored))
 	}
 	queued := len(deliveries)
 	if queued == 0 {
 		return c.NoContent(http.StatusNoContent)
 	}
 	if err := h.enqueueOktaEventInboxDeliveries(c.Request().Context(), deliveries); err != nil {
-		return echo.NewHTTPError(http.StatusServiceUnavailable, "could not persist Okta EventBridge delivery")
+		return echo.NewHTTPError(http.StatusServiceUnavailable, persistErrMsg)
 	}
-	metrics.EventInboxDeliveriesReceivedTotal.WithLabelValues(configstore.KindOkta, sourceName, oktaconnector.PushChannelEventBridge, eventInboxStatusQueued).Add(float64(queued))
+	metrics.EventInboxDeliveriesReceivedTotal.WithLabelValues(configstore.KindOkta, sourceName, channel, eventInboxStatusQueued).Add(float64(queued))
 	return c.NoContent(http.StatusNoContent)
 }
 

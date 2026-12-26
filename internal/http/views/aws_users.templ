@@ -30,12 +30,7 @@ templ AWSUsersPage(data viewmodels.AWSUsersViewData) {
 			}
 		}
 		if !(data.Layout.AWSIdentityCenterConfigured && data.Layout.AWSIdentityCenterEnabled) {
-			@Alert("Accounts unavailable", true) {
-				<p>{ data.EmptyStateMsg }</p>
-				if data.Layout.IsAdmin {
-					<a class="underline" href="/settings/connectors">Check connectors</a>
-				}
-			}
+			@AccountsUnavailableAlert(data.EmptyStateMsg, data.Layout.IsAdmin)
 		} else {
 			@AWSUsersPageFilters(data)
 			@AWSUsersPageResults(data)
@@ -44,29 +39,12 @@ templ AWSUsersPage(data viewmodels.AWSUsersViewData) {
 }
 
 templ AWSUsersPageFilters(data viewmodels.AWSUsersViewData) {
-	<form
-		method="get"
-		action="/accounts/aws"
-		data-enter-only-query="q"
-		hx-get="/accounts/aws"
-		hx-trigger="change delay:150ms from:[data-table-query-trigger], submit"
-		hx-sync="this:replace"
-		hx-target="#aws-users-results"
-		hx-push-url="true"
-		class="osspm-list-form"
-	>
-		<div class="osspm-list-toolbar">
-			<div class="min-w-0 flex-1">
-				@AskBar(SearchOnlyAskBar(data.Query, "Find an account", "#aws-users-results"))
-			</div>
-		</div>
-		<button class="sr-only" type="submit">Apply filters</button>
-	</form>
+	@ListFilterForm("/accounts/aws", "aws-users-results", SearchOnlyAskBar(data.Query, "Find an account", "#aws-users-results"))
 }
 
 templ AWSUsersPageResults(data viewmodels.AWSUsersViewData) {
 	<div id="aws-users-results" class="space-y-5">
-		if !data.HasUsers {
+		if !data.HasAccounts {
 			@providerEmpty("No users found", connectorEmptyStateMsg(data.Layout.AWSIdentityCenterConfigured && data.Layout.AWSIdentityCenterEnabled, data.EmptyStateMsg), data.Query.BasePath, data.Query.HasFilters())
 		} else {
 			@listResultCount(data.PaginatedListPageData)
@@ -100,7 +78,7 @@ templ AWSUsersPageResults(data viewmodels.AWSUsersViewData) {
 					</table>
 				}
 				if data.TotalPages > 1 {
-					@ListPagination("aws-users-results", data.Page, data.TotalPages, BasicListPageHref(data.Query))
+					@ListPagination("aws-users-results", data.Page, data.TotalPages, PageHref(data.Query))
 				}
 			</section>
 		}

@@ -9,7 +9,7 @@
  * The site title suffix (" · Open-SSPM") is stripped to recover the bare page
  * title that the server originally rendered into data.Title.
  */
-import { register } from "./registry.js";
+import { getEventTargetView, register } from "./registry.js";
 
 const SITE_SUFFIX = " · Open-SSPM";
 
@@ -23,13 +23,7 @@ const derivePageTitle = (docTitle) => {
 
 const init = (el) => {
   const doc = el.ownerDocument;
-  const view = doc.defaultView;
-  const viewTarget =
-    view &&
-    typeof view.addEventListener === "function" &&
-    typeof view.removeEventListener === "function"
-      ? view
-      : null;
+  const viewTarget = getEventTargetView(doc);
   const sync = () => {
     const next = derivePageTitle(doc.title);
     if (next && next !== el.textContent) el.textContent = next;

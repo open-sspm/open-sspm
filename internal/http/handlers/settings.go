@@ -33,36 +33,32 @@ func (h *Handlers) HandleSettings(c *echo.Context) error {
 		return h.RenderError(c, err)
 	}
 	status := c.QueryParam("resync")
-	var banner *viewmodels.ResyncBanner
+	var banner *viewmodels.AlertViewData
 
 	switch status {
 	case "success":
-		banner = &viewmodels.ResyncBanner{
-			Class:   "alert-success",
+		banner = &viewmodels.AlertViewData{
 			Title:   "Resync complete",
 			Message: "The data sync finished successfully.",
 		}
 	case "queued":
-		banner = &viewmodels.ResyncBanner{
-			Class:   "alert-success",
+		banner = &viewmodels.AlertViewData{
 			Title:   "Sync queued",
 			Message: "Results show here when the sync is complete.",
 		}
 	case "busy":
-		banner = &viewmodels.ResyncBanner{
-			Class:   "alert-warning",
+		banner = &viewmodels.AlertViewData{
 			Title:   "Resync already running",
 			Message: "A sync is already in progress. Try again shortly.",
 		}
 	case "error":
-		banner = &viewmodels.ResyncBanner{
-			Class:   "alert-error",
-			Title:   "Resync failed",
-			Message: "Check server logs for details.",
+		banner = &viewmodels.AlertViewData{
+			Title:       "Resync failed",
+			Message:     "Check server logs for details.",
+			Destructive: true,
 		}
 	case "disabled":
-		banner = &viewmodels.ResyncBanner{
-			Class:   "alert-warning",
+		banner = &viewmodels.AlertViewData{
 			Title:   "Resync unavailable",
 			Message: "Sync is not configured on this server.",
 		}
@@ -150,6 +146,7 @@ func (h *Handlers) HandleConnectorAction(c *echo.Context) error {
 type connectorSaveDefinition struct {
 	buildMergedConfig func(c *echo.Context, raw []byte) (any, error)
 	validateConfig    func(cfg any) error
+	validateRaw       func(raw []byte) error
 }
 
 func newConnectorSaveDefinition[T any](
@@ -169,6 +166,13 @@ func newConnectorSaveDefinition[T any](
 		},
 		validateConfig: func(cfg any) error {
 			return validate(cfg.(T))
+		},
+		validateRaw: func(raw []byte) error {
+			cfg, err := decode(raw)
+			if err != nil {
+				return err
+			}
+			return validate(normalize(cfg))
 		},
 	}
 }
@@ -248,10 +252,10 @@ func (h *Handlers) handleConnectorToggle(c *echo.Context, kind string) error {
 				}
 				return h.renderConnectorRowStatus(c, kind, data, http.StatusUnprocessableEntity)
 			}
-			alert := &viewmodels.ConnectorAlert{
-				Class:   "alert-error",
-				Title:   ConnectorDisplayName(kind) + " not enabled",
-				Message: connectorErrorMessage(err),
+			alert := &viewmodels.AlertViewData{
+				Title:       ConnectorDisplayName(kind) + " not enabled",
+				Message:     connectorErrorMessage(err),
+				Destructive: true,
 			}
 			return h.renderConnectorsPage(c, kind, "", alert)
 		}
@@ -437,10 +441,10 @@ func (h *Handlers) handleConnectorAuthoritativeToggle(c *echo.Context, kind stri
 			}
 			return h.renderConnectorRowStatus(c, kind, data, http.StatusUnprocessableEntity)
 		}
-		return h.renderConnectorsPage(c, kind, "", &viewmodels.ConnectorAlert{
-			Class:   "alert-error",
-			Title:   "Identity source unavailable",
-			Message: "Check the connector configuration and try again.",
+		return h.renderConnectorsPage(c, kind, "", &viewmodels.AlertViewData{
+			Title:       "Identity source unavailable",
+			Message:     "Check the connector configuration and try again.",
+			Destructive: true,
 		})
 	}
 
@@ -471,7 +475,7 @@ func (h *Handlers) handleConnectorAuthoritativeToggle(c *echo.Context, kind stri
 	return c.Redirect(http.StatusSeeOther, "/settings/connectors?saved="+kind)
 }
 
-func (h *Handlers) renderConnectorsPage(c *echo.Context, openKind, savedKind string, alert *viewmodels.ConnectorAlert) error {
+func (h *Handlers) renderConnectorsPage(c *echo.Context, openKind, savedKind string, alert *viewmodels.AlertViewData) error {
 	addVary(c, "HX-Request", "HX-Target")
 	data, err := h.buildConnectorsViewData(c.Request().Context(), c, openKind, savedKind, alert)
 	if err != nil {
@@ -483,7 +487,7 @@ func (h *Handlers) renderConnectorsPage(c *echo.Context, openKind, savedKind str
 	return h.RenderComponent(c, views.ConnectorsPage(data))
 }
 
-func (h *Handlers) renderConnectorDialog(c *echo.Context, kind string, alert *viewmodels.ConnectorAlert, status int) error {
+func (h *Handlers) renderConnectorDialog(c *echo.Context, kind string, alert *viewmodels.AlertViewData, status int) error {
 	data, err := h.buildConnectorsViewData(c.Request().Context(), c, kind, "", alert)
 	if err != nil {
 		return h.RenderError(c, err)
@@ -529,7 +533,7 @@ func (h *Handlers) renderConnectorRowStatus(c *echo.Context, kind string, data v
 	return render(c, views.ConnectorRowSwap(data, item, isHXTarget(c, item.CardID())))
 }
 
-func (h *Handlers) buildConnectorsViewData(ctx context.Context, c *echo.Context, openKind, savedKind string, alert *viewmodels.ConnectorAlert) (viewmodels.ConnectorsViewData, error) {
+func (h *Handlers) buildConnectorsViewData(ctx context.Context, c *echo.Context, openKind, savedKind string, alert *viewmodels.AlertViewData) (viewmodels.ConnectorsViewData, error) {
 	now := time.Now()
 	states, err := h.Registry.LoadStates(ctx, h.Q)
 	if err != nil {
@@ -541,7 +545,7 @@ func (h *Handlers) buildConnectorsViewData(ctx context.Context, c *echo.Context,
 	}
 	authoritativeBySource := make(map[string]bool, len(sourceSettings))
 	for _, source := range sourceSettings {
-		authoritativeBySource[sourceKey(source.SourceKind, source.SourceName)] = source.IsAuthoritative
+		authoritativeBySource[identity.SourceKey(source.SourceKind, source.SourceName)] = source.IsAuthoritative
 	}
 
 	data := viewmodels.ConnectorsViewData{UnreadableEnabled: make(map[string]bool)}
@@ -558,7 +562,7 @@ func (h *Handlers) buildConnectorsViewData(ctx context.Context, c *echo.Context,
 				if sourceName == "" {
 					sourceName = "okta"
 				}
-				authoritative, exists := authoritativeBySource[sourceKey(configstore.KindOkta, sourceName)]
+				authoritative, exists := authoritativeBySource[identity.SourceKey(configstore.KindOkta, sourceName)]
 				if !exists && state.Configured {
 					authoritative = true
 				}
@@ -681,7 +685,7 @@ func (h *Handlers) buildConnectorsViewData(ctx context.Context, c *echo.Context,
 		case configstore.KindEntra:
 			if cfg, ok := state.Config.(configstore.EntraConfig); ok {
 				sourceName := strings.TrimSpace(cfg.TenantID)
-				authoritative := authoritativeBySource[sourceKey(configstore.KindEntra, sourceName)]
+				authoritative := authoritativeBySource[identity.SourceKey(configstore.KindEntra, sourceName)]
 				data.Entra = viewmodels.EntraConnectorViewData{
 					Enabled:            state.Enabled,
 					Configured:         state.Configured,
@@ -790,11 +794,11 @@ func restoreConnectorDraft(c *echo.Context, data *viewmodels.ConnectorsViewData)
 	}
 }
 
-func connectorAlert(err error) *viewmodels.ConnectorAlert {
-	return &viewmodels.ConnectorAlert{
-		Class:   "alert-error",
-		Title:   "Validation error",
-		Message: connectorErrorMessage(err),
+func connectorAlert(err error) *viewmodels.AlertViewData {
+	return &viewmodels.AlertViewData{
+		Title:       "Validation error",
+		Message:     connectorErrorMessage(err),
+		Destructive: true,
 	}
 }
 
@@ -839,52 +843,11 @@ func connectorErrorMessage(err error) string {
 }
 
 func validateConnectorConfig(kind string, raw []byte) error {
-	switch NormalizeConnectorKind(kind) {
-	case configstore.KindOkta:
-		cfg, err := configstore.DecodeOktaConfig(raw)
-		if err != nil {
-			return err
-		}
-		return cfg.Normalized().Validate()
-	case configstore.KindGoogleWorkspace:
-		cfg, err := configstore.DecodeGoogleWorkspaceConfig(raw)
-		if err != nil {
-			return err
-		}
-		return cfg.Normalized().Validate()
-	case configstore.KindGitHub:
-		cfg, err := configstore.DecodeGitHubConfig(raw)
-		if err != nil {
-			return err
-		}
-		return cfg.Normalized().Validate()
-	case configstore.KindDatadog:
-		cfg, err := configstore.DecodeDatadogConfig(raw)
-		if err != nil {
-			return err
-		}
-		return cfg.Normalized().Validate()
-	case configstore.KindAWSIdentityCenter:
-		cfg, err := configstore.DecodeAWSIdentityCenterConfig(raw)
-		if err != nil {
-			return err
-		}
-		return cfg.Normalized().Validate()
-	case configstore.KindEntra:
-		cfg, err := configstore.DecodeEntraConfig(raw)
-		if err != nil {
-			return err
-		}
-		return cfg.Normalized().Validate()
-	case configstore.KindVault:
-		cfg, err := configstore.DecodeVaultConfig(raw)
-		if err != nil {
-			return err
-		}
-		return cfg.Normalized().Validate()
-	default:
+	def, ok := connectorSaveDefinitions[NormalizeConnectorKind(kind)]
+	if !ok {
 		return errors.New("unknown connector")
 	}
+	return def.validateRaw(raw)
 }
 
 func (h *Handlers) authoritativeSourceName(ctx context.Context, kind string) (string, error) {
@@ -917,10 +880,6 @@ func (h *Handlers) authoritativeSourceName(ctx context.Context, kind string) (st
 	default:
 		return "", errors.New("connector does not support authoritative identity settings")
 	}
-}
-
-func sourceKey(kind, name string) string {
-	return strings.ToLower(strings.TrimSpace(kind)) + "::" + strings.ToLower(strings.TrimSpace(name))
 }
 
 func formatCountLabel(count int64, noun string) string {

@@ -1,6 +1,9 @@
 package views
 
-import "github.com/open-sspm/open-sspm/internal/http/viewmodels"
+import (
+	"github.com/open-sspm/open-sspm/internal/connectordisplay"
+	"github.com/open-sspm/open-sspm/internal/http/viewmodels"
+)
 
 templ NonHumanIdentitiesPage(data viewmodels.NonHumanIdentitiesViewData) {
 	@Layout(data.Layout) {
@@ -65,7 +68,7 @@ templ NonHumanIdentitiesInventoryResults(data viewmodels.NonHumanIdentitiesViewD
 						<div>
 							<dt class="text-xs text-muted-foreground">
 								if item.RelationshipRole!="" {
-									{ fallbackHumanized(item.RelationshipRole) }
+									{ connectordisplay.FallbackHumanized(item.RelationshipRole) }
 								} else {
 									Owner
 								}
@@ -122,7 +125,7 @@ templ NonHumanIdentitiesInventoryResults(data viewmodels.NonHumanIdentitiesViewD
 								<td>
 									@nonHumanListOwner(item)
 									if item.RelationshipRole!="" {
-										<div class="text-xs text-muted-foreground">{ fallbackHumanized(item.RelationshipRole) }</div>
+										<div class="text-xs text-muted-foreground">{ connectordisplay.FallbackHumanized(item.RelationshipRole) }</div>
 									}
 								</td>
 								<td><span class={ CredentialRiskBadgeClass(item.RiskLevel) }>{ HumanizeCredentialRisk(item.RiskLevel) }</span></td>
@@ -148,9 +151,9 @@ templ nonHumanListOwner(item viewmodels.NonHumanIdentitiesListItem) {
 }
 
 templ nonHumanLinkCounts(item viewmodels.NonHumanIdentitiesListItem) {
-	<span>{ FormatInt64(item.LinkedAssetsCount) }{ pluralizeSuffix(int(item.LinkedAssetsCount)," asset"," assets") }</span>
+	<span>{ FormatInt64(item.LinkedAssetsCount) }{ Pluralize(item.LinkedAssetsCount, " asset", " assets") }</span>
 	<span class="lg:hidden">· </span>
-	<span class="lg:block lg:text-xs lg:text-muted-foreground">{ FormatInt64(item.LinkedCredentialsCount) }{ pluralizeSuffix(int(item.LinkedCredentialsCount)," credential"," credentials") }</span>
+	<span class="lg:block lg:text-xs lg:text-muted-foreground">{ FormatInt64(item.LinkedCredentialsCount) }{ Pluralize(item.LinkedCredentialsCount, " credential", " credentials") }</span>
 }
 
 templ nonHumanListActivity(item viewmodels.NonHumanIdentitiesListItem) {

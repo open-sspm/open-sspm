@@ -30,7 +30,7 @@ func ResourceAccessTableConfig(data viewmodels.ResourceShowViewData) TableFrameC
 		EmptyDescription: emptyDescription,
 		Page:             data.Page,
 		TotalPages:       data.TotalPages,
-		PageHref:         ResourceAccessPageHref(data.Query),
+		PageHref:         PageHref(data.Query),
 	}
 }
 
@@ -72,7 +72,7 @@ func AppAssetsTableConfig(data viewmodels.AppAssetsViewData) TableFrameConfig {
 		EmptyDescription: data.EmptyStateMsg,
 		Page:             data.Page,
 		TotalPages:       data.TotalPages,
-		PageHref:         AppAssetsPageHref(data.Query),
+		PageHref:         PageHref(data.Query),
 	}
 	if len(data.Sources) == 0 {
 		cfg.EmptyTitle = "No app asset sources available"
@@ -104,7 +104,7 @@ func NonHumanIdentitiesTableConfig(data viewmodels.NonHumanIdentitiesViewData) T
 		EmptyDescription: data.EmptyStateMsg,
 		Page:             data.Page,
 		TotalPages:       data.TotalPages,
-		PageHref:         NonHumanIdentitiesPageHref(data.Query),
+		PageHref:         PageHref(data.Query),
 	}
 }
 

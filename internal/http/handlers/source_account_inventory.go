@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/labstack/echo/v5"
+	"github.com/open-sspm/open-sspm/internal/connectors/registry"
 	"github.com/open-sspm/open-sspm/internal/db/gen"
 	"github.com/open-sspm/open-sspm/internal/http/querystate"
 	"github.com/open-sspm/open-sspm/internal/http/viewmodels"
@@ -65,7 +66,7 @@ func (h *Handlers) buildSourceAccountInventoryPage(c *echo.Context, opts sourceA
 	enabled := stateView.Enabled(opts.ConnectorKind)
 	sourceName := stateView.SourceName(opts.ConnectorKind)
 	if !configured || !enabled || sourceName == "" {
-		msg := opts.unavailableMessage(configured, enabled)
+		msg := resolveSourceUnavailableMessage(opts.ConnectorName, opts.UnavailableMessageFn, configured, enabled)
 		if st := stateView.Raw(opts.ConnectorKind); st != nil && st.ConfigError != "" {
 			msg = "Can’t read the saved configuration for " + opts.ConnectorName + "."
 		}
@@ -140,7 +141,7 @@ func buildSourceAccountInventoryAccounts(rows []gen.ListSourceAccountsPageBySour
 			ID:          row.ID,
 			ExternalID:  strings.TrimSpace(row.ExternalID),
 			Email:       strings.TrimSpace(row.Email),
-			DisplayName: sourceAccountInventoryDisplayName(row.DisplayName, row.Email, row.ExternalID),
+			DisplayName: registry.FirstNonEmptyTrimmed(row.DisplayName, row.Email, row.ExternalID),
 			IdentityID:  row.IdentityID,
 			Summary: sourceAccountInventorySummary{
 				DistinctResourceCount1: int(row.DistinctResourceCount1),
@@ -160,21 +161,9 @@ func mapSourceAccountInventoryItems[T any](accounts []sourceAccountInventoryAcco
 	return items
 }
 
-func (opts sourceAccountInventoryOptions) unavailableMessage(configured, enabled bool) string {
-	if opts.UnavailableMessageFn != nil {
-		return opts.UnavailableMessageFn(configured, enabled)
+func resolveSourceUnavailableMessage(connectorName string, customFn func(configured, enabled bool) string, configured, enabled bool) string {
+	if customFn != nil {
+		return customFn(configured, enabled)
 	}
-	return connectorUnavailableMessage(opts.ConnectorName, configured, enabled)
-}
-
-func sourceAccountInventoryDisplayName(displayName, email, externalID string) string {
-	displayName = strings.TrimSpace(displayName)
-	if displayName != "" {
-		return displayName
-	}
-	email = strings.TrimSpace(email)
-	if email != "" {
-		return email
-	}
-	return strings.TrimSpace(externalID)
+	return connectorUnavailableMessage(connectorName, configured, enabled)
 }

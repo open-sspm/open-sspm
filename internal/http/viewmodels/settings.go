@@ -1,11 +1,5 @@
 package viewmodels
 
-type ResyncBanner struct {
-	Class   string
-	Title   string
-	Message string
-}
-
 type PolicyPackSummary struct {
 	Domain  string
 	ID      string
@@ -18,6 +12,6 @@ type SettingsViewData struct {
 	SyncDiscoveryInterval string
 	SyncDiscoveryEnabled  bool
 	ResyncEnabled         bool
-	ResyncBanner          *ResyncBanner
+	ResyncBanner          *AlertViewData
 	PolicyPacks           []PolicyPackSummary
 }

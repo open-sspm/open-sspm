@@ -97,7 +97,7 @@ templ SourceAccountsNeedingAnchorResults(data viewmodels.SourceAccountsNeedingAn
 				}
 			</div>
 			if data.TotalPages > 1 {
-				@ListPagination(data.ResultsID, data.Page, data.TotalPages, BasicListPageHref(data.Query))
+				@ListPagination(data.ResultsID, data.Page, data.TotalPages, PageHref(data.Query))
 			}
 		}
 	</section>
