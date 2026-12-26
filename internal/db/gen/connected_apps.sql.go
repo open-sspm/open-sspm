@@ -56,21 +56,11 @@ SELECT
   pr.source_name::text AS source_name,
   pr.asset_kind::text AS asset_kind,
   pr.external_id::text AS external_id,
-  pr.parent_external_id::text AS parent_external_id,
   pr.display_name::text AS display_name,
   pr.status::text AS status,
-  pr.created_at_source::timestamptz AS created_at_source,
-  pr.updated_at_source::timestamptz AS updated_at_source,
-  pr.raw_json::jsonb AS raw_json,
-  pr.seen_at::timestamptz AS seen_at,
-  pr.last_observed_at::timestamptz AS last_observed_at,
-  pr.expired_at::timestamptz AS expired_at,
-  pr.created_at::timestamptz AS created_at,
-  pr.updated_at::timestamptz AS updated_at,
   pr.governance_state::text AS governance_state,
   pr.ticket_ref::text AS ticket_ref,
   pr.notes::text AS notes,
-  pr.governance_owner_identity_id::bigint AS governance_owner_identity_id,
   pr.governance_owner_display_name::text AS governance_owner_display_name,
   pr.governance_owner_primary_email::text AS governance_owner_primary_email,
   pr.governance_owner_kind::text AS governance_owner_kind,
@@ -80,10 +70,6 @@ SELECT
   pr.discovery_source_count::bigint AS discovery_source_count,
   pr.discovery_event_count_30d::bigint AS discovery_event_count_30d,
   pr.evidence_last_seen_at::timestamptz AS evidence_last_seen_at,
-  pr.suggested_business_criticality::text AS suggested_business_criticality,
-  pr.suggested_data_classification::text AS suggested_data_classification,
-  pr.effective_business_criticality::text AS effective_business_criticality,
-  pr.effective_data_classification::text AS effective_data_classification,
   pr.evidence_freshness::text AS evidence_freshness,
   pr.evidence_confidence::text AS evidence_confidence,
   pr.evidence_confidence_reason::text AS evidence_confidence_reason
@@ -92,42 +78,28 @@ WHERE pr.id = $1::bigint
 `
 
 type GetAppAssetPostureByIDRow struct {
-	ID                           int64              `json:"id"`
-	SourceKind                   string             `json:"source_kind"`
-	SourceName                   string             `json:"source_name"`
-	AssetKind                    string             `json:"asset_kind"`
-	ExternalID                   string             `json:"external_id"`
-	ParentExternalID             string             `json:"parent_external_id"`
-	DisplayName                  string             `json:"display_name"`
-	Status                       string             `json:"status"`
-	CreatedAtSource              pgtype.Timestamptz `json:"created_at_source"`
-	UpdatedAtSource              pgtype.Timestamptz `json:"updated_at_source"`
-	RawJson                      []byte             `json:"raw_json"`
-	SeenAt                       pgtype.Timestamptz `json:"seen_at"`
-	LastObservedAt               pgtype.Timestamptz `json:"last_observed_at"`
-	ExpiredAt                    pgtype.Timestamptz `json:"expired_at"`
-	CreatedAt                    pgtype.Timestamptz `json:"created_at"`
-	UpdatedAt                    pgtype.Timestamptz `json:"updated_at"`
-	GovernanceState              string             `json:"governance_state"`
-	TicketRef                    string             `json:"ticket_ref"`
-	Notes                        string             `json:"notes"`
-	GovernanceOwnerIdentityID    int64              `json:"governance_owner_identity_id"`
-	GovernanceOwnerDisplayName   string             `json:"governance_owner_display_name"`
-	GovernanceOwnerPrimaryEmail  string             `json:"governance_owner_primary_email"`
-	GovernanceOwnerKind          string             `json:"governance_owner_kind"`
-	OwnerCount                   int64              `json:"owner_count"`
-	GrantCount                   int64              `json:"grant_count"`
-	ActorCount                   int64              `json:"actor_count"`
-	DiscoverySourceCount         int64              `json:"discovery_source_count"`
-	DiscoveryEventCount30d       int64              `json:"discovery_event_count_30d"`
-	EvidenceLastSeenAt           pgtype.Timestamptz `json:"evidence_last_seen_at"`
-	SuggestedBusinessCriticality string             `json:"suggested_business_criticality"`
-	SuggestedDataClassification  string             `json:"suggested_data_classification"`
-	EffectiveBusinessCriticality string             `json:"effective_business_criticality"`
-	EffectiveDataClassification  string             `json:"effective_data_classification"`
-	EvidenceFreshness            string             `json:"evidence_freshness"`
-	EvidenceConfidence           string             `json:"evidence_confidence"`
-	EvidenceConfidenceReason     string             `json:"evidence_confidence_reason"`
+	ID                          int64              `json:"id"`
+	SourceKind                  string             `json:"source_kind"`
+	SourceName                  string             `json:"source_name"`
+	AssetKind                   string             `json:"asset_kind"`
+	ExternalID                  string             `json:"external_id"`
+	DisplayName                 string             `json:"display_name"`
+	Status                      string             `json:"status"`
+	GovernanceState             string             `json:"governance_state"`
+	TicketRef                   string             `json:"ticket_ref"`
+	Notes                       string             `json:"notes"`
+	GovernanceOwnerDisplayName  string             `json:"governance_owner_display_name"`
+	GovernanceOwnerPrimaryEmail string             `json:"governance_owner_primary_email"`
+	GovernanceOwnerKind         string             `json:"governance_owner_kind"`
+	OwnerCount                  int64              `json:"owner_count"`
+	GrantCount                  int64              `json:"grant_count"`
+	ActorCount                  int64              `json:"actor_count"`
+	DiscoverySourceCount        int64              `json:"discovery_source_count"`
+	DiscoveryEventCount30d      int64              `json:"discovery_event_count_30d"`
+	EvidenceLastSeenAt          pgtype.Timestamptz `json:"evidence_last_seen_at"`
+	EvidenceFreshness           string             `json:"evidence_freshness"`
+	EvidenceConfidence          string             `json:"evidence_confidence"`
+	EvidenceConfidenceReason    string             `json:"evidence_confidence_reason"`
 }
 
 func (q *Queries) GetAppAssetPostureByID(ctx context.Context, id int64) (GetAppAssetPostureByIDRow, error) {
@@ -139,21 +111,11 @@ func (q *Queries) GetAppAssetPostureByID(ctx context.Context, id int64) (GetAppA
 		&i.SourceName,
 		&i.AssetKind,
 		&i.ExternalID,
-		&i.ParentExternalID,
 		&i.DisplayName,
 		&i.Status,
-		&i.CreatedAtSource,
-		&i.UpdatedAtSource,
-		&i.RawJson,
-		&i.SeenAt,
-		&i.LastObservedAt,
-		&i.ExpiredAt,
-		&i.CreatedAt,
-		&i.UpdatedAt,
 		&i.GovernanceState,
 		&i.TicketRef,
 		&i.Notes,
-		&i.GovernanceOwnerIdentityID,
 		&i.GovernanceOwnerDisplayName,
 		&i.GovernanceOwnerPrimaryEmail,
 		&i.GovernanceOwnerKind,
@@ -163,10 +125,6 @@ func (q *Queries) GetAppAssetPostureByID(ctx context.Context, id int64) (GetAppA
 		&i.DiscoverySourceCount,
 		&i.DiscoveryEventCount30d,
 		&i.EvidenceLastSeenAt,
-		&i.SuggestedBusinessCriticality,
-		&i.SuggestedDataClassification,
-		&i.EffectiveBusinessCriticality,
-		&i.EffectiveDataClassification,
 		&i.EvidenceFreshness,
 		&i.EvidenceConfidence,
 		&i.EvidenceConfidenceReason,
