@@ -24,6 +24,7 @@ RETURNS TABLE (
 )
 LANGUAGE sql
 STABLE
+PARALLEL SAFE
 AS $$
 WITH configured_sources AS (
   SELECT
@@ -195,6 +196,7 @@ CREATE OR REPLACE FUNCTION rollup_connector_rule_status(
 RETURNS text
 LANGUAGE sql
 IMMUTABLE
+PARALLEL SAFE
 AS $$
 SELECT CASE
   WHEN COALESCE(p_source_count, 0) = 0 THEN 'unknown'
@@ -238,6 +240,7 @@ RETURNS TABLE (
 )
 LANGUAGE sql
 STABLE
+PARALLEL SAFE
 AS $$
 WITH selected_sources AS (
   SELECT

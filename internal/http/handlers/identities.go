@@ -137,14 +137,23 @@ func (h *Handlers) HandleIdentities(c *echo.Context) error {
 	case len(rows) > 0:
 		totalCount = rows[0].TotalCount
 	case requestedPage > 1 || !requestedOffsetOK:
-		probeParams := listParams(0)
-		probeParams.PageLimit = 1
-		probeRows, err := h.Q.ListIdentitiesInventoryPageByFilters(ctx, probeParams)
-		if err != nil {
-			return h.RenderError(c, err)
-		}
-		if len(probeRows) > 0 {
-			totalCount = probeRows[0].TotalCount
+		hasSegmentFilters := queryState.AnchorState != "" ||
+			queryState.PrivilegedOnly ||
+			queryState.Status != "" ||
+			queryState.ActivityState != "" ||
+			queryState.RowState != ""
+		if !hasSegmentFilters {
+			totalCount = summaryRow.TotalCount
+		} else {
+			probeParams := listParams(0)
+			probeParams.PageLimit = 1
+			probeRows, err := h.Q.ListIdentitiesInventoryPageByFilters(ctx, probeParams)
+			if err != nil {
+				return h.RenderError(c, err)
+			}
+			if len(probeRows) > 0 {
+				totalCount = probeRows[0].TotalCount
+			}
 		}
 		pagination = newPaginatedListState(totalCount, page, perPage)
 		clampedOffset, clampedOffsetOK := pageOffsetInt32(pagination.page, perPage)

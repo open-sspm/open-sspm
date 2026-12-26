@@ -66,15 +66,19 @@ func TestHandleIdentitiesClampsOutOfRangePage(t *testing.T) {
 		insertCommandSearchIdentityAccountLink(t, ctx, pool, identityID, accountID)
 
 		tests := []struct {
-			name string
-			page string
+			name      string
+			query     string
+			wantEmpty bool
 		}{
-			{name: "valid offset beyond last page", page: "2"},
-			{name: "overflowing offset", page: "200000000"},
+			{name: "valid offset beyond last page", query: "page=2"},
+			{name: "large page beyond last page", query: "page=9999"},
+			{name: "overflowing offset", query: "page=200000000"},
+			{name: "segment-filtered out-of-range page", query: "status=active&page=9999"},
+			{name: "out-of-range page with zero results", query: "status=suspended&page=3", wantEmpty: true},
 		}
 		for _, tt := range tests {
 			t.Run(tt.name, func(t *testing.T) {
-				c, rec := newTestContext(http.MethodGet, "http://example.com/identities?page="+tt.page)
+				c, rec := newTestContext(http.MethodGet, "http://example.com/identities?"+tt.query)
 				if err := h.HandleIdentities(c); err != nil {
 					t.Fatalf("HandleIdentities() error = %v", err)
 				}
@@ -84,6 +88,15 @@ func TestHandleIdentitiesClampsOutOfRangePage(t *testing.T) {
 				}
 
 				body := rec.Body.String()
+				if tt.wantEmpty {
+					if !strings.Contains(body, "No identities found") {
+						t.Fatalf("body missing empty state: %s", body)
+					}
+					if strings.Contains(body, "Example Person") {
+						t.Fatalf("body unexpectedly rendered identity row: %s", body)
+					}
+					return
+				}
 				if !strings.Contains(body, "Example Person") {
 					t.Fatalf("body missing identity row: %s", body)
 				}

@@ -136,6 +136,37 @@ func TestHandleNonHumanIdentitiesRendersUnifiedInventoryAndHTMXFragment(t *testi
 			assertNotContains(t, body, `data-osspm-askbar`)
 			assertNotContains(t, body, "<!doctype html>")
 		})
+
+		t.Run("clamps out-of-range and handles zero-result pages", func(t *testing.T) {
+			cases := []struct {
+				name      string
+				query     string
+				wantEmpty bool
+			}{
+				{name: "large out-of-range page", query: "page=9999"},
+				{name: "overflowing page number", query: "page=200000000"},
+				{name: "out-of-range page with zero results", query: "q=no-such-principal&page=3", wantEmpty: true},
+			}
+			for _, tc := range cases {
+				t.Run(tc.name, func(t *testing.T) {
+					c, rec := newTestContext(http.MethodGet, "http://example.com/non-human-identities?"+tc.query)
+					if err := h.HandleNonHumanIdentities(c); err != nil {
+						t.Fatalf("HandleNonHumanIdentities(): %v", err)
+					}
+					if rec.Code != http.StatusOK {
+						t.Fatalf("status = %d, want %d; body=%s", rec.Code, http.StatusOK, rec.Body.String())
+					}
+					body := rec.Body.String()
+					if tc.wantEmpty {
+						assertNotContains(t, body, "GitHub Actions")
+						assertContains(t, body, "No matching non-human identities")
+						return
+					}
+					assertContains(t, body, "GitHub Actions")
+					assertContains(t, body, "Showing 1–2 of 2")
+				})
+			}
+		})
 	})
 }
 

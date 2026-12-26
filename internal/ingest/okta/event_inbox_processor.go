@@ -193,7 +193,11 @@ func (h EventInboxHandler) ProcessInboxBatch(ctx context.Context, deliveries []g
 			eventRecords[i] = item.record
 		}
 		if _, err := dispatcher.DispatchEvents(ctx, eventRecords); err != nil {
-			failRun(fmt.Errorf("dispatch canonical Okta event inbox batch: %w", err))
+			if len(g.items) == 1 {
+				failRun(fmt.Errorf("dispatch canonical Okta event inbox event %s: %w", g.items[0].event.ID, err))
+			} else {
+				failRun(fmt.Errorf("dispatch canonical Okta event inbox batch: %w", err))
+			}
 			continue
 		}
 		if err := enqueueOktaSystemLogTail(ctx, h.q, sourceName, len(g.items)); err != nil {

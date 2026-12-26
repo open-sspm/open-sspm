@@ -20,10 +20,14 @@ func TestClientListSAMLExternalIdentities(t *testing.T) {
 				Variables map[string]any `json:"variables"`
 			}
 			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-				t.Fatalf("decode request: %v", err)
+				t.Errorf("decode request: %v", err)
+				http.Error(w, "bad request", http.StatusBadRequest)
+				return
 			}
 			if req.Variables["org"] != "acme" {
-				t.Fatalf("org = %v, want acme", req.Variables["org"])
+				t.Errorf("org = %v, want acme", req.Variables["org"])
+				http.Error(w, "wrong org", http.StatusBadRequest)
+				return
 			}
 			cursors = append(cursors, req.Variables["cursor"])
 

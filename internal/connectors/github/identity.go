@@ -60,8 +60,6 @@ type graphQLError struct {
 }
 
 func (c *Client) listSAMLExternalIdentities(
-	ctx context.Context,
-	query string,
 	varName string,
 	varValue string,
 	fetchPage func(vars map[string]any) (*samlExternalIdentitiesConnection, []graphQLError, error),
@@ -154,7 +152,7 @@ func (c *Client) ListOrgSAMLExternalIdentities(ctx context.Context, org string) 
   }
 }`
 
-	return c.listSAMLExternalIdentities(ctx, query, "org", org, func(vars map[string]any) (*samlExternalIdentitiesConnection, []graphQLError, error) {
+	return c.listSAMLExternalIdentities("org", org, func(vars map[string]any) (*samlExternalIdentitiesConnection, []graphQLError, error) {
 		var payload struct {
 			Data struct {
 				Organization *struct {
@@ -202,7 +200,7 @@ func (c *Client) ListEnterpriseSAMLExternalIdentities(ctx context.Context, enter
   }
 }`
 
-	return c.listSAMLExternalIdentities(ctx, query, "enterprise", enterprise, func(vars map[string]any) (*samlExternalIdentitiesConnection, []graphQLError, error) {
+	return c.listSAMLExternalIdentities("enterprise", enterprise, func(vars map[string]any) (*samlExternalIdentitiesConnection, []graphQLError, error) {
 		var payload struct {
 			Data struct {
 				Enterprise *struct {
