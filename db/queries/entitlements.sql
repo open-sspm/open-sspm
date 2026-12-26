@@ -140,20 +140,12 @@ WHERE au.source_kind = sqlc.arg(source_kind)::text
 
 -- name: ListEntitlementAccessBySourceAndResourceRefPage :many
 SELECT
-  e.id AS entitlement_id,
   e.kind AS entitlement_kind,
-  e.resource AS entitlement_resource,
   e.permission AS entitlement_permission,
   e.raw_json AS entitlement_raw_json,
-  e.created_at AS entitlement_created_at,
-  e.updated_at AS entitlement_updated_at,
-  au.id AS account_id,
-  au.source_kind AS account_source_kind,
-  au.source_name AS account_source_name,
   au.external_id AS account_external_id,
   au.email AS account_email,
   au.display_name AS account_display_name,
-  au.raw_json AS account_raw_json,
   ia.link_reason AS link_reason,
   i.id AS identity_id,
   i.primary_email AS identity_email,

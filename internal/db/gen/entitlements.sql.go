@@ -180,20 +180,12 @@ func (q *Queries) GetEntitlementAccessResourceSummary(ctx context.Context, arg G
 
 const listEntitlementAccessBySourceAndResourceRefPage = `-- name: ListEntitlementAccessBySourceAndResourceRefPage :many
 SELECT
-  e.id AS entitlement_id,
   e.kind AS entitlement_kind,
-  e.resource AS entitlement_resource,
   e.permission AS entitlement_permission,
   e.raw_json AS entitlement_raw_json,
-  e.created_at AS entitlement_created_at,
-  e.updated_at AS entitlement_updated_at,
-  au.id AS account_id,
-  au.source_kind AS account_source_kind,
-  au.source_name AS account_source_name,
   au.external_id AS account_external_id,
   au.email AS account_email,
   au.display_name AS account_display_name,
-  au.raw_json AS account_raw_json,
   ia.link_reason AS link_reason,
   i.id AS identity_id,
   i.primary_email AS identity_email,
@@ -262,25 +254,17 @@ type ListEntitlementAccessBySourceAndResourceRefPageParams struct {
 }
 
 type ListEntitlementAccessBySourceAndResourceRefPageRow struct {
-	EntitlementID         int64              `json:"entitlement_id"`
-	EntitlementKind       string             `json:"entitlement_kind"`
-	EntitlementResource   string             `json:"entitlement_resource"`
-	EntitlementPermission string             `json:"entitlement_permission"`
-	EntitlementRawJson    []byte             `json:"entitlement_raw_json"`
-	EntitlementCreatedAt  pgtype.Timestamptz `json:"entitlement_created_at"`
-	EntitlementUpdatedAt  pgtype.Timestamptz `json:"entitlement_updated_at"`
-	AccountID             int64              `json:"account_id"`
-	AccountSourceKind     string             `json:"account_source_kind"`
-	AccountSourceName     string             `json:"account_source_name"`
-	AccountExternalID     string             `json:"account_external_id"`
-	AccountEmail          string             `json:"account_email"`
-	AccountDisplayName    string             `json:"account_display_name"`
-	AccountRawJson        []byte             `json:"account_raw_json"`
-	LinkReason            pgtype.Text        `json:"link_reason"`
-	IdentityID            pgtype.Int8        `json:"identity_id"`
-	IdentityEmail         pgtype.Text        `json:"identity_email"`
-	IdentityDisplayName   pgtype.Text        `json:"identity_display_name"`
-	IdentityStatus        string             `json:"identity_status"`
+	EntitlementKind       string      `json:"entitlement_kind"`
+	EntitlementPermission string      `json:"entitlement_permission"`
+	EntitlementRawJson    []byte      `json:"entitlement_raw_json"`
+	AccountExternalID     string      `json:"account_external_id"`
+	AccountEmail          string      `json:"account_email"`
+	AccountDisplayName    string      `json:"account_display_name"`
+	LinkReason            pgtype.Text `json:"link_reason"`
+	IdentityID            pgtype.Int8 `json:"identity_id"`
+	IdentityEmail         pgtype.Text `json:"identity_email"`
+	IdentityDisplayName   pgtype.Text `json:"identity_display_name"`
+	IdentityStatus        string      `json:"identity_status"`
 }
 
 func (q *Queries) ListEntitlementAccessBySourceAndResourceRefPage(ctx context.Context, arg ListEntitlementAccessBySourceAndResourceRefPageParams) ([]ListEntitlementAccessBySourceAndResourceRefPageRow, error) {
@@ -306,20 +290,12 @@ func (q *Queries) ListEntitlementAccessBySourceAndResourceRefPage(ctx context.Co
 	for rows.Next() {
 		var i ListEntitlementAccessBySourceAndResourceRefPageRow
 		if err := rows.Scan(
-			&i.EntitlementID,
 			&i.EntitlementKind,
-			&i.EntitlementResource,
 			&i.EntitlementPermission,
 			&i.EntitlementRawJson,
-			&i.EntitlementCreatedAt,
-			&i.EntitlementUpdatedAt,
-			&i.AccountID,
-			&i.AccountSourceKind,
-			&i.AccountSourceName,
 			&i.AccountExternalID,
 			&i.AccountEmail,
 			&i.AccountDisplayName,
-			&i.AccountRawJson,
 			&i.LinkReason,
 			&i.IdentityID,
 			&i.IdentityEmail,
