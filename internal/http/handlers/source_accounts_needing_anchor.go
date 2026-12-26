@@ -138,11 +138,3 @@ func (opts sourceAccountsNeedingAnchorOptions) resolveSourceName(c *echo.Context
 	}
 	return opts.ResolveSourceName(c, configuredSourceName)
 }
-
-func routeParamOrWildcard(c *echo.Context, name string) string {
-	value := strings.TrimSpace(c.Param(name))
-	if value != "" {
-		return value
-	}
-	return strings.Trim(c.Param("*"), "/")
-}

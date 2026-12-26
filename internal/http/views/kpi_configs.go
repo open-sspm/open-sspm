@@ -50,7 +50,7 @@ func DashboardAttentionCards(data viewmodels.DashboardViewData) []KPICard {
 			Label:      "Suspended people",
 			Metric:     dashboardCount(data.SuspendedHumanIdentities, data.IdentityAvailable),
 			MetricTone: kpiToneFromCount(data.SuspendedHumanIdentities, "warn"),
-			Href:       "/identities?identity_type=human&status=suspended",
+			Href:       "/identities?status=suspended",
 		},
 		health,
 	}

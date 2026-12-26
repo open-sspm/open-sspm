@@ -14,7 +14,7 @@ templ Sidebar(data viewmodels.LayoutData) {
 				</a>
 			</li>
 			<li>
-				<details data-active-prefixes="/discovery /assigned-apps /oauth-apps" open?={ strings.HasPrefix(data.ActivePath, "/discovery") || strings.HasPrefix(data.ActivePath, "/assigned-apps") || strings.HasPrefix(data.ActivePath, "/oauth-apps") }>
+				<details data-active-prefixes="/discovery /assigned-apps" open?={ strings.HasPrefix(data.ActivePath, "/discovery") || strings.HasPrefix(data.ActivePath, "/assigned-apps") }>
 					<summary aria-current={ AriaCurrentAppsSurface(data.ActivePath) }>
 						@IconAppWindow("sidebar-icon")
 						<span>Apps &amp; Discovery</span>

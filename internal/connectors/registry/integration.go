@@ -29,12 +29,6 @@ type ComplianceEvaluator interface {
 	EvaluateCompliance(context.Context, *gen.Queries, *pgxpool.Pool, func(Event)) error
 }
 
-// ModeAwareIntegration is an optional interface that integrations can implement
-// to declare whether they support a given runner mode.
-type ModeAwareIntegration interface {
-	SupportsRunMode(RunMode) bool
-}
-
 const UnknownTotal int64 = -1
 
 type Reporter interface {

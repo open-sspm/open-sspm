@@ -27,15 +27,6 @@ func (i stubIntegration) Run(context.Context, *gen.Queries, *pgxpool.Pool, func(
 	return nil
 }
 
-type stubModeAwareIntegration struct {
-	stubIntegration
-	supported map[registry.RunMode]bool
-}
-
-func (i stubModeAwareIntegration) SupportsRunMode(mode registry.RunMode) bool {
-	return i.supported[mode.Normalize()]
-}
-
 type stubCapabilityIntegration struct {
 	stubIntegration
 	caps capabilities.Capabilities
@@ -88,18 +79,6 @@ func TestDBRunner_IntegrationSupportsRunMode(t *testing.T) {
 			name:        "plain integration skipped in discovery mode",
 			mode:        registry.RunModeDiscovery,
 			integration: stubIntegration{kind: "github", name: "acme", role: registry.RoleApp},
-			want:        false,
-		},
-		{
-			name:        "mode-aware enabled runs in discovery mode",
-			mode:        registry.RunModeDiscovery,
-			integration: stubModeAwareIntegration{stubIntegration: oktaBase, supported: map[registry.RunMode]bool{registry.RunModeDiscovery: true}},
-			want:        true,
-		},
-		{
-			name:        "mode-aware disabled skipped in discovery mode",
-			mode:        registry.RunModeDiscovery,
-			integration: stubModeAwareIntegration{stubIntegration: oktaBase, supported: map[registry.RunMode]bool{registry.RunModeDiscovery: false}},
 			want:        false,
 		},
 		{

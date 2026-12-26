@@ -247,9 +247,6 @@ func (h *Handlers) renderOktaApp(c *echo.Context, showAssignments bool) error {
 
 	oktaAppExternalID := strings.TrimSpace(c.Param("externalID"))
 	if oktaAppExternalID == "" {
-		oktaAppExternalID = strings.Trim(c.Param("*"), "/")
-	}
-	if oktaAppExternalID == "" {
 		return h.RenderPageNotFound(c)
 	}
 	oktaAppExternalID = strings.TrimPrefix(path.Clean("/"+oktaAppExternalID), "/")

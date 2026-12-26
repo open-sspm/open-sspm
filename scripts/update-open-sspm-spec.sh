@@ -63,8 +63,6 @@ fi
 assets_dir="${ROOT_DIR}/internal/opensspm/specassets"
 mkdir -p "${assets_dir}"
 
-rm -f "${assets_dir}/descriptor.v1.json" "${assets_dir}/requirements.json" "${assets_dir}/descriptor.v1.yaml" "${assets_dir}/requirements.yaml" "${assets_dir}/descriptor.v2.yaml"
-
 upstream_commit="$(git -C "${spec_dir}" rev-parse HEAD)"
 upstream_repo="${canonical_repo}"
 

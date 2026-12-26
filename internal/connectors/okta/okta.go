@@ -107,7 +107,6 @@ type rawSystemLogDebugCtx struct {
 	DebugData map[string]any `json:"debugData"`
 }
 
-// New creates a new Okta client.
 func New(baseURL, token string) (*Client, error) {
 	base := strings.TrimRight(strings.TrimSpace(baseURL), "/")
 	token = strings.TrimSpace(token)

@@ -60,8 +60,8 @@ func identitiesAskBarChips(q querystate.IdentitiesQuery) []AskBarChip {
 			Label:    HumanizeConnectorKind(q.Source.Kind),
 		})
 	}
-	// The identities page always lists humans, so the type is not a
-	// removable filter chip. The hidden input still carries it.
+	// The identities page always lists humans, so identity type is not a
+	// filter chip.
 	switch q.AnchorState {
 	case "anchored":
 		chips = append(chips, AskBarChip{
@@ -138,9 +138,6 @@ func identitiesAskBarHidden(q querystate.IdentitiesQuery) []AskBarHidden {
 	if q.Source.Name != "" {
 		hidden = append(hidden, AskBarHidden{Name: "source_name", Value: q.Source.Name})
 	}
-	if q.IdentityType != "" {
-		hidden = append(hidden, AskBarHidden{Name: "identity_type", Value: q.IdentityType})
-	}
 	if q.AnchorState != "" {
 		hidden = append(hidden, AskBarHidden{Name: "anchor_state", Value: q.AnchorState})
 	}
@@ -169,7 +166,6 @@ func identitiesFieldParam() map[string]string {
 	return map[string]string{
 		"search":          "q",
 		"source_kind":     "source_kind",
-		"identity_type":   "identity_type",
 		"anchor":          "anchor_state",
 		"privileged_only": "privileged",
 		"status":          "status",
@@ -182,7 +178,6 @@ func identitiesKeyLabel() map[string]string {
 	return map[string]string{
 		"search":          "",
 		"source_kind":     "source",
-		"identity_type":   "type",
 		"status":          "status",
 		"activity_state":  "seen",
 		"row_state":       "state",
@@ -195,7 +190,6 @@ func identitiesFieldLabel() map[string]string {
 	return map[string]string{
 		"search":          "Search",
 		"source_kind":     "Source",
-		"identity_type":   "Type",
 		"status":          "Status",
 		"activity_state":  "Activity",
 		"row_state":       "State",
@@ -226,9 +220,6 @@ func identitiesKeywordTokens() map[string]AskBarKeyword {
 		"healthy":      {Field: "row_state", Value: "healthy", Label: "healthy", Tone: "ok"},
 		"needs-action": {Field: "row_state", Value: "action_required", Label: "needs action", Tone: "danger"},
 
-		"human":  {Field: "identity_type", Value: "human", Label: "humans"},
-		"humans": {Field: "identity_type", Value: "human", Label: "humans"},
-
 		"anchored":     {Field: "anchor", Value: "anchored", Label: "linked"},
 		"needs-anchor": {Field: "anchor", Value: "missing_anchor", Label: "unlinked", Tone: "warn"},
 		"linked":       {Field: "anchor", Value: "anchored", Label: "linked"},
@@ -258,9 +249,6 @@ func identitiesFieldAliases() map[string]string {
 		"activity":        "activity_state",
 		"seen":            "activity_state",
 		"activity_state":  "activity_state",
-		"type":            "identity_type",
-		"kind":            "identity_type",
-		"identity_type":   "identity_type",
 		"anchor":          "anchor",
 		"anchor_state":    "anchor",
 		"priv":            "privileged_only",
@@ -270,7 +258,7 @@ func identitiesFieldAliases() map[string]string {
 }
 
 func identitiesSingletonFields() []string {
-	return []string{"source_kind", "identity_type", "anchor", "privileged_only", "status", "activity_state", "row_state"}
+	return []string{"source_kind", "anchor", "privileged_only", "status", "activity_state", "row_state"}
 }
 
 func humanizeIdentityActivityState(state string) string {

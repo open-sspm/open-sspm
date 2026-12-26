@@ -3,6 +3,7 @@ package sync
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -128,11 +129,9 @@ func TestOrchestrator_GlobalComplianceOnIdentityFailure(t *testing.T) {
 	cases := []struct {
 		name           string
 		globalEvalMode string
-		wantRan        bool
-		wantSkipped    bool
 	}{
-		{name: "strict skips global compliance", globalEvalMode: globalEvalModeStrict, wantRan: false, wantSkipped: true},
-		{name: "best-effort runs global compliance", globalEvalMode: globalEvalModeBestEffort, wantRan: true, wantSkipped: false},
+		{name: "strict passes mode and prerequisite errors", globalEvalMode: globalEvalModeStrict},
+		{name: "best-effort passes mode and prerequisite errors", globalEvalMode: globalEvalModeBestEffort},
 	}
 
 	for _, tc := range cases {
@@ -148,16 +147,11 @@ func TestOrchestrator_GlobalComplianceOnIdentityFailure(t *testing.T) {
 				return identity.Stats{}, errors.New("identity exploded")
 			}
 
-			var globalRan, globalSkipped, receivedPrereqErrors bool
+			var receivedPrereqErrors bool
 			var receivedMode string
 			orch.globalEvalFn = func(_ context.Context, _ *gen.Queries, _ *pgxpool.Pool, mode string, hasPrerequisiteErrors bool, _ func(registry.Event)) error {
 				receivedMode = mode
 				receivedPrereqErrors = hasPrerequisiteErrors
-				if mode == globalEvalModeStrict && hasPrerequisiteErrors {
-					globalSkipped = true
-					return nil
-				}
-				globalRan = true
 				return nil
 			}
 
@@ -174,8 +168,46 @@ func TestOrchestrator_GlobalComplianceOnIdentityFailure(t *testing.T) {
 			if receivedMode != tc.globalEvalMode || !receivedPrereqErrors {
 				t.Fatalf("globalEvalFn got mode=%q prereqErr=%v, want mode=%q prereqErr=true", receivedMode, receivedPrereqErrors, tc.globalEvalMode)
 			}
-			if globalRan != tc.wantRan || globalSkipped != tc.wantSkipped {
-				t.Fatalf("globalRan=%v globalSkipped=%v, want ran=%v skipped=%v", globalRan, globalSkipped, tc.wantRan, tc.wantSkipped)
+		})
+	}
+}
+
+func TestRunGlobalComplianceEvaluations_StrictSkipGuard(t *testing.T) {
+	t.Parallel()
+
+	t.Run("strict with prerequisite errors skips without touching db", func(t *testing.T) {
+		t.Parallel()
+		var events []registry.Event
+		err := runGlobalComplianceEvaluations(context.Background(), nil, nil, globalEvalModeStrict, true, func(e registry.Event) {
+			events = append(events, e)
+		})
+		if err != nil {
+			t.Fatalf("runGlobalComplianceEvaluations(strict, prereqErr=true) error = %v, want nil", err)
+		}
+		if len(events) != 1 || events[0].Source != "rules" || events[0].Stage != "global" {
+			t.Fatalf("reported events = %+v, want 1 rules/global skip event", events)
+		}
+	})
+
+	for _, tc := range []struct {
+		name      string
+		mode      string
+		prereqErr bool
+	}{
+		{name: "best-effort with prerequisite errors runs engine", mode: globalEvalModeBestEffort, prereqErr: true},
+		{name: "strict without prerequisite errors runs engine", mode: globalEvalModeStrict, prereqErr: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var events []registry.Event
+			err := runGlobalComplianceEvaluations(context.Background(), nil, nil, tc.mode, tc.prereqErr, func(e registry.Event) {
+				events = append(events, e)
+			})
+			if err == nil || !strings.Contains(err.Error(), "missing db queries") {
+				t.Fatalf("runGlobalComplianceEvaluations(%s, prereqErr=%v) error = %v, want missing db queries", tc.mode, tc.prereqErr, err)
+			}
+			if len(events) != 0 {
+				t.Fatalf("reported events = %+v, want none when engine runs", events)
 			}
 		})
 	}

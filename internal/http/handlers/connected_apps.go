@@ -407,20 +407,6 @@ func (h *Handlers) HandleAppAssetGrantRevoke(c *echo.Context) error {
 	return c.Redirect(http.StatusSeeOther, canonicalAppAssetDetailURL(appID))
 }
 
-func (h *Handlers) HandleConnectedAppGrantRevoke(c *echo.Context) error {
-	appID, err := parsePositiveInt64Param(c.Param("id"))
-	if err != nil {
-		return h.RenderPageNotFound(c)
-	}
-	credentialID, err := parsePositiveInt64Param(c.Param("credentialID"))
-	if err != nil {
-		return h.RenderPageNotFound(c)
-	}
-
-	c.Request().URL.Path = canonicalAppAssetDetailURL(appID) + "/grants/" + strconv.FormatInt(credentialID, 10) + "/revoke"
-	return h.HandleAppAssetGrantRevoke(c)
-}
-
 func (h *Handlers) buildConnectedAppsViewData(ctx context.Context, layout viewmodels.LayoutData, stateView connectorStateView, queryState querystate.ConnectedAppsQuery) (viewmodels.ConnectedAppsViewData, error) {
 	pagination := newPaginatedListState(0, queryState.Page, connectedAppsPerPage)
 	data := viewmodels.ConnectedAppsViewData{

@@ -29,7 +29,6 @@ import (
 	"github.com/open-sspm/open-sspm/internal/http/views"
 )
 
-// EchoServer is the HTTP server wrapper.
 type EchoServer struct {
 	h            *handlers.Handlers
 	e            *echo.Echo
@@ -39,7 +38,6 @@ type EchoServer struct {
 	server *http.Server
 }
 
-// NewEchoServer creates a new HTTP server.
 func NewEchoServer(
 	cfg config.Config,
 	pool *pgxpool.Pool,
@@ -347,7 +345,6 @@ func (es *EchoServer) browserCSRFMiddleware() echo.MiddlewareFunc {
 	})
 }
 
-// StartServer starts the HTTP server with a custom http.Server.
 func (es *EchoServer) StartServer(server *http.Server) error {
 	if server == nil {
 		return errors.New("http server is nil")

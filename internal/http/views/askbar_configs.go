@@ -744,8 +744,6 @@ func programmaticSourceTokenKeys(kind string) []string {
 		keys = append(keys, "azure")
 	case "google_workspace":
 		keys = append(keys, "google", "workspace")
-	case "hashicorp_vault":
-		keys = append(keys, "vault")
 	}
 	return keys
 }
