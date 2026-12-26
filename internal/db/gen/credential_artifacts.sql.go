@@ -497,6 +497,125 @@ func (q *Queries) ListCredentialArtifactsForAssetRef(ctx context.Context, arg Li
 	return items, nil
 }
 
+const listCredentialArtifactsForAssetRefs = `-- name: ListCredentialArtifactsForAssetRefs :many
+SELECT
+  ca.id, ca.source_kind, ca.source_name, ca.asset_ref_kind, ca.asset_ref_external_id, ca.credential_kind, ca.external_id, ca.display_name, ca.fingerprint, ca.scope_json, ca.status, ca.created_at_source, ca.expires_at_source, ca.last_used_at_source, ca.created_by_kind, ca.created_by_external_id, ca.created_by_display_name, ca.approved_by_kind, ca.approved_by_external_id, ca.approved_by_display_name, ca.raw_json, ca.seen_in_run_id, ca.seen_at, ca.last_observed_run_id, ca.last_observed_at, ca.expired_at, ca.expired_run_id, ca.created_at, ca.updated_at, ca.lineage_key,
+  COALESCE(risk.risk_level, 'low')::text AS risk_level
+FROM credential_artifacts ca
+LEFT JOIN credential_artifact_risk_read_models risk
+  ON risk.credential_artifact_id = ca.id
+WHERE ca.source_kind = $1::text
+  AND ca.source_name = $2::text
+  AND ca.expired_at IS NULL
+  AND ca.last_observed_run_id IS NOT NULL
+  AND EXISTS (
+    SELECT 1
+    FROM unnest($3::text[]) WITH ORDINALITY AS k(asset_ref_kind, ord)
+    JOIN unnest($4::text[]) WITH ORDINALITY AS e(asset_ref_external_id, ord)
+      USING (ord)
+    WHERE k.asset_ref_kind = ca.asset_ref_kind
+      AND e.asset_ref_external_id = ca.asset_ref_external_id
+  )
+`
+
+type ListCredentialArtifactsForAssetRefsParams struct {
+	SourceKind          string   `json:"source_kind"`
+	SourceName          string   `json:"source_name"`
+	AssetRefKinds       []string `json:"asset_ref_kinds"`
+	AssetRefExternalIds []string `json:"asset_ref_external_ids"`
+}
+
+type ListCredentialArtifactsForAssetRefsRow struct {
+	ID                    int64              `json:"id"`
+	SourceKind            string             `json:"source_kind"`
+	SourceName            string             `json:"source_name"`
+	AssetRefKind          string             `json:"asset_ref_kind"`
+	AssetRefExternalID    string             `json:"asset_ref_external_id"`
+	CredentialKind        string             `json:"credential_kind"`
+	ExternalID            string             `json:"external_id"`
+	DisplayName           string             `json:"display_name"`
+	Fingerprint           string             `json:"fingerprint"`
+	ScopeJson             []byte             `json:"scope_json"`
+	Status                string             `json:"status"`
+	CreatedAtSource       pgtype.Timestamptz `json:"created_at_source"`
+	ExpiresAtSource       pgtype.Timestamptz `json:"expires_at_source"`
+	LastUsedAtSource      pgtype.Timestamptz `json:"last_used_at_source"`
+	CreatedByKind         string             `json:"created_by_kind"`
+	CreatedByExternalID   string             `json:"created_by_external_id"`
+	CreatedByDisplayName  string             `json:"created_by_display_name"`
+	ApprovedByKind        string             `json:"approved_by_kind"`
+	ApprovedByExternalID  string             `json:"approved_by_external_id"`
+	ApprovedByDisplayName string             `json:"approved_by_display_name"`
+	RawJson               []byte             `json:"raw_json"`
+	SeenInRunID           pgtype.Int8        `json:"seen_in_run_id"`
+	SeenAt                pgtype.Timestamptz `json:"seen_at"`
+	LastObservedRunID     pgtype.Int8        `json:"last_observed_run_id"`
+	LastObservedAt        pgtype.Timestamptz `json:"last_observed_at"`
+	ExpiredAt             pgtype.Timestamptz `json:"expired_at"`
+	ExpiredRunID          pgtype.Int8        `json:"expired_run_id"`
+	CreatedAt             pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt             pgtype.Timestamptz `json:"updated_at"`
+	LineageKey            string             `json:"lineage_key"`
+	RiskLevel             string             `json:"risk_level"`
+}
+
+func (q *Queries) ListCredentialArtifactsForAssetRefs(ctx context.Context, arg ListCredentialArtifactsForAssetRefsParams) ([]ListCredentialArtifactsForAssetRefsRow, error) {
+	rows, err := q.db.Query(ctx, listCredentialArtifactsForAssetRefs,
+		arg.SourceKind,
+		arg.SourceName,
+		arg.AssetRefKinds,
+		arg.AssetRefExternalIds,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListCredentialArtifactsForAssetRefsRow
+	for rows.Next() {
+		var i ListCredentialArtifactsForAssetRefsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.SourceKind,
+			&i.SourceName,
+			&i.AssetRefKind,
+			&i.AssetRefExternalID,
+			&i.CredentialKind,
+			&i.ExternalID,
+			&i.DisplayName,
+			&i.Fingerprint,
+			&i.ScopeJson,
+			&i.Status,
+			&i.CreatedAtSource,
+			&i.ExpiresAtSource,
+			&i.LastUsedAtSource,
+			&i.CreatedByKind,
+			&i.CreatedByExternalID,
+			&i.CreatedByDisplayName,
+			&i.ApprovedByKind,
+			&i.ApprovedByExternalID,
+			&i.ApprovedByDisplayName,
+			&i.RawJson,
+			&i.SeenInRunID,
+			&i.SeenAt,
+			&i.LastObservedRunID,
+			&i.LastObservedAt,
+			&i.ExpiredAt,
+			&i.ExpiredRunID,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.LineageKey,
+			&i.RiskLevel,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listCredentialArtifactsForExportBySourcesAndQueryAndFilters = `-- name: ListCredentialArtifactsForExportBySourcesAndQueryAndFilters :many
 WITH configured_sources AS (
   SELECT

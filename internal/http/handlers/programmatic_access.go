@@ -1422,20 +1422,24 @@ func (h *Handlers) listCredentialArtifactsForAsset(ctx context.Context, asset ge
 		return nil, nil
 	}
 
-	credentialsByID := map[int64]gen.ListCredentialArtifactsForAssetRefRow{}
-	for _, ref := range refs {
-		rows, err := h.Q.ListCredentialArtifactsForAssetRef(ctx, ref)
-		if err != nil {
-			return nil, err
-		}
-		for _, row := range rows {
-			credentialsByID[row.ID] = row
-		}
+	params := gen.ListCredentialArtifactsForAssetRefsParams{
+		SourceKind:          refs[0].SourceKind,
+		SourceName:          refs[0].SourceName,
+		AssetRefKinds:       make([]string, len(refs)),
+		AssetRefExternalIds: make([]string, len(refs)),
+	}
+	for i, ref := range refs {
+		params.AssetRefKinds[i] = ref.AssetRefKind
+		params.AssetRefExternalIds[i] = ref.AssetRefExternalID
+	}
+	rows, err := h.Q.ListCredentialArtifactsForAssetRefs(ctx, params)
+	if err != nil {
+		return nil, err
 	}
 
-	out := make([]gen.ListCredentialArtifactsForAssetRefRow, 0, len(credentialsByID))
-	for _, row := range credentialsByID {
-		out = append(out, row)
+	out := make([]gen.ListCredentialArtifactsForAssetRefRow, len(rows))
+	for i, row := range rows {
+		out[i] = gen.ListCredentialArtifactsForAssetRefRow(row)
 	}
 	sort.SliceStable(out, func(i, j int) bool {
 		left := strings.ToLower(strings.TrimSpace(out[i].DisplayName))
