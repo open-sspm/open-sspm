@@ -159,6 +159,34 @@ func newResolutionCandidateActionContext(candidateID int64, action, query string
 	return c, rec
 }
 
+func TestHandleIdentityResolutionReviewSkipsEmptyFilteredPage(t *testing.T) {
+	withCommandSearchTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, q *gen.Queries, h *Handlers) {
+		seedResolutionCandidate(t, ctx, pool, q, resolutionCandidateSeed{displayName: "Conflict User"})
+		review := func(group string, wantStatus int) string {
+			t.Helper()
+			c, rec := newTestContext(http.MethodGet, "/identity-resolution?group="+group+"&page=99")
+			c.SetPath("/identity-resolution")
+			if err := h.HandleIdentityResolutionReview(c); err != nil {
+				t.Fatal(err)
+			}
+			if rec.Code != wantStatus {
+				t.Fatalf("group=%s: status = %d, want %d", group, rec.Code, wantStatus)
+			}
+			return rec.Body.String()
+		}
+
+		h.Q = gen.New(failingIdentityQuery{pool, "ListIdentityMatchCandidateDetailsByFilters"})
+		body := review("exact", http.StatusOK)
+		assertContains(t, body, "No pending candidates match this filter.")
+		assertNotContains(t, body, "Conflict User")
+		assertNotContains(t, body, "page=99")
+		review("conflict", http.StatusInternalServerError)
+
+		h.Q = q
+		assertContains(t, review("conflict", http.StatusOK), "Conflict User")
+	})
+}
+
 func TestHandleIdentityResolutionReviewRendersPendingCandidateEvidenceAndActions(t *testing.T) {
 	withCommandSearchTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, q *gen.Queries, h *Handlers) {
 		seeded := seedResolutionCandidate(t, ctx, pool, q, resolutionCandidateSeed{

@@ -56,7 +56,7 @@ func (h *Handlers) HandleIdentityResolutionReview(c *echo.Context) error {
 		return h.RenderError(c, err)
 	}
 	pagination := newPaginatedListState(totalCount, page, identityResolutionCandidatesPerPage)
-	rows, err := h.Q.ListIdentityMatchCandidateDetailsByFilters(ctx, gen.ListIdentityMatchCandidateDetailsByFiltersParams{
+	rows, err := listPageIfMatches(ctx, totalCount, h.Q.ListIdentityMatchCandidateDetailsByFilters, gen.ListIdentityMatchCandidateDetailsByFiltersParams{
 		Status:         filters.Status,
 		ConfidenceBand: filters.ConfidenceBand,
 		MatchReason:    filters.MatchReason,
