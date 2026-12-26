@@ -15,6 +15,7 @@ import (
 	"github.com/labstack/echo/v5"
 	osspecv2 "github.com/open-sspm/open-sspm-spec/gen/go/opensspm/spec/v2"
 	"github.com/open-sspm/open-sspm/internal/connectordisplay"
+	"github.com/open-sspm/open-sspm/internal/connectors/registry"
 	"github.com/open-sspm/open-sspm/internal/db/gen"
 	"github.com/open-sspm/open-sspm/internal/http/events"
 	"github.com/open-sspm/open-sspm/internal/http/querystate"
@@ -41,7 +42,7 @@ func (h *Handlers) HandleFindings(c *echo.Context) error {
 		href := "/findings/rulesets/" + key
 		failed := querystate.FindingsRulesQuery{BasePath: href, Status: "fail"}
 		items = append(items, viewmodels.FindingsRulesetItem{
-			Key: key, Name: fallbackNonEmpty(rs.RulesetName, key),
+			Key: key, Name: registry.FirstNonEmptyTrimmed(rs.RulesetName, key),
 			Description:   strings.TrimSpace(rs.Description),
 			ConnectorKind: rs.ConnectorKind, Source: strings.TrimSpace(rs.Source),
 			SourceVersion: strings.TrimSpace(rs.SourceVersion), Href: href,

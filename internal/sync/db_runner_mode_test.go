@@ -2,7 +2,9 @@ package sync
 
 import (
 	"context"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/open-sspm/open-sspm/internal/connectors/capabilities"
@@ -141,5 +143,90 @@ func TestConnectorScopeMatching(t *testing.T) {
 	}
 	if !matchesRequestedConnectorScope("GitHub", "Acme", "github", "acme") || matchesRequestedConnectorScope("github", "acme", "github", "other") {
 		t.Fatal("matchesRequestedConnectorScope mismatch")
+	}
+}
+
+func TestDBRunner_ShouldRunIntegrationFromHistory_FailureBackoff(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)
+	failedAt := func(ago time.Duration) syncRunHistory {
+		return syncRunHistory{
+			status:          "error",
+			finishedAt:      now.Add(-ago),
+			finishedAtValid: true,
+		}
+	}
+
+	cases := []struct {
+		name           string
+		policy         RunPolicy
+		history        []syncRunHistory
+		wantRun        bool
+		wantReasonPart string
+	}{
+		{
+			name: "positive max shorter than base caps delay and becomes due",
+			policy: RunPolicy{
+				IntervalByKind:     map[string]time.Duration{"okta": 15 * time.Minute},
+				FailureBackoffBase: 15 * time.Minute,
+				FailureBackoffMax:  5 * time.Minute,
+				Now:                func() time.Time { return now },
+			},
+			history:        []syncRunHistory{failedAt(6 * time.Minute)},
+			wantRun:        true,
+			wantReasonPart: "due",
+		},
+		{
+			name: "positive max shorter than base still enforces cap before expiry",
+			policy: RunPolicy{
+				IntervalByKind:     map[string]time.Duration{"okta": 15 * time.Minute},
+				FailureBackoffBase: 15 * time.Minute,
+				FailureBackoffMax:  5 * time.Minute,
+				Now:                func() time.Time { return now },
+			},
+			history:        []syncRunHistory{failedAt(4 * time.Minute)},
+			wantRun:        false,
+			wantReasonPart: "backoff until 2026-03-01T12:01:00Z (failures=1)",
+		},
+		{
+			name: "exponential doubling caps at max across repeated failures",
+			policy: RunPolicy{
+				FailureBackoffBase: 2 * time.Minute,
+				FailureBackoffMax:  5 * time.Minute,
+				Now:                func() time.Time { return now },
+			},
+			history:        []syncRunHistory{failedAt(4 * time.Minute), failedAt(10 * time.Minute), failedAt(20 * time.Minute)},
+			wantRun:        false,
+			wantReasonPart: "backoff until 2026-03-01T12:01:00Z (failures=3)",
+		},
+		{
+			name: "zero max doubles uncapped",
+			policy: RunPolicy{
+				FailureBackoffBase: 5 * time.Minute,
+				FailureBackoffMax:  0,
+				Now:                func() time.Time { return now },
+			},
+			history:        []syncRunHistory{failedAt(8 * time.Minute), failedAt(20 * time.Minute)},
+			wantRun:        false,
+			wantReasonPart: "backoff until 2026-03-01T12:02:00Z (failures=2)",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			runner := &DBRunner{policy: &tc.policy}
+			gotRun, gotReason, err := runner.shouldRunIntegrationFromHistory("okta", "example.okta.com", tc.history)
+			if err != nil {
+				t.Fatalf("shouldRunIntegrationFromHistory() error = %v", err)
+			}
+			if gotRun != tc.wantRun {
+				t.Fatalf("shouldRunIntegrationFromHistory() run = %v (reason=%q), want %v", gotRun, gotReason, tc.wantRun)
+			}
+			if !strings.Contains(gotReason, tc.wantReasonPart) {
+				t.Fatalf("shouldRunIntegrationFromHistory() reason = %q, want substring %q", gotReason, tc.wantReasonPart)
+			}
+		})
 	}
 }

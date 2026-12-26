@@ -46,7 +46,7 @@ func StartLeaseHeartbeat(ctx context.Context, interval time.Duration, renew func
 }
 
 // LeaseHeartbeatInterval returns half of lease (falling back to defaultLease
-// when lease <= 0), clamped to [1s, 1m].
+// when lease <= 0, or 1s if still <= 0), capped at 1m.
 func LeaseHeartbeatInterval(lease, defaultLease time.Duration) time.Duration {
 	if lease <= 0 {
 		lease = defaultLease

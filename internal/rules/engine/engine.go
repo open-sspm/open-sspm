@@ -322,24 +322,24 @@ func (e *Engine) evaluateRuleInternal(ctx context.Context, ruleset gen.Ruleset, 
 	if override != nil && len(override.Params) > 0 {
 		overrideParams, err = parseJSONObject(override.Params)
 		if err != nil {
-			return errorEvaluation(rulesetKey, ruleKey, "invalid_params", "Invalid override params", def.Check, nil, ""), nil
+			return errorEvaluation(rulesetKey, ruleKey, "invalid_params", "Invalid override params", checkSummary(def.Check), nil, ""), nil
 		}
 	}
 
 	effectiveParams := deepMerge(defaultParams, overrideParams)
 	if err := ValidateParamOverrides(defaultParams, overrideParams); err != nil {
-		return errorEvaluation(rulesetKey, ruleKey, "invalid_params", "Invalid parameters", def.Check, effectiveParams, err.Error()), nil
+		return errorEvaluation(rulesetKey, ruleKey, "invalid_params", "Invalid parameters", checkSummary(def.Check), effectiveParams, err.Error()), nil
 	}
 
 	out, err := e.evalCheckWithCache(ctx, ruleset.DefinitionJson, rulesetKey, ruleKey, def, effectiveParams, rc)
 	if err != nil {
-		return errorEvaluation(rulesetKey, ruleKey, "engine_error", "Engine error", def.Check, effectiveParams, err.Error()), nil
+		return errorEvaluation(rulesetKey, ruleKey, "engine_error", "Engine error", checkSummary(def.Check), effectiveParams, err.Error()), nil
 	}
 
 	return out, nil
 }
 
-func errorEvaluation(rulesetKey, ruleKey, errorKind, summary string, check *osspecv2.Check, params map[string]any, errMsg string) *Evaluation {
+func errorEvaluation(rulesetKey, ruleKey, errorKind, summary string, checkMap map[string]any, params map[string]any, errMsg string) *Evaluation {
 	evMap := map[string]any{
 		"schema_version": 1,
 		"rule": map[string]any{
@@ -351,8 +351,8 @@ func errorEvaluation(rulesetKey, ruleKey, errorKind, summary string, check *ossp
 			"error_kind": errorKind,
 		},
 	}
-	if check != nil {
-		evMap["check"] = checkSummary(check)
+	if checkMap != nil {
+		evMap["check"] = checkMap
 	}
 	if params != nil {
 		evMap["params"] = params

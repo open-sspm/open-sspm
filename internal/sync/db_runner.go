@@ -534,7 +534,7 @@ func (r *DBRunner) shouldRunIntegrationFromHistory(kind, name string, history []
 		if maxDelay <= 0 {
 			maxDelay = math.MaxInt64
 		}
-		delay := timing.ExponentialBackoff(failures, r.policy.FailureBackoffBase, maxDelay)
+		delay := min(timing.ExponentialBackoff(failures, r.policy.FailureBackoffBase, maxDelay), maxDelay)
 		if delay > 0 {
 			backoffNext = latest.finishedAt.Add(delay)
 			backoffDue = !now.Before(backoffNext)
