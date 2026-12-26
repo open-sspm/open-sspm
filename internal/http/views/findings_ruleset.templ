@@ -155,19 +155,31 @@ templ FindingsRulesetRulesCard(data viewmodels.FindingsRulesetViewData) {
 	}
 }
 
+func findingsRuleHasDisplayName(title, summary, key string) bool {
+	return (title != "" && title != key) || (summary != "" && summary != key)
+}
+
+func findingsRuleDisplayTitle(title, summary, key string) string {
+	if title != "" && title != key {
+		return title
+	}
+	if summary != "" && summary != key {
+		return summary
+	}
+	return key
+}
+
+templ findingsRuleIdentifier(title, summary, key string) {
+	if findingsRuleHasDisplayName(title, summary, key) {
+		@externalIdentifier(key, "Copy rule ID")
+	} else {
+		@CopyTextButton(key, "Copy rule ID")
+	}
+}
+
 templ findingsRuleLink(r viewmodels.FindingsRuleItem) {
 	<a class="font-medium wrap-anywhere no-underline hover:underline" href={ r.Href }>
-		if r.Title!="" && r.Title!=r.Key {
-			{ r.Title }
-		} else if r.Summary!="" && r.Summary!=r.Key {
-			{ r.Summary }
-		} else {
-			{ r.Key }
-		}
+		{ findingsRuleDisplayTitle(r.Title, r.Summary, r.Key) }
 	</a>
-	if (r.Title!="" && r.Title!=r.Key) || (r.Summary!="" && r.Summary!=r.Key) {
-		@externalIdentifier(r.Key, "Copy rule ID")
-	} else {
-		@CopyTextButton(r.Key, "Copy rule ID")
-	}
+	@findingsRuleIdentifier(r.Title, r.Summary, r.Key)
 }

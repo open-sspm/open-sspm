@@ -79,26 +79,7 @@ templ Layout(data viewmodels.LayoutData) {
 						<div class="flex items-center gap-2">
 							@CommandPaletteTrigger()
 							<div class="mx-0.5 h-4 w-px bg-border/50" role="separator" aria-hidden="true"></div>
-							<button type="button" aria-label="Toggle dark mode" data-tooltip="Toggle dark mode" data-side="bottom" data-align="end" data-osspm-theme-toggle class="btn-icon-ghost size-8">
-								<span class="hidden dark:block">
-									<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-										<circle cx="12" cy="12" r="4"></circle>
-										<path d="M12 2v2"></path>
-										<path d="M12 20v2"></path>
-										<path d="m4.93 4.93 1.41 1.41"></path>
-										<path d="m17.66 17.66 1.41 1.41"></path>
-										<path d="M2 12h2"></path>
-										<path d="M20 12h2"></path>
-										<path d="m6.34 17.66-1.41 1.41"></path>
-										<path d="m19.07 4.93-1.41 1.41"></path>
-									</svg>
-								</span>
-								<span class="block dark:hidden">
-									<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-										<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"></path>
-									</svg>
-								</span>
-							</button>
+							@ThemeToggleButton("btn-icon-ghost size-8")
 						</div>
 					</header>
 					<main id="main" hx-history-elt role="main" tabindex="-1" data-main-content data-busy-region class="flex-1 focus:outline-none">
@@ -110,22 +91,7 @@ templ Layout(data viewmodels.LayoutData) {
 					</main>
 				</div>
 			</div>
-			<div
-				id="htmx-busy-indicator"
-				data-htmx-busy-indicator
-				hidden
-				aria-hidden="true"
-				role="status"
-				aria-live="polite"
-				aria-atomic="true"
-				class="pointer-events-none fixed right-4 top-4 z-50 inline-flex items-center gap-2 rounded-md border border-border bg-background px-3 py-2 text-xs font-medium text-foreground shadow-sm"
-			>
-				<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" class="h-3.5 w-3.5 animate-spin text-muted-foreground" aria-hidden="true">
-					<circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="3" fill="none" class="opacity-25"></circle>
-					<path d="M21 12a9 9 0 0 0-9-9" stroke="currentColor" stroke-width="3" stroke-linecap="round" fill="none" class="opacity-90"></path>
-				</svg>
-				<span>Updating...</span>
-			</div>
+			@HtmxBusyIndicator()
 			<div class="sr-only" role="status" aria-atomic="true" data-results-announcer></div>
 			@CommandPaletteDialog(data.CommandSearch)
 			@ConfirmDialogShell()

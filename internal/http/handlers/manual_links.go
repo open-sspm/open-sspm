@@ -10,6 +10,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/labstack/echo/v5"
+	"github.com/open-sspm/open-sspm/internal/connectors/registry"
 	"github.com/open-sspm/open-sspm/internal/db/gen"
 	"github.com/open-sspm/open-sspm/internal/http/connectorui"
 	"github.com/open-sspm/open-sspm/internal/http/querystate"
@@ -31,7 +32,7 @@ func manualLinkAccount(ctx context.Context, q *gen.Queries, states connectorStat
 }
 
 func manualLinkTargets(ctx context.Context, q *gen.Queries, states connectorStateView, search string, id int64) ([]gen.ListManualLinkTargetsRow, error) {
-	kinds, names := identityConfiguredSourcePairs(availableIdentitySourcePairs(states))
+	kinds, names := programmaticConfiguredSourcePairs(availableIdentitySourcePairs(states))
 	return q.ListManualLinkTargets(ctx, gen.ListManualLinkTargetsParams{
 		ConfiguredSourceKinds: kinds, ConfiguredSourceNames: names, Query: search, IdentityID: id,
 	})
@@ -67,7 +68,7 @@ func (h *Handlers) HandleLinkTargets(c *echo.Context) error {
 	data := viewmodels.LinkTargetsViewData{
 		Layout:       h.PartialLayoutData(c, "Link account"),
 		Account:      account,
-		AccountLabel: sourceAccountInventoryDisplayName(account.DisplayName, account.Email, account.ExternalID),
+		AccountLabel: registry.FirstNonEmptyTrimmed(account.DisplayName, account.Email, account.ExternalID),
 		QueueHref:    manualLinkQueueHref(account, c.QueryParam("back")),
 		Search:       strings.TrimSpace(c.QueryParam("q")),
 	}

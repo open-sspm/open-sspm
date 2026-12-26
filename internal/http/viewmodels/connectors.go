@@ -1,11 +1,5 @@
 package viewmodels
 
-type ConnectorAlert struct {
-	Class   string
-	Title   string
-	Message string
-}
-
 type OktaConnectorViewData struct {
 	Enabled                    bool
 	Configured                 bool
@@ -115,7 +109,7 @@ type ConnectorsViewData struct {
 	// UnreadableEnabled records the saved enabled flag only for configurations that failed to load.
 	UnreadableEnabled map[string]bool
 	Layout            LayoutData
-	Alert             *ConnectorAlert
+	Alert             *AlertViewData
 	SavedName         string
 	OpenKind          string
 	Okta              OktaConnectorViewData

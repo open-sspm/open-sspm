@@ -1,5 +1,7 @@
 package views
 
+import "strconv"
+
 templ AskBarSuggestions(data AskBarSuggestionsViewData) {
 	if data.Error != "" {
 		<div class="osspm-askbar-suggest-label">Check syntax</div>
@@ -16,7 +18,7 @@ templ AskBarSuggestions(data AskBarSuggestionsViewData) {
 				data-label={ item.Label }
 				data-tone={ item.Tone }
 				role="option"
-				aria-selected={ AskBarSelectedValue(i == 0) }
+				aria-selected={ strconv.FormatBool(i == 0) }
 			>
 				<span class="osspm-askbar-suggest-key">{ item.FieldLabel }</span>
 				<span class="osspm-askbar-suggest-val">{ item.Label }</span>

@@ -6,11 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"net/url"
 	"path"
 	"sort"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -26,60 +24,8 @@ import (
 
 const oktaAppStatusesCacheTTL = time.Minute
 
-type oktaAppStatusesCacheEntry struct {
-	statuses  []string
-	expiresAt time.Time
-}
-
-type oktaAppStatusesCache struct {
-	mu      sync.RWMutex
-	entries map[string]oktaAppStatusesCacheEntry
-	now     func() time.Time
-}
-
-func (c *oktaAppStatusesCache) get(sourceName string, fetch func() ([]string, error)) ([]string, error) {
-	now := c.timeNow()
-
-	c.mu.RLock()
-	if entry, ok := c.entries[sourceName]; ok && now.Before(entry.expiresAt) {
-		statuses := append([]string(nil), entry.statuses...)
-		c.mu.RUnlock()
-		return statuses, nil
-	}
-	c.mu.RUnlock()
-
-	c.mu.Lock()
-	defer c.mu.Unlock()
-
-	now = c.timeNow()
-	if entry, ok := c.entries[sourceName]; ok && now.Before(entry.expiresAt) {
-		return append([]string(nil), entry.statuses...), nil
-	}
-
-	statuses, err := fetch()
-	if err != nil {
-		return nil, err
-	}
-
-	if c.entries == nil {
-		c.entries = make(map[string]oktaAppStatusesCacheEntry)
-	}
-	c.entries[sourceName] = oktaAppStatusesCacheEntry{
-		statuses:  append([]string(nil), statuses...),
-		expiresAt: now.Add(oktaAppStatusesCacheTTL),
-	}
-	return append([]string(nil), statuses...), nil
-}
-
-func (c *oktaAppStatusesCache) timeNow() time.Time {
-	if c.now != nil {
-		return c.now()
-	}
-	return time.Now().UTC()
-}
-
 func (h *Handlers) listOktaAppStatuses(ctx context.Context, sourceName string) ([]string, error) {
-	return h.oktaAppStatusesCache.get(sourceName, func() ([]string, error) {
+	return h.oktaAppStatusesCache.get(sourceName, oktaAppStatusesCacheTTL, func() ([]string, error) {
 		return h.Q.ListDistinctOktaAppStatuses(ctx, sourceName)
 	})
 }
@@ -129,16 +75,7 @@ func (h *Handlers) HandleApps(c *echo.Context) error {
 		pagination    paginatedListState
 		err           error
 	)
-	if page <= 1 {
-		g, gctx := errgroup.WithContext(ctx)
-		g.Go(func() error {
-			cnt, err := h.Q.CountOktaAppsFiltered(gctx, filterParams)
-			if err != nil {
-				return err
-			}
-			totalCount = cnt
-			return nil
-		})
+	fetchAppsAndStatuses := func(g *errgroup.Group, gctx context.Context, offset int32) {
 		g.Go(func() error {
 			rows, err := h.Q.ListOktaAppsPageFiltered(gctx, gen.ListOktaAppsPageFilteredParams{
 				SourceName:        sourceName,
@@ -146,7 +83,7 @@ func (h *Handlers) HandleApps(c *echo.Context) error {
 				StatusFilter:      queryState.Status,
 				IntegrationFilter: queryState.Integration,
 				PageLimit:         int32(perPage),
-				PageOffset:        0,
+				PageOffset:        offset,
 			})
 			if err != nil {
 				return err
@@ -162,6 +99,18 @@ func (h *Handlers) HandleApps(c *echo.Context) error {
 			statusOptions = opts
 			return nil
 		})
+	}
+	if page <= 1 {
+		g, gctx := errgroup.WithContext(ctx)
+		g.Go(func() error {
+			cnt, err := h.Q.CountOktaAppsFiltered(gctx, filterParams)
+			if err != nil {
+				return err
+			}
+			totalCount = cnt
+			return nil
+		})
+		fetchAppsAndStatuses(g, gctx, 0)
 		if err := g.Wait(); err != nil {
 			return h.RenderError(c, err)
 		}
@@ -173,29 +122,7 @@ func (h *Handlers) HandleApps(c *echo.Context) error {
 		}
 		pagination = newPaginatedListState(totalCount, page, perPage)
 		g, gctx := errgroup.WithContext(ctx)
-		g.Go(func() error {
-			rows, err := h.Q.ListOktaAppsPageFiltered(gctx, gen.ListOktaAppsPageFilteredParams{
-				SourceName:        sourceName,
-				Query:             queryState.Q,
-				StatusFilter:      queryState.Status,
-				IntegrationFilter: queryState.Integration,
-				PageLimit:         int32(perPage),
-				PageOffset:        int32(pagination.Offset()),
-			})
-			if err != nil {
-				return err
-			}
-			apps = rows
-			return nil
-		})
-		g.Go(func() error {
-			opts, err := h.listOktaAppStatuses(gctx, sourceName)
-			if err != nil {
-				return err
-			}
-			statusOptions = opts
-			return nil
-		})
+		fetchAppsAndStatuses(g, gctx, int32(pagination.Offset()))
 		if err := g.Wait(); err != nil {
 			return h.RenderError(c, err)
 		}
@@ -288,7 +215,7 @@ func (h *Handlers) renderOktaApp(c *echo.Context, showAssignments bool) error {
 	}
 
 	const perPage = 20
-	basePath := oktaAppDetailPath(app.SourceName, app.ExternalID)
+	basePath := views.AppDetailURL("", app.SourceName, app.ExternalID)
 	if showAssignments {
 		basePath += "/assignments"
 	}
@@ -381,11 +308,11 @@ func oktaAppListItem(sourceName, externalID, label, name, status, signOnMode, in
 		ExternalID:      strings.TrimSpace(externalID),
 		Label:           label,
 		Name:            strings.TrimSpace(name),
-		Status:          fallbackDisplayValue(status),
-		SignOnMode:      fallbackDisplayValue(signOnMode),
+		Status:          fallbackDash(status),
+		SignOnMode:      fallbackDash(signOnMode),
 		IntegratedHref:  integratedHref,
 		IntegrationName: ConnectorDisplayName(integrationKind),
-		AssignmentsHref: oktaAppDetailPath(sourceName, externalID) + "/assignments",
+		AssignmentsHref: views.AppDetailURL("", sourceName, externalID) + "/assignments",
 		SuggestedKind:   oktaAppSuggestedIntegrationKind(label, name, integratedHref),
 	}
 }
@@ -413,18 +340,9 @@ func oktaAppSummaryView(app gen.GetOktaAppBySourceAndExternalIDWithIntegrationRo
 		ExternalID: strings.TrimSpace(app.ExternalID),
 		Label:      registry.FirstNonEmptyTrimmed(app.Label, app.ExternalID),
 		Name:       strings.TrimSpace(app.Name),
-		Status:     fallbackDisplayValue(app.Status),
-		SignOnMode: fallbackDisplayValue(app.SignOnMode),
+		Status:     fallbackDash(app.Status),
+		SignOnMode: fallbackDash(app.SignOnMode),
 	}
-}
-
-func oktaAppDetailPath(sourceName, externalID string) string {
-	sourceName = strings.TrimSpace(sourceName)
-	externalID = strings.TrimSpace(externalID)
-	if sourceName == "" || externalID == "" {
-		return "/assigned-apps"
-	}
-	return "/assigned-apps/" + url.PathEscape(sourceName) + "/" + url.PathEscape(externalID)
 }
 
 func oktaAppAssignedAccountView(assignment gen.ListOktaAppAssignedAccountsFromEntitlementsPageByQueryRow, grantingGroups []string) viewmodels.OktaAppAssignedAccountView {
@@ -433,7 +351,7 @@ func oktaAppAssignedAccountView(assignment gen.ListOktaAppAssignedAccountsFromEn
 		AccountDisplayName:    registry.FirstNonEmptyTrimmed(assignment.OktaAccountDisplayName, assignment.OktaAccountEmail, assignment.OktaAccountExternalID, "—"),
 		AccountEmail:          strings.TrimSpace(assignment.OktaAccountEmail),
 		OktaAccountExternalID: strings.TrimSpace(assignment.OktaAccountExternalID),
-		OktaAccountStatus:     fallbackDisplayValue(assignment.OktaAccountStatus),
+		OktaAccountStatus:     fallbackDash(assignment.OktaAccountStatus),
 		AssignedVia:           oktaAssignedVia(assignment.Scope),
 		Groups:                oktaAssignmentGroups(assignment.Scope, grantingGroups),
 		Attributes:            SummarizeProfileAttributes(profileJSONBytes(assignment.ProfileJson)),
@@ -520,13 +438,6 @@ func oktaAssignmentGroups(scope string, grantingGroups []string) []string {
 		return []string{"(unknown)"}
 	}
 	return groups
-}
-
-func fallbackDisplayValue(value string) string {
-	if trimmed := strings.TrimSpace(value); trimmed != "" {
-		return trimmed
-	}
-	return "—"
 }
 
 // HandleAppsMap handles mapping an Okta app to an integration.

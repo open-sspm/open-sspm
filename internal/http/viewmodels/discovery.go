@@ -2,12 +2,6 @@ package viewmodels
 
 import "github.com/open-sspm/open-sspm/internal/http/querystate"
 
-type DiscoverySourceOption struct {
-	SourceKind string
-	SourceName string
-	Label      string
-}
-
 type DiscoveryAppListItem struct {
 	ID                     int64
 	DisplayName            string
@@ -30,7 +24,7 @@ type DiscoveryAppListItem struct {
 
 type DiscoveryAppsViewData struct {
 	PaginatedListPageData
-	SourceOptions []DiscoverySourceOption
+	SourceOptions []ProgrammaticSourceOption
 	Query         querystate.DiscoveryAppsQuery
 	Items         []DiscoveryAppListItem
 	HasItems      bool
@@ -38,7 +32,7 @@ type DiscoveryAppsViewData struct {
 
 type DiscoveryHotspotsViewData struct {
 	Layout           LayoutData
-	SourceOptions    []DiscoverySourceOption
+	SourceOptions    []ProgrammaticSourceOption
 	Query            querystate.DiscoveryHotspotsQuery
 	Items            []DiscoveryAppListItem
 	Limit            int

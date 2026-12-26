@@ -3,6 +3,8 @@ package querystate
 import (
 	"net/url"
 	"strings"
+
+	"github.com/open-sspm/open-sspm/internal/connectors/configstore"
 )
 
 type IdentitiesQuery struct {
@@ -25,12 +27,12 @@ func ParseIdentitiesQuery(values url.Values, sources []SourceSelection) Identiti
 	return IdentitiesQuery{
 		Source:         source,
 		Q:              strings.TrimSpace(values.Get("q")),
-		IdentityType:   normalizeIdentityType(values.Get("identity_type")),
-		AnchorState:    normalizeIdentityAnchorState(values.Get("anchor_state")),
+		IdentityType:   normalizeAllowed(values.Get("identity_type"), "human", "service", "bot", "unknown"),
+		AnchorState:    normalizeAllowed(values.Get("anchor_state"), "anchored", "missing_anchor"),
 		PrivilegedOnly: parseBool(values.Get("privileged")),
 		Status:         normalizeIdentityStatus(values.Get("status")),
 		ActivityState:  normalizeIdentityActivityState(values.Get("activity_state")),
-		RowState:       normalizeIdentityRowState(values.Get("row_state")),
+		RowState:       normalizeAllowed(values.Get("row_state"), "action_required", "review", "healthy"),
 		SortBy:         sortBy,
 		SortDir:        normalizeIdentitySortDir(values.Get("sort_dir"), sortBy),
 		Page:           parsePage(values.Get("page")),
@@ -39,7 +41,7 @@ func ParseIdentitiesQuery(values url.Values, sources []SourceSelection) Identiti
 
 func (q IdentitiesQuery) Values() url.Values {
 	values := url.Values{}
-	setIfNotEmpty(values, "source_kind", normalizeSourceKind(q.Source.Kind))
+	setIfNotEmpty(values, "source_kind", configstore.NormalizeSourceKind(q.Source.Kind))
 	setIfNotEmpty(values, "source_name", q.Source.Name)
 	setIfNotEmpty(values, "q", q.Q)
 	setIfNotEmpty(values, "identity_type", q.IdentityType)
@@ -108,7 +110,7 @@ func (q IdentitiesQuery) HasFilters() bool {
 }
 
 func parseIdentitySourceSelection(values url.Values, sources []SourceSelection) SourceSelection {
-	selectedKind := normalizeSourceKind(values.Get("source_kind"))
+	selectedKind := configstore.NormalizeSourceKind(values.Get("source_kind"))
 	selectedName := strings.TrimSpace(values.Get("source_name"))
 
 	if selectedKind != "" && !hasSourceKind(selectedKind, sources) {
@@ -122,7 +124,7 @@ func parseIdentitySourceSelection(values url.Values, sources []SourceSelection) 
 			if !strings.EqualFold(strings.TrimSpace(source.Name), selectedName) {
 				continue
 			}
-			kind := normalizeSourceKind(source.Kind)
+			kind := configstore.NormalizeSourceKind(source.Kind)
 			if kind == "" {
 				continue
 			}
@@ -156,13 +158,13 @@ func parseIdentitySourceSelection(values url.Values, sources []SourceSelection) 
 }
 
 func identitySourcePairExists(kind, name string, sources []SourceSelection) bool {
-	kind = normalizeSourceKind(kind)
+	kind = configstore.NormalizeSourceKind(kind)
 	name = strings.TrimSpace(name)
 	if kind == "" || name == "" {
 		return false
 	}
 	for _, source := range sources {
-		if normalizeSourceKind(source.Kind) != kind {
+		if configstore.NormalizeSourceKind(source.Kind) != kind {
 			continue
 		}
 		if strings.EqualFold(strings.TrimSpace(source.Name), name) {
@@ -172,96 +174,16 @@ func identitySourcePairExists(kind, name string, sources []SourceSelection) bool
 	return false
 }
 
-func normalizeIdentityType(raw string) string {
-	switch strings.ToLower(strings.TrimSpace(raw)) {
-	case "human":
-		return "human"
-	case "service":
-		return "service"
-	case "bot":
-		return "bot"
-	case "unknown":
-		return "unknown"
-	default:
-		return ""
-	}
-}
-
-func normalizeIdentityAnchorState(raw string) string {
-	switch strings.ToLower(strings.TrimSpace(raw)) {
-	case "anchored":
-		return "anchored"
-	case "missing_anchor":
-		return "missing_anchor"
-	default:
-		return ""
-	}
-}
-
 func normalizeIdentityStatus(raw string) string {
-	switch strings.ToLower(strings.TrimSpace(raw)) {
-	case "active":
-		return "active"
-	case "suspended":
-		return "suspended"
-	case "deleted":
-		return "deleted"
-	case "unknown":
-		return "unknown"
-	default:
-		return ""
-	}
+	return normalizeAllowed(raw, "active", "suspended", "deleted", "unknown")
 }
 
 func normalizeIdentityActivityState(raw string) string {
-	switch strings.ToLower(strings.TrimSpace(raw)) {
-	case "recent":
-		return "recent"
-	case "aging":
-		return "aging"
-	case "stale":
-		return "stale"
-	case "never_seen":
-		return "never_seen"
-	default:
-		return ""
-	}
-}
-
-func normalizeIdentityRowState(raw string) string {
-	switch strings.ToLower(strings.TrimSpace(raw)) {
-	case "action_required":
-		return "action_required"
-	case "review":
-		return "review"
-	case "healthy":
-		return "healthy"
-	default:
-		return ""
-	}
+	return normalizeAllowed(raw, "recent", "aging", "stale", "never_seen")
 }
 
 func normalizeIdentitySortBy(raw string) string {
-	switch strings.ToLower(strings.TrimSpace(raw)) {
-	case "identity":
-		return "identity"
-	case "identity_type":
-		return "identity_type"
-	case "anchor":
-		return "anchor"
-	case "source_type":
-		return "source_type"
-	case "linked_sources":
-		return "linked_sources"
-	case "privileged_roles":
-		return "privileged_roles"
-	case "status":
-		return "status"
-	case "last_seen":
-		return "last_seen"
-	default:
-		return ""
-	}
+	return normalizeAllowed(raw, "identity", "identity_type", "anchor", "source_type", "linked_sources", "privileged_roles", "status", "last_seen")
 }
 
 func normalizeIdentitySortDir(raw, sortBy string) string {

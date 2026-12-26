@@ -617,6 +617,17 @@ func NormalizeGUID(s string) string {
 	return strings.TrimSpace(s)
 }
 
+// NormalizeSourceKind lowercases raw and canonicalizes AWS Identity Center aliases to "aws".
+func NormalizeSourceKind(raw string) string {
+	kind := strings.ToLower(strings.TrimSpace(raw))
+	switch kind {
+	case "aws", KindAWSIdentityCenter:
+		return "aws"
+	default:
+		return kind
+	}
+}
+
 func normalizeDatadogSite(raw string) string {
 	site := strings.TrimSpace(raw)
 	if site == "" {

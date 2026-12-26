@@ -27,7 +27,7 @@ func (h *Handlers) HandleAskBarSuggestions(c *echo.Context) error {
 		return c.NoContent(http.StatusNoContent)
 	}
 
-	data := buildAskBarSuggestions(cfg, c.QueryParam("q"), isTruthyParam(c.QueryParam("force")))
+	data := buildAskBarSuggestions(cfg, c.QueryParam("q"), ParseBoolForm(c.QueryParam("force")))
 	if len(data.Items) == 0 && data.Error == "" {
 		return c.NoContent(http.StatusNoContent)
 	}

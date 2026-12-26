@@ -1,23 +1,12 @@
 package views
 
-import "github.com/open-sspm/open-sspm/internal/http/querystate"
+type pagedQuery[Q any] interface {
+	WithPage(int) Q
+	Href() string
+}
 
-func BasicListPageHref(query querystate.BasicListQuery) func(int) string {
+func PageHref[Q pagedQuery[Q]](query Q) func(int) string {
 	return func(page int) string {
 		return query.WithPage(page).Href()
 	}
-}
-
-func ResourceAccessPageHref(query querystate.ResourceAccessQuery) func(int) string {
-	return func(page int) string {
-		return query.WithPage(page).Href()
-	}
-}
-
-func AppAssetsPageHref(query querystate.AppAssetsQuery) func(int) string {
-	return func(page int) string { return query.WithPage(page).Href() }
-}
-
-func NonHumanIdentitiesPageHref(query querystate.NonHumanIdentitiesQuery) func(int) string {
-	return func(page int) string { return query.WithPage(page).Href() }
 }

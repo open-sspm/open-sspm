@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -195,7 +196,7 @@ func (h *Handlers) HandleOktaAccountShow(c *echo.Context) error {
 				href := IntegratedAppHref(assignment.IntegrationKind)
 				if href == "" {
 					if externalID := strings.TrimSpace(assignment.OktaAppExternalID); externalID != "" {
-						href = oktaAppDetailPath(assignment.OktaAppSourceName, externalID)
+						href = views.AppDetailURL("", assignment.OktaAppSourceName, externalID)
 					}
 				}
 				return href
@@ -376,7 +377,6 @@ func (h *Handlers) HandleGitHubUsers(c *echo.Context) error {
 	data := viewmodels.GitHubUsersViewData{
 		SourceAccountInventoryPageData: inventory.PageData,
 		Users:                          items,
-		HasUsers:                       inventory.PageData.HasAccounts,
 	}
 
 	return h.renderListWithHX(c, "github-users-results", views.GitHubUsersPageResults(data), views.GitHubUsersPage(data))
@@ -458,18 +458,12 @@ func (h *Handlers) HandleDatadogUsers(c *echo.Context) error {
 
 	items := make([]viewmodels.DatadogUserListItem, 0, len(users))
 	for _, user := range users {
-		userName := strings.TrimSpace(user.DisplayName)
-		if userName == "" {
-			userName = strings.TrimSpace(user.Email)
-		}
-		if userName == "" {
-			userName = strings.TrimSpace(user.ExternalID)
-		}
+		userName := registry.FirstNonEmptyTrimmed(user.DisplayName, user.Email, user.ExternalID)
 		status := datadogUserStatus(user.ID, user.ExternalID, user.RawJson)
 
 		roles := rolesByAccountID[user.ID]
 		sort.Strings(roles)
-		roles = DedupeStrings(roles)
+		roles = slices.Compact(roles)
 		rolesDisplay := strings.Join(roles, ", ")
 
 		items = append(items, viewmodels.DatadogUserListItem{

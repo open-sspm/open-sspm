@@ -9,6 +9,7 @@ import (
 	"github.com/open-sspm/open-sspm/internal/http/connectorui"
 	"github.com/open-sspm/open-sspm/internal/http/viewmodels"
 	"github.com/open-sspm/open-sspm/internal/http/views"
+	"github.com/open-sspm/open-sspm/internal/identity"
 )
 
 func (h *Handlers) HandleGlobalView(c *echo.Context) error {
@@ -30,13 +31,13 @@ func (h *Handlers) HandleGlobalView(c *echo.Context) error {
 	now := time.Now()
 	latest := make(map[string]viewmodels.TimeDisplay, len(runs))
 	for _, run := range runs {
-		latest[sourceKey(run.SourceKind, run.SourceName)] = relativeWithTitleDisplay(now, run.LastSuccessAt, "Never", "")
+		latest[identity.SourceKey(run.SourceKind, run.SourceName)] = relativeWithTitleDisplay(now, run.LastSuccessAt, "Never", "")
 	}
 	cards := make([]viewmodels.GlobalViewAppCard, 0, len(states))
 	for _, state := range states {
 		card := h.buildGlobalViewCard(state)
 		if card.IsActive {
-			card.LastSync = latest[sourceKey(querySourceKind(card.Kind), state.SourceName)]
+			card.LastSync = latest[identity.SourceKey(querySourceKind(card.Kind), state.SourceName)]
 			if card.LastSync.Label == "" {
 				card.LastSync.Label = "Never"
 			}

@@ -144,7 +144,7 @@ func (s *resolverStub) authoritativeIdentityIDs(kinds, names []string) map[int64
 	authSources := make(map[string]struct{}, len(s.sources))
 	for _, src := range s.sources {
 		if src.IsAuthoritative && sourceInScope(src.SourceKind, src.SourceName, kinds, names) {
-			authSources[sourceKey(src.SourceKind, src.SourceName)] = struct{}{}
+			authSources[SourceKey(src.SourceKind, src.SourceName)] = struct{}{}
 		}
 	}
 	authByIdentity := make(map[int64]struct{})
@@ -153,7 +153,7 @@ func (s *resolverStub) authoritativeIdentityIDs(kinds, names []string) map[int64
 		if !ok || !isActiveAccount(a) || !sourceInScope(a.SourceKind, a.SourceName, kinds, names) {
 			continue
 		}
-		if _, ok := authSources[sourceKey(a.SourceKind, a.SourceName)]; ok {
+		if _, ok := authSources[SourceKey(a.SourceKind, a.SourceName)]; ok {
 			authByIdentity[link.IdentityID] = struct{}{}
 		}
 	}

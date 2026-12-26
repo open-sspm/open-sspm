@@ -1,6 +1,9 @@
 package views
 
-import "github.com/open-sspm/open-sspm/internal/http/viewmodels"
+import (
+	"github.com/open-sspm/open-sspm/internal/connectordisplay"
+	"github.com/open-sspm/open-sspm/internal/http/viewmodels"
+)
 
 templ NonHumanIdentityShowPage(data viewmodels.NonHumanIdentitiesShowViewData) {
 	@Layout(data.Layout) {
@@ -74,7 +77,7 @@ templ nonHumanIdentityShowOwnerField(p viewmodels.NonHumanIdentitiesSummaryView)
 	<div class="min-w-0 space-y-1">
 		<dt class="text-xs text-muted-foreground">
 			if p.RelationshipRole!="" {
-				{ fallbackHumanized(p.RelationshipRole) }
+				{ connectordisplay.FallbackHumanized(p.RelationshipRole) }
 			} else {
 				Accountable owner
 			}
@@ -150,7 +153,7 @@ templ nonHumanIdentityShowRelationships(data viewmodels.NonHumanIdentitiesShowVi
 			<div class="space-y-1">
 				<h2 class="text-base font-semibold">Account relationships</h2>
 				if data.HasRelationships {
-					<p class="text-xs text-muted-foreground">{ FormatInt(len(data.Relationships)) }{ pluralizeSuffix(len(data.Relationships), " active relationship", " active relationships") }</p>
+					<p class="text-xs text-muted-foreground">{ FormatInt(len(data.Relationships)) }{ Pluralize(len(data.Relationships), " active relationship", " active relationships") }</p>
 				}
 			</div>
 			if data.Layout.IsAdmin && data.CanAssignRelationships && data.RelationshipAction != "" {
@@ -203,10 +206,10 @@ templ nonHumanIdentityShowRelationships(data viewmodels.NonHumanIdentitiesShowVi
 											@breakableText(item.IdentityPrimaryEmail)
 										</div>
 									}
-									<div class="text-xs text-muted-foreground">{ fallbackHumanized(item.RelationshipIdentityKind) }</div>
+									<div class="text-xs text-muted-foreground">{ connectordisplay.FallbackHumanized(item.RelationshipIdentityKind) }</div>
 								</td>
 								<td data-label="Relationship">
-									<span class="text-sm font-medium">{ fallbackHumanized(item.RelationshipType) }</span>
+									<span class="text-sm font-medium">{ connectordisplay.FallbackHumanized(item.RelationshipType) }</span>
 								</td>
 								<td data-label="Account">
 									<div class="font-medium break-words" hx-disable>{ item.AccountDisplayName }</div>
@@ -234,7 +237,7 @@ templ nonHumanIdentityShowSignals(data viewmodels.NonHumanIdentitiesShowViewData
 		<div class="flex items-baseline justify-between">
 			<h2 class="text-base font-semibold">Risk signals</h2>
 			if data.HasRiskSignals {
-				<span class="text-xs text-muted-foreground">{ FormatInt(len(data.RiskSignals)) }{ pluralizeSuffix(len(data.RiskSignals), " signal", " signals") }</span>
+				<span class="text-xs text-muted-foreground">{ FormatInt(len(data.RiskSignals)) }{ Pluralize(len(data.RiskSignals), " signal", " signals") }</span>
 			}
 		</div>
 		if data.HasRiskSignals {
@@ -265,7 +268,7 @@ templ nonHumanIdentityShowRelatedAssets(data viewmodels.NonHumanIdentitiesShowVi
 		<div class="flex items-baseline justify-between">
 			<h2 class="text-base font-semibold">Related assets</h2>
 			if data.HasAssets {
-				<span class="text-xs text-muted-foreground">{ FormatInt(len(data.RelatedAssets)) }{ pluralizeSuffix(len(data.RelatedAssets), " asset", " assets") }</span>
+				<span class="text-xs text-muted-foreground">{ FormatInt(len(data.RelatedAssets)) }{ Pluralize(len(data.RelatedAssets), " asset", " assets") }</span>
 			}
 		</div>
 		if data.HasAssets {
@@ -294,7 +297,7 @@ templ nonHumanIdentityShowRelatedAssets(data viewmodels.NonHumanIdentitiesShowVi
 								<td data-label="Governance">
 									<div class={ "text-sm font-medium", AppAssetGovernanceStateTextClass(item.GovernanceState) }>{ HumanizeAppAssetGovernanceState(item.GovernanceState) }</div>
 									if CopyableValue(item.Status) {
-										<div class="text-xs text-muted-foreground">{ fallbackHumanized(item.Status) }</div>
+										<div class="text-xs text-muted-foreground">{ connectordisplay.FallbackHumanized(item.Status) }</div>
 									}
 								</td>
 								<td data-label="Owner">
@@ -340,7 +343,7 @@ templ nonHumanIdentityShowCredentials(data viewmodels.NonHumanIdentitiesShowView
 				}
 			</div>
 			if data.HasCredentials {
-				<span class="shrink-0 whitespace-nowrap text-xs text-muted-foreground">{ FormatInt(len(data.Credentials)) }{ pluralizeSuffix(len(data.Credentials), " credential", " credentials") }</span>
+				<span class="shrink-0 whitespace-nowrap text-xs text-muted-foreground">{ FormatInt(len(data.Credentials)) }{ Pluralize(len(data.Credentials), " credential", " credentials") }</span>
 			}
 		</div>
 		if data.HasCredentials {
@@ -365,7 +368,7 @@ templ nonHumanIdentityShowCredentials(data viewmodels.NonHumanIdentitiesShowView
 									<div class="text-xs text-muted-foreground">
 										{ HumanizeCredentialKind(item.CredentialKind) }{ " · " }{ HumanizeConnectorKind(item.SourceKind) }
 										if item.Status != "—" && item.Status != "" {
-											{ " · " }{ fallbackHumanized(item.Status) }
+											{ " · " }{ connectordisplay.FallbackHumanized(item.Status) }
 										}
 									</div>
 									if item.ExternalID != "" {

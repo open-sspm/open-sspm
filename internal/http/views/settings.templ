@@ -6,13 +6,8 @@ import (
 )
 
 templ SettingsPage(data viewmodels.SettingsViewData) {
-	{{ mutationAttrs := MutationFormAttrs() }}
 	@Layout(data.Layout) {
-		if data.ResyncBanner != nil {
-			@Alert(data.ResyncBanner.Title, IsAlertDestructive(data.ResyncBanner.Class)) {
-				<p>{ data.ResyncBanner.Message }</p>
-			}
-		}
+		@formAlert(data.ResyncBanner)
 		<section class="space-y-8">
 			<section class="space-y-3">
 				<div class="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
@@ -33,12 +28,7 @@ templ SettingsPage(data viewmodels.SettingsViewData) {
 					</div>
 					<div class="flex flex-wrap items-center gap-3">
 						<a class="text-sm underline underline-offset-4" href="/settings/connector-health">Connector health</a>
-						<div id="settings-sync-status" class="shrink-0">
-							<form method="post" action="/settings/resync" hx-post="/settings/resync" hx-target="#settings-sync-status" { mutationAttrs... }>
-								@CSRFInput(data.Layout.CSRFToken)
-								<button type="submit" class="btn-sm-primary" disabled?={ !data.ResyncEnabled }>Resync now</button>
-							</form>
-						</div>
+						@SettingsSyncStatus("", "", false, data.Layout.CSRFToken, data.ResyncEnabled)
 					</div>
 				</div>
 			</section>
@@ -46,7 +36,7 @@ templ SettingsPage(data viewmodels.SettingsViewData) {
 				<div class="flex flex-col gap-2 md:flex-row md:items-end md:justify-between">
 					<h2 class="text-base font-semibold">Policy packs</h2>
 					<div class="text-xs text-muted-foreground">
-						{ FormatInt(len(data.PolicyPacks)) }{ pluralizeSuffix(len(data.PolicyPacks), " pack", " packs") }
+						{ FormatInt(len(data.PolicyPacks)) }{ Pluralize(len(data.PolicyPacks), " pack", " packs") }
 					</div>
 				</div>
 				if len(data.PolicyPacks) > 0 {

@@ -254,12 +254,3 @@ func ParseLinkedAccountSortMode(raw string) IdentityLinkedAccountSortMode {
 		return IdentityLinkedAccountSortGrants
 	}
 }
-
-// IdentityShowQuery carries every query-string knob the identity detail page
-// understands. Builders take it by value so callers can clone-and-tweak when
-// emitting links for toggles or "clear" actions.
-type IdentityShowQuery = identitydomain.ShowQuery
-
-func BuildIdentityShowHref(basePath string, q IdentityShowQuery) string {
-	return identitydomain.BuildShowHref(basePath, q)
-}

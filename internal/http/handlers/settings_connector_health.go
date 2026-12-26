@@ -698,21 +698,13 @@ func buildConnectorHealthItemLanes(laneResults []connectorHealthLaneResult) []vi
 	for _, lr := range laneResults {
 		lanes = append(lanes, viewmodels.ConnectorHealthItemLane{
 			Label:       lr.lane.label,
-			LastSuccess: valueOrDash(lr.result.lastSuccessLabel),
-			LastRun:     valueOrDash(lr.result.lastRunLabel),
-			SuccessRate: valueOrDash(lr.result.successRate7d),
-			AvgDuration: valueOrDash(lr.result.avgDuration7d),
+			LastSuccess: fallbackDash(lr.result.lastSuccessLabel),
+			LastRun:     fallbackDash(lr.result.lastRunLabel),
+			SuccessRate: fallbackDash(lr.result.successRate7d),
+			AvgDuration: fallbackDash(lr.result.avgDuration7d),
 		})
 	}
 	return lanes
-}
-
-func valueOrDash(s string) string {
-	s = strings.TrimSpace(s)
-	if s == "" {
-		return "—"
-	}
-	return s
 }
 
 func connectorHealthSeverity(status connectorHealthStatus) int {

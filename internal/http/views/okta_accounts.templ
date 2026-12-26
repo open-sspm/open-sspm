@@ -41,24 +41,7 @@ templ OktaAccountsPage(data viewmodels.OktaAccountsViewData) {
 }
 
 templ OktaAccountsPageFilters(data viewmodels.OktaAccountsViewData) {
-	<form
-		method="get"
-		action="/accounts/okta"
-		data-enter-only-query="q"
-		hx-get="/accounts/okta"
-		hx-trigger="change delay:150ms from:[data-table-query-trigger], submit"
-		hx-sync="this:replace"
-		hx-target="#okta-accounts-results"
-		hx-push-url="true"
-		class="osspm-list-form"
-	>
-		<div class="osspm-list-toolbar">
-			<div class="min-w-0 flex-1">
-				@AskBar(StateAskBar(data.Query, "Find an account", "#okta-accounts-results"))
-			</div>
-		</div>
-		<button class="sr-only" type="submit">Apply filters</button>
-	</form>
+	@ListFilterForm("/accounts/okta", "okta-accounts-results", StateAskBar(data.Query, "Find an account", "#okta-accounts-results"))
 }
 
 templ OktaAccountsPageResults(data viewmodels.OktaAccountsViewData) {
@@ -105,7 +88,7 @@ templ OktaAccountsPageResults(data viewmodels.OktaAccountsViewData) {
 					</table>
 				}
 				if data.TotalPages > 1 {
-					@ListPagination("okta-accounts-results", data.Page, data.TotalPages, BasicListPageHref(data.Query))
+					@ListPagination("okta-accounts-results", data.Page, data.TotalPages, PageHref(data.Query))
 				}
 			</section>
 		}

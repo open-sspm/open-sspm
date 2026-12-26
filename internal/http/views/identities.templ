@@ -24,7 +24,7 @@ templ IdentitiesPageFilters(data viewmodels.IdentitiesViewData) {
 		hx-swap="outerHTML"
 		hx-push-url="true"
 		data-enter-only-query="q"
-		class="osspm-list-form-tight"
+		class="osspm-list-form"
 	>
 		<div class="osspm-list-toolbar">
 			<div class="min-w-0 flex-1">
@@ -87,7 +87,7 @@ templ IdentitiesPageResults(data viewmodels.IdentitiesViewData) {
 						</table>
 					}
 					if data.TotalPages > 1 {
-						@ListPagination("identities-results", data.Page, data.TotalPages, func(page int) string { return data.Query.WithPage(page).Href() })
+						@ListPagination("identities-results", data.Page, data.TotalPages, PageHref(data.Query))
 					}
 				</section>
 			} else {

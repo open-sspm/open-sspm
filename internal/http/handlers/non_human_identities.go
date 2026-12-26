@@ -29,7 +29,7 @@ type nonHumanIdentitiesInventoryQuery struct {
 }
 
 func newNonHumanIdentitiesInventoryQuery(queryState querystate.NonHumanIdentitiesQuery, sourcePairs []viewmodels.ProgrammaticSourceOption) nonHumanIdentitiesInventoryQuery {
-	configuredSourceKinds, configuredSourceNames := identityConfiguredSourcePairs(sourcePairs)
+	configuredSourceKinds, configuredSourceNames := programmaticConfiguredSourcePairs(sourcePairs)
 	return nonHumanIdentitiesInventoryQuery{
 		queryState:            queryState,
 		configuredSourceKinds: configuredSourceKinds,
@@ -495,9 +495,9 @@ func nonHumanIdentitiesRelatedCredentialItemFromRow(linkResolver *identityLinkRe
 		RiskLevel:       strings.TrimSpace(row.RiskLevel),
 		ExpiresAt:       calendarDateDisplay(row.ExpiresAtSource),
 		LastUsedAt:      calendarDateDisplay(row.LastUsedAtSource),
-		CreatedBy:       fallbackDash(actorDisplayName(row.CreatedByDisplayName, row.CreatedByExternalID)),
+		CreatedBy:       fallbackDash(registry.FirstNonEmptyTrimmed(row.CreatedByDisplayName, row.CreatedByExternalID)),
 		CreatedByHref:   linkResolver.Resolve(sourceKind, sourceName, row.CreatedByExternalID, "", row.CreatedByDisplayName),
-		ApprovedBy:      fallbackDash(actorDisplayName(row.ApprovedByDisplayName, row.ApprovedByExternalID)),
+		ApprovedBy:      fallbackDash(registry.FirstNonEmptyTrimmed(row.ApprovedByDisplayName, row.ApprovedByExternalID)),
 		ApprovedByHref:  linkResolver.Resolve(sourceKind, sourceName, row.ApprovedByExternalID, "", row.ApprovedByDisplayName),
 		AppAssetDisplay: fallbackDash(strings.TrimSpace(row.AppAssetDisplayName)),
 		AppAssetHref:    nonHumanAppAssetHref(row.AppAssetID),
@@ -640,21 +640,21 @@ func nonHumanAccountableOwnerLabel(ownerDisplayName, ownerPrimaryEmail, ownerPre
 	return "Unassigned"
 }
 
-func nonHumanPrincipalRiskSignals(principal gen.NonHumanPrincipalReadModelsV) []viewmodels.NonHumanIdentitiesRiskSignal {
+func nonHumanPrincipalRiskSignals(principal gen.NonHumanPrincipalReadModelsV) []viewmodels.CredentialRiskFinding {
 	if len(principal.RiskSignalsJson) == 0 {
 		return nil
 	}
-	var signals []viewmodels.NonHumanIdentitiesRiskSignal
+	var signals []viewmodels.CredentialRiskFinding
 	if err := json.Unmarshal(principal.RiskSignalsJson, &signals); err != nil {
 		slog.Warn("failed to decode non-human principal risk signals", "principal_ref", principal.PrincipalRef, "error", err)
 		return nil
 	}
-	filtered := make([]viewmodels.NonHumanIdentitiesRiskSignal, 0, len(signals))
+	filtered := make([]viewmodels.CredentialRiskFinding, 0, len(signals))
 	for _, signal := range signals {
 		if strings.TrimSpace(signal.Title) == "" {
 			continue
 		}
-		filtered = append(filtered, viewmodels.NonHumanIdentitiesRiskSignal{
+		filtered = append(filtered, viewmodels.CredentialRiskFinding{
 			Severity: strings.TrimSpace(signal.Severity),
 			Title:    strings.TrimSpace(signal.Title),
 			Evidence: strings.TrimSpace(signal.Evidence),
@@ -672,7 +672,7 @@ func nonHumanBestAvailableAttribution(linkResolver *identityLinkResolver, rows [
 	}
 
 	for _, row := range rows {
-		label := actorDisplayName(row.CreatedByDisplayName, row.CreatedByExternalID)
+		label := registry.FirstNonEmptyTrimmed(row.CreatedByDisplayName, row.CreatedByExternalID)
 		if strings.TrimSpace(label) == "" {
 			continue
 		}
@@ -680,7 +680,7 @@ func nonHumanBestAvailableAttribution(linkResolver *identityLinkResolver, rows [
 	}
 
 	for _, row := range rows {
-		label := actorDisplayName(row.ApprovedByDisplayName, row.ApprovedByExternalID)
+		label := registry.FirstNonEmptyTrimmed(row.ApprovedByDisplayName, row.ApprovedByExternalID)
 		if strings.TrimSpace(label) == "" {
 			continue
 		}

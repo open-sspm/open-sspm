@@ -91,10 +91,8 @@ type ToastPayload struct {
 }
 
 func setHXToast(c *echo.Context, toast viewmodels.ToastViewData) {
-	toast.Category = normalizeToastCategory(toast.Category)
-	toast.Title = strings.TrimSpace(toast.Title)
-	toast.Description = strings.TrimSpace(toast.Description)
-	if toast.Title == "" && toast.Description == "" {
+	toast, ok := normalizeToast(toast)
+	if !ok {
 		return
 	}
 	addHXTrigger(c, events.Toast, ToastPayload{

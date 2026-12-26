@@ -11,8 +11,8 @@ templ GlobalViewPage(data viewmodels.GlobalViewData) {
 				}
 			}
 		} else {
-			@GlobalViewGroup("Enabled", GlobalViewActiveCards(data.Cards))
-			@GlobalViewGroup("Other sources", GlobalViewInactiveCards(data.Cards))
+			@GlobalViewGroup("Enabled", GlobalViewCardsByActive(data.Cards, true))
+			@GlobalViewGroup("Other sources", GlobalViewCardsByActive(data.Cards, false))
 			if data.Layout.IsAdmin {
 				<div class="flex justify-end pt-2">
 					<a class="btn-sm-outline" href="/settings/connectors">Manage connectors</a>

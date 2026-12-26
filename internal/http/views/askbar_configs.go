@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/open-sspm/open-sspm/internal/connectordisplay"
 	"github.com/open-sspm/open-sspm/internal/http/querystate"
 	"github.com/open-sspm/open-sspm/internal/http/viewmodels"
 )
@@ -211,7 +212,7 @@ func AppsAskBar(data viewmodels.AppsViewData) AskBarConfig {
 			Field:    "status",
 			Value:    q.Status,
 			KeyLabel: "status",
-			Label:    strings.ToLower(fallbackHumanized(q.Status)),
+			Label:    strings.ToLower(connectordisplay.FallbackHumanized(q.Status)),
 		})
 		hidden = append(hidden, AskBarHidden{Name: "status", Value: q.Status})
 	}
@@ -229,7 +230,7 @@ func AppsAskBar(data viewmodels.AppsViewData) AskBarConfig {
 		keywords[key] = AskBarKeyword{
 			Field: "status",
 			Value: status,
-			Label: strings.ToLower(fallbackHumanized(status)),
+			Label: strings.ToLower(connectordisplay.FallbackHumanized(status)),
 		}
 	}
 
@@ -500,6 +501,21 @@ func CredentialsAskBar(data viewmodels.CredentialsViewData) AskBarConfig {
 	}
 }
 
+func joinHumanizedFilterValues(value string, humanize func(string) string) string {
+	labels := []string{}
+	for part := range strings.SplitSeq(value, ",") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		labels = append(labels, strings.ToLower(humanize(part)))
+	}
+	if len(labels) == 0 {
+		return strings.TrimSpace(value)
+	}
+	return strings.Join(labels, " or ")
+}
+
 func credentialKindFilterLabel(value string) string {
 	value = querystate.NormalizeCredentialKindFilter(value)
 	switch value {
@@ -510,34 +526,12 @@ func credentialKindFilterLabel(value string) string {
 	case "entra_client_secret":
 		return "secret"
 	}
-	labels := []string{}
-	for part := range strings.SplitSeq(value, ",") {
-		part = strings.TrimSpace(part)
-		if part == "" {
-			continue
-		}
-		labels = append(labels, strings.ToLower(HumanizeCredentialKind(part)))
-	}
-	if len(labels) == 0 {
-		return strings.TrimSpace(value)
-	}
-	return strings.Join(labels, " or ")
+	return joinHumanizedFilterValues(value, HumanizeCredentialKind)
 }
 
 func credentialRiskFilterLabel(value string) string {
 	value = querystate.NormalizeCredentialRiskLevel(value)
-	labels := []string{}
-	for part := range strings.SplitSeq(value, ",") {
-		part = strings.TrimSpace(part)
-		if part == "" {
-			continue
-		}
-		labels = append(labels, strings.ToLower(HumanizeCredentialRisk(part)))
-	}
-	if len(labels) == 0 {
-		return strings.TrimSpace(value)
-	}
-	return strings.Join(labels, " or ")
+	return joinHumanizedFilterValues(value, HumanizeCredentialRisk)
 }
 
 func credentialRiskFilterTone(value string) string {
@@ -556,31 +550,37 @@ func credentialRiskFilterTone(value string) string {
 	return ""
 }
 
+func appendGovernanceStateFilter(chips []AskBarChip, hidden []AskBarHidden, state string) ([]AskBarChip, []AskBarHidden) {
+	if state == "" {
+		return chips, hidden
+	}
+	tone := ""
+	switch state {
+	case "action_required":
+		tone = "danger"
+	case "in_review", "unreviewed":
+		tone = "warn"
+	case "approved":
+		tone = "ok"
+	}
+	chips = append(chips, AskBarChip{
+		Field:    "governance_state",
+		Value:    state,
+		KeyLabel: "governance",
+		Label:    strings.ToLower(HumanizeAppAssetGovernanceState(state)),
+		Tone:     tone,
+	})
+	hidden = append(hidden, AskBarHidden{Name: "governance_state", Value: state})
+	return chips, hidden
+}
+
 // ConnectedAppsAskBar is the askbar config for the OAuth-apps page.
 func ConnectedAppsAskBar(data viewmodels.ConnectedAppsViewData) AskBarConfig {
 	q := data.Query
 
 	chips := []AskBarChip{}
 	hidden := []AskBarHidden{}
-	if q.GovernanceState != "" {
-		tone := ""
-		switch q.GovernanceState {
-		case "action_required":
-			tone = "danger"
-		case "in_review", "unreviewed":
-			tone = "warn"
-		case "approved":
-			tone = "ok"
-		}
-		chips = append(chips, AskBarChip{
-			Field:    "governance_state",
-			Value:    q.GovernanceState,
-			KeyLabel: "governance",
-			Label:    strings.ToLower(HumanizeAppAssetGovernanceState(q.GovernanceState)),
-			Tone:     tone,
-		})
-		hidden = append(hidden, AskBarHidden{Name: "governance_state", Value: q.GovernanceState})
-	}
+	chips, hidden = appendGovernanceStateFilter(chips, hidden, q.GovernanceState)
 
 	return AskBarConfig{
 		Placeholder: "Search OAuth apps",
@@ -641,7 +641,7 @@ func AppAssetsAskBar(data viewmodels.AppAssetsViewData) AskBarConfig {
 			Field:    "asset_kind",
 			Value:    q.AssetKind,
 			KeyLabel: "kind",
-			Label:    strings.ToLower(fallbackHumanized(q.AssetKind)),
+			Label:    strings.ToLower(connectordisplay.FallbackHumanized(q.AssetKind)),
 		})
 		hidden = append(hidden, AskBarHidden{Name: "asset_kind", Value: q.AssetKind})
 	}
@@ -778,19 +778,12 @@ func DiscoveryAppsAskBar(data viewmodels.DiscoveryAppsViewData) AskBarConfig {
 		hidden = append(hidden, AskBarHidden{Name: "managed_state", Value: q.ManagedState})
 	}
 	if q.RiskLevel != "" {
-		tone := ""
-		switch q.RiskLevel {
-		case "critical", "high":
-			tone = "danger"
-		case "medium":
-			tone = "warn"
-		}
 		chips = append(chips, AskBarChip{
 			Field:    "risk_level",
 			Value:    q.RiskLevel,
 			KeyLabel: "risk",
 			Label:    q.RiskLevel,
-			Tone:     tone,
+			Tone:     severityFilterTone(q.RiskLevel),
 		})
 		hidden = append(hidden, AskBarHidden{Name: "risk_level", Value: q.RiskLevel})
 	}
@@ -921,39 +914,14 @@ func NonHumanIdentitiesAskBar(data viewmodels.NonHumanIdentitiesViewData) AskBar
 		})
 		hidden = append(hidden, AskBarHidden{Name: "owner_presence", Value: q.OwnerPresence})
 	}
-	if q.GovernanceState != "" {
-		tone := ""
-		switch q.GovernanceState {
-		case "action_required":
-			tone = "danger"
-		case "in_review", "unreviewed":
-			tone = "warn"
-		case "approved":
-			tone = "ok"
-		}
-		chips = append(chips, AskBarChip{
-			Field:    "governance_state",
-			Value:    q.GovernanceState,
-			KeyLabel: "governance",
-			Label:    strings.ToLower(HumanizeAppAssetGovernanceState(q.GovernanceState)),
-			Tone:     tone,
-		})
-		hidden = append(hidden, AskBarHidden{Name: "governance_state", Value: q.GovernanceState})
-	}
+	chips, hidden = appendGovernanceStateFilter(chips, hidden, q.GovernanceState)
 	if q.RiskLevel != "" {
-		tone := ""
-		switch q.RiskLevel {
-		case "critical", "high":
-			tone = "danger"
-		case "medium":
-			tone = "warn"
-		}
 		chips = append(chips, AskBarChip{
 			Field:    "risk_level",
 			Value:    q.RiskLevel,
 			KeyLabel: "risk",
 			Label:    q.RiskLevel,
-			Tone:     tone,
+			Tone:     severityFilterTone(q.RiskLevel),
 		})
 		hidden = append(hidden, AskBarHidden{Name: "risk_level", Value: q.RiskLevel})
 	}

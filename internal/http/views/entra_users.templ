@@ -30,12 +30,7 @@ templ EntraUsersPage(data viewmodels.EntraUsersViewData) {
 			}
 		}
 		if !(data.Layout.EntraConfigured && data.Layout.EntraEnabled) {
-			@Alert("Accounts unavailable", true) {
-				<p>{ data.EmptyStateMsg }</p>
-				if data.Layout.IsAdmin {
-					<a class="underline" href="/settings/connectors">Check connectors</a>
-				}
-			}
+			@AccountsUnavailableAlert(data.EmptyStateMsg, data.Layout.IsAdmin)
 		} else {
 			@EntraUsersPageFilters(data)
 			@EntraUsersPageResults(data)
@@ -44,29 +39,12 @@ templ EntraUsersPage(data viewmodels.EntraUsersViewData) {
 }
 
 templ EntraUsersPageFilters(data viewmodels.EntraUsersViewData) {
-	<form
-		method="get"
-		action="/accounts/entra"
-		data-enter-only-query="q"
-		hx-get="/accounts/entra"
-		hx-trigger="change delay:150ms from:[data-table-query-trigger], submit"
-		hx-sync="this:replace"
-		hx-target="#entra-users-results"
-		hx-push-url="true"
-		class="osspm-list-form"
-	>
-		<div class="osspm-list-toolbar">
-			<div class="min-w-0 flex-1">
-				@AskBar(SearchOnlyAskBar(data.Query, "Find an account", "#entra-users-results"))
-			</div>
-		</div>
-		<button class="sr-only" type="submit">Apply filters</button>
-	</form>
+	@ListFilterForm("/accounts/entra", "entra-users-results", SearchOnlyAskBar(data.Query, "Find an account", "#entra-users-results"))
 }
 
 templ EntraUsersPageResults(data viewmodels.EntraUsersViewData) {
 	<div id="entra-users-results" class="space-y-5">
-		if !data.HasUsers {
+		if !data.HasAccounts {
 			@providerEmpty("No users found", connectorEmptyStateMsg(data.Layout.EntraConfigured && data.Layout.EntraEnabled, data.EmptyStateMsg), data.Query.BasePath, data.Query.HasFilters())
 		} else {
 			@listResultCount(data.PaginatedListPageData)
@@ -100,7 +78,7 @@ templ EntraUsersPageResults(data viewmodels.EntraUsersViewData) {
 					</table>
 				}
 				if data.TotalPages > 1 {
-					@ListPagination("entra-users-results", data.Page, data.TotalPages, BasicListPageHref(data.Query))
+					@ListPagination("entra-users-results", data.Page, data.TotalPages, PageHref(data.Query))
 				}
 			</section>
 		}

@@ -103,7 +103,7 @@ templ appAssetShowOwners(data viewmodels.AppAssetShowViewData) {
 		<div class="flex items-baseline justify-between">
 			<h2 class="text-base font-semibold">Owners</h2>
 			if data.HasOwners {
-				<span class="text-xs text-muted-foreground">{ FormatInt(len(data.Owners)) }{ pluralizeSuffix(len(data.Owners), " owner", " owners") }</span>
+				<span class="text-xs text-muted-foreground">{ FormatInt(len(data.Owners)) }{ Pluralize(len(data.Owners), " owner", " owners") }</span>
 			}
 		</div>
 		if data.HasOwners {
@@ -147,7 +147,7 @@ templ appAssetShowCredentials(data viewmodels.AppAssetShowViewData) {
 		<div class="flex items-baseline justify-between">
 			<h2 class="text-base font-semibold">Credentials</h2>
 			if data.HasCredentials {
-				<span class="text-xs text-muted-foreground">{ FormatInt(len(data.Credentials)) }{ pluralizeSuffix(len(data.Credentials), " credential", " credentials") }</span>
+				<span class="text-xs text-muted-foreground">{ FormatInt(len(data.Credentials)) }{ Pluralize(len(data.Credentials), " credential", " credentials") }</span>
 			}
 		</div>
 		if data.HasCredentials {
@@ -202,7 +202,7 @@ templ appAssetShowAuditEvents(data viewmodels.AppAssetShowViewData) {
 		<div class="flex items-baseline justify-between">
 			<h2 class="text-base font-semibold">Recent activity</h2>
 			if data.HasAuditEvents {
-				<span class="text-xs text-muted-foreground">{ FormatInt(len(data.AuditEvents)) }{ pluralizeSuffix(len(data.AuditEvents), " event", " events") }</span>
+				<span class="text-xs text-muted-foreground">{ FormatInt(len(data.AuditEvents)) }{ Pluralize(len(data.AuditEvents), " event", " events") }</span>
 			}
 		</div>
 		if data.HasAuditEvents {

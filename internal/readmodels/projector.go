@@ -312,7 +312,7 @@ func refreshConnectorSourceState(ctx context.Context, q *gen.Queries, cfg Refres
 }
 
 func refreshDiscoverySource(ctx context.Context, q *gen.Queries, sourceKind, sourceName string) error {
-	sourceKind = normalizeSourceKind(sourceKind)
+	sourceKind = configstore.NormalizeSourceKind(sourceKind)
 	sourceName = strings.TrimSpace(sourceName)
 	if sourceKind == "" || sourceName == "" {
 		return nil
@@ -437,7 +437,7 @@ func refreshAllSaaSAppRiskReadModels(ctx context.Context, q *gen.Queries) error 
 }
 
 func refreshSaaSAppRiskReadModelsBySource(ctx context.Context, q *gen.Queries, sourceKind, sourceName string) error {
-	sourceKind = normalizeSourceKind(sourceKind)
+	sourceKind = configstore.NormalizeSourceKind(sourceKind)
 	sourceName = strings.TrimSpace(sourceName)
 	if sourceKind == "" || sourceName == "" {
 		return nil
@@ -596,7 +596,7 @@ func refreshAllCredentialArtifactRiskReadModels(ctx context.Context, q *gen.Quer
 }
 
 func refreshCredentialArtifactRiskReadModelsBySource(ctx context.Context, q *gen.Queries, sourceKind, sourceName string) error {
-	sourceKind = normalizeSourceKind(sourceKind)
+	sourceKind = configstore.NormalizeSourceKind(sourceKind)
 	sourceName = strings.TrimSpace(sourceName)
 	if sourceKind == "" || sourceName == "" {
 		return nil
@@ -770,7 +770,7 @@ func timestamptzPtr(value pgtype.Timestamptz) *time.Time {
 }
 
 func refreshAppAssetSource(ctx context.Context, q *gen.Queries, sourceKind, sourceName string) error {
-	sourceKind = normalizeSourceKind(sourceKind)
+	sourceKind = configstore.NormalizeSourceKind(sourceKind)
 	sourceName = strings.TrimSpace(sourceName)
 	if sourceKind == "" || sourceName == "" {
 		return nil
@@ -783,7 +783,7 @@ func refreshAppAssetSource(ctx context.Context, q *gen.Queries, sourceKind, sour
 }
 
 func refreshNonHumanPrincipalSource(ctx context.Context, q *gen.Queries, sourceKind, sourceName string) error {
-	sourceKind = normalizeSourceKind(sourceKind)
+	sourceKind = configstore.NormalizeSourceKind(sourceKind)
 	sourceName = strings.TrimSpace(sourceName)
 	if sourceKind == "" || sourceName == "" {
 		return nil
@@ -1083,7 +1083,7 @@ func buildSourceState(row gen.ConnectorConfig, presence map[string]bool) (source
 			return sourceState{}, false, nil
 		}
 		return sourceState{
-			sourceKind:       normalizeSourceKind(kind),
+			sourceKind:       configstore.NormalizeSourceKind(kind),
 			sourceName:       sourceName,
 			enabled:          row.Enabled,
 			configured:       cfg.Validate() == nil,
@@ -1100,7 +1100,7 @@ func buildSourceState(row gen.ConnectorConfig, presence map[string]bool) (source
 			return sourceState{}, false, nil
 		}
 		return sourceState{
-			sourceKind:       normalizeSourceKind(kind),
+			sourceKind:       configstore.NormalizeSourceKind(kind),
 			sourceName:       sourceName,
 			enabled:          row.Enabled,
 			configured:       cfg.Validate() == nil,
@@ -1117,7 +1117,7 @@ func buildSourceState(row gen.ConnectorConfig, presence map[string]bool) (source
 			return sourceState{}, false, nil
 		}
 		return sourceState{
-			sourceKind:       normalizeSourceKind(kind),
+			sourceKind:       configstore.NormalizeSourceKind(kind),
 			sourceName:       sourceName,
 			enabled:          row.Enabled,
 			configured:       cfg.Validate() == nil,
@@ -1134,7 +1134,7 @@ func buildSourceState(row gen.ConnectorConfig, presence map[string]bool) (source
 			return sourceState{}, false, nil
 		}
 		return sourceState{
-			sourceKind: normalizeSourceKind(kind),
+			sourceKind: configstore.NormalizeSourceKind(kind),
 			sourceName: sourceName,
 			enabled:    row.Enabled,
 			configured: cfg.Validate() == nil,
@@ -1150,7 +1150,7 @@ func buildSourceState(row gen.ConnectorConfig, presence map[string]bool) (source
 			return sourceState{}, false, nil
 		}
 		return sourceState{
-			sourceKind: normalizeSourceKind(kind),
+			sourceKind: configstore.NormalizeSourceKind(kind),
 			sourceName: sourceName,
 			enabled:    row.Enabled,
 			configured: cfg.Validate() == nil,
@@ -1169,7 +1169,7 @@ func buildSourceState(row gen.ConnectorConfig, presence map[string]bool) (source
 			return sourceState{}, false, nil
 		}
 		return sourceState{
-			sourceKind: normalizeSourceKind(kind),
+			sourceKind: configstore.NormalizeSourceKind(kind),
 			sourceName: sourceName,
 			enabled:    row.Enabled,
 			configured: cfg.Validate() == nil,
@@ -1185,7 +1185,7 @@ func buildSourceState(row gen.ConnectorConfig, presence map[string]bool) (source
 			return sourceState{}, false, nil
 		}
 		return sourceState{
-			sourceKind: normalizeSourceKind(kind),
+			sourceKind: configstore.NormalizeSourceKind(kind),
 			sourceName: sourceName,
 			enabled:    row.Enabled,
 			configured: cfg.Validate() == nil,
@@ -1196,7 +1196,7 @@ func buildSourceState(row gen.ConnectorConfig, presence map[string]bool) (source
 }
 
 func sourceKey(kind, name string) string {
-	return normalizeSourceKind(kind) + "\x00" + strings.ToLower(strings.TrimSpace(name))
+	return configstore.NormalizeSourceKind(kind) + "\x00" + strings.ToLower(strings.TrimSpace(name))
 }
 
 func normalizeConfigKind(kind string) string {
@@ -1205,14 +1205,5 @@ func normalizeConfigKind(kind string) string {
 		return configstore.KindAWSIdentityCenter
 	default:
 		return strings.ToLower(strings.TrimSpace(kind))
-	}
-}
-
-func normalizeSourceKind(kind string) string {
-	switch normalizeConfigKind(kind) {
-	case configstore.KindAWSIdentityCenter:
-		return "aws"
-	default:
-		return normalizeConfigKind(kind)
 	}
 }

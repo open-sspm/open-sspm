@@ -41,62 +41,10 @@ templ SettingsConnectorHealthPanel(data viewmodels.ConnectorHealthViewData) {
 									<tr>
 										<td class="font-medium whitespace-normal">{ item.Name }</td>
 										<td><span class={ item.StatusClass }>{ item.StatusLabel }</span></td>
-										<td class="text-muted-foreground">
-											if len(item.Lanes) > 0 {
-												<div class="space-y-1">
-													for _, lane := range item.Lanes {
-														<div class="flex items-baseline gap-1.5 whitespace-nowrap">
-															<span class="text-xs text-muted-foreground/70">{ lane.Label }</span>
-															<span>{ lane.LastSuccess }</span>
-														</div>
-													}
-												</div>
-											} else {
-												{ item.LastSuccessLabel }
-											}
-										</td>
-										<td class="text-muted-foreground">
-											if len(item.Lanes) > 0 {
-												<div class="space-y-1">
-													for _, lane := range item.Lanes {
-														<div class="flex items-baseline gap-1.5 whitespace-nowrap">
-															<span class="text-xs text-muted-foreground/70">{ lane.Label }</span>
-															<span>{ lane.LastRun }</span>
-														</div>
-													}
-												</div>
-											} else {
-												{ item.LastRunLabel }
-											}
-										</td>
-										<td class="osspm-table-column-optional text-muted-foreground">
-											if len(item.Lanes) > 0 {
-												<div class="space-y-1">
-													for _, lane := range item.Lanes {
-														<div class="flex items-baseline gap-1.5 whitespace-nowrap">
-															<span class="text-xs text-muted-foreground/70">{ lane.Label }</span>
-															<span>{ lane.SuccessRate }</span>
-														</div>
-													}
-												</div>
-											} else {
-												{ item.SuccessRate7d }
-											}
-										</td>
-										<td class="osspm-table-column-optional text-muted-foreground">
-											if len(item.Lanes) > 0 {
-												<div class="space-y-1">
-													for _, lane := range item.Lanes {
-														<div class="flex items-baseline gap-1.5 whitespace-nowrap">
-															<span class="text-xs text-muted-foreground/70">{ lane.Label }</span>
-															<span>{ lane.AvgDuration }</span>
-														</div>
-													}
-												</div>
-											} else {
-												{ item.AvgDuration7d }
-											}
-										</td>
+										@connectorHealthLaneCell(item.Lanes, item.LastSuccessLabel, false, func(l viewmodels.ConnectorHealthItemLane) string { return l.LastSuccess })
+										@connectorHealthLaneCell(item.Lanes, item.LastRunLabel, false, func(l viewmodels.ConnectorHealthItemLane) string { return l.LastRun })
+										@connectorHealthLaneCell(item.Lanes, item.SuccessRate7d, true, func(l viewmodels.ConnectorHealthItemLane) string { return l.SuccessRate })
+										@connectorHealthLaneCell(item.Lanes, item.AvgDuration7d, true, func(l viewmodels.ConnectorHealthItemLane) string { return l.AvgDuration })
 										<td class="text-right">
 											@ConnectorHealthActions(data, item, idx, "desktop")
 										</td>
@@ -131,6 +79,23 @@ templ SettingsConnectorHealthPanel(data viewmodels.ConnectorHealthViewData) {
 			}
 		}
 	</div>
+}
+
+templ connectorHealthLaneCell(lanes []viewmodels.ConnectorHealthItemLane, fallback string, optional bool, valueFn func(viewmodels.ConnectorHealthItemLane) string) {
+	<td class={ templ.Classes("text-muted-foreground", templ.KV("osspm-table-column-optional", optional)) }>
+		if len(lanes) > 0 {
+			<div class="space-y-1">
+				for _, lane := range lanes {
+					<div class="flex items-baseline gap-1.5 whitespace-nowrap">
+						<span class="text-xs text-muted-foreground/70">{ lane.Label }</span>
+						<span>{ valueFn(lane) }</span>
+					</div>
+				}
+			</div>
+		} else {
+			{ fallback }
+		}
+	</td>
 }
 
 templ ConnectorHealthActions(data viewmodels.ConnectorHealthViewData, item viewmodels.ConnectorHealthItem, idx int, prefix string) {

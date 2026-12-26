@@ -11,6 +11,5 @@ type AWSUserListItem struct {
 
 type AWSUsersViewData struct {
 	SourceAccountInventoryPageData
-	Users    []AWSUserListItem
-	HasUsers bool
+	Users []AWSUserListItem
 }

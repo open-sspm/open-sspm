@@ -494,46 +494,14 @@ templ DiscoveryReplacementCandidateResults(data viewmodels.DiscoveryReplacementC
 	<div id="discovery-replacement-candidates" class="space-y-3">
 		if data.SelectedCandidate != nil {
 			<div class="rounded-lg border border-border/70 bg-muted/15 p-3">
-				<label class="flex cursor-pointer items-start gap-3">
-					<input class="mt-1" type="radio" name="replacement_saas_app_id" value={ FormatInt64(data.SelectedCandidate.ID) } checked/>
-					<div class="min-w-0">
-						<div class="font-medium" hx-disable>{ data.SelectedCandidate.DisplayName }</div>
-						<div class="text-xs text-muted-foreground" hx-disable>
-							if data.SelectedCandidate.Domain != "" {
-								<span>{ data.SelectedCandidate.Domain }</span>
-							}
-							if data.SelectedCandidate.VendorName != "" {
-								<span>{ " · " }{ data.SelectedCandidate.VendorName }</span>
-							}
-						</div>
-						<div class="mt-2 flex flex-wrap items-center gap-2">
-							<span class={ CredentialRiskBadgeClass(data.SelectedCandidate.RiskLevel) }>{ HumanizeCredentialRisk(data.SelectedCandidate.RiskLevel) }{ " risk" }</span>
-						</div>
-					</div>
-				</label>
+				@discoveryReplacementCandidateRadio(*data.SelectedCandidate, true, "")
 			</div>
 		}
 		if data.HasCandidates {
 			<div class="space-y-2">
 				for _, item := range data.Candidates {
 					if data.SelectedCandidate == nil || data.SelectedCandidate.ID != item.ID {
-						<label class="flex cursor-pointer items-start gap-3 rounded-lg border border-border/70 bg-card/80 p-3">
-							<input class="mt-1" type="radio" name="replacement_saas_app_id" value={ FormatInt64(item.ID) } checked?={ item.IsSelected }/>
-							<div class="min-w-0">
-								<div class="font-medium" hx-disable>{ item.DisplayName }</div>
-								<div class="text-xs text-muted-foreground" hx-disable>
-									if item.Domain != "" {
-										<span>{ item.Domain }</span>
-									}
-									if item.VendorName != "" {
-										<span>{ " · " }{ item.VendorName }</span>
-									}
-								</div>
-								<div class="mt-2 flex flex-wrap items-center gap-2">
-									<span class={ CredentialRiskBadgeClass(item.RiskLevel) }>{ HumanizeCredentialRisk(item.RiskLevel) }{ " risk" }</span>
-								</div>
-							</div>
-						</label>
+						@discoveryReplacementCandidateRadio(item, item.IsSelected, "rounded-lg border border-border/70 bg-card/80 p-3")
 					}
 				}
 			</div>
@@ -541,4 +509,24 @@ templ DiscoveryReplacementCandidateResults(data viewmodels.DiscoveryReplacementC
 			<p class="text-xs text-muted-foreground">{ data.EmptyStateMsg }</p>
 		}
 	</div>
+}
+
+templ discoveryReplacementCandidateRadio(item viewmodels.DiscoveryReplacementCandidateItem, checked bool, labelClass string) {
+	<label class={ templ.Classes("flex cursor-pointer items-start gap-3", labelClass) }>
+		<input class="mt-1" type="radio" name="replacement_saas_app_id" value={ FormatInt64(item.ID) } checked?={ checked }/>
+		<div class="min-w-0">
+			<div class="font-medium" hx-disable>{ item.DisplayName }</div>
+			<div class="text-xs text-muted-foreground" hx-disable>
+				if item.Domain != "" {
+					<span>{ item.Domain }</span>
+				}
+				if item.VendorName != "" {
+					<span>{ " · " }{ item.VendorName }</span>
+				}
+			</div>
+			<div class="mt-2 flex flex-wrap items-center gap-2">
+				<span class={ CredentialRiskBadgeClass(item.RiskLevel) }>{ HumanizeCredentialRisk(item.RiskLevel) }{ " risk" }</span>
+			</div>
+		</div>
+	</label>
 }

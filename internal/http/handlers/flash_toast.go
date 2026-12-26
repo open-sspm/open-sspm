@@ -14,10 +14,8 @@ import (
 const flashToastCookieName = "oss_toast"
 
 func setFlashToast(c *echo.Context, toast viewmodels.ToastViewData) {
-	toast.Category = normalizeToastCategory(toast.Category)
-	toast.Title = strings.TrimSpace(toast.Title)
-	toast.Description = strings.TrimSpace(toast.Description)
-	if toast.Title == "" && toast.Description == "" {
+	toast, ok := normalizeToast(toast)
+	if !ok {
 		return
 	}
 
@@ -64,14 +62,22 @@ func popFlashToast(c *echo.Context) *viewmodels.ToastViewData {
 		return nil
 	}
 
-	toast.Category = normalizeToastCategory(toast.Category)
-	toast.Title = strings.TrimSpace(toast.Title)
-	toast.Description = strings.TrimSpace(toast.Description)
-	if toast.Title == "" && toast.Description == "" {
+	toast, ok := normalizeToast(toast)
+	if !ok {
 		return nil
 	}
 
 	return &toast
+}
+
+func normalizeToast(toast viewmodels.ToastViewData) (viewmodels.ToastViewData, bool) {
+	toast.Category = normalizeToastCategory(toast.Category)
+	toast.Title = strings.TrimSpace(toast.Title)
+	toast.Description = strings.TrimSpace(toast.Description)
+	if toast.Title == "" && toast.Description == "" {
+		return viewmodels.ToastViewData{}, false
+	}
+	return toast, true
 }
 
 func normalizeToastCategory(category string) string {

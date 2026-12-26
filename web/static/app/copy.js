@@ -1,18 +1,6 @@
-const boundCopyButtons = new WeakSet();
+import { dispatchToastEvent } from "open-sspm-app/components/toast.js";
 
-const emitCopyToast = (category, title, description = "") => {
-  document.dispatchEvent(
-    new CustomEvent("osspm:toast", {
-      detail: {
-        config: {
-          category,
-          title,
-          description,
-        },
-      },
-    }),
-  );
-};
+const boundCopyButtons = new WeakSet();
 
 const copyText = async (text) => {
   if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
@@ -45,9 +33,13 @@ export const wireCopyButtons = (root = document) => {
       const label = copyLabel(element);
       try {
         await copyText(text);
-        emitCopyToast("success", "Copied to clipboard", label);
+        dispatchToastEvent({ category: "success", title: "Copied to clipboard", description: label });
       } catch (_) {
-        emitCopyToast("error", "Copy failed", "Clipboard is unavailable in this browser.");
+        dispatchToastEvent({
+          category: "error",
+          title: "Copy failed",
+          description: "Clipboard is unavailable in this browser.",
+        });
       }
     });
 

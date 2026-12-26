@@ -53,13 +53,12 @@ func parsePage(raw string) int {
 	return page
 }
 
-func normalizeSourceKind(raw string) string {
-	switch strings.ToLower(strings.TrimSpace(raw)) {
-	case "aws", configstore.KindAWSIdentityCenter:
-		return "aws"
-	default:
-		return strings.ToLower(strings.TrimSpace(raw))
+func normalizeAllowed(raw string, allowed ...string) string {
+	value := strings.ToLower(strings.TrimSpace(raw))
+	if slices.Contains(allowed, value) {
+		return value
 	}
+	return ""
 }
 
 func setIfNotEmpty(values url.Values, key, value string) {
@@ -122,12 +121,12 @@ func parseNonNegativeInt(raw string, maxValue int) int {
 }
 
 func hasSourceKind(kind string, sources []SourceSelection) bool {
-	kind = normalizeSourceKind(kind)
+	kind = configstore.NormalizeSourceKind(kind)
 	if kind == "" {
 		return false
 	}
 	for _, source := range sources {
-		if normalizeSourceKind(source.Kind) == kind {
+		if configstore.NormalizeSourceKind(source.Kind) == kind {
 			return true
 		}
 	}
@@ -141,14 +140,14 @@ func firstSourceKindByName(name string, sources []SourceSelection) string {
 	}
 	for _, source := range sources {
 		if strings.EqualFold(strings.TrimSpace(source.Name), name) {
-			return normalizeSourceKind(source.Kind)
+			return configstore.NormalizeSourceKind(source.Kind)
 		}
 	}
 	return ""
 }
 
 func canonicalSourceSelection(values url.Values, sources []SourceSelection) SourceSelection {
-	selectedKind := normalizeSourceKind(values.Get("source_kind"))
+	selectedKind := configstore.NormalizeSourceKind(values.Get("source_kind"))
 	if selectedKind != "" && hasSourceKind(selectedKind, sources) {
 		return SourceSelection{Kind: selectedKind}
 	}

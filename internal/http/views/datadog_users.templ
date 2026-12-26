@@ -30,12 +30,7 @@ templ DatadogUsersPage(data viewmodels.DatadogUsersViewData) {
 			}
 		}
 		if !data.Layout.DatadogConfigured || !data.Layout.DatadogEnabled {
-			@Alert("Accounts unavailable", true) {
-				<p>{ data.EmptyStateMsg }</p>
-				if data.Layout.IsAdmin {
-					<a class="underline" href="/settings/connectors">Check connectors</a>
-				}
-			}
+			@AccountsUnavailableAlert(data.EmptyStateMsg, data.Layout.IsAdmin)
 		} else {
 			@DatadogUsersPageFilters(data)
 			@DatadogUsersPageResults(data)
@@ -44,24 +39,7 @@ templ DatadogUsersPage(data viewmodels.DatadogUsersViewData) {
 }
 
 templ DatadogUsersPageFilters(data viewmodels.DatadogUsersViewData) {
-	<form
-		method="get"
-		action="/accounts/datadog"
-		data-enter-only-query="q"
-		hx-get="/accounts/datadog"
-		hx-trigger="change delay:150ms from:[data-table-query-trigger], submit"
-		hx-sync="this:replace"
-		hx-target="#datadog-users-results"
-		hx-push-url="true"
-		class="osspm-list-form"
-	>
-		<div class="osspm-list-toolbar">
-			<div class="min-w-0 flex-1">
-				@AskBar(StateAskBar(data.Query, "Find an account", "#datadog-users-results"))
-			</div>
-		</div>
-		<button class="sr-only" type="submit">Apply filters</button>
-	</form>
+	@ListFilterForm("/accounts/datadog", "datadog-users-results", StateAskBar(data.Query, "Find an account", "#datadog-users-results"))
 }
 
 templ DatadogUsersPageResults(data viewmodels.DatadogUsersViewData) {
@@ -110,7 +88,7 @@ templ DatadogUsersPageResults(data viewmodels.DatadogUsersViewData) {
 					</table>
 				}
 				if data.TotalPages > 1 {
-					@ListPagination("datadog-users-results", data.Page, data.TotalPages, BasicListPageHref(data.Query))
+					@ListPagination("datadog-users-results", data.Page, data.TotalPages, PageHref(data.Query))
 				}
 			</section>
 		}

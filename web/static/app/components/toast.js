@@ -32,7 +32,7 @@ const normalizeToastCategory = (category) => {
   return "info";
 };
 
-const dispatchToastEvent = ({ category, title, description }) => {
+export const dispatchToastEvent = ({ category, title, description = "" }) => {
   document.dispatchEvent(
     new CustomEvent("osspm:toast", {
       detail: {

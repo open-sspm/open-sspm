@@ -93,12 +93,6 @@ type NonHumanIdentitiesRelatedCredentialItem struct {
 	AppAssetHref    string
 }
 
-type NonHumanIdentitiesRiskSignal struct {
-	Severity string
-	Title    string
-	Evidence string
-}
-
 type NonHumanIdentityRelationshipItem struct {
 	AccountDisplayName       string
 	AccountExternalID        string
@@ -115,7 +109,7 @@ type NonHumanIdentityRelationshipItem struct {
 type NonHumanIdentitiesShowViewData struct {
 	Layout                    LayoutData
 	Principal                 NonHumanIdentitiesSummaryView
-	RiskSignals               []NonHumanIdentitiesRiskSignal
+	RiskSignals               []CredentialRiskFinding
 	HasRiskSignals            bool
 	Relationships             []NonHumanIdentityRelationshipItem
 	HasRelationships          bool

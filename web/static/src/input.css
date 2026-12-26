@@ -423,25 +423,8 @@ html {
 
 @layer components {
   .command-dialog {
-    @apply inset-y-0 opacity-0 transition-all transition-discrete;
-
-    &:is([open],:popover-open) {
-      @apply opacity-100;
-      &::backdrop { @apply opacity-100; }
-      > * { @apply scale-100; }
-      @starting-style {
-        @apply opacity-0;
-        &::backdrop { @apply opacity-0; }
-        > * { @apply scale-95; }
-      }
-    }
-    &::backdrop { @apply bg-black/50 opacity-0 transition-all transition-discrete; }
     > * {
       @apply bg-background fixed top-1/2 left-[50%] z-50 flex flex-col w-full max-w-[calc(100%_-_2rem)] -translate-x-1/2 -translate-y-1/2 overflow-hidden rounded-xl border shadow-2xl sm:max-w-[540px] max-h-[min(560px,calc(100dvh_-_2rem))] transition-all scale-95;
-      > button, > form[method='dialog'] { @apply absolute top-4 right-4; }
-      > button, > form[method='dialog'] > button {
-        @apply ring-offset-background focus:ring-ring rounded-xs opacity-70 transition-opacity hover:opacity-100 focus:ring-2 focus:ring-offset-2 focus:outline-hidden disabled:pointer-events-none [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4;
-      }
     }
     .command {
       @apply flex flex-col min-h-0;
@@ -658,7 +641,8 @@ html {
    --------------------------------------------------------------------------- */
 
 @layer components {
-  .dialog {
+  .dialog,
+  .command-dialog {
     @apply inset-y-0 opacity-0 transition-all transition-discrete;
 
     &:is([open],:popover-open) {
@@ -672,6 +656,9 @@ html {
       }
     }
     &::backdrop { @apply bg-black/50 opacity-0 transition-all transition-discrete; }
+  }
+
+  .dialog {
     > * {
       @apply bg-background fixed top-[50%] left-[50%] z-50 flex flex-col w-full max-w-[calc(100%_-_2rem)] -translate-x-1/2 -translate-y-1/2 gap-4 overflow-hidden rounded-lg border p-6 shadow-lg sm:max-w-lg transition-all scale-95;
       max-height: min(calc(100dvh - 2rem), calc(100% - 2rem));
@@ -829,16 +816,9 @@ html {
 @layer components {
   :is(.form, .field) select,
   select.select {
-    @apply appearance-none border-input focus-visible:border-ring focus-visible:ring-ring/50 aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive dark:bg-input/30 dark:hover:bg-input/50 flex w-fit items-center justify-between gap-2 rounded-md border bg-transparent pl-3 pr-9 py-2 text-sm whitespace-nowrap shadow-xs transition-[color,box-shadow] outline-hidden focus-visible:ring-[3px] disabled:cursor-not-allowed disabled:opacity-50 h-9;
+    @apply appearance-none border-input focus-visible:border-ring focus-visible:ring-ring/50 aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive dark:bg-input/30 dark:hover:bg-input/50 flex w-full min-w-0 max-w-full items-center justify-between gap-2 rounded-md border bg-transparent pl-3 pr-9 py-2 text-sm whitespace-nowrap shadow-xs transition-[color,box-shadow] outline-hidden focus-visible:ring-[3px] disabled:cursor-not-allowed disabled:opacity-50 h-9;
     @apply bg-[image:var(--chevron-down-icon-50)] bg-no-repeat bg-position-[center_right_0.75rem] bg-size-[1rem];
     option, optgroup { @apply bg-popover text-popover-foreground; }
-  }
-  /* App-specific: full-width selects in forms */
-  :is(.form, .field) select,
-  select.select {
-    width: 100%;
-    min-width: 0;
-    max-width: 100%;
   }
 }
 
@@ -1101,10 +1081,6 @@ html {
     @apply space-y-3;
   }
 
-  .osspm-list-form-tight {
-    @apply space-y-3;
-  }
-
   .osspm-list-toolbar {
     @apply grid items-start gap-3;
     grid-template-columns: minmax(0, 1fr);
@@ -1112,10 +1088,6 @@ html {
 
   .osspm-list-pagination {
     @apply flex flex-wrap items-center gap-3 border-t py-3;
-  }
-
-  .osspm-list-pagination-split {
-    @apply flex flex-col items-center gap-3 border-t border-border/60 pt-4 sm:flex-row sm:justify-between;
   }
 
   /* ---------------------------------------------------------------------------
@@ -1877,6 +1849,7 @@ html {
 
   .osspm-filter-panel-popover {
     @apply absolute right-0 top-full z-20 mt-2 w-72 max-w-[calc(100vw-2rem)] rounded-lg border border-border bg-popover p-4 shadow-lg sm:left-0 sm:right-auto;
+    animation: filter-popover-in 150ms ease-out;
   }
 
   .table {
@@ -2112,14 +2085,6 @@ html {
 
   /* Filter Popover ------------------------------------------------------- */
 
-  .filter-popover {
-    animation: filter-popover-in 150ms ease-out;
-  }
-
-  .osspm-filter-panel-popover {
-    animation: filter-popover-in 150ms ease-out;
-  }
-
   @keyframes filter-popover-in {
     from {
       opacity: 0;
@@ -2132,7 +2097,6 @@ html {
   }
 
   @media (prefers-reduced-motion: reduce) {
-    .filter-popover,
     .osspm-filter-panel-popover {
       animation: none !important;
     }

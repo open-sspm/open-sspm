@@ -111,13 +111,13 @@ func AskBarChipClass(tone string) string {
 // detection simple.
 func AskBarConfigJSON(cfg AskBarConfig) string {
 	payload := map[string]any{
-		"fieldParam":      ensureMapString(cfg.FieldParam),
-		"keyLabel":        ensureMapString(cfg.KeyLabel),
-		"fieldLabel":      ensureMapString(cfg.FieldLabel),
-		"keywordTokens":   ensureKeywords(cfg.KeywordTokens),
-		"fieldAliases":    ensureMapString(cfg.FieldAliases),
+		"fieldParam":      ensureMap(cfg.FieldParam),
+		"keyLabel":        ensureMap(cfg.KeyLabel),
+		"fieldLabel":      ensureMap(cfg.FieldLabel),
+		"keywordTokens":   ensureMap(cfg.KeywordTokens),
+		"fieldAliases":    ensureMap(cfg.FieldAliases),
 		"singletonFields": ensureSlice(cfg.SingletonFields),
-		"staticHidden":    ensureHiddenSlice(cfg.StaticHidden),
+		"staticHidden":    ensureSlice(cfg.StaticHidden),
 		"suggestEndpoint": askBarSuggestEndpoint(cfg.SuggestionScope),
 	}
 	b, err := json.Marshal(payload)
@@ -156,13 +156,6 @@ func AskBarHiddenInputs(cfg AskBarConfig) []AskBarHidden {
 
 func AskBarHasStructuredFilters(cfg AskBarConfig) bool {
 	return len(cfg.KeywordTokens) > 0 || len(cfg.FieldAliases) > 0
-}
-
-func AskBarSelectedValue(selected bool) string {
-	if selected {
-		return "true"
-	}
-	return "false"
 }
 
 func AskBarDOMKey(cfg AskBarConfig) string {
@@ -214,30 +207,16 @@ func askBarSuggestEndpoint(scope string) string {
 	return "/askbar/suggestions?scope=" + url.QueryEscape(scope)
 }
 
-func ensureMapString(m map[string]string) map[string]string {
+func ensureMap[K comparable, V any](m map[K]V) map[K]V {
 	if m == nil {
-		return map[string]string{}
+		return map[K]V{}
 	}
 	return m
 }
 
-func ensureKeywords(m map[string]AskBarKeyword) map[string]AskBarKeyword {
-	if m == nil {
-		return map[string]AskBarKeyword{}
-	}
-	return m
-}
-
-func ensureSlice(s []string) []string {
+func ensureSlice[T any](s []T) []T {
 	if s == nil {
-		return []string{}
-	}
-	return s
-}
-
-func ensureHiddenSlice(s []AskBarHidden) []AskBarHidden {
-	if s == nil {
-		return []AskBarHidden{}
+		return []T{}
 	}
 	return s
 }

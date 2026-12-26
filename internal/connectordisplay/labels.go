@@ -28,7 +28,7 @@ func KindLabel(kind string) string {
 	case "pagerduty":
 		return "PagerDuty"
 	default:
-		return fallbackHumanized(kind)
+		return FallbackHumanized(kind)
 	}
 }
 
@@ -63,7 +63,8 @@ func normalized(value string) string {
 	return strings.ToLower(strings.TrimSpace(value))
 }
 
-func fallbackHumanized(value string) string {
+// FallbackHumanized turns a delimited identifier into title-cased words, or "—" when empty.
+func FallbackHumanized(value string) string {
 	value = strings.TrimSpace(value)
 	if value == "" {
 		return "—"

@@ -50,7 +50,7 @@ func (h *Handlers) renderSourceAccountsNeedingAnchor(c *echo.Context, opts sourc
 		return h.renderListWithHX(c, data.ResultsID, views.SourceAccountsNeedingAnchorResults(data), views.SourceAccountsNeedingAnchorPage(data))
 	}
 	if !configured || !enabled || configuredSourceName == "" {
-		msg := opts.unavailableMessage(configured, enabled)
+		msg := resolveSourceUnavailableMessage(opts.ConnectorName, opts.UnavailableMessageFn, configured, enabled)
 		if st := stateView.Raw(opts.ConnectorKind); st != nil && st.ConfigError != "" {
 			msg = "Can’t read the saved configuration for " + opts.ConnectorName + "."
 		}
@@ -104,13 +104,6 @@ func (h *Handlers) renderSourceAccountsNeedingAnchorError(c *echo.Context, err e
 	}
 
 	return h.RenderError(c, err)
-}
-
-func (opts sourceAccountsNeedingAnchorOptions) unavailableMessage(configured, enabled bool) string {
-	if opts.UnavailableMessageFn != nil {
-		return opts.UnavailableMessageFn(configured, enabled)
-	}
-	return connectorUnavailableMessage(opts.ConnectorName, configured, enabled)
 }
 
 func (opts sourceAccountsNeedingAnchorOptions) resolveSourceName(c *echo.Context, configuredSourceName string) (string, error) {

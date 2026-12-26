@@ -48,7 +48,6 @@ func (h *Handlers) HandleGoogleWorkspaceUsers(c *echo.Context) error {
 	data := viewmodels.GoogleWorkspaceUsersViewData{
 		SourceAccountInventoryPageData: inventory.PageData,
 		Users:                          items,
-		HasUsers:                       inventory.PageData.HasAccounts,
 	}
 
 	return h.renderListWithHX(c, "google-workspace-users-results", views.GoogleWorkspaceUsersPageResults(data), views.GoogleWorkspaceUsersPage(data))

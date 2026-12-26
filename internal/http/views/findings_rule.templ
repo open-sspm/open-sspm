@@ -23,13 +23,7 @@ templ FindingsRuleShell(data viewmodels.FindingsRuleViewData) {
 			<a href={ data.Ruleset.Href } class="inline-block text-sm text-muted-foreground hover:underline">← { data.Ruleset.Name }</a>
 			<div class="flex flex-wrap items-baseline gap-3">
 				<h1 class="min-w-0 flex-1 basis-72 text-2xl font-semibold leading-tight tracking-tight">
-					if data.RuleTitle!="" && data.RuleTitle!=data.RuleKey {
-						{ data.RuleTitle }
-					} else if data.RuleSummary!="" && data.RuleSummary!=data.RuleKey {
-						{ data.RuleSummary }
-					} else {
-						{ data.RuleKey }
-					}
+					{ findingsRuleDisplayTitle(data.RuleTitle, data.RuleSummary, data.RuleKey) }
 				</h1>
 				<span class={ "text-lg font-semibold",RuleStatusTextClass(data.CurrentStatus) }>{ HumanizeRuleStatus(data.CurrentStatus) }</span>
 			</div>
@@ -37,11 +31,7 @@ templ FindingsRuleShell(data viewmodels.FindingsRuleViewData) {
 				<p class="text-sm">{ data.RuleSummary }</p>
 			}
 			<div class="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm text-muted-foreground">
-				if (data.RuleTitle!="" && data.RuleTitle!=data.RuleKey) || (data.RuleSummary!="" && data.RuleSummary!=data.RuleKey) {
-					@externalIdentifier(data.RuleKey, "Copy rule ID")
-				} else {
-					@CopyTextButton(data.RuleKey, "Copy rule ID")
-				}
+				@findingsRuleIdentifier(data.RuleTitle, data.RuleSummary, data.RuleKey)
 				<span>{ humanizeToken(data.RuleSeverity) } severity</span>
 				<span class={ RuleMonitoringTextClass(data.MonitoringStatus) }>{ humanizeToken(data.MonitoringStatus) }</span>
 				if data.SourceName != "" {

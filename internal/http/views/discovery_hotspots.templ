@@ -37,7 +37,7 @@ templ DiscoveryHotspotsPageResults(data viewmodels.DiscoveryHotspotsViewData) {
 	<div id="discovery-hotspots-results" class="space-y-4" data-table-results aria-busy="false">
 		@inventoryCoverage(data.Layout)
 		<form method="get" action="/discovery/hotspots" hx-get="/discovery/hotspots" hx-trigger="change, submit" hx-sync="this:replace" hx-target="#discovery-hotspots-results" hx-swap="outerHTML" hx-push-url="true" class="flex flex-wrap items-center justify-between gap-3">
-			@resultCount(FormatInt(len(data.Items)) + pluralizeSuffix(len(data.Items), " hotspot", " hotspots"))
+			@resultCount(FormatInt(len(data.Items)) + Pluralize(len(data.Items), " hotspot", " hotspots"))
 			<label class="flex min-w-0 items-center gap-2 text-sm text-muted-foreground">
 				Source
 				<select class="select min-w-0" name="source_kind">
