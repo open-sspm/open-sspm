@@ -197,9 +197,11 @@ SELECT
     WHEN i.kind IN ('service', 'bot') THEN 'not_applicable'
     WHEN ai.identity_id IS NOT NULL THEN 'anchored'
     ELSE 'missing_anchor'
-  END AS anchor_state
+  END AS anchor_state,
+  r.target_identity_id AS redirect_target_id
 FROM identities i
 LEFT JOIN authoritative_identities ai ON ai.identity_id = i.id
+LEFT JOIN identity_merge_redirects r ON r.source_identity_id = i.id
 WHERE i.id = $1
 `
 
@@ -210,16 +212,17 @@ type GetIdentitySummaryByIDParams struct {
 }
 
 type GetIdentitySummaryByIDRow struct {
-	ID              int64              `json:"id"`
-	Kind            string             `json:"kind"`
-	DisplayName     string             `json:"display_name"`
-	PrimaryEmail    string             `json:"primary_email"`
-	CreatedAt       pgtype.Timestamptz `json:"created_at"`
-	UpdatedAt       pgtype.Timestamptz `json:"updated_at"`
-	ResolutionState string             `json:"resolution_state"`
-	IdentityKind    string             `json:"identity_kind"`
-	PrimaryEmailID  pgtype.Int8        `json:"primary_email_id"`
-	AnchorState     string             `json:"anchor_state"`
+	ID               int64              `json:"id"`
+	Kind             string             `json:"kind"`
+	DisplayName      string             `json:"display_name"`
+	PrimaryEmail     string             `json:"primary_email"`
+	CreatedAt        pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt        pgtype.Timestamptz `json:"updated_at"`
+	ResolutionState  string             `json:"resolution_state"`
+	IdentityKind     string             `json:"identity_kind"`
+	PrimaryEmailID   pgtype.Int8        `json:"primary_email_id"`
+	AnchorState      string             `json:"anchor_state"`
+	RedirectTargetID pgtype.Int8        `json:"redirect_target_id"`
 }
 
 func (q *Queries) GetIdentitySummaryByID(ctx context.Context, arg GetIdentitySummaryByIDParams) (GetIdentitySummaryByIDRow, error) {
@@ -236,6 +239,7 @@ func (q *Queries) GetIdentitySummaryByID(ctx context.Context, arg GetIdentitySum
 		&i.IdentityKind,
 		&i.PrimaryEmailID,
 		&i.AnchorState,
+		&i.RedirectTargetID,
 	)
 	return i, err
 }

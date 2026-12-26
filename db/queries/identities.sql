@@ -437,9 +437,11 @@ SELECT
     WHEN i.kind IN ('service', 'bot') THEN 'not_applicable'
     WHEN ai.identity_id IS NOT NULL THEN 'anchored'
     ELSE 'missing_anchor'
-  END AS anchor_state
+  END AS anchor_state,
+  r.target_identity_id AS redirect_target_id
 FROM identities i
 LEFT JOIN authoritative_identities ai ON ai.identity_id = i.id
+LEFT JOIN identity_merge_redirects r ON r.source_identity_id = i.id
 WHERE i.id = $1;
 
 -- name: SummarizeIdentitiesForDashboard :one

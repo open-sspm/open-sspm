@@ -295,7 +295,7 @@ func TestHandleIdentityShowRedirectsNonHumanAndMergedIdentities(t *testing.T) {
 		serviceIdentityID := insertCommandSearchIdentity(t, ctx, pool, "service", "service.principal@example.com", "Azure Service Principal")
 		botIdentityID := insertCommandSearchIdentity(t, ctx, pool, "bot", "bot@example.com", "Automation Bot")
 		unknownIdentityID := insertCommandSearchIdentity(t, ctx, pool, "unknown", "mystery@example.com", "Mystery Identity")
-		sourceIdentityID := insertCommandSearchIdentity(t, ctx, pool, "human", "old@example.com", "Old Identity")
+		sourceIdentityID := insertCommandSearchIdentity(t, ctx, pool, "bot", "old@example.com", "Old Bot")
 		targetIdentityID := insertCommandSearchIdentity(t, ctx, pool, "human", "new@example.com", "New Identity")
 		mergeEvent, err := q.CreateIdentityMergeEvent(ctx, gen.CreateIdentityMergeEventParams{
 			SourceIdentityID: sourceIdentityID,
@@ -317,13 +317,16 @@ func TestHandleIdentityShowRedirectsNonHumanAndMergedIdentities(t *testing.T) {
 		tests := []struct {
 			name         string
 			id           int64
+			hxTarget     string
 			wantStatus   int
 			wantLocation string
 		}{
 			{name: "service redirects", id: serviceIdentityID, wantStatus: http.StatusSeeOther, wantLocation: "/non-human-identities/identity-" + strconv.FormatInt(serviceIdentityID, 10)},
 			{name: "bot redirects", id: botIdentityID, wantStatus: http.StatusSeeOther, wantLocation: "/non-human-identities/identity-" + strconv.FormatInt(botIdentityID, 10)},
 			{name: "unknown does not redirect", id: unknownIdentityID, wantStatus: http.StatusOK},
-			{name: "merged identity redirects to target", id: sourceIdentityID, wantStatus: http.StatusSeeOther, wantLocation: "/identities/" + strconv.FormatInt(targetIdentityID, 10)},
+			{name: "merge takes precedence over bot redirect", id: sourceIdentityID, wantStatus: http.StatusSeeOther, wantLocation: "/identities/" + strconv.FormatInt(targetIdentityID, 10)},
+			{name: "merged fragment redirects to target", id: sourceIdentityID, hxTarget: "identity-entitlements-section", wantStatus: http.StatusSeeOther, wantLocation: "/identities/" + strconv.FormatInt(targetIdentityID, 10)},
+			{name: "missing identity", id: targetIdentityID + 1, wantStatus: http.StatusNotFound},
 		}
 		for _, tt := range tests {
 			t.Run(tt.name, func(t *testing.T) {
@@ -331,6 +334,10 @@ func TestHandleIdentityShowRedirectsNonHumanAndMergedIdentities(t *testing.T) {
 				c, rec := newTestContext(http.MethodGet, target)
 				(*c).SetPath("/identities/:id")
 				(*c).SetPathValues(echo.PathValues{{Name: "id", Value: strconv.FormatInt(tt.id, 10)}})
+				if tt.hxTarget != "" {
+					c.Request().Header.Set("HX-Request", "true")
+					c.Request().Header.Set("HX-Target", tt.hxTarget)
+				}
 
 				if err := h.HandleIdentityShow(c); err != nil {
 					t.Fatalf("HandleIdentityShow(%s): %v", target, err)
