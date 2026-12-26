@@ -14,7 +14,6 @@ func TestGenericAccountQueriesFilterEntityCategory(t *testing.T) {
 	t.Parallel()
 
 	withEntityCategoryTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, q *Queries) {
-
 		runID := insertSyncRun(t, ctx, pool, "seed", "seed")
 
 		datadogLinkedID := insertAccount(t, ctx, pool, runID, accountSeed{SourceKind: "datadog", SourceName: "datadoghq.com", ExternalID: "dd-user-1", Email: "dd.user1@example.com", DisplayName: "Datadog User 1", Status: "active", AccountKind: "human", EntityCategory: "user", RawJSON: `{"status":"active"}`})
@@ -106,7 +105,6 @@ func TestGoogleWorkspaceQueriesUseEntityCategoryColumn(t *testing.T) {
 	t.Parallel()
 
 	withEntityCategoryTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, q *Queries) {
-
 		runID := insertSyncRun(t, ctx, pool, "seed", "seed")
 		insertAccount(t, ctx, pool, runID, accountSeed{SourceKind: "google_workspace", SourceName: "C0123", ExternalID: "gw-user-1", Email: "user@example.com", DisplayName: "Workspace User", Status: "active", AccountKind: "human", EntityCategory: "user", RawJSON: `{"entity_category":"group","status":"active"}`})
 		insertAccount(t, ctx, pool, runID, accountSeed{SourceKind: "google_workspace", SourceName: "C0123", ExternalID: "gw-group-1", Email: "team@example.com", DisplayName: "Workspace Group", Status: "active", AccountKind: "unknown", EntityCategory: "group", RawJSON: `{"entity_category":"user","status":"active"}`})
@@ -131,7 +129,6 @@ func TestSourceAccountInventoryQueriesProjectEntitlementCounts(t *testing.T) {
 	t.Parallel()
 
 	withEntityCategoryTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, q *Queries) {
-
 		runID := insertSyncRun(t, ctx, pool, "seed", "seed")
 		userID := insertAccount(t, ctx, pool, runID, accountSeed{SourceKind: "entra", SourceName: "tenant-1", ExternalID: "entra-user-1", Email: "entra.user@example.com", DisplayName: "Entra User", Status: "active", AccountKind: "human", EntityCategory: "user", RawJSON: `{"status":"active"}`})
 		insertEntitlement(t, ctx, pool, runID, userID, "entra_directory_role", "Directory Role A", "member")

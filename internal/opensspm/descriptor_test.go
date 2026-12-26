@@ -11,7 +11,7 @@ import (
 	"github.com/open-sspm/open-sspm/internal/opensspm/specassets"
 )
 
-func TestDescriptorV2_Loads(t *testing.T) {
+func TestGeneratedDescriptor_HasRulesets(t *testing.T) {
 	t.Parallel()
 
 	desc := specv2.GeneratedDescriptor

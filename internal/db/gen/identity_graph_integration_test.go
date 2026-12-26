@@ -13,7 +13,6 @@ func TestIdentityGraphCoreMappingInvariants(t *testing.T) {
 	t.Parallel()
 
 	withEntityCategoryTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, q *Queries) {
-
 		runID := insertSyncRun(t, ctx, pool, "seed", "identity-graph")
 		identityA := insertIdentity(t, ctx, pool, "human", "owner@example.com", "Owner Example")
 		identityB := insertIdentity(t, ctx, pool, "human", "other@example.com", "Other Example")

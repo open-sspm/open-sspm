@@ -537,10 +537,7 @@ func (s *resolverStub) UpsertIdentityAnchorsBulk(ctx context.Context, p gen.Upse
 }
 
 func (s *resolverStub) ListIdentityAccountAttributesLightByConfiguredSources(ctx context.Context, p gen.ListIdentityAccountAttributesLightByConfiguredSourcesParams) ([]gen.ListIdentityAccountAttributesLightByConfiguredSourcesRow, error) {
-	full, err := s.ListIdentityAccountAttributesByConfiguredSources(ctx, gen.ListIdentityAccountAttributesByConfiguredSourcesParams{
-		ConfiguredSourceKinds: p.ConfiguredSourceKinds,
-		ConfiguredSourceNames: p.ConfiguredSourceNames,
-	})
+	full, err := s.ListIdentityAccountAttributesByConfiguredSources(ctx, gen.ListIdentityAccountAttributesByConfiguredSourcesParams(p))
 	if err != nil {
 		return nil, err
 	}
@@ -791,7 +788,7 @@ func TestResolverResolveManualLinkIsNotOverridden(t *testing.T) {
 	stub.putLink(gen.IdentityAccount{ID: 9, IdentityID: 7, AccountID: account.ID, LinkReason: "manual", Confidence: 1})
 
 	anchors := extractAccountAnchors(account.SourceKind, account.SourceName, account.ExternalID, account.AccountKind, account.EntityCategory, account.RawJson)
-	identityID, reason, created, _, err := resolverForStub(stub).resolveIdentityIDForAccountWithAnchors(context.Background(), account, anchors, false)
+	identityID, reason, created, _, err := resolverForStub(stub).resolveIdentityIDForAccountWithAnchors(context.Background(), account, anchors)
 	if err != nil || identityID != 7 || reason != "manual" || created {
 		t.Fatalf("resolveIdentityIDForAccountWithAnchors() = (%d, %q, %v, %v), want (7, manual, false, nil)", identityID, reason, created, err)
 	}

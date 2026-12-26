@@ -177,6 +177,8 @@ templ identityCardMobile(item viewmodels.IdentityListItem) {
 	</a>
 }
 
+// Row severity is signalled by the RowState badge only. A full-row accent
+// was too loud on dense tables and competed with the badge.
 templ identityRowDesktop(item viewmodels.IdentityListItem) {
 	<tr data-row-href={ fmt.Sprintf("/identities/%d", item.ID) } class="cursor-pointer hover:bg-muted/50">
 		<td>

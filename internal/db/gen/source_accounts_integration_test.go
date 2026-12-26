@@ -12,7 +12,6 @@ func TestUpsertSourceAccountsBulkBySourceCoalescesEmail(t *testing.T) {
 	t.Parallel()
 
 	withEntityCategoryTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, q *Queries) {
-
 		const (
 			sourceKind = "github"
 			sourceName = "acme"

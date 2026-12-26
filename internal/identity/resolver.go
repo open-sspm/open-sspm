@@ -202,7 +202,7 @@ func (r Resolver) Resolve(ctx context.Context) (Stats, error) {
 				var batchStats Stats
 				err := r.withShortTransaction(ctx, func(txResolver Resolver) error {
 					for _, account := range batch {
-						accountStats, err := txResolver.resolveMissingIdentityLinkForAccount(ctx, account, authoritativeSources, anchorsByAccount[account.ID], true)
+						accountStats, err := txResolver.resolveMissingIdentityLinkForAccount(ctx, account, authoritativeSources, anchorsByAccount[account.ID])
 						if err != nil {
 							return err
 						}
@@ -244,9 +244,9 @@ func (r Resolver) Resolve(ctx context.Context) (Stats, error) {
 	return out, nil
 }
 
-func (r Resolver) resolveMissingIdentityLinkForAccount(ctx context.Context, account gen.Account, authoritativeSources map[string]struct{}, preExtractedAnchors []accountAnchor, anchorsPersisted bool) (Stats, error) {
+func (r Resolver) resolveMissingIdentityLinkForAccount(ctx context.Context, account gen.Account, authoritativeSources map[string]struct{}, preExtractedAnchors []accountAnchor) (Stats, error) {
 	var out Stats
-	identityID, reason, createdIdentity, anchors, err := r.resolveIdentityIDForAccountWithAnchors(ctx, account, preExtractedAnchors, anchorsPersisted)
+	identityID, reason, createdIdentity, anchors, err := r.resolveIdentityIDForAccountWithAnchors(ctx, account, preExtractedAnchors)
 	if err != nil {
 		return out, err
 	}
@@ -521,7 +521,7 @@ func (r Resolver) mergeEmptyProvisionalIdentity(ctx context.Context, sourceIdent
 	return true, nil
 }
 
-func (r Resolver) resolveIdentityIDForAccountWithAnchors(ctx context.Context, account gen.Account, preExtractedAnchors []accountAnchor, anchorsPersisted bool) (identityID int64, reason string, createdIdentity bool, anchors []accountAnchor, err error) {
+func (r Resolver) resolveIdentityIDForAccountWithAnchors(ctx context.Context, account gen.Account, preExtractedAnchors []accountAnchor) (identityID int64, reason string, createdIdentity bool, anchors []accountAnchor, err error) {
 	existing, err := r.Q.GetIdentityAccountLinkByAccountID(ctx, account.ID)
 	if err == nil {
 		if strings.EqualFold(strings.TrimSpace(existing.LinkReason), "manual") {
@@ -535,14 +535,7 @@ func (r Resolver) resolveIdentityIDForAccountWithAnchors(ctx context.Context, ac
 
 	email := normalizeEmail(account.Email)
 	accountKind := registry.NormalizeAccountKind(account.AccountKind)
-	if anchorsPersisted {
-		anchors = preExtractedAnchors
-	} else {
-		anchors, err = r.persistAccountAnchorsFromExtracted(ctx, account, preExtractedAnchors)
-		if err != nil {
-			return 0, "", false, nil, err
-		}
-	}
+	anchors = preExtractedAnchors
 	if len(anchors) > 0 {
 		anchorMatches, err := r.Q.ListIdentityAnchorMatchesForAccount(ctx, account.ID)
 		if err != nil {
