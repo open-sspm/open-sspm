@@ -298,17 +298,17 @@ func oktaGroupDetailsFromEntitlementRaw(raw []byte) (string, string) {
 // identity label or the entire backlink is unavailable.
 func (h *Handlers) identityBacklinkForAccount(ctx context.Context, accountID int64) (string, string) {
 	backlink, err := h.Q.GetIdentityBacklinkForAccount(ctx, accountID)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return "", ""
-	}
 	if err != nil {
+		if ctx.Err() != nil || errors.Is(err, pgx.ErrNoRows) {
+			return "", ""
+		}
 		slog.Warn("identity backlink lookup failed", "account_id", accountID, "err", err)
 		// Try the link alone in case only the identity label is unavailable.
 		link, err := h.Q.GetIdentityAccountLinkByAccountID(ctx, accountID)
 		if err == nil {
 			return "/identities/" + strconv.FormatInt(link.IdentityID, 10), ""
 		}
-		if !errors.Is(err, pgx.ErrNoRows) {
+		if ctx.Err() == nil && !errors.Is(err, pgx.ErrNoRows) {
 			slog.Warn("identity backlink fallback failed", "account_id", accountID, "err", err)
 		}
 		return "", ""
