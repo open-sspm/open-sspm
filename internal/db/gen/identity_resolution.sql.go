@@ -1342,67 +1342,80 @@ func (q *Queries) UpsertIdentityAnchorsBulk(ctx context.Context, arg UpsertIdent
 }
 
 const upsertIdentityEmail = `-- name: UpsertIdentityEmail :one
-INSERT INTO identity_emails (
-  identity_id,
-  email,
-  normalized_email,
-  email_kind,
-  verification_state,
-  lifecycle_state,
-  is_primary,
-  source_kind,
-  source_name,
-  source_account_id,
-  last_seen_at,
-  updated_at
+WITH written AS (
+  INSERT INTO identity_emails (
+    identity_id,
+    email,
+    normalized_email,
+    email_kind,
+    verification_state,
+    lifecycle_state,
+    is_primary,
+    source_kind,
+    source_name,
+    source_account_id,
+    last_seen_at,
+    updated_at
+  )
+  VALUES (
+    $1::bigint,
+    $2::text,
+    lower(trim($3::text)),
+    COALESCE(NULLIF(trim($4::text), ''), 'alias'),
+    COALESCE(NULLIF(trim($5::text), ''), 'observed'),
+    COALESCE(NULLIF(trim($6::text), ''), 'active'),
+    $7::boolean,
+    NULLIF(trim($8::text), ''),
+    NULLIF(trim($9::text), ''),
+    $10::bigint,
+    now(),
+    now()
+  )
+  ON CONFLICT (identity_id, normalized_email)
+  WHERE lifecycle_state = 'active'
+  DO UPDATE SET
+    email = EXCLUDED.email,
+    email_kind = CASE
+      WHEN identity_emails.email_kind = 'primary' THEN identity_emails.email_kind
+      WHEN EXCLUDED.email_kind = 'primary' THEN EXCLUDED.email_kind
+      WHEN identity_emails.email_kind = 'login' AND EXCLUDED.email_kind = 'alias' THEN identity_emails.email_kind
+      ELSE EXCLUDED.email_kind
+    END,
+    verification_state = CASE
+      WHEN CASE identity_emails.verification_state
+        WHEN 'verified_authoritative' THEN 0
+        WHEN 'verified_source' THEN 1
+        WHEN 'manual' THEN 2
+        WHEN 'observed' THEN 3
+        ELSE 5
+      END <= CASE EXCLUDED.verification_state
+        WHEN 'verified_authoritative' THEN 0
+        WHEN 'verified_source' THEN 1
+        WHEN 'manual' THEN 2
+        WHEN 'observed' THEN 3
+        ELSE 5
+      END THEN identity_emails.verification_state
+      ELSE EXCLUDED.verification_state
+    END,
+    is_primary = identity_emails.is_primary OR EXCLUDED.is_primary,
+    source_kind = COALESCE(EXCLUDED.source_kind, identity_emails.source_kind),
+    source_name = COALESCE(EXCLUDED.source_name, identity_emails.source_name),
+    source_account_id = COALESCE(EXCLUDED.source_account_id, identity_emails.source_account_id),
+    last_seen_at = EXCLUDED.last_seen_at,
+    updated_at = EXCLUDED.updated_at
+  RETURNING id, email, email_kind, verification_state, is_primary,
+            source_kind, source_name, source_account_id
 )
-VALUES (
-  $1::bigint,
-  $2::text,
-  lower(trim($3::text)),
-  COALESCE(NULLIF(trim($4::text), ''), 'alias'),
-  COALESCE(NULLIF(trim($5::text), ''), 'observed'),
-  COALESCE(NULLIF(trim($6::text), ''), 'active'),
-  $7::boolean,
-  NULLIF(trim($8::text), ''),
-  NULLIF(trim($9::text), ''),
-  $10::bigint,
-  now(),
-  now()
-)
-ON CONFLICT (identity_id, normalized_email)
-WHERE lifecycle_state = 'active'
-DO UPDATE SET
-  email = EXCLUDED.email,
-  email_kind = CASE
-    WHEN identity_emails.email_kind = 'primary' THEN identity_emails.email_kind
-    WHEN EXCLUDED.email_kind = 'primary' THEN EXCLUDED.email_kind
-    WHEN identity_emails.email_kind = 'login' AND EXCLUDED.email_kind = 'alias' THEN identity_emails.email_kind
-    ELSE EXCLUDED.email_kind
-  END,
-  verification_state = CASE
-    WHEN CASE identity_emails.verification_state
-      WHEN 'verified_authoritative' THEN 0
-      WHEN 'verified_source' THEN 1
-      WHEN 'manual' THEN 2
-      WHEN 'observed' THEN 3
-      ELSE 5
-    END <= CASE EXCLUDED.verification_state
-      WHEN 'verified_authoritative' THEN 0
-      WHEN 'verified_source' THEN 1
-      WHEN 'manual' THEN 2
-      WHEN 'observed' THEN 3
-      ELSE 5
-    END THEN identity_emails.verification_state
-    ELSE EXCLUDED.verification_state
-  END,
-  is_primary = identity_emails.is_primary OR EXCLUDED.is_primary,
-  source_kind = COALESCE(EXCLUDED.source_kind, identity_emails.source_kind),
-  source_name = COALESCE(EXCLUDED.source_name, identity_emails.source_name),
-  source_account_id = COALESCE(EXCLUDED.source_account_id, identity_emails.source_account_id),
-  last_seen_at = EXCLUDED.last_seen_at,
-  updated_at = EXCLUDED.updated_at
-RETURNING id, identity_id, email, normalized_email, email_kind, verification_state, lifecycle_state, is_primary, source_kind, source_name, source_account_id, first_seen_at, last_seen_at, valid_from, valid_until, reviewed_by, reviewed_at, created_at, updated_at
+SELECT (
+  prior.id IS NULL OR
+  (prior.email, prior.email_kind, prior.verification_state, prior.is_primary,
+   prior.source_kind, prior.source_name, prior.source_account_id)
+  IS DISTINCT FROM
+  (written.email, written.email_kind, written.verification_state, written.is_primary,
+   written.source_kind, written.source_name, written.source_account_id)
+)::boolean AS changed
+FROM written
+LEFT JOIN identity_emails prior ON prior.id = written.id
 `
 
 type UpsertIdentityEmailParams struct {
@@ -1418,7 +1431,9 @@ type UpsertIdentityEmailParams struct {
 	SourceAccountID   pgtype.Int8 `json:"source_account_id"`
 }
 
-func (q *Queries) UpsertIdentityEmail(ctx context.Context, arg UpsertIdentityEmailParams) (IdentityEmail, error) {
+// The base table sees the statement snapshot, while RETURNING sees the merged
+// row. A concurrent write after the snapshot can skew this progress flag.
+func (q *Queries) UpsertIdentityEmail(ctx context.Context, arg UpsertIdentityEmailParams) (bool, error) {
 	row := q.db.QueryRow(ctx, upsertIdentityEmail,
 		arg.IdentityID,
 		arg.Email,
@@ -1431,29 +1446,9 @@ func (q *Queries) UpsertIdentityEmail(ctx context.Context, arg UpsertIdentityEma
 		arg.SourceName,
 		arg.SourceAccountID,
 	)
-	var i IdentityEmail
-	err := row.Scan(
-		&i.ID,
-		&i.IdentityID,
-		&i.Email,
-		&i.NormalizedEmail,
-		&i.EmailKind,
-		&i.VerificationState,
-		&i.LifecycleState,
-		&i.IsPrimary,
-		&i.SourceKind,
-		&i.SourceName,
-		&i.SourceAccountID,
-		&i.FirstSeenAt,
-		&i.LastSeenAt,
-		&i.ValidFrom,
-		&i.ValidUntil,
-		&i.ReviewedBy,
-		&i.ReviewedAt,
-		&i.CreatedAt,
-		&i.UpdatedAt,
-	)
-	return i, err
+	var changed bool
+	err := row.Scan(&changed)
+	return changed, err
 }
 
 const upsertIdentityLinkEvidence = `-- name: UpsertIdentityLinkEvidence :one

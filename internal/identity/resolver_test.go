@@ -19,7 +19,8 @@ type resolverStub struct {
 	linksByAccount  map[int64]gen.IdentityAccount
 	accountAnchors  map[int64][]gen.AccountAnchor
 	identityAnchors []gen.IdentityAnchor
-	identityEmails  map[int64][]gen.IdentityEmail
+	emailUpserts    []gen.UpsertIdentityEmailParams
+	emailChanged    bool
 	candidates      map[string]gen.UpsertIdentityMatchCandidateRow
 	evidence        []gen.IdentityLinkEvidence
 	mergeRedirects  map[int64]gen.IdentityMergeRedirect
@@ -33,7 +34,7 @@ func newResolverStub() *resolverStub {
 		identities:     make(map[int64]gen.Identity),
 		linksByAccount: make(map[int64]gen.IdentityAccount),
 		accountAnchors: make(map[int64][]gen.AccountAnchor),
-		identityEmails: make(map[int64][]gen.IdentityEmail),
+		emailChanged:   true,
 		candidates:     make(map[string]gen.UpsertIdentityMatchCandidateRow),
 		mergeRedirects: make(map[int64]gen.IdentityMergeRedirect),
 		nextID:         1,
@@ -339,31 +340,9 @@ func (s *resolverStub) GetIdentityAccountLinkByAccountID(_ context.Context, acco
 	return row, nil
 }
 
-func (s *resolverStub) ListIdentityEmails(_ context.Context, identityID int64) ([]gen.IdentityEmail, error) {
-	return append([]gen.IdentityEmail(nil), s.identityEmails[identityID]...), nil
-}
-
-func (s *resolverStub) UpsertIdentityEmail(_ context.Context, p gen.UpsertIdentityEmailParams) (gen.IdentityEmail, error) {
-	normalized := NormalizeEmail(p.NormalizedEmail)
-	for i, row := range s.identityEmails[p.IdentityID] {
-		if row.NormalizedEmail == normalized && row.LifecycleState == "active" {
-			row.Email = p.Email
-			row.EmailKind = p.EmailKind
-			row.VerificationState = p.VerificationState
-			row.IsPrimary = row.IsPrimary || p.IsPrimary
-			row.SourceKind, row.SourceName, row.SourceAccountID = p.SourceKind, p.SourceName, p.SourceAccountID
-			s.identityEmails[p.IdentityID][i] = row
-			return row, nil
-		}
-	}
-	row := gen.IdentityEmail{
-		ID: s.allocID(), IdentityID: p.IdentityID, Email: p.Email, NormalizedEmail: normalized,
-		EmailKind: p.EmailKind, VerificationState: p.VerificationState,
-		LifecycleState: cmp.Or(p.LifecycleState, "active"), IsPrimary: p.IsPrimary,
-		SourceKind: p.SourceKind, SourceName: p.SourceName, SourceAccountID: p.SourceAccountID,
-	}
-	s.identityEmails[p.IdentityID] = append(s.identityEmails[p.IdentityID], row)
-	return row, nil
+func (s *resolverStub) UpsertIdentityEmail(_ context.Context, p gen.UpsertIdentityEmailParams) (bool, error) {
+	s.emailUpserts = append(s.emailUpserts, p)
+	return s.emailChanged, nil
 }
 
 func (s *resolverStub) UpsertAccountAnchor(_ context.Context, p gen.UpsertAccountAnchorParams) (gen.AccountAnchor, error) {
@@ -677,21 +656,18 @@ func makeActiveAccount(id int64, sourceKind, sourceName, email, displayName stri
 	}
 }
 
-func TestResolverPersistIdentityEmailReportsOnlySemanticChanges(t *testing.T) {
+func TestResolverDoesNotCountUnchangedIdentityEmail(t *testing.T) {
 	t.Parallel()
 
 	stub := newResolverStub()
-	resolver := resolverForStub(stub)
+	stub.emailChanged = false
 	account := makeActiveAccount(10, "github", "acme", "alice@example.com", "Alice")
-
-	if updated, err := resolver.persistIdentityEmailForAccountWithHint(context.Background(), 1, account, "observed", false); err != nil || !updated {
-		t.Fatalf("persistIdentityEmailForAccountWithHint(insert) = (%v, %v), want (true, nil)", updated, err)
+	var stats Stats
+	if err := resolverForStub(stub).persistLinkedEmailAndAnchors(t.Context(), 1, account, nil, nil, &stats); err != nil {
+		t.Fatal(err)
 	}
-	if updated, err := resolver.persistIdentityEmailForAccountWithHint(context.Background(), 1, account, "observed", false); err != nil || updated {
-		t.Fatalf("persistIdentityEmailForAccountWithHint(no-op) = (%v, %v), want (false, nil)", updated, err)
-	}
-	if updated, err := resolver.persistIdentityEmailForAccountWithHint(context.Background(), 1, account, "verified_authoritative", false); err != nil || !updated {
-		t.Fatalf("persistIdentityEmailForAccountWithHint(trust upgrade) = (%v, %v), want (true, nil)", updated, err)
+	if len(stub.emailUpserts) != 1 || stats.UpdatedIdentityEmails != 0 {
+		t.Fatalf("upserts = %d, updated emails = %d, want 1, 0", len(stub.emailUpserts), stats.UpdatedIdentityEmails)
 	}
 }
 
@@ -714,7 +690,7 @@ func TestResolverResolveExactEmailLink(t *testing.T) {
 	if !ok || link.IdentityID != 1 || link.LinkReason != linkReasonAutoEmail {
 		t.Fatalf("link = (%+v, ok=%v), want identity 1 with %q", link, ok, linkReasonAutoEmail)
 	}
-	if got := stub.identityEmails[1]; len(got) != 1 || got[0].NormalizedEmail != "alice@example.com" {
+	if got := stub.emailUpserts; len(got) != 1 || got[0].IdentityID != 1 || got[0].NormalizedEmail != "alice@example.com" || got[0].VerificationState != "observed" {
 		t.Fatalf("identity emails = %+v, want observed alice@example.com", got)
 	}
 }
