@@ -82,6 +82,8 @@ func TestListCredentialArtifactCountsByAssetRef(t *testing.T) {
 				source_kind, source_name, asset_ref_kind, asset_ref_external_id, credential_kind,
 				external_id, lineage_key, seen_in_run_id, last_observed_run_id, expired_at
 			) VALUES
+				('github', 'acme',  'app_asset', 'inactive', 'token', 'old', 'old', $1, $1, now()),
+				('github', 'acme',  'app_asset', 'inactive', 'token', 'new', 'new', $1, NULL, NULL),
 				('github', 'acme',  'app_asset', 'shared', 'token', 'one',     'one',     $1, $1,   NULL),
 				('github', 'acme',  'app_asset', 'shared', 'token', 'two',     'two',     $1, $1,   NULL),
 				('github', 'acme',  'app_asset', 'shared', 'token', 'expired', 'expired', $1, $1,   now()),
@@ -92,15 +94,16 @@ func TestListCredentialArtifactCountsByAssetRef(t *testing.T) {
 		}
 
 		rows, err := q.ListCredentialArtifactCountsByAssetRef(ctx, ListCredentialArtifactCountsByAssetRefParams{
-			SourceKinds:         []string{"github", "github", "vault", "github", "github", "github"},
-			SourceNames:         []string{"acme", "other", "acme", "acme", "acme", "acme"},
-			AssetRefKinds:       []string{"app_asset", "app_asset", "app_asset", "repository", "app_asset", "app_asset"},
-			AssetRefExternalIds: []string{"shared", "shared", "shared", "shared", "missing", "shared"},
+			SourceKinds:         []string{"github", "github", "vault", "github", "github", "github", "github"},
+			SourceNames:         []string{"acme", "other", "acme", "acme", "acme", "acme", "acme"},
+			AssetRefKinds:       []string{"app_asset", "app_asset", "app_asset", "repository", "app_asset", "app_asset", "app_asset"},
+			AssetRefExternalIds: []string{"shared", "shared", "shared", "shared", "missing", "shared", "inactive"},
 		})
 		if err != nil {
 			t.Fatal(err)
 		}
 		want := []ListCredentialArtifactCountsByAssetRefRow{
+			{"github", "acme", "app_asset", "inactive", 0},
 			{"github", "acme", "app_asset", "missing", 0},
 			{"github", "acme", "app_asset", "shared", 4}, // Two requests each match two live credentials.
 			{"github", "acme", "repository", "shared", 0},
