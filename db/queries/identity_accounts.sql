@@ -32,6 +32,12 @@ FROM identity_accounts
 WHERE account_id = $1
 FOR UPDATE;
 
+-- name: GetIdentityBacklinkForAccount :one
+SELECT ia.identity_id AS linked_identity_id, i.id AS identity_id, i.display_name, i.primary_email
+FROM identity_accounts ia
+LEFT JOIN identities i ON i.id = ia.identity_id
+WHERE ia.account_id = $1;
+
 -- name: GetIdentityBySourceAndExternalID :one
 SELECT i.*
 FROM identities i

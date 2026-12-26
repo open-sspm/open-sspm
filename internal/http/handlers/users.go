@@ -207,8 +207,7 @@ func (h *Handlers) HandleOktaAccountShow(c *echo.Context) error {
 		})
 	}
 
-	configuredSourceKinds, configuredSourceNames := configuredIdentitySourcePairsFromView(stateView)
-	identityHref, identityName := h.identityBacklinkForAccount(ctx, user.ID, configuredSourceKinds, configuredSourceNames)
+	identityHref, identityName := h.identityBacklinkForAccount(ctx, user.ID)
 
 	data := viewmodels.SourceAccountShowViewData{
 		Layout:         layout,
@@ -295,31 +294,31 @@ func oktaGroupDetailsFromEntitlementRaw(raw []byte) (string, string) {
 	return "", ""
 }
 
-// identityBacklinkForAccount resolves the identity that owns the given source
-// account so the inspector page can offer a "Part of identity X" upward link.
-// Returns empty strings if the account is not linked or the lookup fails — the
-// caller renders nothing in that case rather than surfacing an error.
-func (h *Handlers) identityBacklinkForAccount(ctx context.Context, accountID int64, configuredSourceKinds, configuredSourceNames []string) (string, string) {
-	link, err := h.Q.GetIdentityAccountLinkByAccountID(ctx, accountID)
+// identityBacklinkForAccount keeps the inspector usable even if the optional
+// identity label or the entire backlink is unavailable.
+func (h *Handlers) identityBacklinkForAccount(ctx context.Context, accountID int64) (string, string) {
+	backlink, err := h.Q.GetIdentityBacklinkForAccount(ctx, accountID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", ""
+	}
 	if err != nil {
+		slog.Warn("identity backlink lookup failed", "account_id", accountID, "err", err)
+		// Try the link alone in case only the identity label is unavailable.
+		link, err := h.Q.GetIdentityAccountLinkByAccountID(ctx, accountID)
+		if err == nil {
+			return "/identities/" + strconv.FormatInt(link.IdentityID, 10), ""
+		}
 		if !errors.Is(err, pgx.ErrNoRows) {
-			slog.Warn("identity backlink lookup failed", "account_id", accountID, "err", err)
+			slog.Warn("identity backlink fallback failed", "account_id", accountID, "err", err)
 		}
 		return "", ""
 	}
-	summary, err := h.Q.GetIdentitySummaryByID(ctx, gen.GetIdentitySummaryByIDParams{
-		ID:                    link.IdentityID,
-		ConfiguredSourceKinds: configuredSourceKinds,
-		ConfiguredSourceNames: configuredSourceNames,
-	})
-	if err != nil {
-		if !errors.Is(err, pgx.ErrNoRows) {
-			slog.Warn("identity backlink summary lookup failed", "account_id", accountID, "identity_id", link.IdentityID, "err", err)
-		}
-		return "/identities/" + strconv.FormatInt(link.IdentityID, 10), ""
+
+	href := "/identities/" + strconv.FormatInt(backlink.LinkedIdentityID, 10)
+	if !backlink.IdentityID.Valid {
+		return href, ""
 	}
-	return "/identities/" + strconv.FormatInt(summary.ID, 10),
-		identityNamePrimary(summary.DisplayName, summary.PrimaryEmail, summary.ID)
+	return href, identityNamePrimary(backlink.DisplayName.String, backlink.PrimaryEmail.String, backlink.IdentityID.Int64)
 }
 
 func (h *Handlers) HandleGitHubUsers(c *echo.Context) error {

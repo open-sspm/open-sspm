@@ -7,6 +7,8 @@ package gen
 
 import (
 	"context"
+
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 const confirmManualAccountLink = `-- name: ConfirmManualAccountLink :execrows
@@ -182,6 +184,32 @@ func (q *Queries) GetIdentityAccountLinkByAccountIDForUpdate(ctx context.Context
 		&i.LinkedAt,
 		&i.ReviewedBy,
 		&i.ReviewedAt,
+	)
+	return i, err
+}
+
+const getIdentityBacklinkForAccount = `-- name: GetIdentityBacklinkForAccount :one
+SELECT ia.identity_id AS linked_identity_id, i.id AS identity_id, i.display_name, i.primary_email
+FROM identity_accounts ia
+LEFT JOIN identities i ON i.id = ia.identity_id
+WHERE ia.account_id = $1
+`
+
+type GetIdentityBacklinkForAccountRow struct {
+	LinkedIdentityID int64       `json:"linked_identity_id"`
+	IdentityID       pgtype.Int8 `json:"identity_id"`
+	DisplayName      pgtype.Text `json:"display_name"`
+	PrimaryEmail     pgtype.Text `json:"primary_email"`
+}
+
+func (q *Queries) GetIdentityBacklinkForAccount(ctx context.Context, accountID int64) (GetIdentityBacklinkForAccountRow, error) {
+	row := q.db.QueryRow(ctx, getIdentityBacklinkForAccount, accountID)
+	var i GetIdentityBacklinkForAccountRow
+	err := row.Scan(
+		&i.LinkedIdentityID,
+		&i.IdentityID,
+		&i.DisplayName,
+		&i.PrimaryEmail,
 	)
 	return i, err
 }
