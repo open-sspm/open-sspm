@@ -321,36 +321,46 @@ func (q *Queries) GetCredentialArtifactByID(ctx context.Context, id int64) (GetC
 const listCredentialArtifactCountsByAssetRef = `-- name: ListCredentialArtifactCountsByAssetRef :many
 WITH requested AS (
   SELECT
+    sk.source_kind::text AS source_kind,
+    sn.source_name::text AS source_name,
     k.asset_ref_kind::text AS asset_ref_kind,
     e.asset_ref_external_id::text AS asset_ref_external_id
-  FROM unnest($1::text[]) WITH ORDINALITY AS k(asset_ref_kind, ord)
-  JOIN unnest($2::text[]) WITH ORDINALITY AS e(asset_ref_external_id, ord)
+  FROM unnest($1::text[]) WITH ORDINALITY AS sk(source_kind, ord)
+  JOIN unnest($2::text[]) WITH ORDINALITY AS sn(source_name, ord)
+    USING (ord)
+  JOIN unnest($3::text[]) WITH ORDINALITY AS k(asset_ref_kind, ord)
+    USING (ord)
+  JOIN unnest($4::text[]) WITH ORDINALITY AS e(asset_ref_external_id, ord)
     USING (ord)
 )
 SELECT
+  r.source_kind::text AS source_kind,
+  r.source_name::text AS source_name,
   r.asset_ref_kind::text AS asset_ref_kind,
   r.asset_ref_external_id::text AS asset_ref_external_id,
   count(ca.id)::bigint AS credential_count
 FROM requested r
 LEFT JOIN credential_artifacts ca
-  ON ca.source_kind = $3::text
-  AND ca.source_name = $4::text
+  ON ca.source_kind = r.source_kind
+  AND ca.source_name = r.source_name
   AND ca.asset_ref_kind = r.asset_ref_kind
   AND ca.asset_ref_external_id = r.asset_ref_external_id
   AND ca.expired_at IS NULL
   AND ca.last_observed_run_id IS NOT NULL
-GROUP BY r.asset_ref_kind, r.asset_ref_external_id
-ORDER BY r.asset_ref_kind, r.asset_ref_external_id
+GROUP BY r.source_kind, r.source_name, r.asset_ref_kind, r.asset_ref_external_id
+ORDER BY r.source_kind, r.source_name, r.asset_ref_kind, r.asset_ref_external_id
 `
 
 type ListCredentialArtifactCountsByAssetRefParams struct {
+	SourceKinds         []string `json:"source_kinds"`
+	SourceNames         []string `json:"source_names"`
 	AssetRefKinds       []string `json:"asset_ref_kinds"`
 	AssetRefExternalIds []string `json:"asset_ref_external_ids"`
-	SourceKind          string   `json:"source_kind"`
-	SourceName          string   `json:"source_name"`
 }
 
 type ListCredentialArtifactCountsByAssetRefRow struct {
+	SourceKind         string `json:"source_kind"`
+	SourceName         string `json:"source_name"`
 	AssetRefKind       string `json:"asset_ref_kind"`
 	AssetRefExternalID string `json:"asset_ref_external_id"`
 	CredentialCount    int64  `json:"credential_count"`
@@ -358,10 +368,10 @@ type ListCredentialArtifactCountsByAssetRefRow struct {
 
 func (q *Queries) ListCredentialArtifactCountsByAssetRef(ctx context.Context, arg ListCredentialArtifactCountsByAssetRefParams) ([]ListCredentialArtifactCountsByAssetRefRow, error) {
 	rows, err := q.db.Query(ctx, listCredentialArtifactCountsByAssetRef,
+		arg.SourceKinds,
+		arg.SourceNames,
 		arg.AssetRefKinds,
 		arg.AssetRefExternalIds,
-		arg.SourceKind,
-		arg.SourceName,
 	)
 	if err != nil {
 		return nil, err
@@ -370,7 +380,13 @@ func (q *Queries) ListCredentialArtifactCountsByAssetRef(ctx context.Context, ar
 	var items []ListCredentialArtifactCountsByAssetRefRow
 	for rows.Next() {
 		var i ListCredentialArtifactCountsByAssetRefRow
-		if err := rows.Scan(&i.AssetRefKind, &i.AssetRefExternalID, &i.CredentialCount); err != nil {
+		if err := rows.Scan(
+			&i.SourceKind,
+			&i.SourceName,
+			&i.AssetRefKind,
+			&i.AssetRefExternalID,
+			&i.CredentialCount,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

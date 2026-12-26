@@ -4,13 +4,28 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"strings"
+	"sync/atomic"
 	"testing"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/labstack/echo/v5"
 	"github.com/open-sspm/open-sspm/internal/connectors/configstore"
 	"github.com/open-sspm/open-sspm/internal/db/gen"
 )
+
+type assetCredentialQueryCounter struct {
+	gen.DBTX
+	reads atomic.Int32
+}
+
+func (db *assetCredentialQueryCounter) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
+	if strings.HasPrefix(sql, "-- name: ListCredentialArtifactCountsByAssetRef ") {
+		db.reads.Add(1)
+	}
+	return db.DBTX.Query(ctx, sql, args...)
+}
 
 func TestHandleAppAssetsPaginatesAcrossConfiguredSources(t *testing.T) {
 	withCommandSearchTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, q *gen.Queries, h *Handlers) {
@@ -58,7 +73,19 @@ func TestHandleAppAssetsPaginatesAcrossConfiguredSources(t *testing.T) {
 			)
 		}
 
-		c, rec := newTestContext(http.MethodGet, "http://example.com/app-assets?page=2")
+		db := &assetCredentialQueryCounter{DBTX: pool}
+		h.Q = gen.New(db)
+		c, rec := newTestContext(http.MethodGet, "http://example.com/app-assets")
+		if err := h.HandleAppAssets(c); err != nil || rec.Code != http.StatusOK {
+			t.Fatalf("first page: status %d, err %v", rec.Code, err)
+		}
+		assertContains(t, rec.Body.String(), "Asset 01")
+		assertContains(t, rec.Body.String(), "Asset 20")
+		if got := db.reads.Load(); got != 1 {
+			t.Fatalf("credential reads for two sources = %d, want 1", got)
+		}
+
+		c, rec = newTestContext(http.MethodGet, "http://example.com/app-assets?page=2")
 
 		if err := h.HandleAppAssets(c); err != nil {
 			t.Fatalf("HandleAppAssets(): %v", err)

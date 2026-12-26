@@ -623,26 +623,34 @@ WHERE ca.id = sqlc.arg(id)::bigint
 -- name: ListCredentialArtifactCountsByAssetRef :many
 WITH requested AS (
   SELECT
+    sk.source_kind::text AS source_kind,
+    sn.source_name::text AS source_name,
     k.asset_ref_kind::text AS asset_ref_kind,
     e.asset_ref_external_id::text AS asset_ref_external_id
-  FROM unnest(sqlc.arg(asset_ref_kinds)::text[]) WITH ORDINALITY AS k(asset_ref_kind, ord)
+  FROM unnest(sqlc.arg(source_kinds)::text[]) WITH ORDINALITY AS sk(source_kind, ord)
+  JOIN unnest(sqlc.arg(source_names)::text[]) WITH ORDINALITY AS sn(source_name, ord)
+    USING (ord)
+  JOIN unnest(sqlc.arg(asset_ref_kinds)::text[]) WITH ORDINALITY AS k(asset_ref_kind, ord)
+    USING (ord)
   JOIN unnest(sqlc.arg(asset_ref_external_ids)::text[]) WITH ORDINALITY AS e(asset_ref_external_id, ord)
     USING (ord)
 )
 SELECT
+  r.source_kind::text AS source_kind,
+  r.source_name::text AS source_name,
   r.asset_ref_kind::text AS asset_ref_kind,
   r.asset_ref_external_id::text AS asset_ref_external_id,
   count(ca.id)::bigint AS credential_count
 FROM requested r
 LEFT JOIN credential_artifacts ca
-  ON ca.source_kind = sqlc.arg(source_kind)::text
-  AND ca.source_name = sqlc.arg(source_name)::text
+  ON ca.source_kind = r.source_kind
+  AND ca.source_name = r.source_name
   AND ca.asset_ref_kind = r.asset_ref_kind
   AND ca.asset_ref_external_id = r.asset_ref_external_id
   AND ca.expired_at IS NULL
   AND ca.last_observed_run_id IS NOT NULL
-GROUP BY r.asset_ref_kind, r.asset_ref_external_id
-ORDER BY r.asset_ref_kind, r.asset_ref_external_id;
+GROUP BY r.source_kind, r.source_name, r.asset_ref_kind, r.asset_ref_external_id
+ORDER BY r.source_kind, r.source_name, r.asset_ref_kind, r.asset_ref_external_id;
 
 -- name: PromoteCredentialArtifactsSeenInRunBySource :execrows
 UPDATE credential_artifacts

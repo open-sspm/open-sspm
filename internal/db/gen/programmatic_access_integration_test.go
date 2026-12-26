@@ -2,6 +2,7 @@ package gen
 
 import (
 	"context"
+	"slices"
 	"testing"
 	"time"
 
@@ -66,6 +67,48 @@ func TestListAppAssetsPageBySourcesAndQueryAndKindPaginatesGlobally(t *testing.T
 		}
 		if secondPage[0].OwnerCount != 1 {
 			t.Fatalf("second page owner count = %d, want 1", secondPage[0].OwnerCount)
+		}
+	})
+}
+
+func TestListCredentialArtifactCountsByAssetRef(t *testing.T) {
+	t.Parallel()
+
+	withEntityCategoryTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, q *Queries) {
+		acme := insertSyncRun(t, ctx, pool, "github", "acme")
+		other := insertSyncRun(t, ctx, pool, "github", "other")
+		if _, err := pool.Exec(ctx, `
+			INSERT INTO credential_artifacts (
+				source_kind, source_name, asset_ref_kind, asset_ref_external_id, credential_kind,
+				external_id, lineage_key, seen_in_run_id, last_observed_run_id, expired_at
+			) VALUES
+				('github', 'acme',  'app_asset', 'shared', 'token', 'one',     'one',     $1, $1,   NULL),
+				('github', 'acme',  'app_asset', 'shared', 'token', 'two',     'two',     $1, $1,   NULL),
+				('github', 'acme',  'app_asset', 'shared', 'token', 'expired', 'expired', $1, $1,   now()),
+				('github', 'acme',  'app_asset', 'shared', 'token', 'pending', 'pending', $1, NULL, NULL),
+				('github', 'other', 'app_asset', 'shared', 'token', 'three',   'three',   $2, $2,   NULL)
+		`, acme, other); err != nil {
+			t.Fatal(err)
+		}
+
+		rows, err := q.ListCredentialArtifactCountsByAssetRef(ctx, ListCredentialArtifactCountsByAssetRefParams{
+			SourceKinds:         []string{"github", "github", "vault", "github", "github", "github"},
+			SourceNames:         []string{"acme", "other", "acme", "acme", "acme", "acme"},
+			AssetRefKinds:       []string{"app_asset", "app_asset", "app_asset", "repository", "app_asset", "app_asset"},
+			AssetRefExternalIds: []string{"shared", "shared", "shared", "shared", "missing", "shared"},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := []ListCredentialArtifactCountsByAssetRefRow{
+			{"github", "acme", "app_asset", "missing", 0},
+			{"github", "acme", "app_asset", "shared", 4}, // Two requests each match two live credentials.
+			{"github", "acme", "repository", "shared", 0},
+			{"github", "other", "app_asset", "shared", 1},
+			{"vault", "acme", "app_asset", "shared", 0},
+		}
+		if !slices.Equal(rows, want) {
+			t.Fatalf("credential counts = %+v, want %+v", rows, want)
 		}
 	})
 }
