@@ -18,6 +18,8 @@
 // attribute is set we treat it as a structured confirm. Otherwise we fall back
 // to the bare hx-confirm question.
 
+import { closeDialogModal, showDialogModal } from "open-sspm-app/dialogs.js";
+
 const SELECTORS = Object.freeze({
   dialog: "[data-osspm-confirm-dialog]",
   title: "[data-osspm-confirm-title]",
@@ -67,26 +69,6 @@ const setupReason = (dialog, elt) => {
   return { name, input };
 };
 
-const closeDialog = (dialog) => {
-  if (!dialog) return;
-  try {
-    if (typeof dialog.close === "function") dialog.close();
-    else dialog.removeAttribute("open");
-  } catch (_) {
-    dialog.removeAttribute("open");
-  }
-};
-
-const openDialog = (dialog) => {
-  if (!dialog) return;
-  try {
-    if (typeof dialog.showModal === "function") dialog.showModal();
-    else dialog.setAttribute("open", "");
-  } catch (_) {
-    dialog.setAttribute("open", "");
-  }
-};
-
 const dispatchConfirm = (event) => {
   const detail = event?.detail;
   if (!detail || typeof detail.issueRequest !== "function") return;
@@ -127,13 +109,13 @@ const dispatchConfirm = (event) => {
     } finally {
       pendingReasonOverride = null;
     }
-    closeDialog(dialog);
+    closeDialogModal(dialog);
   };
   const cancel = () => {
     if (resolved) return;
     resolved = true;
     cleanup();
-    closeDialog(dialog);
+    closeDialogModal(dialog);
   };
 
   const acceptBtn = dialog.querySelector(SELECTORS.accept);
@@ -151,7 +133,7 @@ const dispatchConfirm = (event) => {
   cancelBtns.forEach((b) => b.addEventListener("click", onCancelClick, { signal: controller.signal }));
   dialog.addEventListener("close", onClose, { signal: controller.signal });
 
-  openDialog(dialog);
+  showDialogModal(dialog);
   // Focus the reason input when shown, else the accept button.
   setTimeout(() => {
     if (reason?.input) reason.input.focus();

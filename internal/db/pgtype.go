@@ -33,6 +33,27 @@ func TimeFromPG(value pgtype.Timestamptz) time.Time {
 	return value.Time.UTC()
 }
 
+// Timestamptz converts t to a valid UTC pgtype.Timestamptz, including zero values.
+func Timestamptz(t time.Time) pgtype.Timestamptz {
+	return pgtype.Timestamptz{Time: t.UTC(), Valid: true}
+}
+
+// OptionalTimestamptz converts t to a UTC pgtype.Timestamptz, or SQL NULL when t is zero.
+func OptionalTimestamptz(t time.Time) pgtype.Timestamptz {
+	if t.IsZero() {
+		return pgtype.Timestamptz{}
+	}
+	return Timestamptz(t)
+}
+
+// TimestamptzOrNow converts t to a valid UTC pgtype.Timestamptz, defaulting zero values to now.
+func TimestamptzOrNow(t time.Time) pgtype.Timestamptz {
+	if t.IsZero() {
+		t = time.Now()
+	}
+	return Timestamptz(t)
+}
+
 func UUIDFromGoogle(id uuid.UUID) pgtype.UUID {
 	return pgtype.UUID{Bytes: [16]byte(id), Valid: true}
 }

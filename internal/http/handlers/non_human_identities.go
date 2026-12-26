@@ -37,22 +37,6 @@ func newNonHumanIdentitiesInventoryQuery(queryState querystate.NonHumanIdentitie
 	}
 }
 
-func (q nonHumanIdentitiesInventoryQuery) CountParams() gen.CountNonHumanPrincipalsByFiltersParams {
-	return gen.CountNonHumanPrincipalsByFiltersParams{
-		Query:                 q.queryState.Q,
-		SourceKind:            q.queryState.Source.Kind,
-		SourceName:            q.queryState.Source.Name,
-		PrincipalType:         q.queryState.PrincipalType,
-		OwnerPresence:         q.queryState.OwnerPresence,
-		GovernanceState:       q.queryState.GovernanceState,
-		RiskLevel:             q.queryState.RiskLevel,
-		ActivityState:         q.queryState.ActivityState,
-		FreshnessState:        q.queryState.FreshnessState,
-		ConfiguredSourceKinds: q.configuredSourceKinds,
-		ConfiguredSourceNames: q.configuredSourceNames,
-	}
-}
-
 func (q nonHumanIdentitiesInventoryQuery) ListParams(offset, limit int32) gen.ListNonHumanPrincipalsPageByFiltersParams {
 	return gen.ListNonHumanPrincipalsPageByFiltersParams{
 		SortBy:                q.queryState.SortBy,
@@ -113,43 +97,40 @@ func (h *Handlers) HandleNonHumanIdentities(c *echo.Context) error {
 		return render()
 	}
 
+	requestedPage := max(queryState.Page, 1)
+	requestedOffset, requestedOffsetOK := pageOffsetInt32(requestedPage, nonHumanIdentitiesPerPage)
+
 	var (
 		totalCount int64
 		rows       []gen.ListNonHumanPrincipalsPageByFiltersRow
 	)
-	if queryState.Page <= 1 {
-		g, gctx := errgroup.WithContext(ctx)
-		g.Go(func() error {
-			cnt, err := h.Q.CountNonHumanPrincipalsByFilters(gctx, queryParams.CountParams())
-			if err != nil {
-				return err
-			}
-			totalCount = cnt
-			return nil
-		})
-		g.Go(func() error {
-			r, err := h.Q.ListNonHumanPrincipalsPageByFilters(gctx, queryParams.ListParams(0, int32(nonHumanIdentitiesPerPage)))
-			if err != nil {
-				return err
-			}
-			rows = r
-			return nil
-		})
-		if err := g.Wait(); err != nil {
-			return h.RenderError(c, err)
-		}
-		pagination = newPaginatedListState(totalCount, queryState.Page, nonHumanIdentitiesPerPage)
-	} else {
-		totalCount, err = h.Q.CountNonHumanPrincipalsByFilters(ctx, queryParams.CountParams())
-		if err != nil {
-			return h.RenderError(c, err)
-		}
-		pagination = newPaginatedListState(totalCount, queryState.Page, nonHumanIdentitiesPerPage)
-		rows, err = h.Q.ListNonHumanPrincipalsPageByFilters(ctx, queryParams.ListParams(int32(pagination.Offset()), int32(nonHumanIdentitiesPerPage)))
+	if requestedOffsetOK {
+		rows, err = h.Q.ListNonHumanPrincipalsPageByFilters(ctx, queryParams.ListParams(requestedOffset, int32(nonHumanIdentitiesPerPage)))
 		if err != nil {
 			return h.RenderError(c, err)
 		}
 	}
+	switch {
+	case len(rows) > 0:
+		totalCount = rows[0].TotalCount
+	case requestedPage > 1 || !requestedOffsetOK:
+		probeRows, err := h.Q.ListNonHumanPrincipalsPageByFilters(ctx, queryParams.ListParams(0, 1))
+		if err != nil {
+			return h.RenderError(c, err)
+		}
+		if len(probeRows) > 0 {
+			totalCount = probeRows[0].TotalCount
+		}
+		pagination = newPaginatedListState(totalCount, queryState.Page, nonHumanIdentitiesPerPage)
+		clampedOffset, clampedOffsetOK := pageOffsetInt32(pagination.page, nonHumanIdentitiesPerPage)
+		if totalCount > 0 && clampedOffsetOK && (!requestedOffsetOK || clampedOffset != requestedOffset) {
+			rows, err = h.Q.ListNonHumanPrincipalsPageByFilters(ctx, queryParams.ListParams(clampedOffset, int32(nonHumanIdentitiesPerPage)))
+			if err != nil {
+				return h.RenderError(c, err)
+			}
+		}
+	}
+	pagination = newPaginatedListState(totalCount, queryState.Page, nonHumanIdentitiesPerPage)
 
 	linkResolver := newIdentityLinkResolver(h, ctx)
 	for _, row := range rows {

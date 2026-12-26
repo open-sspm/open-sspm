@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/open-sspm/open-sspm/internal/db"
 	"github.com/open-sspm/open-sspm/internal/db/gen"
 	"github.com/open-sspm/open-sspm/internal/metrics"
 )
@@ -156,8 +157,8 @@ func WriteRows(ctx context.Context, q *gen.Queries, params WriteRowsParams) erro
 			primaryDomains = append(primaryDomains, meta.Domain)
 			vendorNames = append(vendorNames, meta.VendorName)
 			categories = append(categories, meta.Category)
-			firstSeenAts = append(firstSeenAts, pgTimestamptz(firstSeenAt))
-			lastSeenAts = append(lastSeenAts, pgTimestamptz(lastSeenAt))
+			firstSeenAts = append(firstSeenAts, db.OptionalTimestamptz(firstSeenAt))
+			lastSeenAts = append(lastSeenAts, db.OptionalTimestamptz(lastSeenAt))
 		}
 		for start := 0; start < len(canonicalKeys); start += discoveryBulkChunkSize {
 			end := min(start+discoveryBulkChunkSize, len(canonicalKeys))
@@ -227,7 +228,7 @@ func writeSourceRows(ctx context.Context, q *gen.Queries, params WriteRowsParams
 		sourceAppIDs = append(sourceAppIDs, source.SourceAppID)
 		sourceAppNames = append(sourceAppNames, source.SourceAppName)
 		sourceAppDomains = append(sourceAppDomains, source.SourceAppDomain)
-		seenAts = append(seenAts, pgTimestamptz(source.SeenAt))
+		seenAts = append(seenAts, db.OptionalTimestamptz(source.SeenAt))
 	}
 	for start := 0; start < len(canonicalKeys); start += discoveryBulkChunkSize {
 		end := min(start+discoveryBulkChunkSize, len(canonicalKeys))
@@ -271,7 +272,7 @@ func writeEventRows(ctx context.Context, q *gen.Queries, params WriteRowsParams,
 		actorExternalIDs = append(actorExternalIDs, event.ActorExternalID)
 		actorEmails = append(actorEmails, event.ActorEmail)
 		actorDisplayNames = append(actorDisplayNames, event.ActorDisplayName)
-		observedAts = append(observedAts, pgTimestamptz(event.ObservedAt))
+		observedAts = append(observedAts, db.OptionalTimestamptz(event.ObservedAt))
 		scopesJSONs = append(scopesJSONs, ScopesJSON(event.Scopes))
 		rawJSONs = append(rawJSONs, normalizeJSON(event.RawJSON))
 		ingestedBySignal[event.SignalKind]++
@@ -308,13 +309,6 @@ func report(report func(ProgressEvent), event ProgressEvent) {
 	if report != nil {
 		report(event)
 	}
-}
-
-func pgTimestamptz(t time.Time) pgtype.Timestamptz {
-	if t.IsZero() {
-		return pgtype.Timestamptz{}
-	}
-	return pgtype.Timestamptz{Time: t, Valid: true}
 }
 
 func normalizeJSON(b []byte) []byte {

@@ -136,6 +136,37 @@ func TestHandleNonHumanIdentitiesRendersUnifiedInventoryAndHTMXFragment(t *testi
 			assertNotContains(t, body, `data-osspm-askbar`)
 			assertNotContains(t, body, "<!doctype html>")
 		})
+
+		t.Run("clamps out-of-range and handles zero-result pages", func(t *testing.T) {
+			cases := []struct {
+				name      string
+				query     string
+				wantEmpty bool
+			}{
+				{name: "large out-of-range page", query: "page=9999"},
+				{name: "overflowing page number", query: "page=200000000"},
+				{name: "out-of-range page with zero results", query: "q=no-such-principal&page=3", wantEmpty: true},
+			}
+			for _, tc := range cases {
+				t.Run(tc.name, func(t *testing.T) {
+					c, rec := newTestContext(http.MethodGet, "http://example.com/non-human-identities?"+tc.query)
+					if err := h.HandleNonHumanIdentities(c); err != nil {
+						t.Fatalf("HandleNonHumanIdentities(): %v", err)
+					}
+					if rec.Code != http.StatusOK {
+						t.Fatalf("status = %d, want %d; body=%s", rec.Code, http.StatusOK, rec.Body.String())
+					}
+					body := rec.Body.String()
+					if tc.wantEmpty {
+						assertNotContains(t, body, "GitHub Actions")
+						assertContains(t, body, "No matching non-human identities")
+						return
+					}
+					assertContains(t, body, "GitHub Actions")
+					assertContains(t, body, "Showing 1–2 of 2")
+				})
+			}
+		})
 	})
 }
 
@@ -326,16 +357,17 @@ func TestHandleNonHumanIdentityRelationshipCreate(t *testing.T) {
 			if len(ownedRows) != 1 || ownedRows[0].AccountableOwnerIdentityID != ownerID || ownedRows[0].AccountableOwnerDisplayName != "Service Owner" || ownedRows[0].OwnerPresence != "owned" {
 				t.Fatalf("owned rows = %+v", ownedRows)
 			}
-			unknownCount, err := q.CountNonHumanPrincipalsByFilters(ctx, gen.CountNonHumanPrincipalsByFiltersParams{
+			unknownRows, err := q.ListNonHumanPrincipalsPageByFilters(ctx, gen.ListNonHumanPrincipalsPageByFiltersParams{
+				PageLimit:             1,
 				OwnerPresence:         "unknown",
 				ConfiguredSourceKinds: []string{configstore.KindEntra},
 				ConfiguredSourceNames: []string{"tenant-1"},
 			})
 			if err != nil {
-				t.Fatalf("CountNonHumanPrincipalsByFilters(unknown): %v", err)
+				t.Fatalf("ListNonHumanPrincipalsPageByFilters(unknown): %v", err)
 			}
-			if unknownCount != 0 {
-				t.Fatalf("unknown count = %d, want 0", unknownCount)
+			if len(unknownRows) != 0 {
+				t.Fatalf("unknown rows = %+v, want empty", unknownRows)
 			}
 			coverage, err := q.CountConfiguredNonHumanPrincipalOwnerCoverage(ctx)
 			if err != nil {

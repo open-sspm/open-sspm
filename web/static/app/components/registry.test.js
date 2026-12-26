@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import "open-sspm-app/components/dropdown_menu.js";
+import "open-sspm-app/components/popover.js";
 import { register, start, stop } from "open-sspm-app/components/registry.js";
 
 const waitForObserver = async () => {
@@ -141,5 +142,57 @@ describe("component registry", () => {
 
     expect(trigger.getAttribute("aria-expanded")).toBe("true");
     expect(popover.getAttribute("aria-hidden")).toBe("false");
+  });
+
+  it("coordinates popover open/close, outside click, and dialog-safe Escape", () => {
+    document.body.innerHTML = `
+      <div class="popover">
+        <button id="pop-trigger" type="button" aria-expanded="false">Info</button>
+        <div id="pop-panel" data-popover aria-hidden="true">Details</div>
+      </div>
+      <div class="dropdown-menu">
+        <button id="menu-trigger" type="button" aria-expanded="false">Menu</button>
+        <div id="menu-panel" data-popover aria-hidden="true">
+          <button role="menuitem">First</button>
+          <button role="menuitem">Second</button>
+        </div>
+      </div>
+      <dialog><button id="dlg-cancel">Cancel</button></dialog>
+    `;
+
+    start();
+
+    const popTrigger = document.getElementById("pop-trigger");
+    const popPanel = document.getElementById("pop-panel");
+    const menuTrigger = document.getElementById("menu-trigger");
+    const menuPanel = document.getElementById("menu-panel");
+    const [firstItem, secondItem] = menuPanel.querySelectorAll('[role="menuitem"]');
+    const secondClick = vi.fn();
+    secondItem.addEventListener("click", secondClick);
+
+    popTrigger.click();
+    expect(popPanel.getAttribute("aria-hidden")).toBe("false");
+
+    // Escape inside an open dialog must not be swallowed by an open popover.
+    const dialog = document.querySelector("dialog");
+    dialog.setAttribute("open", "");
+    const dlgEscape = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+    document.getElementById("dlg-cancel").dispatchEvent(dlgEscape);
+    expect(dlgEscape.defaultPrevented).toBe(false);
+    expect(popPanel.getAttribute("aria-hidden")).toBe("false");
+    dialog.removeAttribute("open");
+
+    // Opening dropdown menu closes the other popover via osspm:popover and activates first item.
+    menuTrigger.click();
+    expect(popPanel.getAttribute("aria-hidden")).toBe("true");
+    expect(menuPanel.getAttribute("aria-hidden")).toBe("false");
+    expect(firstItem.classList.contains("active")).toBe(true);
+
+    // ArrowDown + Space activates second item and closes the menu.
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
+    expect(secondItem.classList.contains("active")).toBe(true);
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }));
+    expect(secondClick).toHaveBeenCalledTimes(1);
+    expect(menuPanel.getAttribute("aria-hidden")).toBe("true");
   });
 });

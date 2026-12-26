@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/open-sspm/open-sspm/internal/db"
 	"github.com/open-sspm/open-sspm/internal/db/gen"
 )
 
@@ -126,8 +127,8 @@ func dropOldestExpiredDay(ctx context.Context, tx pgx.Tx, cutoff time.Time) (int
 	}
 	if day.events != "" {
 		if err := gen.New(tx).ClearEventPartitionReferences(ctx, gen.ClearEventPartitionReferencesParams{
-			DayStart: pgTimestamptz(day.start),
-			DayEnd:   pgTimestamptz(day.start.AddDate(0, 0, 1)),
+			DayStart: db.Timestamptz(day.start),
+			DayEnd:   db.Timestamptz(day.start.AddDate(0, 0, 1)),
 		}); err != nil {
 			return 0, fmt.Errorf("clear references for %s: %w", day.events, err)
 		}

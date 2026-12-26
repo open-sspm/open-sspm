@@ -127,6 +127,35 @@ func TestResourceAccessQuery(t *testing.T) {
 	}
 }
 
+func TestNormalizeDiscoveryReviewDisposition(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		in   string
+		want string
+	}{
+		{"", ""},
+		{" unreviewed ", "unreviewed"},
+		{"under_review", "under_review"},
+		{"under review", "under_review"},
+		{"UNDER REVIEW", "under_review"},
+		{"sanctioned", "sanctioned"},
+		{"tolerated", "tolerated"},
+		{"replace", "replace"},
+		{"invalid", ""},
+	}
+	for _, tc := range cases {
+		if got := NormalizeDiscoveryReviewDisposition(tc.in); got != tc.want {
+			t.Errorf("NormalizeDiscoveryReviewDisposition(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+
+	q := ParseDiscoveryAppsQuery(url.Values{"review_state": {"under review"}}, nil)
+	if q.ReviewDisposition != "under_review" {
+		t.Fatalf("ParseDiscoveryAppsQuery review_state = %q, want under_review", q.ReviewDisposition)
+	}
+}
+
 func TestFindingsRulesQuery(t *testing.T) {
 	query := ParseFindingsRulesQuery("/findings/rulesets/core", url.Values{
 		"q":          {" MFA "},

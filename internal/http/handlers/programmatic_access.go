@@ -17,6 +17,7 @@ import (
 	"github.com/labstack/echo/v5"
 	"github.com/open-sspm/open-sspm/internal/connectors/configstore"
 	"github.com/open-sspm/open-sspm/internal/connectors/registry"
+	"github.com/open-sspm/open-sspm/internal/db"
 	"github.com/open-sspm/open-sspm/internal/db/gen"
 	"github.com/open-sspm/open-sspm/internal/evaluator"
 	"github.com/open-sspm/open-sspm/internal/http/querystate"
@@ -432,7 +433,7 @@ func (h *Handlers) HandleCredentials(c *echo.Context) error {
 	}
 
 	now := time.Now().UTC()
-	evaluatedAt := pgTimestamptz(now)
+	evaluatedAt := db.Timestamptz(now)
 	ownerFilter := credentialOwnerFilter(queryState.Owner, layout.UserEmail)
 	credentialKinds := credentialFilterValues(queryState.CredentialKind)
 	riskLevels := credentialFilterValues(queryState.RiskLevel)
@@ -664,7 +665,7 @@ func (h *Handlers) HandleCredentialsExport(c *echo.Context) error {
 		return h.RenderRawError(c, errors.New("no credential sources configured for export"))
 	}
 	now := time.Now().UTC()
-	evaluatedAt := pgTimestamptz(now)
+	evaluatedAt := db.Timestamptz(now)
 	ownerFilter := credentialOwnerFilter(queryState.Owner, layout.UserEmail)
 	credentialKinds := credentialFilterValues(queryState.CredentialKind)
 	riskLevels := credentialFilterValues(queryState.RiskLevel)
@@ -916,7 +917,7 @@ func availableProgrammaticSources(stateView connectorStateView) []viewmodels.Pro
 	if entra.Configured() && entra.Enabled() {
 		if sourceName := entra.SourceName(); sourceName != "" {
 			sources = append(sources, viewmodels.ProgrammaticSourceOption{
-				SourceKind: querySourceKind("entra"),
+				SourceKind: configstore.NormalizeSourceKind("entra"),
 				SourceName: sourceName,
 				Label:      sourcePrimaryLabel("entra"),
 			})
@@ -936,7 +937,7 @@ func availableProgrammaticSources(stateView connectorStateView) []viewmodels.Pro
 	if github.Configured() && github.Enabled() {
 		if sourceName := github.SourceName(); sourceName != "" {
 			sources = append(sources, viewmodels.ProgrammaticSourceOption{
-				SourceKind: querySourceKind("github"),
+				SourceKind: configstore.NormalizeSourceKind("github"),
 				SourceName: sourceName,
 				Label:      sourcePrimaryLabel("github"),
 			})
@@ -946,7 +947,7 @@ func availableProgrammaticSources(stateView connectorStateView) []viewmodels.Pro
 	if vault.Configured() && vault.Enabled() {
 		if sourceName := vault.SourceName(); sourceName != "" {
 			sources = append(sources, viewmodels.ProgrammaticSourceOption{
-				SourceKind: querySourceKind("vault"),
+				SourceKind: configstore.NormalizeSourceKind("vault"),
 				SourceName: sourceName,
 				Label:      sourcePrimaryLabel("vault"),
 			})
@@ -1021,10 +1022,6 @@ func fallbackDash(value string) string {
 		return "—"
 	}
 	return value
-}
-
-func pgTimestamptz(ts time.Time) pgtype.Timestamptz {
-	return pgtype.Timestamptz{Time: ts.UTC(), Valid: true}
 }
 
 func credentialRiskFindingsFromSignals(signals []evaluator.RiskSignal, expiresAt, lastUsedAt pgtype.Timestamptz, now time.Time) []viewmodels.CredentialRiskFinding {

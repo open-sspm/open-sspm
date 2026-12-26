@@ -64,146 +64,40 @@ func (q *Queries) GetFindingByKey(ctx context.Context, findingKey string) (Findi
 }
 
 const getFindingRuleCurrentByRulesetKeyAndRuleKey = `-- name: GetFindingRuleCurrentByRulesetKeyAndRuleKey :one
-WITH selected_sources AS (
-  SELECT
-    css.source_kind,
-    css.source_name
-  FROM connector_source_state css
-  WHERE css.configured
-    AND css.source_kind = $1::text
-    AND (
-      $2::text = ''
-      OR css.source_name = $2::text
-    )
-),
-rule_current AS (
-  SELECT
-    r.id AS rule_id,
-    count(ss.source_name)::bigint AS source_count,
-    count(*) FILTER (WHERE COALESCE(NULLIF(f.output #>> '{rule_result,status}', ''), 'unknown') = 'fail')::bigint AS fail_count,
-    count(*) FILTER (WHERE COALESCE(NULLIF(f.output #>> '{rule_result,status}', ''), 'unknown') = 'error')::bigint AS error_count,
-    count(*) FILTER (WHERE COALESCE(NULLIF(f.output #>> '{rule_result,status}', ''), 'unknown') = 'unknown')::bigint AS unknown_count,
-    count(*) FILTER (WHERE COALESCE(NULLIF(f.output #>> '{rule_result,status}', ''), 'unknown') = 'not_applicable')::bigint AS not_applicable_count,
-    count(*) FILTER (WHERE COALESCE(NULLIF(f.output #>> '{rule_result,status}', ''), 'unknown') = 'pass')::bigint AS pass_count,
-    max(f.last_seen_at) AS current_evaluated_at,
-    max(COALESCE(NULLIF(f.output #>> '{rule_result,sync_run_id}', '')::bigint, 0))::bigint AS current_sync_run_id,
-    (array_remove(array_agg(NULLIF(f.summary, '') ORDER BY
-      CASE COALESCE(NULLIF(f.output #>> '{rule_result,status}', ''), 'unknown')
-        WHEN 'fail' THEN 1
-        WHEN 'error' THEN 2
-        WHEN 'unknown' THEN 3
-        WHEN 'not_applicable' THEN 4
-        WHEN 'pass' THEN 5
-        ELSE 6
-      END,
-      f.last_seen_at DESC NULLS LAST
-    ), NULL))[1]::text AS first_evidence_summary,
-    (array_remove(array_agg(NULLIF(f.output #>> '{rule_result,error_kind}', '') ORDER BY f.last_seen_at DESC NULLS LAST), NULL))[1]::text AS first_error_kind,
-    (jsonb_agg(f.output -> 'evidence' ORDER BY
-      CASE COALESCE(NULLIF(f.output #>> '{rule_result,status}', ''), 'unknown')
-        WHEN 'fail' THEN 1
-        WHEN 'error' THEN 2
-        WHEN 'unknown' THEN 3
-        WHEN 'not_applicable' THEN 4
-        WHEN 'pass' THEN 5
-        ELSE 6
-      END,
-      f.last_seen_at DESC NULLS LAST
-    ) FILTER (WHERE f.output ? 'evidence'))->0 AS first_evidence_json
-  FROM rules r
-  JOIN rulesets rs ON rs.id = r.ruleset_id
-  LEFT JOIN selected_sources ss ON TRUE
-  LEFT JOIN findings f
-    ON f.ruleset_id = rs.key
-    AND f.rule_id = r.key
-    AND f.scope_kind = $3::text
-    AND f.scope_source_kind = ss.source_kind
-    AND f.scope_source_name = ss.source_name
-  WHERE rs.key = $4::text
-    AND r.key = $5::text
-    AND r.is_active = true
-  GROUP BY r.id
-)
 SELECT
-  r.id,
-  r.ruleset_id,
-  r.key,
-  r.title,
-  r.summary,
-  r.category,
-  r.severity,
-  r.monitoring_status,
-  r.monitoring_reason,
-  r.is_active,
-  r.definition_json,
-  r.created_at,
-  r.updated_at,
-  CASE
-    WHEN $3::text = 'connector_instance' THEN
-      CASE
-        WHEN COALESCE(rc.source_count, 0) = 0 THEN 'unknown'
-        WHEN COALESCE(rc.fail_count, 0) > 0 THEN 'fail'
-        WHEN COALESCE(rc.error_count, 0) > 0 THEN 'error'
-        WHEN COALESCE(rc.unknown_count, 0) > 0 THEN 'unknown'
-        WHEN COALESCE(rc.not_applicable_count, 0) = rc.source_count THEN 'not_applicable'
-        WHEN COALESCE(rc.pass_count, 0) = rc.source_count THEN 'pass'
-        ELSE 'unknown'
-      END
-    ELSE COALESCE(NULLIF(f.output #>> '{rule_result,status}', ''), 'unknown')
-  END::text AS current_status,
-  CASE
-    WHEN $3::text = 'connector_instance' THEN rc.current_evaluated_at
-    ELSE f.last_seen_at
-  END::timestamptz AS current_evaluated_at,
-  CASE
-    WHEN $3::text = 'connector_instance' THEN COALESCE(rc.current_sync_run_id, 0)
-    ELSE COALESCE(NULLIF(f.output #>> '{rule_result,sync_run_id}', '')::bigint, 0)
-  END::bigint AS current_sync_run_id,
-  CASE
-    WHEN $3::text = 'connector_instance' THEN
-      CASE
-        WHEN COALESCE(rc.source_count, 0) = 0 THEN ''
-        WHEN rc.source_count = 1 THEN COALESCE(rc.first_evidence_summary, '')
-        ELSE concat(
-          rc.fail_count, ' fail, ',
-          rc.error_count, ' error, ',
-          rc.unknown_count, ' unknown, ',
-          rc.not_applicable_count, ' not applicable, ',
-          rc.pass_count, ' pass'
-        )
-      END
-    ELSE COALESCE(f.summary, '')
-  END::text AS current_evidence_summary,
-  CASE
-    WHEN $3::text = 'connector_instance' THEN
-      CASE
-        WHEN COALESCE(rc.source_count, 0) = 1 THEN COALESCE(rc.first_evidence_json, '{}'::jsonb)
-        ELSE '{}'::jsonb
-      END
-    ELSE COALESCE(f.output -> 'evidence', '{}'::jsonb)
-  END::jsonb AS current_evidence_json,
-  CASE
-    WHEN $3::text = 'connector_instance' THEN COALESCE(rc.first_error_kind, '')
-    ELSE COALESCE(f.output #>> '{rule_result,error_kind}', '')
-  END::text AS current_error_kind
-FROM rules r
-JOIN rulesets rs ON rs.id = r.ruleset_id
-LEFT JOIN rule_current rc ON rc.rule_id = r.id
-LEFT JOIN findings f
-  ON f.ruleset_id = rs.key
-  AND f.rule_id = r.key
-  AND f.scope_kind = $3::text
-  AND f.scope_source_kind = $1::text
-  AND f.scope_source_name = $2::text
-WHERE rs.key = $4::text
-  AND r.key = $5::text
-  AND r.is_active = true
+  COALESCE(rc.id, 0)::bigint AS id,
+  COALESCE(rc.ruleset_id, 0)::bigint AS ruleset_id,
+  COALESCE(rc.key, '')::text AS key,
+  COALESCE(rc.title, '')::text AS title,
+  COALESCE(rc.summary, '')::text AS summary,
+  COALESCE(rc.category, '')::text AS category,
+  COALESCE(rc.severity, '')::text AS severity,
+  COALESCE(rc.monitoring_status, '')::text AS monitoring_status,
+  COALESCE(rc.monitoring_reason, '')::text AS monitoring_reason,
+  COALESCE(rc.is_active, false)::boolean AS is_active,
+  COALESCE(rc.definition_json, '{}'::jsonb)::jsonb AS definition_json,
+  rc.created_at::timestamptz AS created_at,
+  rc.updated_at::timestamptz AS updated_at,
+  COALESCE(rc.current_status, 'unknown')::text AS current_status,
+  rc.current_evaluated_at::timestamptz AS current_evaluated_at,
+  COALESCE(rc.current_sync_run_id, 0)::bigint AS current_sync_run_id,
+  COALESCE(rc.current_evidence_summary, '')::text AS current_evidence_summary,
+  COALESCE(rc.current_evidence_json, '{}'::jsonb)::jsonb AS current_evidence_json,
+  COALESCE(rc.current_error_kind, '')::text AS current_error_kind
+FROM finding_ruleset_rule_current(
+  $1::text,
+  $2::text,
+  $3::text,
+  $4::text,
+  $5::text,
+  true
+) rc
 `
 
 type GetFindingRuleCurrentByRulesetKeyAndRuleKeyParams struct {
+	ScopeKind  string `json:"scope_kind"`
 	SourceKind string `json:"source_kind"`
 	SourceName string `json:"source_name"`
-	ScopeKind  string `json:"scope_kind"`
 	RulesetKey string `json:"ruleset_key"`
 	RuleKey    string `json:"rule_key"`
 }
@@ -232,9 +126,9 @@ type GetFindingRuleCurrentByRulesetKeyAndRuleKeyRow struct {
 
 func (q *Queries) GetFindingRuleCurrentByRulesetKeyAndRuleKey(ctx context.Context, arg GetFindingRuleCurrentByRulesetKeyAndRuleKeyParams) (GetFindingRuleCurrentByRulesetKeyAndRuleKeyRow, error) {
 	row := q.db.QueryRow(ctx, getFindingRuleCurrentByRulesetKeyAndRuleKey,
+		arg.ScopeKind,
 		arg.SourceKind,
 		arg.SourceName,
-		arg.ScopeKind,
 		arg.RulesetKey,
 		arg.RuleKey,
 	)
@@ -263,212 +157,41 @@ func (q *Queries) GetFindingRuleCurrentByRulesetKeyAndRuleKey(ctx context.Contex
 	return i, err
 }
 
-const insertFindingEvent = `-- name: InsertFindingEvent :exec
-INSERT INTO finding_events (
-  finding_key,
-  event_key,
-  event_type,
-  occurred_at,
-  actor_kind,
-  actor_id,
-  message,
-  old_status,
-  new_status,
-  old_severity,
-  new_severity,
-  source_event_received_at,
-  source_event_id,
-  evaluation_run_id,
-  sync_run_id,
-  policy_control_id,
-  payload
-)
-VALUES (
+const listFindingRulesetCurrentByRulesetKey = `-- name: ListFindingRulesetCurrentByRulesetKey :many
+SELECT
+  COALESCE(rc.id, 0)::bigint AS id,
+  COALESCE(rc.ruleset_id, 0)::bigint AS ruleset_id,
+  COALESCE(rc.key, '')::text AS key,
+  COALESCE(rc.title, '')::text AS title,
+  COALESCE(rc.summary, '')::text AS summary,
+  COALESCE(rc.category, '')::text AS category,
+  COALESCE(rc.severity, '')::text AS severity,
+  COALESCE(rc.monitoring_status, '')::text AS monitoring_status,
+  COALESCE(rc.monitoring_reason, '')::text AS monitoring_reason,
+  COALESCE(rc.is_active, false)::boolean AS is_active,
+  COALESCE(rc.definition_json, '{}'::jsonb)::jsonb AS definition_json,
+  rc.created_at::timestamptz AS created_at,
+  rc.updated_at::timestamptz AS updated_at,
+  COALESCE(rc.current_status, 'unknown')::text AS current_status,
+  rc.current_evaluated_at::timestamptz AS current_evaluated_at,
+  COALESCE(rc.current_sync_run_id, 0)::bigint AS current_sync_run_id,
+  COALESCE(rc.current_evidence_summary, '')::text AS current_evidence_summary,
+  COALESCE(rc.current_error_kind, '')::text AS current_error_kind
+FROM finding_ruleset_rule_current(
   $1::text,
   $2::text,
   $3::text,
-  $4::timestamptz,
-  $5::text,
-  $6::text,
-  $7::text,
-  $8::text,
-  $9::text,
-  $10::text,
-  $11::text,
-  $12::timestamptz,
-  $13::uuid,
-  $14::bigint,
-  $15::bigint,
-  $16::bigint,
-  $17::jsonb
-)
-ON CONFLICT (finding_key, event_key) DO NOTHING
-`
-
-type InsertFindingEventParams struct {
-	FindingKey            string             `json:"finding_key"`
-	EventKey              string             `json:"event_key"`
-	EventType             string             `json:"event_type"`
-	OccurredAt            pgtype.Timestamptz `json:"occurred_at"`
-	ActorKind             string             `json:"actor_kind"`
-	ActorID               string             `json:"actor_id"`
-	Message               string             `json:"message"`
-	OldStatus             string             `json:"old_status"`
-	NewStatus             string             `json:"new_status"`
-	OldSeverity           string             `json:"old_severity"`
-	NewSeverity           string             `json:"new_severity"`
-	SourceEventReceivedAt pgtype.Timestamptz `json:"source_event_received_at"`
-	SourceEventID         pgtype.UUID        `json:"source_event_id"`
-	EvaluationRunID       pgtype.Int8        `json:"evaluation_run_id"`
-	SyncRunID             pgtype.Int8        `json:"sync_run_id"`
-	PolicyControlID       pgtype.Int8        `json:"policy_control_id"`
-	Payload               []byte             `json:"payload"`
-}
-
-func (q *Queries) InsertFindingEvent(ctx context.Context, arg InsertFindingEventParams) error {
-	_, err := q.db.Exec(ctx, insertFindingEvent,
-		arg.FindingKey,
-		arg.EventKey,
-		arg.EventType,
-		arg.OccurredAt,
-		arg.ActorKind,
-		arg.ActorID,
-		arg.Message,
-		arg.OldStatus,
-		arg.NewStatus,
-		arg.OldSeverity,
-		arg.NewSeverity,
-		arg.SourceEventReceivedAt,
-		arg.SourceEventID,
-		arg.EvaluationRunID,
-		arg.SyncRunID,
-		arg.PolicyControlID,
-		arg.Payload,
-	)
-	return err
-}
-
-const listFindingRulesetCurrentByRulesetKey = `-- name: ListFindingRulesetCurrentByRulesetKey :many
-WITH selected_sources AS (
-  SELECT
-    css.source_kind,
-    css.source_name
-  FROM connector_source_state css
-  WHERE css.configured
-    AND css.source_kind = $1::text
-    AND (
-      $2::text = ''
-      OR css.source_name = $2::text
-    )
-),
-rule_current AS (
-  SELECT
-    r.id AS rule_id,
-    count(ss.source_name)::bigint AS source_count,
-    count(*) FILTER (WHERE COALESCE(NULLIF(f.output #>> '{rule_result,status}', ''), 'unknown') = 'fail')::bigint AS fail_count,
-    count(*) FILTER (WHERE COALESCE(NULLIF(f.output #>> '{rule_result,status}', ''), 'unknown') = 'error')::bigint AS error_count,
-    count(*) FILTER (WHERE COALESCE(NULLIF(f.output #>> '{rule_result,status}', ''), 'unknown') = 'unknown')::bigint AS unknown_count,
-    count(*) FILTER (WHERE COALESCE(NULLIF(f.output #>> '{rule_result,status}', ''), 'unknown') = 'not_applicable')::bigint AS not_applicable_count,
-    count(*) FILTER (WHERE COALESCE(NULLIF(f.output #>> '{rule_result,status}', ''), 'unknown') = 'pass')::bigint AS pass_count,
-    max(f.last_seen_at) AS current_evaluated_at,
-    max(COALESCE(NULLIF(f.output #>> '{rule_result,sync_run_id}', '')::bigint, 0))::bigint AS current_sync_run_id,
-    (array_remove(array_agg(NULLIF(f.summary, '') ORDER BY
-      CASE COALESCE(NULLIF(f.output #>> '{rule_result,status}', ''), 'unknown')
-        WHEN 'fail' THEN 1
-        WHEN 'error' THEN 2
-        WHEN 'unknown' THEN 3
-        WHEN 'not_applicable' THEN 4
-        WHEN 'pass' THEN 5
-        ELSE 6
-      END,
-      f.last_seen_at DESC NULLS LAST
-    ), NULL))[1]::text AS first_evidence_summary,
-    (array_remove(array_agg(NULLIF(f.output #>> '{rule_result,error_kind}', '') ORDER BY f.last_seen_at DESC NULLS LAST), NULL))[1]::text AS first_error_kind
-  FROM rules r
-  JOIN rulesets rs ON rs.id = r.ruleset_id
-  LEFT JOIN selected_sources ss ON TRUE
-  LEFT JOIN findings f
-    ON f.ruleset_id = rs.key
-    AND f.rule_id = r.key
-    AND f.scope_kind = $3::text
-    AND f.scope_source_kind = ss.source_kind
-    AND f.scope_source_name = ss.source_name
-  WHERE rs.key = $4::text
-    AND r.is_active = true
-  GROUP BY r.id
-)
-SELECT
-  r.id,
-  r.ruleset_id,
-  r.key,
-  r.title,
-  r.summary,
-  r.category,
-  r.severity,
-  r.monitoring_status,
-  r.monitoring_reason,
-  r.is_active,
-  r.definition_json,
-  r.created_at,
-  r.updated_at,
-  CASE
-    WHEN $3::text = 'connector_instance' THEN
-      CASE
-        WHEN COALESCE(rc.source_count, 0) = 0 THEN 'unknown'
-        WHEN COALESCE(rc.fail_count, 0) > 0 THEN 'fail'
-        WHEN COALESCE(rc.error_count, 0) > 0 THEN 'error'
-        WHEN COALESCE(rc.unknown_count, 0) > 0 THEN 'unknown'
-        WHEN COALESCE(rc.not_applicable_count, 0) = rc.source_count THEN 'not_applicable'
-        WHEN COALESCE(rc.pass_count, 0) = rc.source_count THEN 'pass'
-        ELSE 'unknown'
-      END
-    ELSE COALESCE(NULLIF(f.output #>> '{rule_result,status}', ''), 'unknown')
-  END::text AS current_status,
-  CASE
-    WHEN $3::text = 'connector_instance' THEN rc.current_evaluated_at
-    ELSE f.last_seen_at
-  END::timestamptz AS current_evaluated_at,
-  CASE
-    WHEN $3::text = 'connector_instance' THEN COALESCE(rc.current_sync_run_id, 0)
-    ELSE COALESCE(NULLIF(f.output #>> '{rule_result,sync_run_id}', '')::bigint, 0)
-  END::bigint AS current_sync_run_id,
-  CASE
-    WHEN $3::text = 'connector_instance' THEN
-      CASE
-        WHEN COALESCE(rc.source_count, 0) = 0 THEN ''
-        WHEN rc.source_count = 1 THEN COALESCE(rc.first_evidence_summary, '')
-        ELSE concat(
-          rc.fail_count, ' fail, ',
-          rc.error_count, ' error, ',
-          rc.unknown_count, ' unknown, ',
-          rc.not_applicable_count, ' not applicable, ',
-          rc.pass_count, ' pass'
-        )
-      END
-    ELSE COALESCE(f.summary, '')
-  END::text AS current_evidence_summary,
-  CASE
-    WHEN $3::text = 'connector_instance' THEN COALESCE(rc.first_error_kind, '')
-    ELSE COALESCE(f.output #>> '{rule_result,error_kind}', '')
-  END::text AS current_error_kind
-FROM rules r
-JOIN rulesets rs ON rs.id = r.ruleset_id
-LEFT JOIN rule_current rc ON rc.rule_id = r.id
-LEFT JOIN findings f
-  ON f.ruleset_id = rs.key
-  AND f.rule_id = r.key
-  AND f.scope_kind = $3::text
-  AND f.scope_source_kind = $1::text
-  AND f.scope_source_name = $2::text
-WHERE rs.key = $4::text
-  AND r.is_active = true
-ORDER BY r.key
+  $4::text,
+  NULL::text,
+  false
+) rc
+ORDER BY rc.key
 `
 
 type ListFindingRulesetCurrentByRulesetKeyParams struct {
+	ScopeKind  string `json:"scope_kind"`
 	SourceKind string `json:"source_kind"`
 	SourceName string `json:"source_name"`
-	ScopeKind  string `json:"scope_kind"`
 	Key        string `json:"key"`
 }
 
@@ -495,9 +218,9 @@ type ListFindingRulesetCurrentByRulesetKeyRow struct {
 
 func (q *Queries) ListFindingRulesetCurrentByRulesetKey(ctx context.Context, arg ListFindingRulesetCurrentByRulesetKeyParams) ([]ListFindingRulesetCurrentByRulesetKeyRow, error) {
 	rows, err := q.db.Query(ctx, listFindingRulesetCurrentByRulesetKey,
+		arg.ScopeKind,
 		arg.SourceKind,
 		arg.SourceName,
-		arg.ScopeKind,
 		arg.Key,
 	)
 	if err != nil {
@@ -593,15 +316,14 @@ rule_states AS (
     rs.connector_kind,
     cra.severity,
     cra.current_evaluated_at AS evaluated_at,
-    CASE
-      WHEN COALESCE(cra.source_count, 0) = 0 THEN 'unknown'
-      WHEN COALESCE(cra.fail_count, 0) > 0 THEN 'fail'
-      WHEN COALESCE(cra.error_count, 0) > 0 THEN 'error'
-      WHEN COALESCE(cra.unknown_count, 0) > 0 THEN 'unknown'
-      WHEN COALESCE(cra.not_applicable_count, 0) = cra.source_count THEN 'not_applicable'
-      WHEN COALESCE(cra.pass_count, 0) = cra.source_count THEN 'pass'
-      ELSE 'unknown'
-    END AS status
+    rollup_connector_rule_status(
+      cra.source_count,
+      cra.fail_count,
+      cra.error_count,
+      cra.unknown_count,
+      cra.not_applicable_count,
+      cra.pass_count
+    ) AS status
   FROM active_rulesets rs
   JOIN connector_rule_agg cra ON cra.ruleset_id = rs.id
   UNION ALL
@@ -705,352 +427,6 @@ func (q *Queries) ListFindingRulesetSummaries(ctx context.Context) ([]ListFindin
 		return nil, err
 	}
 	return items, nil
-}
-
-const upsertFinding = `-- name: UpsertFinding :one
-WITH previous AS (
-  SELECT
-    status,
-    effective_severity
-  FROM findings
-  WHERE finding_key = $1::text
-),
-upserted AS (
-INSERT INTO findings (
-  finding_key,
-  status,
-  base_severity,
-  effective_severity,
-  severity_source,
-  title,
-  summary,
-  evidence,
-  remediation,
-  source_kind,
-  source_name,
-  scope_kind,
-  scope_source_kind,
-  scope_source_name,
-  entity_kind,
-  entity_id,
-  entity_name,
-  resource_kind,
-  resource_id,
-  resource_name,
-  policy_bundle_id,
-  policy_bundle_version,
-  policy_id,
-  policy_title,
-  rule_id,
-  ruleset_id,
-  event_received_at,
-  event_id,
-  first_seen_at,
-  last_seen_at,
-  resolved_at,
-  suppressed_until,
-  suppression_reason,
-  suppressed_by,
-  suppressed_at,
-  output
-)
-VALUES (
-  $1::text,
-  $2::text,
-  $3::text,
-  $4::text,
-  $5::text,
-  $6::text,
-  $7::text,
-  $8::text,
-  $9::text,
-  $10::text,
-  $11::text,
-  $12::text,
-  $13::text,
-  $14::text,
-  $15::text,
-  $16::text,
-  $17::text,
-  $18::text,
-  $19::text,
-  $20::text,
-  $21::text,
-  $22::text,
-  $23::text,
-  $24::text,
-  $25::text,
-  $26::text,
-  $27::timestamptz,
-  $28::uuid,
-  COALESCE($29::timestamptz, now()),
-  COALESCE($30::timestamptz, now()),
-  $31::timestamptz,
-  $32::timestamptz,
-  $33::text,
-  $34::text,
-  $35::timestamptz,
-  $36::jsonb
-)
-ON CONFLICT (finding_key) DO UPDATE SET
-  status = CASE
-    WHEN findings.status IN ('suppressed', 'accepted_risk')
-      AND (
-        findings.suppressed_until IS NULL
-        OR findings.suppressed_until > now()
-      )
-      THEN findings.status
-    ELSE EXCLUDED.status
-  END,
-  base_severity = EXCLUDED.base_severity,
-  effective_severity = EXCLUDED.effective_severity,
-  severity_source = EXCLUDED.severity_source,
-  title = EXCLUDED.title,
-  summary = EXCLUDED.summary,
-  evidence = EXCLUDED.evidence,
-  remediation = EXCLUDED.remediation,
-  source_kind = EXCLUDED.source_kind,
-  source_name = EXCLUDED.source_name,
-  scope_kind = EXCLUDED.scope_kind,
-  scope_source_kind = EXCLUDED.scope_source_kind,
-  scope_source_name = EXCLUDED.scope_source_name,
-  entity_kind = EXCLUDED.entity_kind,
-  entity_id = EXCLUDED.entity_id,
-  entity_name = EXCLUDED.entity_name,
-  resource_kind = EXCLUDED.resource_kind,
-  resource_id = EXCLUDED.resource_id,
-  resource_name = EXCLUDED.resource_name,
-  policy_bundle_id = EXCLUDED.policy_bundle_id,
-  policy_bundle_version = EXCLUDED.policy_bundle_version,
-  policy_id = EXCLUDED.policy_id,
-  policy_title = EXCLUDED.policy_title,
-  rule_id = EXCLUDED.rule_id,
-  ruleset_id = EXCLUDED.ruleset_id,
-  event_received_at = EXCLUDED.event_received_at,
-  event_id = EXCLUDED.event_id,
-  last_seen_at = EXCLUDED.last_seen_at,
-  resolved_at = CASE
-    WHEN findings.status IN ('suppressed', 'accepted_risk')
-      AND (
-        findings.suppressed_until IS NULL
-        OR findings.suppressed_until > now()
-      )
-      THEN findings.resolved_at
-    WHEN EXCLUDED.status = 'resolved' THEN COALESCE(findings.resolved_at, EXCLUDED.resolved_at, now())
-    ELSE NULL
-  END,
-  suppressed_until = CASE
-    WHEN findings.status IN ('suppressed', 'accepted_risk')
-      AND (
-        findings.suppressed_until IS NULL
-        OR findings.suppressed_until > now()
-      )
-      THEN findings.suppressed_until
-    ELSE EXCLUDED.suppressed_until
-  END,
-  suppression_reason = CASE
-    WHEN findings.status IN ('suppressed', 'accepted_risk')
-      AND (
-        findings.suppressed_until IS NULL
-        OR findings.suppressed_until > now()
-      )
-      THEN findings.suppression_reason
-    ELSE EXCLUDED.suppression_reason
-  END,
-  suppressed_by = CASE
-    WHEN findings.status IN ('suppressed', 'accepted_risk')
-      AND (
-        findings.suppressed_until IS NULL
-        OR findings.suppressed_until > now()
-      )
-      THEN findings.suppressed_by
-    ELSE EXCLUDED.suppressed_by
-  END,
-  suppressed_at = CASE
-    WHEN findings.status IN ('suppressed', 'accepted_risk')
-      AND (
-        findings.suppressed_until IS NULL
-        OR findings.suppressed_until > now()
-      )
-      THEN findings.suppressed_at
-    ELSE EXCLUDED.suppressed_at
-  END,
-  output = EXCLUDED.output,
-  updated_at = now()
-RETURNING finding_key, status, base_severity, effective_severity, severity_source, title, summary, evidence, remediation, source_kind, source_name, scope_kind, scope_source_kind, scope_source_name, entity_kind, entity_id, entity_name, resource_kind, resource_id, resource_name, policy_bundle_id, policy_bundle_version, policy_id, policy_title, rule_id, ruleset_id, event_received_at, event_id, first_seen_at, last_seen_at, resolved_at, suppressed_until, suppression_reason, suppressed_by, suppressed_at, output, created_at, updated_at
-)
-SELECT
-  upserted.finding_key, upserted.status, upserted.base_severity, upserted.effective_severity, upserted.severity_source, upserted.title, upserted.summary, upserted.evidence, upserted.remediation, upserted.source_kind, upserted.source_name, upserted.scope_kind, upserted.scope_source_kind, upserted.scope_source_name, upserted.entity_kind, upserted.entity_id, upserted.entity_name, upserted.resource_kind, upserted.resource_id, upserted.resource_name, upserted.policy_bundle_id, upserted.policy_bundle_version, upserted.policy_id, upserted.policy_title, upserted.rule_id, upserted.ruleset_id, upserted.event_received_at, upserted.event_id, upserted.first_seen_at, upserted.last_seen_at, upserted.resolved_at, upserted.suppressed_until, upserted.suppression_reason, upserted.suppressed_by, upserted.suppressed_at, upserted.output, upserted.created_at, upserted.updated_at,
-  COALESCE((SELECT status FROM previous), '')::text AS previous_status,
-  COALESCE((SELECT effective_severity FROM previous), '')::text AS previous_effective_severity
-FROM upserted
-`
-
-type UpsertFindingParams struct {
-	FindingKey          string             `json:"finding_key"`
-	Status              string             `json:"status"`
-	BaseSeverity        string             `json:"base_severity"`
-	EffectiveSeverity   string             `json:"effective_severity"`
-	SeveritySource      string             `json:"severity_source"`
-	Title               string             `json:"title"`
-	Summary             string             `json:"summary"`
-	Evidence            string             `json:"evidence"`
-	Remediation         string             `json:"remediation"`
-	SourceKind          string             `json:"source_kind"`
-	SourceName          string             `json:"source_name"`
-	ScopeKind           string             `json:"scope_kind"`
-	ScopeSourceKind     string             `json:"scope_source_kind"`
-	ScopeSourceName     string             `json:"scope_source_name"`
-	EntityKind          string             `json:"entity_kind"`
-	EntityID            string             `json:"entity_id"`
-	EntityName          string             `json:"entity_name"`
-	ResourceKind        string             `json:"resource_kind"`
-	ResourceID          string             `json:"resource_id"`
-	ResourceName        string             `json:"resource_name"`
-	PolicyBundleID      string             `json:"policy_bundle_id"`
-	PolicyBundleVersion string             `json:"policy_bundle_version"`
-	PolicyID            string             `json:"policy_id"`
-	PolicyTitle         string             `json:"policy_title"`
-	RuleID              pgtype.Text        `json:"rule_id"`
-	RulesetID           pgtype.Text        `json:"ruleset_id"`
-	EventReceivedAt     pgtype.Timestamptz `json:"event_received_at"`
-	EventID             pgtype.UUID        `json:"event_id"`
-	FirstSeenAt         pgtype.Timestamptz `json:"first_seen_at"`
-	LastSeenAt          pgtype.Timestamptz `json:"last_seen_at"`
-	ResolvedAt          pgtype.Timestamptz `json:"resolved_at"`
-	SuppressedUntil     pgtype.Timestamptz `json:"suppressed_until"`
-	SuppressionReason   string             `json:"suppression_reason"`
-	SuppressedBy        string             `json:"suppressed_by"`
-	SuppressedAt        pgtype.Timestamptz `json:"suppressed_at"`
-	Output              []byte             `json:"output"`
-}
-
-type UpsertFindingRow struct {
-	FindingKey                string             `json:"finding_key"`
-	Status                    string             `json:"status"`
-	BaseSeverity              string             `json:"base_severity"`
-	EffectiveSeverity         string             `json:"effective_severity"`
-	SeveritySource            string             `json:"severity_source"`
-	Title                     string             `json:"title"`
-	Summary                   string             `json:"summary"`
-	Evidence                  string             `json:"evidence"`
-	Remediation               string             `json:"remediation"`
-	SourceKind                string             `json:"source_kind"`
-	SourceName                string             `json:"source_name"`
-	ScopeKind                 string             `json:"scope_kind"`
-	ScopeSourceKind           string             `json:"scope_source_kind"`
-	ScopeSourceName           string             `json:"scope_source_name"`
-	EntityKind                string             `json:"entity_kind"`
-	EntityID                  string             `json:"entity_id"`
-	EntityName                string             `json:"entity_name"`
-	ResourceKind              string             `json:"resource_kind"`
-	ResourceID                string             `json:"resource_id"`
-	ResourceName              string             `json:"resource_name"`
-	PolicyBundleID            string             `json:"policy_bundle_id"`
-	PolicyBundleVersion       string             `json:"policy_bundle_version"`
-	PolicyID                  string             `json:"policy_id"`
-	PolicyTitle               string             `json:"policy_title"`
-	RuleID                    pgtype.Text        `json:"rule_id"`
-	RulesetID                 pgtype.Text        `json:"ruleset_id"`
-	EventReceivedAt           pgtype.Timestamptz `json:"event_received_at"`
-	EventID                   pgtype.UUID        `json:"event_id"`
-	FirstSeenAt               pgtype.Timestamptz `json:"first_seen_at"`
-	LastSeenAt                pgtype.Timestamptz `json:"last_seen_at"`
-	ResolvedAt                pgtype.Timestamptz `json:"resolved_at"`
-	SuppressedUntil           pgtype.Timestamptz `json:"suppressed_until"`
-	SuppressionReason         string             `json:"suppression_reason"`
-	SuppressedBy              string             `json:"suppressed_by"`
-	SuppressedAt              pgtype.Timestamptz `json:"suppressed_at"`
-	Output                    []byte             `json:"output"`
-	CreatedAt                 pgtype.Timestamptz `json:"created_at"`
-	UpdatedAt                 pgtype.Timestamptz `json:"updated_at"`
-	PreviousStatus            string             `json:"previous_status"`
-	PreviousEffectiveSeverity string             `json:"previous_effective_severity"`
-}
-
-func (q *Queries) UpsertFinding(ctx context.Context, arg UpsertFindingParams) (UpsertFindingRow, error) {
-	row := q.db.QueryRow(ctx, upsertFinding,
-		arg.FindingKey,
-		arg.Status,
-		arg.BaseSeverity,
-		arg.EffectiveSeverity,
-		arg.SeveritySource,
-		arg.Title,
-		arg.Summary,
-		arg.Evidence,
-		arg.Remediation,
-		arg.SourceKind,
-		arg.SourceName,
-		arg.ScopeKind,
-		arg.ScopeSourceKind,
-		arg.ScopeSourceName,
-		arg.EntityKind,
-		arg.EntityID,
-		arg.EntityName,
-		arg.ResourceKind,
-		arg.ResourceID,
-		arg.ResourceName,
-		arg.PolicyBundleID,
-		arg.PolicyBundleVersion,
-		arg.PolicyID,
-		arg.PolicyTitle,
-		arg.RuleID,
-		arg.RulesetID,
-		arg.EventReceivedAt,
-		arg.EventID,
-		arg.FirstSeenAt,
-		arg.LastSeenAt,
-		arg.ResolvedAt,
-		arg.SuppressedUntil,
-		arg.SuppressionReason,
-		arg.SuppressedBy,
-		arg.SuppressedAt,
-		arg.Output,
-	)
-	var i UpsertFindingRow
-	err := row.Scan(
-		&i.FindingKey,
-		&i.Status,
-		&i.BaseSeverity,
-		&i.EffectiveSeverity,
-		&i.SeveritySource,
-		&i.Title,
-		&i.Summary,
-		&i.Evidence,
-		&i.Remediation,
-		&i.SourceKind,
-		&i.SourceName,
-		&i.ScopeKind,
-		&i.ScopeSourceKind,
-		&i.ScopeSourceName,
-		&i.EntityKind,
-		&i.EntityID,
-		&i.EntityName,
-		&i.ResourceKind,
-		&i.ResourceID,
-		&i.ResourceName,
-		&i.PolicyBundleID,
-		&i.PolicyBundleVersion,
-		&i.PolicyID,
-		&i.PolicyTitle,
-		&i.RuleID,
-		&i.RulesetID,
-		&i.EventReceivedAt,
-		&i.EventID,
-		&i.FirstSeenAt,
-		&i.LastSeenAt,
-		&i.ResolvedAt,
-		&i.SuppressedUntil,
-		&i.SuppressionReason,
-		&i.SuppressedBy,
-		&i.SuppressedAt,
-		&i.Output,
-		&i.CreatedAt,
-		&i.UpdatedAt,
-		&i.PreviousStatus,
-		&i.PreviousEffectiveSeverity,
-	)
-	return i, err
 }
 
 const upsertFindingsWithEventsBulk = `-- name: UpsertFindingsWithEventsBulk :exec

@@ -212,6 +212,69 @@ export const handleMenuListKeydown = (
   }
 };
 
+export const bindPopoverController = (el, { onOpen, onClose, handleEscape = true } = {}) => {
+  const doc = el.ownerDocument;
+  const trigger = el.querySelector("[aria-controls], [aria-expanded]");
+  const popover = el.querySelector("[data-popover]");
+  if (!trigger || !popover) return null;
+
+  const isOpen = () => popover.getAttribute("aria-hidden") !== "true";
+
+  const open = () => {
+    doc.dispatchEvent(
+      new CustomEvent("osspm:popover", { detail: { source: el } }),
+    );
+    popover.setAttribute("aria-hidden", "false");
+    trigger.setAttribute("aria-expanded", "true");
+    onOpen?.();
+  };
+
+  const close = () => {
+    onClose?.();
+    popover.setAttribute("aria-hidden", "true");
+    trigger.setAttribute("aria-expanded", "false");
+  };
+
+  const onTriggerClick = (e) => {
+    e.preventDefault();
+    if (isOpen()) close();
+    else open();
+  };
+  trigger.addEventListener("click", onTriggerClick);
+
+  const onKeydown = handleEscape
+    ? (e) => {
+        if (e.key !== "Escape" || !isOpen() || e.defaultPrevented) return;
+        if (e.target instanceof Element && e.target.closest("dialog[open]") && !el.contains(e.target)) return;
+        e.preventDefault();
+        close();
+        trigger.focus();
+      }
+    : null;
+  if (onKeydown) doc.addEventListener("keydown", onKeydown);
+
+  const onDocumentClick = (e) => {
+    if (!isOpen()) return;
+    if (el.contains(e.target)) return;
+    close();
+  };
+  doc.addEventListener("click", onDocumentClick);
+
+  const onPopover = (e) => {
+    if (e.detail?.source !== el && isOpen()) close();
+  };
+  doc.addEventListener("osspm:popover", onPopover);
+
+  const cleanup = () => {
+    trigger.removeEventListener("click", onTriggerClick);
+    if (onKeydown) doc.removeEventListener("keydown", onKeydown);
+    doc.removeEventListener("click", onDocumentClick);
+    doc.removeEventListener("osspm:popover", onPopover);
+  };
+
+  return { doc, trigger, popover, isOpen, open, close, cleanup };
+};
+
 export const stop = () => {
   if (observer) {
     observer.disconnect();

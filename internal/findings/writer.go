@@ -23,82 +23,8 @@ func NewWriter(q *gen.Queries) *Writer {
 }
 
 func (w *Writer) Write(ctx context.Context, result FindingResult) error {
-	if w == nil || w.q == nil {
-		return errors.New("findings writer is not configured")
-	}
-	result = normalizeResult(result)
-	if err := validateResult(result); err != nil {
-		return fmt.Errorf("%w: %w", ErrInvalidResult, err)
-	}
-
-	outputJSON := db.MustJSON(result.Output)
-	row, err := w.q.UpsertFinding(ctx, gen.UpsertFindingParams{
-		FindingKey:          result.Key,
-		Status:              string(result.Status),
-		BaseSeverity:        result.BaseSeverity,
-		EffectiveSeverity:   result.EffectiveSeverity,
-		SeveritySource:      string(result.SeveritySource),
-		Title:               result.Title,
-		Summary:             result.Summary,
-		Evidence:            result.Evidence,
-		Remediation:         result.Remediation,
-		SourceKind:          normalize(result.Source.Kind),
-		SourceName:          strings.TrimSpace(result.Source.Name),
-		ScopeKind:           normalize(result.Scope.Kind),
-		ScopeSourceKind:     normalize(result.Scope.SourceKind),
-		ScopeSourceName:     strings.TrimSpace(result.Scope.SourceName),
-		EntityKind:          normalize(result.Entity.Kind),
-		EntityID:            strings.TrimSpace(result.Entity.ID),
-		EntityName:          strings.TrimSpace(result.Entity.Name),
-		ResourceKind:        normalize(result.Resource.Kind),
-		ResourceID:          strings.TrimSpace(result.Resource.ID),
-		ResourceName:        strings.TrimSpace(result.Resource.Name),
-		PolicyBundleID:      strings.TrimSpace(result.Policy.BundleID),
-		PolicyBundleVersion: strings.TrimSpace(result.Policy.BundleVersion),
-		PolicyID:            strings.TrimSpace(result.Policy.ID),
-		PolicyTitle:         strings.TrimSpace(result.Policy.Title),
-		RuleID:              db.NullableText(result.Policy.RuleID),
-		RulesetID:           db.NullableText(result.Policy.RulesetID),
-		EventReceivedAt:     eventReceivedAt(result.EventRef),
-		EventID:             eventID(result.EventRef),
-		FirstSeenAt:         pgTimestamptz(result.EvaluatedAt),
-		LastSeenAt:          pgTimestamptz(result.EvaluatedAt),
-		ResolvedAt:          resolvedAt(result),
-		SuppressedUntil:     pgtype.Timestamptz{},
-		SuppressionReason:   "",
-		SuppressedBy:        "",
-		SuppressedAt:        pgtype.Timestamptz{},
-		Output:              outputJSON,
-	})
-	if err != nil {
-		return fmt.Errorf("upsert finding: %w", err)
-	}
-
-	previousStatus := strings.TrimSpace(row.PreviousStatus)
-	if previousStatus == strings.TrimSpace(row.Status) {
-		return nil
-	}
-
-	eventType := lifecycleEventType(row.Status)
-	return w.q.InsertFindingEvent(ctx, gen.InsertFindingEventParams{
-		FindingKey:            row.FindingKey,
-		EventKey:              eventKey(result, eventType),
-		EventType:             eventType,
-		OccurredAt:            pgTimestamptz(result.EvaluatedAt),
-		ActorKind:             "evaluator",
-		ActorID:               strings.TrimSpace(result.Policy.BundleID),
-		Message:               result.Summary,
-		OldStatus:             previousStatus,
-		NewStatus:             row.Status,
-		OldSeverity:           strings.TrimSpace(row.PreviousEffectiveSeverity),
-		NewSeverity:           row.EffectiveSeverity,
-		SourceEventReceivedAt: eventReceivedAt(result.EventRef),
-		SourceEventID:         eventID(result.EventRef),
-		EvaluationRunID:       pgInt8Ptr(result.SyncRunID),
-		SyncRunID:             pgInt8Ptr(result.SyncRunID),
-		PolicyControlID:       pgtype.Int8{},
-		Payload:               outputJSON,
-	})
+	_, err := w.WriteBatch(ctx, []FindingResult{result}, false)
+	return err
 }
 
 // WriteBatch atomically upserts a batch of findings and records lifecycle
@@ -201,8 +127,8 @@ func (w *Writer) WriteBatch(ctx context.Context, results []FindingResult, skipIn
 			params.RulesetIds[i] = strings.TrimSpace(r.Policy.RulesetID)
 			params.EventReceivedAts[i] = eventReceivedAt(r.EventRef)
 			params.EventIds[i] = eventID(r.EventRef)
-			params.FirstSeenAts[i] = pgTimestamptz(r.EvaluatedAt)
-			params.LastSeenAts[i] = pgTimestamptz(r.EvaluatedAt)
+			params.FirstSeenAts[i] = db.OptionalTimestamptz(r.EvaluatedAt)
+			params.LastSeenAts[i] = db.OptionalTimestamptz(r.EvaluatedAt)
 			params.ResolvedAts[i] = resolvedAt(r)
 			params.EvaluatedAtKeys[i] = r.EvaluatedAt.Format(time.RFC3339Nano)
 			if r.SyncRunID != nil {
@@ -252,51 +178,18 @@ func validateResult(result FindingResult) error {
 	return nil
 }
 
-func lifecycleEventType(status string) string {
-	switch Status(strings.TrimSpace(status)) {
-	case StatusResolved:
-		return "resolved"
-	case StatusSuppressed:
-		return "suppressed"
-	default:
-		return "opened"
-	}
-}
-
-func eventKey(result FindingResult, eventType string) string {
-	return strings.Join([]string{
-		result.Key,
-		eventType,
-		result.EvaluatedAt.Format(time.RFC3339Nano),
-	}, ":")
-}
-
 func resolvedAt(result FindingResult) pgtype.Timestamptz {
 	if result.Status == StatusResolved {
-		return pgTimestamptz(result.EvaluatedAt)
+		return db.OptionalTimestamptz(result.EvaluatedAt)
 	}
 	return pgtype.Timestamptz{}
-}
-
-func pgInt8Ptr(value *int64) pgtype.Int8 {
-	if value == nil || *value == 0 {
-		return pgtype.Int8{}
-	}
-	return pgtype.Int8{Int64: *value, Valid: true}
-}
-
-func pgTimestamptz(value time.Time) pgtype.Timestamptz {
-	if value.IsZero() {
-		return pgtype.Timestamptz{}
-	}
-	return pgtype.Timestamptz{Time: value.UTC(), Valid: true}
 }
 
 func eventReceivedAt(ref *EventRef) pgtype.Timestamptz {
 	if ref == nil || !ref.Valid {
 		return pgtype.Timestamptz{}
 	}
-	return pgTimestamptz(ref.ReceivedAt)
+	return db.OptionalTimestamptz(ref.ReceivedAt)
 }
 
 func eventID(ref *EventRef) pgtype.UUID {

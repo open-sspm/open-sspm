@@ -1,14 +1,15 @@
 #!/usr/bin/env node
 
-import { existsSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const rootDir = path.resolve(__dirname, "..");
-const vendorDir = path.join(rootDir, "web/static/vendor");
-const manifestPath = path.join(vendorDir, "vendor.manifest.json");
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+export const rootDir = path.resolve(__dirname, "..");
+export const vendorDir = path.join(rootDir, "web/static/vendor");
+export const manifestPath = path.join(vendorDir, "vendor.manifest.json");
 const allowMissingManifest = process.argv.includes("--allow-missing-manifest");
 
 const fail = (message) => {
@@ -16,10 +17,10 @@ const fail = (message) => {
   process.exit(1);
 };
 
-const ensureSafeDestination = (destination) => {
+export const ensureSafeDestination = (destination, onError = fail) => {
   const resolved = path.resolve(rootDir, destination);
   if (!resolved.startsWith(`${vendorDir}${path.sep}`)) {
-    fail(`destination must stay under web/static/vendor: ${destination}`);
+    onError(`destination must stay under web/static/vendor: ${destination}`);
   }
   return resolved;
 };
@@ -35,7 +36,7 @@ const readBufferIfExists = async (filePath) => {
   }
 };
 
-const listFiles = async (directoryPath) => {
+export const listFiles = async (directoryPath) => {
   const entries = await readdir(directoryPath, { withFileTypes: true });
   const files = [];
 
@@ -87,34 +88,73 @@ const writeFileAtomic = async (destinationPath, buffer) => {
   }
 };
 
-const readManifest = async () => {
+export const readManifest = async ({ allowMissing = false, onError = fail } = {}) => {
   if (!existsSync(manifestPath)) {
-    if (allowMissingManifest) {
+    if (allowMissing) {
       console.warn(`vendor:sync: skipping (manifest not found at ${manifestPath})`);
       process.exit(0);
     }
-    fail(`manifest not found at ${manifestPath}`);
+    onError(`manifest not found at ${manifestPath}`);
   }
 
   let raw;
   try {
     raw = await readFile(manifestPath, "utf8");
   } catch (error) {
-    fail(`cannot read manifest: ${error.message}`);
+    onError(`cannot read manifest: ${error.message}`);
   }
 
   let manifest;
   try {
     manifest = JSON.parse(raw);
   } catch (error) {
-    fail(`invalid manifest JSON: ${error.message}`);
+    onError(`invalid manifest JSON: ${error.message}`);
   }
 
   if (!Array.isArray(manifest.assets) || manifest.assets.length === 0) {
-    fail("manifest must contain a non-empty assets array");
+    onError("manifest must contain a non-empty assets array");
   }
 
   return manifest.assets;
+};
+
+export const expandManifestAsset = async (asset, { onMissingField, onMissingSource, onUnsafeDestination }) => {
+  const packageName = String(asset.package || "").trim();
+  const sourceRel = String(asset.source || "").trim();
+  const destinationRel = String(asset.destination || "").trim();
+  if (!packageName || !sourceRel || !destinationRel) {
+    onMissingField();
+    return [];
+  }
+
+  const sourcePath = path.join(rootDir, "node_modules", packageName, sourceRel);
+  const destinationPath = ensureSafeDestination(destinationRel, onUnsafeDestination);
+
+  let sourceStat;
+  try {
+    sourceStat = await stat(sourcePath);
+  } catch (error) {
+    if (error && error.code === "ENOENT") {
+      onMissingSource(path.relative(rootDir, sourcePath));
+      return [];
+    }
+    throw error;
+  }
+
+  const sourceFiles = sourceStat.isDirectory()
+    ? await listFiles(sourcePath)
+    : [sourcePath];
+  if (sourceFiles.length === 0) {
+    onMissingSource(path.relative(rootDir, sourcePath));
+    return [];
+  }
+
+  return sourceFiles.map((sourceFile) => ({
+    sourceFile,
+    destinationFile: sourceStat.isDirectory()
+      ? path.join(destinationPath, path.relative(sourcePath, sourceFile))
+      : destinationPath,
+  }));
 };
 
 const pruneUnmanaged = async (managedDestinationPaths) => {
@@ -135,43 +175,19 @@ const pruneUnmanaged = async (managedDestinationPaths) => {
 };
 
 const main = async () => {
-  const assets = await readManifest();
+  const assets = await readManifest({ allowMissing: allowMissingManifest, onError: fail });
   const managedDestinationPaths = new Set();
   let changedCount = 0;
   let unchangedCount = 0;
 
   for (const asset of assets) {
-    const packageName = String(asset.package || "").trim();
-    const sourceRel = String(asset.source || "").trim();
-    const destinationRel = String(asset.destination || "").trim();
-    if (!packageName || !sourceRel || !destinationRel) {
-      fail("each manifest asset must include package, source, and destination");
-    }
+    const filePairs = await expandManifestAsset(asset, {
+      onMissingField: () => fail("each manifest asset must include package, source, and destination"),
+      onMissingSource: (rel) => fail(`source file not found: ${rel}`),
+      onUnsafeDestination: fail,
+    });
 
-    const sourcePath = path.join(rootDir, "node_modules", packageName, sourceRel);
-    const destinationPath = ensureSafeDestination(destinationRel);
-
-    let sourceStat;
-    try {
-      sourceStat = await stat(sourcePath);
-    } catch (error) {
-      if (error && error.code === "ENOENT") {
-        fail(`source file not found: ${path.relative(rootDir, sourcePath)}`);
-      }
-      throw error;
-    }
-
-    const sourceFiles = sourceStat.isDirectory()
-      ? await listFiles(sourcePath)
-      : [sourcePath];
-    if (sourceFiles.length === 0) {
-      fail(`source file not found: ${path.relative(rootDir, sourcePath)}`);
-    }
-
-    for (const sourceFile of sourceFiles) {
-      const destinationFile = sourceStat.isDirectory()
-        ? path.join(destinationPath, path.relative(sourcePath, sourceFile))
-        : destinationPath;
+    for (const { sourceFile, destinationFile } of filePairs) {
       managedDestinationPaths.add(destinationFile);
 
       const sourceBuffer = await readBufferIfExists(sourceFile);
@@ -205,6 +221,8 @@ const main = async () => {
   }
 };
 
-main().catch((error) => {
-  fail(error.message);
-});
+if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(__filename)) {
+  main().catch((error) => {
+    fail(error.message);
+  });
+}

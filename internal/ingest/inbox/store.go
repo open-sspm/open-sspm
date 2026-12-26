@@ -177,7 +177,7 @@ func (s *Store) MarkIgnored(ctx context.Context, leaseOwner string, ids []int64,
 
 func (s *Store) MarkRetry(ctx context.Context, leaseOwner string, ids []int64, availableAt time.Time, lastError string) error {
 	rows, err := s.q.MarkEventInboxRetry(ctx, gen.MarkEventInboxRetryParams{
-		AvailableAt: pgTimestamptz(availableAt),
+		AvailableAt: db.TimestamptzOrNow(availableAt),
 		LastError:   strings.TrimSpace(lastError),
 		Ids:         ids,
 		LeaseOwner:  strings.TrimSpace(leaseOwner),
@@ -306,11 +306,4 @@ func int8Ptr(value pgtype.Int8) *int64 {
 		return nil
 	}
 	return &value.Int64
-}
-
-func pgTimestamptz(t time.Time) pgtype.Timestamptz {
-	if t.IsZero() {
-		t = time.Now()
-	}
-	return pgtype.Timestamptz{Time: t.UTC(), Valid: true}
 }

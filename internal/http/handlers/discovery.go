@@ -237,7 +237,7 @@ func (h *Handlers) HandleDiscoveryAppGovernanceUpdate(c *echo.Context) error {
 	}
 
 	form := parseDiscoveryGovernanceForm(c)
-	reviewDisposition := normalizeDiscoveryReviewDisposition(form.reviewDispositionInput)
+	reviewDisposition := querystate.NormalizeDiscoveryReviewDisposition(form.reviewDispositionInput)
 	if reviewDisposition == "" {
 		return h.renderDiscoveryGovernanceAlert(c, appID, form, &viewmodels.AlertViewData{
 			Title:       "Invalid disposition",
@@ -626,7 +626,7 @@ func (h *Handlers) buildDiscoveryAppShowViewData(ctx context.Context, layout vie
 			ChangedBy:                fallbackDash(strings.TrimSpace(row.ChangedByAuthUserEmail)),
 			Owner:                    discoveryOwnerLabel(row.OwnerDisplayName, row.OwnerPrimaryEmail),
 			ReviewOwner:              discoveryOwnerLabel(row.ReviewOwnerDisplayName, row.ReviewOwnerPrimaryEmail),
-			ReviewDisposition:        normalizeDiscoveryReviewDisposition(row.ReviewDisposition),
+			ReviewDisposition:        querystate.NormalizeDiscoveryReviewDisposition(row.ReviewDisposition),
 			FollowUpDueDate:          dateDisplay(row.FollowUpDueDate),
 			IsFollowUpOverdue:        false,
 			TicketRef:                strings.TrimSpace(row.TicketRef),
@@ -638,7 +638,7 @@ func (h *Handlers) buildDiscoveryAppShowViewData(ctx context.Context, layout vie
 
 	accountableOwnerEmailInput := auth.NormalizeEmail(app.OwnerPrimaryEmail)
 	reviewOwnerEmailInput := auth.NormalizeEmail(app.ReviewOwnerPrimaryEmail)
-	reviewDispositionInput := normalizeDiscoveryReviewDisposition(app.ReviewDisposition)
+	reviewDispositionInput := querystate.NormalizeDiscoveryReviewDisposition(app.ReviewDisposition)
 	if reviewDispositionInput == "" {
 		reviewDispositionInput = "unreviewed"
 	}
@@ -650,7 +650,7 @@ func (h *Handlers) buildDiscoveryAppShowViewData(ctx context.Context, layout vie
 	if opts.governanceForm != nil {
 		accountableOwnerEmailInput = auth.NormalizeEmail(opts.governanceForm.accountableOwnerEmailInput)
 		reviewOwnerEmailInput = auth.NormalizeEmail(opts.governanceForm.reviewOwnerEmailInput)
-		if normalized := normalizeDiscoveryReviewDisposition(opts.governanceForm.reviewDispositionInput); normalized != "" {
+		if normalized := querystate.NormalizeDiscoveryReviewDisposition(opts.governanceForm.reviewDispositionInput); normalized != "" {
 			reviewDispositionInput = normalized
 		}
 		followUpDueDateInput = strings.TrimSpace(opts.governanceForm.followUpDueDateInput)
@@ -684,7 +684,7 @@ func (h *Handlers) buildDiscoveryAppShowViewData(ctx context.Context, layout vie
 			SuggestedDataClassification:  strings.TrimSpace(app.SuggestedDataClassification),
 			Owner:                        discoveryOwnerLabel(app.OwnerDisplayName, app.OwnerPrimaryEmail),
 			ReviewOwner:                  discoveryOwnerLabel(app.ReviewOwnerDisplayName, app.ReviewOwnerPrimaryEmail),
-			ReviewDisposition:            normalizeDiscoveryReviewDisposition(app.ReviewDisposition),
+			ReviewDisposition:            querystate.NormalizeDiscoveryReviewDisposition(app.ReviewDisposition),
 			FollowUpDueDate:              dateDisplay(app.FollowUpDueDate),
 			IsFollowUpOverdue:            app.IsFollowUpOverdue,
 			TicketRef:                    strings.TrimSpace(app.TicketRef),
@@ -786,7 +786,7 @@ func discoveryAppListItemFromRow(row gen.ListSaaSAppsPageByFiltersRow) viewmodel
 		Owner:                  ownerName,
 		OwnerEmail:             ownerEmail,
 		ReviewOwner:            discoveryOwnerLabel(row.ReviewOwnerDisplayName, row.ReviewOwnerPrimaryEmail),
-		ReviewDisposition:      normalizeDiscoveryReviewDisposition(row.ReviewDisposition),
+		ReviewDisposition:      querystate.NormalizeDiscoveryReviewDisposition(row.ReviewDisposition),
 		FollowUpDueDate:        dateDisplay(row.FollowUpDueDate),
 		IsFollowUpOverdue:      row.IsFollowUpOverdue,
 		ReplacementDisplayName: strings.TrimSpace(row.ReplacementDisplayName),
@@ -801,7 +801,7 @@ func discoverySourceOptions(stateView connectorStateView) []viewmodels.Programma
 	okta := stateView.Okta()
 	if okta.Configured() && okta.Config().DiscoveryEnabled && okta.SourceName() != "" {
 		options = append(options, viewmodels.ProgrammaticSourceOption{
-			SourceKind: querySourceKind("okta"),
+			SourceKind: configstore.NormalizeSourceKind("okta"),
 			SourceName: okta.SourceName(),
 			Label:      sourcePrimaryLabel("okta"),
 		})
@@ -809,7 +809,7 @@ func discoverySourceOptions(stateView connectorStateView) []viewmodels.Programma
 	entra := stateView.Entra()
 	if entra.Configured() && entra.Config().DiscoveryEnabled && entra.SourceName() != "" {
 		options = append(options, viewmodels.ProgrammaticSourceOption{
-			SourceKind: querySourceKind("entra"),
+			SourceKind: configstore.NormalizeSourceKind("entra"),
 			SourceName: entra.SourceName(),
 			Label:      sourcePrimaryLabel("entra"),
 		})
@@ -893,30 +893,11 @@ func discoveryOwnerLabel(displayName, email string) string {
 }
 
 func discoveryDispositionRequiresOwner(disposition string) bool {
-	switch normalizeDiscoveryReviewDisposition(disposition) {
+	switch querystate.NormalizeDiscoveryReviewDisposition(disposition) {
 	case "sanctioned", "tolerated", "replace":
 		return true
 	default:
 		return false
-	}
-}
-
-func normalizeDiscoveryReviewDisposition(raw string) string {
-	switch strings.ToLower(strings.TrimSpace(raw)) {
-	case "":
-		return ""
-	case "unreviewed":
-		return "unreviewed"
-	case "under_review", "under review":
-		return "under_review"
-	case "sanctioned":
-		return "sanctioned"
-	case "tolerated":
-		return "tolerated"
-	case "replace":
-		return "replace"
-	default:
-		return ""
 	}
 }
 

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/labstack/echo/v5"
+	"github.com/open-sspm/open-sspm/internal/db"
 	"github.com/open-sspm/open-sspm/internal/db/gen"
 	"github.com/open-sspm/open-sspm/internal/http/viewmodels"
 	"github.com/open-sspm/open-sspm/internal/http/views"
@@ -194,7 +195,7 @@ func (h *Handlers) dashboardCredentialsAttention(ctx context.Context, stateView 
 	summary, err := h.Q.SummarizeCredentialsBySourcesAndQuery(ctx, gen.SummarizeCredentialsBySourcesAndQueryParams{
 		ConfiguredSourceKinds: kinds,
 		ConfiguredSourceNames: names,
-		EvaluatedAt:           pgTimestamptz(time.Now().UTC()),
+		EvaluatedAt:           db.Timestamptz(time.Now().UTC()),
 	})
 	if err != nil {
 		return viewmodels.DashboardCredentialsAttention{}, err

@@ -99,43 +99,21 @@ func (h *Handlers) HandleSettingsUsersCreate(c *echo.Context) error {
 		})
 	}
 
-	if strings.TrimSpace(password) == "" {
-		return h.renderSettingsUsersPage(c, settingsUsersPageOptions{
-			openAdd: true,
-			addForm: form,
-			alert:   destructiveAlert("Password required", "Provide a password for the team member."),
-		})
-	}
-
-	password = strings.TrimSpace(password)
-	confirm = strings.TrimSpace(confirm)
-
-	if password != confirm {
-		return h.renderSettingsUsersPage(c, settingsUsersPageOptions{
-			openAdd: true,
-			addForm: form,
-			alert:   destructiveAlert("Passwords do not match", "Confirm the password to continue."),
-		})
-	}
-
-	if len(password) < 8 {
-		return h.renderSettingsUsersPage(c, settingsUsersPageOptions{
-			openAdd: true,
-			addForm: form,
-			alert:   destructiveAlert("Password too short", "Use at least 8 characters."),
-		})
-	}
-	if len(password) > 128 {
-		return h.renderSettingsUsersPage(c, settingsUsersPageOptions{
-			openAdd: true,
-			addForm: form,
-			alert:   destructiveAlert("Password too long", "Use at most 128 characters."),
-		})
-	}
-
-	hash, err := auth.HashPassword(password)
+	hash, alert, err := validateAndHashUserPassword(
+		password,
+		confirm,
+		"Provide a password for the team member.",
+		"Confirm the password to continue.",
+	)
 	if err != nil {
 		return h.RenderError(c, err)
+	}
+	if alert != nil {
+		return h.renderSettingsUsersPage(c, settingsUsersPageOptions{
+			openAdd: true,
+			addForm: form,
+			alert:   alert,
+		})
 	}
 
 	_, err = h.Q.CreateAuthUser(c.Request().Context(), gen.CreateAuthUserParams{
@@ -195,11 +173,7 @@ func (h *Handlers) HandleSettingsUserUpdate(c *echo.Context) error {
 				openEdit:   true,
 				editUserID: userID,
 				editRole:   role,
-				alert: &viewmodels.AlertViewData{
-					Title:       "Invalid role",
-					Message:     "Role must be admin or viewer.",
-					Destructive: true,
-				},
+				alert:      destructiveAlert("Invalid role", "Role must be admin or viewer."),
 			})
 		}
 	}
@@ -207,62 +181,22 @@ func (h *Handlers) HandleSettingsUserUpdate(c *echo.Context) error {
 	changePassword := strings.TrimSpace(password) != "" || strings.TrimSpace(confirm) != ""
 	var passwordHash string
 	if changePassword {
-		if strings.TrimSpace(password) == "" {
-			return h.renderSettingsUsersPage(c, settingsUsersPageOptions{
-				openEdit:   true,
-				editUserID: userID,
-				editRole:   role,
-				alert: &viewmodels.AlertViewData{
-					Title:       "Password required",
-					Message:     "Provide a new password or leave both fields blank.",
-					Destructive: true,
-				},
-			})
-		}
-
-		password = strings.TrimSpace(password)
-		confirm = strings.TrimSpace(confirm)
-
-		if password != confirm {
-			return h.renderSettingsUsersPage(c, settingsUsersPageOptions{
-				openEdit:   true,
-				editUserID: userID,
-				editRole:   role,
-				alert: &viewmodels.AlertViewData{
-					Title:       "Passwords do not match",
-					Message:     "Confirm the new password to continue.",
-					Destructive: true,
-				},
-			})
-		}
-		if len(password) < 8 {
-			return h.renderSettingsUsersPage(c, settingsUsersPageOptions{
-				openEdit:   true,
-				editUserID: userID,
-				editRole:   role,
-				alert: &viewmodels.AlertViewData{
-					Title:       "Password too short",
-					Message:     "Use at least 8 characters.",
-					Destructive: true,
-				},
-			})
-		}
-		if len(password) > 128 {
-			return h.renderSettingsUsersPage(c, settingsUsersPageOptions{
-				openEdit:   true,
-				editUserID: userID,
-				editRole:   role,
-				alert: &viewmodels.AlertViewData{
-					Title:       "Password too long",
-					Message:     "Use at most 128 characters.",
-					Destructive: true,
-				},
-			})
-		}
-
-		hash, err := auth.HashPassword(password)
+		hash, alert, err := validateAndHashUserPassword(
+			password,
+			confirm,
+			"Provide a new password or leave both fields blank.",
+			"Confirm the new password to continue.",
+		)
 		if err != nil {
 			return h.RenderError(c, err)
+		}
+		if alert != nil {
+			return h.renderSettingsUsersPage(c, settingsUsersPageOptions{
+				openEdit:   true,
+				editUserID: userID,
+				editRole:   role,
+				alert:      alert,
+			})
 		}
 		passwordHash = hash
 	}
@@ -275,11 +209,7 @@ func (h *Handlers) HandleSettingsUserUpdate(c *echo.Context) error {
 				openEdit:   true,
 				editUserID: userID,
 				editRole:   role,
-				alert: &viewmodels.AlertViewData{
-					Title:       "Role change not allowed",
-					Message:     "You cannot change your own role.",
-					Destructive: true,
-				},
+				alert:      destructiveAlert("Role change not allowed", "You cannot change your own role."),
 			})
 		}
 
@@ -313,11 +243,7 @@ func (h *Handlers) HandleSettingsUserUpdate(c *echo.Context) error {
 				openEdit:   true,
 				editUserID: userID,
 				editRole:   role,
-				alert: &viewmodels.AlertViewData{
-					Title:       "Role change not allowed",
-					Message:     "You cannot downgrade the last active admin.",
-					Destructive: true,
-				},
+				alert:      destructiveAlert("Role change not allowed", "You cannot downgrade the last active admin."),
 			})
 		}
 
@@ -357,6 +283,28 @@ func (h *Handlers) HandleSettingsUserUpdate(c *echo.Context) error {
 		Title:       settingsUserUpdateSuccessTitle(changeRole, changePassword),
 		Description: strings.TrimSpace(user.Email),
 	})
+}
+
+func validateAndHashUserPassword(password, confirm, requiredMsg, mismatchMsg string) (string, *viewmodels.AlertViewData, error) {
+	password = strings.TrimSpace(password)
+	confirm = strings.TrimSpace(confirm)
+	if password == "" {
+		return "", destructiveAlert("Password required", requiredMsg), nil
+	}
+	if password != confirm {
+		return "", destructiveAlert("Passwords do not match", mismatchMsg), nil
+	}
+	if len(password) < 8 {
+		return "", destructiveAlert("Password too short", "Use at least 8 characters."), nil
+	}
+	if len(password) > 128 {
+		return "", destructiveAlert("Password too long", "Use at most 128 characters."), nil
+	}
+	hash, err := auth.HashPassword(password)
+	if err != nil {
+		return "", nil, err
+	}
+	return hash, nil, nil
 }
 
 func settingsUserUpdateSuccessTitle(changeRole, changePassword bool) string {

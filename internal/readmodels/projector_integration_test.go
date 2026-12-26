@@ -340,10 +340,10 @@ func TestProjectorNonHumanPolicyRiskFeedsFiltersSortAndMetrics(t *testing.T) {
 			t.Fatalf("github refs = (%#v, %v), want [%s %s]", principalRefsFromRows(githubRows), err, criticalRef, highRef)
 		}
 
-		if count, err := q.CountNonHumanPrincipalsByFilters(ctx, gen.CountNonHumanPrincipalsByFiltersParams{
-			ConfiguredSourceKinds: kinds, ConfiguredSourceNames: names, RiskLevel: "critical",
-		}); err != nil || count != 1 {
-			t.Fatalf("critical count = (%d, %v), want (1, nil)", count, err)
+		if critRows, err := q.ListNonHumanPrincipalsPageByFilters(ctx, gen.ListNonHumanPrincipalsPageByFiltersParams{
+			ConfiguredSourceKinds: kinds, ConfiguredSourceNames: names, RiskLevel: "critical", PageLimit: 1,
+		}); err != nil || len(critRows) != 1 || critRows[0].TotalCount != 1 {
+			t.Fatalf("critical rows = (%#v, %v), want 1 row with TotalCount=1", critRows, err)
 		}
 		if cov, err := q.CountConfiguredNonHumanPrincipalOwnerCoverage(ctx); err != nil || cov.PrincipalCount != 4 || cov.WithOwnerCount != 2 {
 			t.Fatalf("owner coverage = (%+v, %v), want 4/2", cov, err)

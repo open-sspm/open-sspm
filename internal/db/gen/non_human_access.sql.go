@@ -11,213 +11,6 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-const countNonHumanPrincipalsByFilters = `-- name: CountNonHumanPrincipalsByFilters :one
-WITH configured_sources AS (
-  SELECT
-    k.kind AS source_kind,
-    n.name AS source_name
-  FROM unnest($1::text[]) WITH ORDINALITY AS k(kind, ord)
-  JOIN unnest($2::text[]) WITH ORDINALITY AS n(name, ord) USING (ord)
-),
-available_sources AS (
-  SELECT DISTINCT
-    pr.source_kind,
-    pr.source_name
-  FROM non_human_principal_read_models_v pr
-),
-exact_configured_sources AS (
-  SELECT
-    cs.source_kind,
-    cs.source_name
-  FROM configured_sources cs
-  JOIN available_sources av
-    ON av.source_kind = cs.source_kind
-   AND av.source_name = cs.source_name
-),
-effective_configured_sources AS (
-  SELECT
-    ecs.source_kind,
-    ecs.source_name
-  FROM exact_configured_sources ecs
-  UNION
-  SELECT
-    cs.source_kind,
-    av.source_name
-  FROM configured_sources cs
-  JOIN available_sources av
-    ON av.source_kind = cs.source_kind
-  WHERE NOT EXISTS (
-    SELECT 1
-    FROM exact_configured_sources ecs
-    WHERE ecs.source_kind = cs.source_kind
-      AND ecs.source_name = cs.source_name
-  )
-),
-relationship_owner_candidates AS (
-  SELECT
-    'identity-' || ia.identity_id::text AS principal_ref,
-    rel.identity_id::bigint AS owner_identity_id,
-    COALESCE(NULLIF(trim(owner.display_name), ''), NULLIF(trim(owner.primary_email), ''), '')::text AS owner_display_name,
-    COALESCE(NULLIF(trim(owner.primary_email), ''), '')::text AS owner_primary_email,
-    row_number() OVER (
-      PARTITION BY ia.identity_id
-      ORDER BY
-        CASE rel.relationship_type
-          WHEN 'owner' THEN 0
-          WHEN 'custodian' THEN 1
-          WHEN 'approver' THEN 2
-          WHEN 'attributed_user' THEN 3
-          WHEN 'last_observed_user' THEN 4
-          ELSE 5
-        END,
-        lower(COALESCE(NULLIF(trim(owner.display_name), ''), NULLIF(trim(owner.primary_email), ''), owner.id::text)),
-        rel.id
-    ) AS row_num
-  FROM identity_accounts ia
-  JOIN accounts a ON a.id = ia.account_id
-  JOIN effective_configured_sources cs
-    ON cs.source_kind = a.source_kind
-   AND cs.source_name = a.source_name
-  JOIN account_identity_relationships rel
-    ON rel.account_id = ia.account_id
-   AND rel.lifecycle_state = 'active'
-  JOIN identities owner ON owner.id = rel.identity_id
-  WHERE a.expired_at IS NULL
-    AND a.last_observed_run_id IS NOT NULL
-    AND owner.resolution_state NOT IN ('merged', 'disabled')
-),
-relationship_owner_choice AS (
-  SELECT
-    principal_ref,
-    owner_identity_id,
-    owner_display_name,
-    owner_primary_email
-  FROM relationship_owner_candidates
-  WHERE row_num = 1
-),
-effective_principals AS (
-  SELECT
-    pr.principal_ref,
-    pr.identity_id,
-    pr.app_asset_id,
-    pr.principal_type,
-    pr.source_kind,
-    pr.source_name,
-    pr.display_name,
-    pr.secondary_name,
-    pr.linked_assets_count,
-    pr.linked_credentials_count,
-    pr.last_seen_at,
-    pr.activity_state,
-    pr.freshness_state,
-    pr.governance_state,
-    CASE
-      WHEN pr.owner_presence = 'owned' THEN pr.accountable_owner_identity_id
-      ELSE COALESCE(roc.owner_identity_id, 0)
-    END::bigint AS accountable_owner_identity_id,
-    CASE
-      WHEN pr.owner_presence = 'owned' THEN pr.accountable_owner_display_name
-      ELSE COALESCE(NULLIF(trim(roc.owner_display_name), ''), '')
-    END::text AS accountable_owner_display_name,
-    CASE
-      WHEN pr.owner_presence = 'owned' THEN pr.accountable_owner_primary_email
-      ELSE COALESCE(NULLIF(trim(roc.owner_primary_email), ''), '')
-    END::text AS accountable_owner_primary_email,
-    CASE
-      WHEN pr.owner_presence = 'owned' OR roc.owner_identity_id IS NOT NULL THEN 'owned'
-      ELSE pr.owner_presence
-    END::text AS owner_presence,
-    pr.has_critical_credential,
-    pr.has_high_risk_credential,
-    pr.has_expired_credential,
-    pr.has_expiring_credential,
-    pr.has_unused_credential,
-    pr.has_stale_evidence,
-    pr.risk_reason_count,
-    pr.risk_level
-  FROM non_human_principal_read_models_v pr
-  LEFT JOIN relationship_owner_choice roc
-    ON roc.principal_ref = pr.principal_ref
-)
-SELECT count(*)
-FROM effective_principals pr
-JOIN effective_configured_sources cs
-  ON cs.source_kind = pr.source_kind
- AND cs.source_name = pr.source_name
-WHERE (
-    $3::text = ''
-    OR pr.display_name ILIKE ('%' || $3::text || '%')
-    OR pr.secondary_name ILIKE ('%' || $3::text || '%')
-    OR pr.accountable_owner_display_name ILIKE ('%' || $3::text || '%')
-    OR pr.accountable_owner_primary_email ILIKE ('%' || $3::text || '%')
-  )
-  AND (
-    $4::text = ''
-    OR pr.source_kind = $4::text
-  )
-  AND (
-    $5::text = ''
-    OR pr.source_name = $5::text
-  )
-  AND (
-    $6::text = ''
-    OR pr.principal_type = $6::text
-  )
-  AND (
-    $7::text = ''
-    OR pr.owner_presence = $7::text
-  )
-  AND (
-    $8::text = ''
-    OR pr.governance_state = $8::text
-  )
-  AND (
-    $9::text = ''
-    OR pr.risk_level = $9::text
-  )
-  AND (
-    $10::text = ''
-    OR pr.activity_state = $10::text
-  )
-  AND (
-    $11::text = ''
-    OR pr.freshness_state = $11::text
-  )
-`
-
-type CountNonHumanPrincipalsByFiltersParams struct {
-	ConfiguredSourceKinds []string `json:"configured_source_kinds"`
-	ConfiguredSourceNames []string `json:"configured_source_names"`
-	Query                 string   `json:"query"`
-	SourceKind            string   `json:"source_kind"`
-	SourceName            string   `json:"source_name"`
-	PrincipalType         string   `json:"principal_type"`
-	OwnerPresence         string   `json:"owner_presence"`
-	GovernanceState       string   `json:"governance_state"`
-	RiskLevel             string   `json:"risk_level"`
-	ActivityState         string   `json:"activity_state"`
-	FreshnessState        string   `json:"freshness_state"`
-}
-
-func (q *Queries) CountNonHumanPrincipalsByFilters(ctx context.Context, arg CountNonHumanPrincipalsByFiltersParams) (int64, error) {
-	row := q.db.QueryRow(ctx, countNonHumanPrincipalsByFilters,
-		arg.ConfiguredSourceKinds,
-		arg.ConfiguredSourceNames,
-		arg.Query,
-		arg.SourceKind,
-		arg.SourceName,
-		arg.PrincipalType,
-		arg.OwnerPresence,
-		arg.GovernanceState,
-		arg.RiskLevel,
-		arg.ActivityState,
-		arg.FreshnessState,
-	)
-	var count int64
-	err := row.Scan(&count)
-	return count, err
-}
-
 const getNonHumanPrincipalByRef = `-- name: GetNonHumanPrincipalByRef :one
 SELECT
   pr.principal_ref,
@@ -821,7 +614,8 @@ SELECT
   b.has_unused_credential,
   b.has_stale_evidence,
   b.risk_reason_count,
-  b.risk_level
+  b.risk_level,
+  COUNT(*) OVER()::bigint AS total_count
 FROM base b
 ORDER BY
   CASE
@@ -1037,6 +831,7 @@ type ListNonHumanPrincipalsPageByFiltersRow struct {
 	HasStaleEvidence             bool               `json:"has_stale_evidence"`
 	RiskReasonCount              int32              `json:"risk_reason_count"`
 	RiskLevel                    string             `json:"risk_level"`
+	TotalCount                   int64              `json:"total_count"`
 }
 
 func (q *Queries) ListNonHumanPrincipalsPageByFilters(ctx context.Context, arg ListNonHumanPrincipalsPageByFiltersParams) ([]ListNonHumanPrincipalsPageByFiltersRow, error) {
@@ -1092,6 +887,7 @@ func (q *Queries) ListNonHumanPrincipalsPageByFilters(ctx context.Context, arg L
 			&i.HasStaleEvidence,
 			&i.RiskReasonCount,
 			&i.RiskLevel,
+			&i.TotalCount,
 		); err != nil {
 			return nil, err
 		}

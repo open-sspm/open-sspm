@@ -174,6 +174,24 @@ func (p *EventQueueProcessor) ProcessQueued(ctx context.Context, limit int32) (E
 		pendingFindings = 0
 	}
 
+	recordFailedRow := func(row gen.EventEvaluationQueue, cause error) error {
+		dead, marked, markErr := p.markFailedRowWithClaim(processCtx, claim, row, cause)
+		if markErr != nil {
+			flushPartialProcessed(nil)
+			return errors.Join(cause, markErr)
+		}
+		if !marked {
+			result.LeaseLost++
+			return nil
+		}
+		if dead {
+			result.Dead++
+		} else {
+			result.Retried++
+		}
+		return nil
+	}
+
 	if batchSink, ok := p.signalSink.(BatchEventSignalSink); ok {
 		type evaluatedRow struct {
 			row     gen.EventEvaluationQueue
@@ -196,18 +214,8 @@ func (p *EventQueueProcessor) ProcessQueued(ctx context.Context, limit int32) (E
 				sigs, evalErr = p.evaluateRowWithEvent(row, ev)
 			}
 			if evalErr != nil {
-				dead, marked, markErr := p.markFailedRowWithClaim(processCtx, claim, row, evalErr)
-				if markErr != nil {
-					return result, errors.Join(evalErr, markErr)
-				}
-				if !marked {
-					result.LeaseLost++
-					continue
-				}
-				if dead {
-					result.Dead++
-				} else {
-					result.Retried++
+				if err := recordFailedRow(row, evalErr); err != nil {
+					return result, err
 				}
 				continue
 			}
@@ -246,19 +254,8 @@ func (p *EventQueueProcessor) ProcessQueued(ctx context.Context, limit int32) (E
 					return finishEventQueueLeaseStop(result, claim, err)
 				}
 				if procErr != nil {
-					dead, marked, markErr := p.markFailedRowWithClaim(processCtx, claim, item.row, procErr)
-					if markErr != nil {
-						flushPartialProcessed(nil)
-						return result, errors.Join(procErr, markErr)
-					}
-					if !marked {
-						result.LeaseLost++
-						continue
-					}
-					if dead {
-						result.Dead++
-					} else {
-						result.Retried++
+					if err := recordFailedRow(item.row, procErr); err != nil {
+						return result, err
 					}
 					continue
 				}
@@ -288,19 +285,8 @@ func (p *EventQueueProcessor) ProcessQueued(ctx context.Context, limit int32) (E
 				return finishEventQueueLeaseStop(result, claim, err)
 			}
 			if procErr != nil {
-				dead, marked, markErr := p.markFailedRowWithClaim(processCtx, claim, row, procErr)
-				if markErr != nil {
-					flushPartialProcessed(nil)
-					return result, errors.Join(procErr, markErr)
-				}
-				if !marked {
-					result.LeaseLost++
-					continue
-				}
-				if dead {
-					result.Dead++
-				} else {
-					result.Retried++
+				if err := recordFailedRow(row, procErr); err != nil {
+					return result, err
 				}
 				continue
 			}
