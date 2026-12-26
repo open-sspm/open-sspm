@@ -156,19 +156,6 @@ ON CONFLICT (rule_id, scope_kind, source_kind, source_name) DO UPDATE SET
   updated_at = now()
 RETURNING id, rule_id, scope_kind, source_kind, source_name, params, enabled, created_at, updated_at;
 
--- name: GetRuleOverride :one
-SELECT id, rule_id, scope_kind, source_kind, source_name, params, enabled, created_at, updated_at
-FROM rule_overrides
-WHERE rule_id = $1
-  AND scope_kind = $2
-  AND source_kind = $3
-  AND (
-    source_name = $4
-    OR ($4 <> '' AND source_name = '')
-  )
-ORDER BY CASE WHEN source_name = $4 THEN 0 ELSE 1 END
-LIMIT 1;
-
 -- name: UpsertRuleAttestation :one
 INSERT INTO rule_attestations (rule_id, scope_kind, source_kind, source_name, status, notes, expires_at)
 VALUES ($1, $2, $3, $4, $5, $6, $7)
@@ -178,16 +165,3 @@ ON CONFLICT (rule_id, scope_kind, source_kind, source_name) DO UPDATE SET
   expires_at = EXCLUDED.expires_at,
   updated_at = now()
 RETURNING id, rule_id, scope_kind, source_kind, source_name, status, notes, expires_at, created_at, updated_at;
-
--- name: GetRuleAttestation :one
-SELECT id, rule_id, scope_kind, source_kind, source_name, status, notes, expires_at, created_at, updated_at
-FROM rule_attestations
-WHERE rule_id = $1
-  AND scope_kind = $2
-  AND source_kind = $3
-  AND (
-    source_name = $4
-    OR ($4 <> '' AND source_name = '')
-  )
-ORDER BY CASE WHEN source_name = $4 THEN 0 ELSE 1 END
-LIMIT 1;
