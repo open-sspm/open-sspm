@@ -451,6 +451,7 @@ func (h *Handlers) HandleIdentityShow(c *echo.Context) error {
 	ctx := c.Request().Context()
 	entitlementsTarget := isHX(c) && isHXTarget(c, "identity-entitlements-section")
 	linkedAccountsTarget := isHX(c) && isHXTarget(c, "identity-linked-accounts-section")
+	linkedAccountsOnly := linkedAccountsTarget && !isHXBoosted(c)
 	sectionTarget := entitlementsTarget || linkedAccountsTarget
 
 	var (
@@ -484,6 +485,7 @@ func (h *Handlers) HandleIdentityShow(c *echo.Context) error {
 		identityEmails     []gen.IdentityEmail
 		identityAnchors    []gen.IdentityAnchor
 		prefetchedAccts    []gen.Account
+		prefetchedCounts   map[int64]int
 		prefetchedAcctsErr error
 		acctsPrefetched    bool
 	)
@@ -536,6 +538,21 @@ func (h *Handlers) HandleIdentityShow(c *echo.Context) error {
 	}
 	if sectionTarget || !isHX(c) || isHXBoosted(c) {
 		gInit.Go(func() error {
+			if linkedAccountsOnly {
+				rows, err := h.Q.ListLinkedAccountsWithGrantCountsForIdentity(gInitCtx, id)
+				acctsPrefetched = true
+				if err != nil {
+					prefetchedAcctsErr = err
+					return nil
+				}
+				prefetchedAccts = make([]gen.Account, len(rows))
+				prefetchedCounts = make(map[int64]int, len(rows))
+				for i, row := range rows {
+					prefetchedAccts[i] = row.Account
+					prefetchedCounts[row.Account.ID] = int(row.GrantCount)
+				}
+				return nil
+			}
 			rows, err := h.Q.ListLinkedAccountsForIdentity(gInitCtx, id)
 			if err != nil {
 				if sectionTarget {
@@ -663,11 +680,12 @@ func (h *Handlers) HandleIdentityShow(c *echo.Context) error {
 			}
 		}
 
-		entitlementsByAccountID := make(map[int64]int, len(accounts))
+		entitlementsByAccountID := prefetchedCounts
 		var entitlementViews []viewmodels.IdentityEntitlementView
 		adminCount := 0
 		adminByKind := map[string]int{}
-		if len(accounts) > 0 {
+		if !linkedAccountsOnly && len(accounts) > 0 {
+			entitlementsByAccountID = make(map[int64]int, len(accounts))
 			accountIDs := make([]int64, 0, len(accounts))
 			for _, account := range accounts {
 				accountIDs = append(accountIDs, account.ID)
