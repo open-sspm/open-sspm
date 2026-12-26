@@ -178,7 +178,7 @@ func (h *Handlers) HandleSettingsUserUpdate(c *echo.Context) error {
 		}
 	}
 
-	changePassword := strings.TrimSpace(password) != "" || strings.TrimSpace(confirm) != ""
+	changePassword := password != "" || confirm != ""
 	var passwordHash string
 	if changePassword {
 		hash, alert, err := validateAndHashUserPassword(
@@ -286,9 +286,7 @@ func (h *Handlers) HandleSettingsUserUpdate(c *echo.Context) error {
 }
 
 func validateAndHashUserPassword(password, confirm, requiredMsg, mismatchMsg string) (string, *viewmodels.AlertViewData, error) {
-	password = strings.TrimSpace(password)
-	confirm = strings.TrimSpace(confirm)
-	if password == "" {
+	if strings.TrimSpace(password) == "" {
 		return "", destructiveAlert("Password required", requiredMsg), nil
 	}
 	if password != confirm {

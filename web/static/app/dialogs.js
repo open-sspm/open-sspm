@@ -160,20 +160,26 @@ export const wireDialogCloseNavigation = (root = document) => {
       try {
         targetUrl = new URL(closeHref, window.location.href);
       } catch {
-        return;
+        return false;
       }
 
-      if (targetUrl.origin !== window.location.origin) return;
+      if (targetUrl.origin !== window.location.origin) return false;
 
       const current = window.location.pathname + window.location.search + window.location.hash;
       const target = targetUrl.pathname + targetUrl.search + targetUrl.hash;
-      if (current === target) return;
+      if (current === target) return false;
+
+      const isDocumentNavigation =
+        targetUrl.pathname !== window.location.pathname ||
+        targetUrl.search !== window.location.search;
       window.location.href = targetUrl.href;
+      return isDocumentNavigation;
     };
 
     dialog.addEventListener("cancel", (event) => {
-      event.preventDefault();
-      navigateToCloseHref();
+      if (navigateToCloseHref()) {
+        event.preventDefault();
+      }
     });
 
     dialog.addEventListener("close", () => {

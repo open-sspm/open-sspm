@@ -73,15 +73,43 @@ func TestBuildGitHubPATCredentialRowsStatus(t *testing.T) {
 			OwnerLogin: "octo-bot",
 			Revoked:    true,
 		},
+		{
+			ID:         9003,
+			Name:       "active but revoked",
+			Status:     "active",
+			OwnerLogin: "octo-bot",
+			Revoked:    true,
+		},
+		{
+			ID:         9004,
+			Name:       "approved but expired flag",
+			Status:     "approved",
+			OwnerLogin: "octo-bot",
+			Expired:    true,
+		},
+		{
+			ID:           9005,
+			Name:         "granted but past expiry",
+			Status:       "granted",
+			OwnerLogin:   "octo-bot",
+			ExpiresAtRaw: "2020-01-01T00:00:00Z",
+		},
+		{
+			ID:           9006,
+			Name:         "active future token",
+			Status:       "active",
+			OwnerLogin:   "octo-bot",
+			ExpiresAtRaw: "2099-01-01T00:00:00Z",
+		},
 	})
-	if len(rows) != 2 {
-		t.Fatalf("expected 2 rows, got %d", len(rows))
+	wantStatuses := []string{"expired", "revoked", "revoked", "expired", "expired", "active"}
+	if len(rows) != len(wantStatuses) {
+		t.Fatalf("expected %d rows, got %d", len(wantStatuses), len(rows))
 	}
-	if rows[0].Status != "expired" {
-		t.Fatalf("row[0] status=%q, want expired", rows[0].Status)
-	}
-	if rows[1].Status != "revoked" {
-		t.Fatalf("row[1] status=%q, want revoked", rows[1].Status)
+	for i, want := range wantStatuses {
+		if rows[i].Status != want {
+			t.Fatalf("row[%d] status=%q, want %q", i, rows[i].Status, want)
+		}
 	}
 }
 
@@ -149,5 +177,35 @@ func TestSyncProgrammaticAccessFailsWhenDatasetUnavailable(t *testing.T) {
 	}
 	if syncErr.kind != registry.SyncErrorKindAPI {
 		t.Fatalf("syncProgrammaticAccess() error kind = %q, want %q", syncErr.kind, registry.SyncErrorKindAPI)
+	}
+}
+
+func TestResolveGitHubMemberEmailFallsThroughEmptySCIMEmail(t *testing.T) {
+	t.Parallel()
+
+	external := map[string]githubExternalIdentity{
+		"alice": {
+			scimUserName: "alice-scim",
+			scimEmail:    "alice.scim@example.com",
+			userEmail:    "alice.gh@example.com",
+		},
+		"bob": {
+			nameID: "bob@example.com",
+		},
+	}
+	scimByLogin := map[string]SCIMUser{
+		// Matched by login, but has no email and non-email username -> PreferredEmail() is "".
+		"alice": {UserName: "alice-non-email", GitHubLogin: "alice"},
+		"bob":   {UserName: "bob-non-email", GitHubLogin: "bob"},
+	}
+	scimByUserName := map[string]SCIMUser{
+		"alice-scim": {UserName: "alice-scim", Emails: []SCIMEmail{{Value: "alice.from.username@example.com", Primary: true}}},
+	}
+
+	if got := resolveGitHubMemberEmail("alice", true, external, scimByLogin, scimByUserName); got != "alice.from.username@example.com" {
+		t.Fatalf("resolveGitHubMemberEmail(alice) = %q, want fallthrough to scimByUserName email", got)
+	}
+	if got := resolveGitHubMemberEmail("bob", true, external, scimByLogin, scimByUserName); got != "bob@example.com" {
+		t.Fatalf("resolveGitHubMemberEmail(bob) = %q, want fallthrough to SAML nameID email", got)
 	}
 }

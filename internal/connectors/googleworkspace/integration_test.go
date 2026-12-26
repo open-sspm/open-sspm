@@ -318,7 +318,7 @@ func TestNormalizeDiscoverySourceFromActivity(t *testing.T) {
 		t.Fatalf("unmarshal activity: %v", err)
 	}
 
-	appID, appName, appDomain := discoverySourceFromActivity(activity)
+	appID, appName, appDomain := discoverySourceFromActivityEvent(activity.Events[0])
 	if appID != "client-123" {
 		t.Fatalf("appID = %q, want %q", appID, "client-123")
 	}
@@ -327,6 +327,60 @@ func TestNormalizeDiscoverySourceFromActivity(t *testing.T) {
 	}
 	if appDomain != "example.com" {
 		t.Fatalf("appDomain = %q, want %q", appDomain, "example.com")
+	}
+}
+
+func TestMultiEventWorkspaceActivityPreservesPerEventClientAndScopes(t *testing.T) {
+	t.Parallel()
+
+	var activity WorkspaceActivity
+	if err := json.Unmarshal([]byte(`{
+		"id":{"time":"2026-02-20T10:00:00Z","uniqueQualifier":"uq-multi"},
+		"actor":{"email":"alice@example.com","profileId":"p-1"},
+		"events":[
+			{
+				"name":"authorize",
+				"parameters":[
+					{"name":"client_id","value":"client-a"},
+					{"name":"app_name","value":"App Alpha"},
+					{"name":"scope","multiValue":["scope.a"]}
+				]
+			},
+			{
+				"name":"authorize",
+				"parameters":[
+					{"name":"client_id","value":"client-b"},
+					{"name":"app_name","value":"App Beta"},
+					{"name":"scope","multiValue":["scope.b"]}
+				]
+			}
+		]
+	}`), &activity); err != nil {
+		t.Fatalf("unmarshal multi-event activity: %v", err)
+	}
+	activity.RawJSON = []byte(`{}`)
+
+	auditRows := buildGoogleWorkspaceAuditEventRows([]WorkspaceActivity{activity})
+	if len(auditRows) != 2 {
+		t.Fatalf("len(auditRows) = %d, want 2", len(auditRows))
+	}
+	if auditRows[0].TargetExternalID != "client-a" || auditRows[1].TargetExternalID != "client-b" {
+		t.Fatalf("audit targets = (%q, %q), want (client-a, client-b)", auditRows[0].TargetExternalID, auditRows[1].TargetExternalID)
+	}
+
+	integration := &GoogleWorkspaceIntegration{customerID: "C0123"}
+	sources, events := integration.normalizeDiscovery(nil, []WorkspaceActivity{activity}, nil, time.Date(2026, time.February, 20, 12, 0, 0, 0, time.UTC))
+	if len(sources) != 2 {
+		t.Fatalf("len(sources) = %d, want 2 distinct apps", len(sources))
+	}
+	if len(events) != 2 {
+		t.Fatalf("len(events) = %d, want 2", len(events))
+	}
+	if events[0].SourceAppID != "client-a" || len(events[0].Scopes) != 1 || events[0].Scopes[0] != "scope.a" {
+		t.Fatalf("events[0] = (app=%q scopes=%v), want (client-a, [scope.a])", events[0].SourceAppID, events[0].Scopes)
+	}
+	if events[1].SourceAppID != "client-b" || len(events[1].Scopes) != 1 || events[1].Scopes[0] != "scope.b" {
+		t.Fatalf("events[1] = (app=%q scopes=%v), want (client-b, [scope.b])", events[1].SourceAppID, events[1].Scopes)
 	}
 }
 

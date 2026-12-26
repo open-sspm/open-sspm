@@ -3,6 +3,7 @@ package entra
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"testing"
 
 	"github.com/open-sspm/open-sspm/internal/connectors/registry"
@@ -190,6 +191,44 @@ func TestCollectEntraAppRoleEntitlementsSkipsNestedGroupMembers(t *testing.T) {
 	}
 	if len(rows) != 0 {
 		t.Fatalf("len(rows)=%d want 0", len(rows))
+	}
+}
+
+func TestEntraEntitlementWorkerPoolsReturnContextCanceled(t *testing.T) {
+	t.Parallel()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	integration := &EntraIntegration{
+		client: stubEntraClient{
+			assignmentsBySP: map[string][]ServicePrincipalAppRoleAssignment{
+				appRoleSPID: {
+					mustParseAppRoleAssignment(t, `{"id":"assign-1","principalId":"`+appRoleUser1ID+`","principalType":"User","resourceId":"`+appRoleSPID+`","appRoleId":"`+appRoleID+`"}`),
+				},
+			},
+			groupMembersByID: map[string][]User{
+				appRoleGroup1: {mustParseUser(t, `{"id":"`+appRoleUser1ID+`"}`)},
+			},
+		},
+	}
+
+	if _, err := integration.collectEntraAppRoleEntitlements(ctx, func(registry.Event) {}, []ServicePrincipal{
+		mustParseServicePrincipal(t, `{"id":"`+appRoleSPID+`","displayName":"Zendesk","appRoles":[{"id":"`+appRoleID+`","displayName":"Agent","value":"agent"}]}`),
+	}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("collectEntraAppRoleEntitlements(canceled) err = %v, want context.Canceled", err)
+	}
+
+	if err := fetchEntraGroupMembers(
+		ctx,
+		func(registry.Event) {},
+		[]string{appRoleGroup1},
+		"listing %d groups",
+		"groups",
+		integration.client.ListGroupUserMembers,
+		func(string, []User) {},
+	); !errors.Is(err, context.Canceled) {
+		t.Fatalf("fetchEntraGroupMembers(canceled) err = %v, want context.Canceled", err)
 	}
 }
 

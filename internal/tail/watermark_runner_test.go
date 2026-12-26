@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/open-sspm/open-sspm/internal/connectors/registry"
 	"github.com/open-sspm/open-sspm/internal/db/gen"
+	canonevents "github.com/open-sspm/open-sspm/internal/events"
 	"github.com/open-sspm/open-sspm/internal/records"
 	"github.com/open-sspm/open-sspm/internal/testdb"
 )
@@ -397,6 +398,100 @@ func TestTailWatermarkWithCursorErrorsAndMonotonicWatermark(t *testing.T) {
 		}
 		if recentRuns[0].Status != registry.SyncStatusError || recentRuns[0].ErrorKind != registry.SyncErrorKindAPI {
 			t.Fatalf("failed sync run = (status=%q error_kind=%q), want (%q, %q)", recentRuns[0].Status, recentRuns[0].ErrorKind, registry.SyncStatusError, registry.SyncErrorKindAPI)
+		}
+
+		// 5. RunWatermarkTail DB write failure records error_kind='db' (BUG030).
+		specWriteErr := specRunErr
+		specWriteErr.List = func(context.Context, time.Time) ([]stubTailEvent, error) {
+			return []stubTailEvent{{id: "evt-db-fail", occurredAt: t1.Add(time.Minute)}}, nil
+		}
+		specWriteErr.WriteBatch = func(context.Context, *pgxpool.Pool, []records.EventRecord) ([]canonevents.WriteResult, error) {
+			return nil, errors.New("db write exploded")
+		}
+		if err := RunWatermarkTail(ctx, q, pool, nil, specWriteErr); err == nil || !strings.Contains(err.Error(), "db write exploded") {
+			t.Fatalf("RunWatermarkTail(write err) = %v, want db write exploded", err)
+		}
+		recentRuns, err = q.ListRecentFinishedSyncRunsBySource(ctx, gen.ListRecentFinishedSyncRunsBySourceParams{
+			SourceKind: "datadog",
+			SourceName: "datadoghq.com",
+			RunMode:    string(registry.RunModeTail),
+			Limit:      1,
+		})
+		if err != nil || len(recentRuns) != 1 {
+			t.Fatalf("ListRecentFinishedSyncRunsBySource(write err) = %+v, err=%v", recentRuns, err)
+		}
+		if recentRuns[0].ErrorKind != registry.SyncErrorKindDB {
+			t.Fatalf("write failure error_kind = %q, want %q", recentRuns[0].ErrorKind, registry.SyncErrorKindDB)
+		}
+
+		// 6. Canceled list context still commits cursor error via detached context (BUG026).
+		cancelCtx, cancel := context.WithCancel(ctx)
+		specCancel := baseSpec
+		specCancel.List = func(context.Context, time.Time) ([]stubTailEvent, error) {
+			cancel()
+			return nil, context.Canceled
+		}
+		if _, err := TailWatermarkWithCursor(cancelCtx, pool, runID, specCancel); !errors.Is(err, context.Canceled) {
+			t.Fatalf("TailWatermarkWithCursor(canceled) err = %v, want context.Canceled", err)
+		}
+		cursor, err = q.GetConnectorCursorState(ctx, gen.GetConnectorCursorStateParams{
+			SourceKind: "datadog",
+			SourceName: "datadoghq.com",
+			Resource:   "audit_logs",
+		})
+		if err != nil {
+			t.Fatalf("GetConnectorCursorState(after cancel): %v", err)
+		}
+		if !strings.Contains(cursor.LastError, "context canceled") {
+			t.Fatalf("cursor.LastError = %q, want persisted context canceled error", cursor.LastError)
+		}
+
+		// 7. When commitError hits watermarkErrorCommitTimeout on a locked cursor row,
+		// RunWatermarkTail must bound the wait and still record status='error', error_kind='api'
+		// (never misclassifying the API failure as canceled / DeadlineExceeded).
+		prevTimeout := watermarkErrorCommitTimeout
+		watermarkErrorCommitTimeout = 100 * time.Millisecond
+		defer func() { watermarkErrorCommitTimeout = prevTimeout }()
+
+		txLock, err := pool.Begin(ctx)
+		if err != nil {
+			t.Fatalf("Begin(lock tx): %v", err)
+		}
+		var locked int
+		if err := txLock.QueryRow(ctx, `
+			SELECT 1 FROM connector_cursor_state
+			WHERE source_kind = 'datadog' AND source_name = 'datadoghq.com' AND resource = 'audit_logs'
+			FOR UPDATE
+		`).Scan(&locked); err != nil {
+			_ = txLock.Rollback(ctx)
+			t.Fatalf("lock cursor row: %v", err)
+		}
+		go func() {
+			time.Sleep(350 * time.Millisecond)
+			_ = txLock.Rollback(context.Background())
+		}()
+		specLockContention := specRunErr
+		specLockContention.List = func(context.Context, time.Time) ([]stubTailEvent, error) {
+			return nil, errors.New("upstream 401 unauthorized")
+		}
+		runErr := RunWatermarkTail(ctx, q, pool, nil, specLockContention)
+		if runErr == nil || !strings.Contains(runErr.Error(), "upstream 401 unauthorized") || !strings.Contains(runErr.Error(), "context deadline exceeded") {
+			t.Fatalf("RunWatermarkTail(lock timeout) = %v, want API cause + commit timeout details", runErr)
+		}
+		if errors.Is(runErr, context.DeadlineExceeded) || errors.Is(runErr, context.Canceled) {
+			t.Fatalf("commitError timeout must not make RunWatermarkTail match context cancellation/timeout: %v", runErr)
+		}
+		recentRuns, err = q.ListRecentFinishedSyncRunsBySource(ctx, gen.ListRecentFinishedSyncRunsBySourceParams{
+			SourceKind: "datadog",
+			SourceName: "datadoghq.com",
+			RunMode:    string(registry.RunModeTail),
+			Limit:      1,
+		})
+		if err != nil || len(recentRuns) != 1 {
+			t.Fatalf("ListRecentFinishedSyncRunsBySource(lock timeout) = %+v, err=%v", recentRuns, err)
+		}
+		if recentRuns[0].Status != registry.SyncStatusError || recentRuns[0].ErrorKind != registry.SyncErrorKindAPI {
+			t.Fatalf("lock-timeout run = (status=%q error_kind=%q), want (%q, %q)", recentRuns[0].Status, recentRuns[0].ErrorKind, registry.SyncStatusError, registry.SyncErrorKindAPI)
 		}
 	})
 }

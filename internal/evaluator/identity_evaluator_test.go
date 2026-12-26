@@ -276,3 +276,16 @@ func signalIDs(signals []RiskSignal) []string {
 	}
 	return ids
 }
+
+func TestNormalizeIdentityInputDoesNotMutateCallerCredentialSignals(t *testing.T) {
+	t.Parallel()
+
+	orig := []string{" Linked_Expired_Credential ", " HIGH_RISK "}
+	got := normalizeIdentityInput(IdentityInput{CredentialSignals: orig})
+	if got.CredentialSignals[0] != "linked_expired_credential" || got.CredentialSignals[1] != "high_risk" {
+		t.Fatalf("normalized signals = %#v", got.CredentialSignals)
+	}
+	if orig[0] != " Linked_Expired_Credential " || orig[1] != " HIGH_RISK " {
+		t.Fatalf("caller slice mutated in place: %#v", orig)
+	}
+}

@@ -150,28 +150,28 @@ func parseIdentitySourceSelection(values url.Values, sources []SourceSelection) 
 		return SourceSelection{Name: selectedName}
 	}
 
-	if selectedName != "" && !identitySourcePairExists(selectedKind, selectedName, sources) {
-		selectedName = ""
+	if selectedName != "" {
+		selectedName = canonicalIdentitySourceName(selectedKind, selectedName, sources)
 	}
 
 	return SourceSelection{Kind: selectedKind, Name: selectedName}
 }
 
-func identitySourcePairExists(kind, name string, sources []SourceSelection) bool {
+func canonicalIdentitySourceName(kind, name string, sources []SourceSelection) string {
 	kind = configstore.NormalizeSourceKind(kind)
 	name = strings.TrimSpace(name)
 	if kind == "" || name == "" {
-		return false
+		return ""
 	}
 	for _, source := range sources {
 		if configstore.NormalizeSourceKind(source.Kind) != kind {
 			continue
 		}
 		if strings.EqualFold(strings.TrimSpace(source.Name), name) {
-			return true
+			return strings.TrimSpace(source.Name)
 		}
 	}
-	return false
+	return ""
 }
 
 func normalizeIdentityStatus(raw string) string {

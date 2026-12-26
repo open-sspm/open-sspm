@@ -180,6 +180,7 @@ WITH normalized_events AS (
   WHERE saas_app_id = sqlc.arg(saas_app_id)::bigint
     AND expired_at IS NULL
     AND last_observed_run_id IS NOT NULL
+    AND signal_kind <> 'app_assignment'
     AND observed_at >= now() - interval '30 days'
 ),
 actor_counts AS (

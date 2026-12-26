@@ -1,12 +1,27 @@
 package views
 
 import (
+	"bytes"
+	"context"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
 )
+
+func TestSettingsSyncStatusResyncFormSetsExplicitOuterHTMLSwap(t *testing.T) {
+	t.Parallel()
+
+	var buf bytes.Buffer
+	if err := SettingsSyncStatusContent("", "", false, "csrf-token", true).Render(context.Background(), &buf); err != nil {
+		t.Fatalf("SettingsSyncStatusContent.Render() err = %v", err)
+	}
+	html := buf.String()
+	if !strings.Contains(html, `hx-target="#settings-sync-status"`) || !strings.Contains(html, `hx-swap="outerHTML"`) {
+		t.Fatalf("resync form missing explicit hx-swap=\"outerHTML\": %s", html)
+	}
+}
 
 func TestTemplatesDoNotDisableNonInteractiveContainers(t *testing.T) {
 	paths, err := filepath.Glob("*.templ")

@@ -222,6 +222,9 @@ func (i *EntraIntegration) collectEntraAppRoleEntitlements(ctx context.Context, 
 	if firstErr != nil {
 		return nil, firstErr
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 
 	err := fetchEntraGroupMembers(
 		ctx,
@@ -469,7 +472,10 @@ func fetchEntraGroupMembers(
 		}
 		onGroup(result.GroupID, result.Users)
 	}
-	return firstErr
+	if firstErr != nil {
+		return firstErr
+	}
+	return ctx.Err()
 }
 
 func mergeEntraAppEntitlement(

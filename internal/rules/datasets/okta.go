@@ -208,9 +208,12 @@ func (p *OktaProvider) loadSignOnPolicies(ctx context.Context) ([]any, error) {
 		return nil, err
 	}
 
-	policy, ok, _ := selectSignOnPolicy(policies)
+	policy, ok, reason := selectSignOnPolicy(policies)
 	if !ok {
-		return []any{}, nil
+		if len(policies) == 0 {
+			return []any{}, nil
+		}
+		return nil, errors.New(reason)
 	}
 
 	rules, err := p.Client.ListOktaSignOnPolicyRules(ctx, strings.TrimSpace(policy.ID))

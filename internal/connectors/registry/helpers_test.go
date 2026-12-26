@@ -3,10 +3,12 @@ package registry
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/open-sspm/open-sspm/internal/connectors/configstore"
 	"github.com/open-sspm/open-sspm/internal/db/gen"
 )
 
@@ -53,5 +55,39 @@ func TestFailSyncRun(t *testing.T) {
 				t.Fatalf("expected original error %q, got %q", runErr.Error(), err.Error())
 			}
 		})
+	}
+}
+
+type stubDefKind struct {
+	kind string
+}
+
+func (d stubDefKind) Kind() string                            { return d.kind }
+func (d stubDefKind) DisplayName() string                     { return d.kind }
+func (d stubDefKind) Role() IntegrationRole                   { return RoleApp }
+func (d stubDefKind) DecodeConfig([]byte) (any, error)        { return nil, nil }
+func (d stubDefKind) ValidateConfig(any) error                { return nil }
+func (d stubDefKind) IsConfigured(any) bool                   { return true }
+func (d stubDefKind) SourceName(any) string                   { return "" }
+func (d stubDefKind) MetricsProvider() MetricsProvider        { return nil }
+func (d stubDefKind) NewIntegration(any) (Integration, error) { return nil, nil }
+
+func TestConfiguredSourcePairsFiltersEnabledConfiguredAndNormalizesAWS(t *testing.T) {
+	t.Parallel()
+
+	states := []ConnectorState{
+		{Definition: stubDefKind{kind: configstore.KindAWSIdentityCenter}, Enabled: true, Configured: true, SourceName: "prod"},
+		{Definition: stubDefKind{kind: configstore.KindAWSIdentityCenter}, Enabled: true, Configured: true, SourceName: "prod"},
+		{Definition: stubDefKind{kind: configstore.KindOkta}, Enabled: true, Configured: true, SourceName: "acme.okta.com"},
+		{Definition: stubDefKind{kind: configstore.KindGitHub}, Enabled: false, Configured: true, SourceName: "disabled-org"},
+		{Definition: stubDefKind{kind: configstore.KindDatadog}, Enabled: true, Configured: false, SourceName: "unconfigured"},
+		{Definition: nil, Enabled: true, Configured: true, SourceName: "nil-def"},
+	}
+
+	kinds, names := ConfiguredSourcePairs(states)
+	wantKinds := []string{"aws", "okta"}
+	wantNames := []string{"prod", "acme.okta.com"}
+	if !slices.Equal(kinds, wantKinds) || !slices.Equal(names, wantNames) {
+		t.Fatalf("ConfiguredSourcePairs() = (%v, %v), want (%v, %v)", kinds, names, wantKinds, wantNames)
 	}
 }

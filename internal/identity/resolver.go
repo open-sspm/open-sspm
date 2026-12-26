@@ -1093,10 +1093,24 @@ func isResolverProvisionalReason(reason string) bool {
 	}
 }
 
+func marshalAnchorEvidenceMetadata(issuer, trustLevel string) ([]byte, error) {
+	return json.Marshal(struct {
+		Issuer     string `json:"issuer"`
+		TrustLevel string `json:"trust_level"`
+	}{
+		Issuer:     issuer,
+		TrustLevel: trustLevel,
+	})
+}
+
 func (r Resolver) persistAutoAnchorEvidence(ctx context.Context, account gen.Account, identityID int64, matches []gen.ListIdentityAnchorMatchesForAccountRow) error {
 	for _, match := range matches {
 		if match.IdentityID != identityID {
 			continue
+		}
+		metadata, err := marshalAnchorEvidenceMetadata(match.Issuer, match.TrustLevel)
+		if err != nil {
+			return err
 		}
 		if _, err := r.Q.UpsertIdentityLinkEvidence(ctx, gen.UpsertIdentityLinkEvidenceParams{
 			AccountID:     account.ID,
@@ -1109,7 +1123,7 @@ func (r Resolver) persistAutoAnchorEvidence(ctx context.Context, account gen.Acc
 			SourceName:    pgtype.Text{String: account.SourceName, Valid: strings.TrimSpace(account.SourceName) != ""},
 			Strength:      100,
 			IsPositive:    true,
-			Metadata:      []byte(fmt.Sprintf(`{"issuer":%q,"trust_level":%q}`, match.Issuer, match.TrustLevel)),
+			Metadata:      metadata,
 		}); err != nil {
 			return err
 		}
@@ -1150,6 +1164,10 @@ func (r Resolver) persistAnchorConflictCandidates(ctx context.Context, account g
 			continue
 		}
 		for _, match := range identityMatches {
+			metadata, err := marshalAnchorEvidenceMetadata(match.Issuer, match.TrustLevel)
+			if err != nil {
+				return err
+			}
 			if _, err := r.Q.UpsertCandidateLinkEvidence(ctx, gen.UpsertCandidateLinkEvidenceParams{
 				AccountID:     account.ID,
 				CandidateID:   row.ID,
@@ -1161,7 +1179,7 @@ func (r Resolver) persistAnchorConflictCandidates(ctx context.Context, account g
 				SourceName:    pgtype.Text{String: account.SourceName, Valid: strings.TrimSpace(account.SourceName) != ""},
 				Strength:      -100,
 				IsPositive:    false,
-				Metadata:      []byte(fmt.Sprintf(`{"issuer":%q,"trust_level":%q}`, match.Issuer, match.TrustLevel)),
+				Metadata:      metadata,
 			}); err != nil {
 				return err
 			}

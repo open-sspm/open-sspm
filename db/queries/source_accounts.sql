@@ -278,10 +278,18 @@ LIMIT sqlc.arg(page_limit)::int
 OFFSET sqlc.arg(page_offset)::int;
 
 -- name: CountSourceAccountsNeedingAnchorBySourceAndQuery :one
-WITH authoritative_identities AS (
+WITH configured_sources AS (
+  SELECT k.kind AS source_kind, n.name AS source_name
+  FROM unnest(sqlc.arg(configured_source_kinds)::text[]) WITH ORDINALITY AS k(kind, ord)
+  JOIN unnest(sqlc.arg(configured_source_names)::text[]) WITH ORDINALITY AS n(name, ord) USING (ord)
+),
+authoritative_identities AS (
   SELECT DISTINCT ia.identity_id
   FROM identity_accounts ia
   JOIN accounts anchor ON anchor.id = ia.account_id
+  JOIN configured_sources cs
+    ON cs.source_kind = anchor.source_kind
+   AND cs.source_name = anchor.source_name
   JOIN identity_source_settings iss
     ON iss.source_kind = anchor.source_kind
    AND iss.source_name = anchor.source_name
@@ -319,10 +327,18 @@ WHERE
   );
 
 -- name: ListSourceAccountsNeedingAnchorPageBySourceAndQuery :many
-WITH authoritative_identities AS (
+WITH configured_sources AS (
+  SELECT k.kind AS source_kind, n.name AS source_name
+  FROM unnest(sqlc.arg(configured_source_kinds)::text[]) WITH ORDINALITY AS k(kind, ord)
+  JOIN unnest(sqlc.arg(configured_source_names)::text[]) WITH ORDINALITY AS n(name, ord) USING (ord)
+),
+authoritative_identities AS (
   SELECT DISTINCT ia.identity_id
   FROM identity_accounts ia
   JOIN accounts anchor ON anchor.id = ia.account_id
+  JOIN configured_sources cs
+    ON cs.source_kind = anchor.source_kind
+   AND cs.source_name = anchor.source_name
   JOIN identity_source_settings iss
     ON iss.source_kind = anchor.source_kind
    AND iss.source_name = anchor.source_name
@@ -363,10 +379,18 @@ LIMIT sqlc.arg(page_limit)::int
 OFFSET sqlc.arg(page_offset)::int;
 
 -- name: GetSourceAccountMetricsBySource :one
-WITH authoritative_identities AS (
+WITH configured_sources AS (
+  SELECT k.kind AS source_kind, n.name AS source_name
+  FROM unnest(sqlc.arg(configured_source_kinds)::text[]) WITH ORDINALITY AS k(kind, ord)
+  JOIN unnest(sqlc.arg(configured_source_names)::text[]) WITH ORDINALITY AS n(name, ord) USING (ord)
+),
+authoritative_identities AS (
   SELECT DISTINCT ia.identity_id
   FROM identity_accounts ia
   JOIN accounts anchor ON anchor.id = ia.account_id
+  JOIN configured_sources cs
+    ON cs.source_kind = anchor.source_kind
+   AND cs.source_name = anchor.source_name
   JOIN identity_source_settings iss
     ON iss.source_kind = anchor.source_kind
    AND iss.source_name = anchor.source_name
@@ -392,7 +416,12 @@ WHERE au.source_kind = sqlc.arg(source_kind)
   );
 
 -- name: ListSourceAccountMetricsBySources :many
-WITH requested_sources AS (
+WITH configured_sources AS (
+  SELECT k.kind AS source_kind, n.name AS source_name
+  FROM unnest(sqlc.arg(configured_source_kinds)::text[]) WITH ORDINALITY AS k(kind, ord)
+  JOIN unnest(sqlc.arg(configured_source_names)::text[]) WITH ORDINALITY AS n(name, ord) USING (ord)
+),
+requested_sources AS (
   SELECT
     k.kind AS source_kind,
     n.name AS source_name,
@@ -405,6 +434,9 @@ authoritative_identities AS (
   SELECT DISTINCT ia.identity_id
   FROM identity_accounts ia
   JOIN accounts anchor ON anchor.id = ia.account_id
+  JOIN configured_sources cs
+    ON cs.source_kind = anchor.source_kind
+   AND cs.source_name = anchor.source_name
   JOIN identity_source_settings iss
     ON iss.source_kind = anchor.source_kind
    AND iss.source_name = anchor.source_name

@@ -154,9 +154,17 @@ func googleWorkspaceActivityTargets(activity WorkspaceActivity) []records.Target
 		})
 	}
 
-	clientID := firstGoogleWorkspaceActivityParam(activity, "client_id", "oauth_client_id", "app_id")
-	clientName := firstGoogleWorkspaceActivityParam(activity, "app_name", "client_name", "application_name", "display_name")
-	if clientID != "" || clientName != "" {
+	seenApps := make(map[string]struct{}, len(activity.Events))
+	for _, event := range activity.Events {
+		clientID, clientName, _ := discoverySourceFromActivityEvent(event)
+		if clientID == "" && clientName == "" {
+			continue
+		}
+		key := clientID + "\x00" + clientName
+		if _, dup := seenApps[key]; dup {
+			continue
+		}
+		seenApps[key] = struct{}{}
 		targets = append(targets, records.TargetRef{
 			Kind: "google_workspace_app",
 			ID:   clientID,
@@ -168,11 +176,35 @@ func googleWorkspaceActivityTargets(activity WorkspaceActivity) []records.Target
 }
 
 func googleWorkspaceActivityOutcome(activity WorkspaceActivity) records.Outcome {
-	value := strings.ToLower(strings.TrimSpace(activity.EventName() + " " + activity.EventType()))
+	hasSuccess := false
+	for _, event := range activity.Events {
+		switch googleWorkspaceActivityEventOutcome(event) {
+		case records.OutcomeFailure:
+			return records.OutcomeFailure
+		case records.OutcomeSuccess:
+			hasSuccess = true
+		}
+	}
+	if hasSuccess {
+		return records.OutcomeSuccess
+	}
+	return records.OutcomeUnknown
+}
+
+func googleWorkspaceActivityEventOutcome(event WorkspaceActivityEvent) records.Outcome {
+	eventName := strings.ToLower(strings.TrimSpace(event.Name))
+	eventType := strings.ToLower(strings.TrimSpace(event.Type))
+	combined := strings.TrimSpace(eventName + " " + eventType)
 	switch {
-	case strings.Contains(value, "fail"), strings.Contains(value, "denied"), strings.Contains(value, "error"):
+	case strings.Contains(combined, "fail"),
+		strings.Contains(combined, "denied"),
+		strings.Contains(combined, "error"),
+		strings.Contains(combined, "blocked"),
+		strings.Contains(combined, "reject"),
+		strings.Contains(eventName, "suspicious"):
 		return records.OutcomeFailure
-	case strings.Contains(value, "success"), strings.Contains(value, "login"):
+	case eventName == "login_success",
+		strings.Contains(combined, "success"):
 		return records.OutcomeSuccess
 	default:
 		return records.OutcomeUnknown
@@ -240,16 +272,4 @@ func googleWorkspaceActivityDedupeKey(activity WorkspaceActivity, providerEventI
 	}
 	sum := sha256.Sum256(raw)
 	return "hash:" + hex.EncodeToString(sum[:])
-}
-
-func firstGoogleWorkspaceActivityParam(activity WorkspaceActivity, names ...string) string {
-	for _, name := range names {
-		values := activity.ParameterValues(name)
-		for _, value := range values {
-			if value = strings.TrimSpace(value); value != "" {
-				return value
-			}
-		}
-	}
-	return ""
 }

@@ -81,7 +81,10 @@ func WriteRows(ctx context.Context, q *gen.Queries, params WriteRowsParams) erro
 	firstSeenByKey := make(map[string]time.Time, estApps)
 	lastSeenByKey := make(map[string]time.Time, estApps)
 	updateSeen := func(key string, seenAt time.Time) {
-		if seenAt.Before(firstSeenByKey[key]) {
+		if seenAt.IsZero() {
+			return
+		}
+		if existingFirst := firstSeenByKey[key]; existingFirst.IsZero() || seenAt.Before(existingFirst) {
 			firstSeenByKey[key] = seenAt
 		}
 		if seenAt.After(lastSeenByKey[key]) {
@@ -130,8 +133,7 @@ func WriteRows(ctx context.Context, q *gen.Queries, params WriteRowsParams) erro
 		})
 		meta.CanonicalKey = key
 		appMeta[key] = meta
-		firstSeenByKey[key] = seenAt
-		lastSeenByKey[key] = seenAt
+		updateSeen(key, seenAt)
 	}
 
 	for _, source := range params.Sources {

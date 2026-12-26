@@ -3,10 +3,21 @@ package main
 import (
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/open-sspm/open-sspm/internal/config"
 	"github.com/open-sspm/open-sspm/internal/connectors/registry"
 )
+
+func TestFullSyncLaneIncludesVaultInterval(t *testing.T) {
+	t.Parallel()
+
+	cfg := config.Config{SyncInterval: 20 * time.Minute}
+	intervals := fullSyncLane().intervalByKind(cfg)
+	if got := intervals["vault"]; got != 20*time.Minute {
+		t.Fatalf("fullSyncLane intervalByKind[vault] = %v, want %v", got, 20*time.Minute)
+	}
+}
 
 func TestAPIResyncModesHonorLaneFlags(t *testing.T) {
 	t.Parallel()

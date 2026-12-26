@@ -293,27 +293,25 @@ func (h *Handlers) inventoryLayout(ctx context.Context, c *echo.Context, title s
 
 // RenderComponent renders a templ component as the response.
 func (h *Handlers) RenderComponent(c *echo.Context, component templ.Component) error {
-	c.Response().Header().Set("Content-Type", "text/html; charset=utf-8")
-	if err := component.Render(c.Request().Context(), c.Response()); err != nil {
-		if IsClientCanceled(c, err) {
-			return nil
-		}
-		return h.RenderError(c, err)
-	}
-	return nil
+	return h.RenderComponentStatus(c, http.StatusOK, component)
 }
 
 // RenderComponentStatus renders a templ component with an explicit HTTP status.
 func (h *Handlers) RenderComponentStatus(c *echo.Context, status int, component templ.Component) error {
-	c.Response().Header().Set("Content-Type", "text/html; charset=utf-8")
-	c.Response().WriteHeader(status)
-	if err := component.Render(c.Request().Context(), c.Response()); err != nil {
+	var body bytes.Buffer
+	if err := component.Render(c.Request().Context(), &body); err != nil {
 		if IsClientCanceled(c, err) {
 			return nil
 		}
 		return h.RenderError(c, err)
 	}
-	return nil
+	c.Response().Header().Set("Content-Type", "text/html; charset=utf-8")
+	c.Response().WriteHeader(status)
+	_, err := c.Response().Write(body.Bytes())
+	if err != nil && IsClientCanceled(c, err) {
+		return nil
+	}
+	return err
 }
 
 // RenderError returns a styled error document for browser page navigation and

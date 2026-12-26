@@ -123,13 +123,23 @@ func databaseURLWithName(raw, dbName string) (string, error) {
 	return parsed.String(), nil
 }
 
+const (
+	pgMaxIdentifierBytes = 63
+	uuidHexLen           = 32
+)
+
 func sanitizedNamePrefix(prefix string) string {
 	prefix = strings.TrimSpace(prefix)
 	if prefix == "" {
-		return "opensspm_test_"
+		prefix = "opensspm_test"
 	}
-	if !strings.HasSuffix(prefix, "_") {
-		prefix += "_"
+	prefix = strings.TrimRight(prefix, "_")
+	maxPrefixLen := pgMaxIdentifierBytes - uuidHexLen - 1 // reserve "_" + 32-char UUID
+	if len(prefix) > maxPrefixLen {
+		prefix = strings.TrimRight(prefix[:maxPrefixLen], "_")
 	}
-	return prefix
+	if prefix == "" {
+		prefix = "t"
+	}
+	return prefix + "_"
 }

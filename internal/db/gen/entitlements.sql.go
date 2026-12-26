@@ -198,7 +198,12 @@ SELECT
   i.id AS identity_id,
   i.primary_email AS identity_email,
   i.display_name AS identity_display_name,
-  i.identity_kind AS identity_status
+  CASE
+    WHEN lower(trim(COALESCE(NULLIF(au.status, ''), NULLIF(au.raw_json->>'status', ''), ''))) IN ('active', 'enabled') THEN 'active'
+    WHEN lower(trim(COALESCE(NULLIF(au.status, ''), NULLIF(au.raw_json->>'status', ''), ''))) IN ('suspended', 'disabled', 'inactive', 'locked') THEN 'suspended'
+    WHEN lower(trim(COALESCE(NULLIF(au.status, ''), NULLIF(au.raw_json->>'status', ''), ''))) IN ('deleted', 'deprovisioned', 'terminated') THEN 'deleted'
+    ELSE ''
+  END::text AS identity_status
 FROM entitlements e
 JOIN accounts au ON au.id = e.app_user_id
 LEFT JOIN identity_accounts ia ON ia.account_id = au.id
@@ -275,7 +280,7 @@ type ListEntitlementAccessBySourceAndResourceRefPageRow struct {
 	IdentityID            pgtype.Int8        `json:"identity_id"`
 	IdentityEmail         pgtype.Text        `json:"identity_email"`
 	IdentityDisplayName   pgtype.Text        `json:"identity_display_name"`
-	IdentityStatus        pgtype.Text        `json:"identity_status"`
+	IdentityStatus        string             `json:"identity_status"`
 }
 
 func (q *Queries) ListEntitlementAccessBySourceAndResourceRefPage(ctx context.Context, arg ListEntitlementAccessBySourceAndResourceRefPageParams) ([]ListEntitlementAccessBySourceAndResourceRefPageRow, error) {

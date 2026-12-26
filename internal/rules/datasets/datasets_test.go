@@ -11,10 +11,14 @@ import (
 
 type stubOktaClient struct {
 	listPoliciesErr error
+	policies        []oktaapi.Policy
 }
 
 func (s stubOktaClient) ListPolicies(ctx context.Context, policyType string) ([]oktaapi.Policy, error) {
-	return nil, s.listPoliciesErr
+	if s.listPoliciesErr != nil {
+		return nil, s.listPoliciesErr
+	}
+	return s.policies, nil
 }
 func (s stubOktaClient) ListOktaSignOnPolicyRules(ctx context.Context, policyID string) ([]oktaapi.SignOnPolicyRule, error) {
 	return nil, errors.New("unexpected call")
@@ -344,5 +348,26 @@ func TestAccessPolicyRequiresPhishingResistant(t *testing.T) {
 				t.Fatalf("accessPolicyRequiresPhishingResistant() = (%v, %v), want (%v, %v)", gotPR, gotKnown, tt.wantPR, tt.wantKnown)
 			}
 		})
+	}
+}
+
+func TestLoadSignOnPoliciesSurfacesAmbiguityError(t *testing.T) {
+	t.Parallel()
+
+	pEmpty := &OktaProvider{Client: stubOktaClient{policies: nil}}
+	rows, err := pEmpty.loadSignOnPolicies(context.Background())
+	if err != nil {
+		t.Fatalf("loadSignOnPolicies(empty) err = %v, want nil", err)
+	}
+	if len(rows) != 0 {
+		t.Fatalf("loadSignOnPolicies(empty) rows = %d, want 0", len(rows))
+	}
+
+	pAmbiguous := &OktaProvider{Client: stubOktaClient{policies: []oktaapi.Policy{
+		{ID: "p1", Name: "Policy A"},
+		{ID: "p2", Name: "Policy B"},
+	}}}
+	if _, err := pAmbiguous.loadSignOnPolicies(context.Background()); err == nil {
+		t.Fatalf("loadSignOnPolicies(ambiguous) err = nil, want ambiguity error")
 	}
 }

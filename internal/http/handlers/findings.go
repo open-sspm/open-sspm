@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"sort"
 	"strings"
@@ -727,7 +728,11 @@ func parseOverrideParamsFromForm(c *echo.Context, defaults map[string]any) (map[
 			if err := json.Unmarshal([]byte(raw), &value); err != nil {
 				return nil, fmt.Errorf("%s must be a number", connectordisplay.HumanizeToken(key))
 			}
-			params[key] = value
+			num, ok := value.(float64)
+			if !ok || math.IsNaN(num) || math.IsInf(num, 0) {
+				return nil, fmt.Errorf("%s must be a number", connectordisplay.HumanizeToken(key))
+			}
+			params[key] = num
 		case "boolean":
 			switch strings.ToLower(raw) {
 			case "true":

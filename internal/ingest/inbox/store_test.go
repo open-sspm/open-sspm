@@ -222,3 +222,49 @@ func (h slowHandler) ProcessInboxDelivery(ctx context.Context, _ Delivery) (Proc
 		}, nil
 	}
 }
+
+type shortBatchHandler struct{}
+
+func (shortBatchHandler) ProcessInboxDelivery(context.Context, Delivery) (ProcessResult, error) {
+	return ProcessResult{Status: ProcessStatusProcessed}, nil
+}
+
+func (shortBatchHandler) ProcessInboxBatch(_ context.Context, deliveries []Delivery) []BatchDeliveryOutcome {
+	if len(deliveries) == 0 {
+		return nil
+	}
+	return []BatchDeliveryOutcome{
+		{Result: ProcessResult{Status: ProcessStatusProcessed}},
+	}
+}
+
+func TestProcessorBatchHandlerShortOutcomesDoesNotMarkOmittedProcessed(t *testing.T) {
+	testdb.WithDatabase(t, testdb.Options{NamePrefix: "event_inbox_short_batch"}, func(ctx context.Context, pool *pgxpool.Pool, migrator *migrate.Migrate) {
+		testdb.MigrateUp(t, migrator)
+		store := NewStore(gen.New(pool))
+
+		for _, key := range []string{"delivery:evt-1", "delivery:evt-2"} {
+			if _, err := store.Enqueue(ctx, Delivery{
+				Source:    records.SourceRef{Kind: "okta", Name: "example.okta.com"},
+				Channel:   "event_hook",
+				DedupeKey: key,
+				RawBody:   []byte(`{"eventId":"` + key + `"}`),
+			}); err != nil {
+				t.Fatalf("enqueue %s: %v", key, err)
+			}
+		}
+
+		processor := NewProcessor(store, shortBatchHandler{}, ProcessorConfig{
+			LeaseOwner:  "test-worker",
+			BatchSize:   10,
+			MaxAttempts: 3,
+		})
+		result, err := processor.RunOnce(ctx)
+		if err != nil {
+			t.Fatalf("processor run once: %v", err)
+		}
+		if result.Claimed != 2 || result.Processed != 1 || result.Retried != 1 {
+			t.Fatalf("result = %s, want claimed=2 processed=1 retried=1", result.String())
+		}
+	})
+}

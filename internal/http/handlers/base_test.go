@@ -282,3 +282,76 @@ func TestPageErrorDoesNotOfferToReplayPost(t *testing.T) {
 	assertNotContains(t, rec.Body.String(), "Try again")
 	assertContains(t, rec.Body.String(), "Back to Credentials")
 }
+
+func TestRenderComponentStatusBuffersAndLogsRenderError(t *testing.T) {
+	t.Parallel()
+
+	var logBuf bytes.Buffer
+	e := echo.New()
+	e.Logger = slog.New(slog.NewJSONHandler(&logBuf, nil))
+
+	req := httptest.NewRequest(http.MethodGet, "http://example.com/test", nil)
+	rec := httptest.NewRecorder()
+	c := e.NewContext(req, rec)
+
+	h := &Handlers{}
+	component := templ.ComponentFunc(func(_ context.Context, w io.Writer) error {
+		_, _ = io.WriteString(w, "partial")
+		return errors.New("template exploded")
+	})
+	if err := h.RenderComponentStatus(c, http.StatusUnprocessableEntity, component); err != nil {
+		t.Fatalf("RenderComponentStatus() err = %v", err)
+	}
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("status = %d, want %d", rec.Code, http.StatusInternalServerError)
+	}
+	if !strings.Contains(logBuf.String(), "template exploded") {
+		t.Fatalf("expected render error to be logged, got %q", logBuf.String())
+	}
+}
+
+func TestRenderForbiddenNegotiatesHTMXAndAcceptHeaders(t *testing.T) {
+	t.Parallel()
+
+	h := &Handlers{}
+
+	t.Run("targeted HTMX request gets plain 403 and Vary", func(t *testing.T) {
+		e := echo.New()
+		req := httptest.NewRequest(http.MethodPost, "http://example.com/settings/users", nil)
+		req.Header.Set(echo.HeaderAccept, echo.MIMETextHTML)
+		req.Header.Set("HX-Request", "true")
+		rec := httptest.NewRecorder()
+		c := e.NewContext(req, rec)
+
+		if err := h.RenderForbidden(c); err != nil {
+			t.Fatalf("RenderForbidden() err = %v", err)
+		}
+		if rec.Code != http.StatusForbidden {
+			t.Fatalf("status = %d, want 403", rec.Code)
+		}
+		if ct := rec.Header().Get(echo.HeaderContentType); !strings.HasPrefix(ct, "text/plain") {
+			t.Fatalf("Content-Type = %q, want text/plain", ct)
+		}
+		if vary := strings.ToLower(rec.Header().Get("Vary")); !strings.Contains(vary, "hx-request") || !strings.Contains(vary, "accept") {
+			t.Fatalf("Vary = %q, want Accept and HX-Request", rec.Header().Get("Vary"))
+		}
+	})
+
+	t.Run("non-HTML client gets plain 403 and Vary", func(t *testing.T) {
+		e := echo.New()
+		req := httptest.NewRequest(http.MethodGet, "http://example.com/settings/users", nil)
+		req.Header.Set(echo.HeaderAccept, "application/json")
+		rec := httptest.NewRecorder()
+		c := e.NewContext(req, rec)
+
+		if err := h.RenderForbidden(c); err != nil {
+			t.Fatalf("RenderForbidden() err = %v", err)
+		}
+		if rec.Code != http.StatusForbidden {
+			t.Fatalf("status = %d, want 403", rec.Code)
+		}
+		if ct := rec.Header().Get(echo.HeaderContentType); !strings.HasPrefix(ct, "text/plain") {
+			t.Fatalf("Content-Type = %q, want text/plain", ct)
+		}
+	})
+}

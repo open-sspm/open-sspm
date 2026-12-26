@@ -506,6 +506,10 @@ func expectedIntervalForSyncKind(cfg config.Config, syncKind string) time.Durati
 		if cfg.SyncEntraInterval > 0 {
 			return cfg.SyncEntraInterval
 		}
+	case "google_workspace":
+		if cfg.SyncGoogleWorkspaceInterval > 0 {
+			return cfg.SyncGoogleWorkspaceInterval
+		}
 	case "github":
 		if cfg.SyncGitHubInterval > 0 {
 			return cfg.SyncGitHubInterval

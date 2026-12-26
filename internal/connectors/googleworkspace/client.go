@@ -126,6 +126,26 @@ type WorkspaceOAuthTokenGrant struct {
 	RawJSON     []byte   `json:"-"`
 }
 
+type WorkspaceActivityParameter struct {
+	Name         string   `json:"name"`
+	Value        string   `json:"value"`
+	IntValue     string   `json:"intValue"`
+	BoolValue    bool     `json:"boolValue"`
+	MultiValue   []string `json:"multiValue"`
+	MessageValue struct {
+		Value []struct {
+			Name  string `json:"name"`
+			Value string `json:"value"`
+		} `json:"parameter"`
+	} `json:"messageValue"`
+}
+
+type WorkspaceActivityEvent struct {
+	Name       string                       `json:"name"`
+	Type       string                       `json:"type"`
+	Parameters []WorkspaceActivityParameter `json:"parameters"`
+}
+
 type WorkspaceActivity struct {
 	ID struct {
 		Time            string `json:"time"`
@@ -137,25 +157,9 @@ type WorkspaceActivity struct {
 		Email     string `json:"email"`
 		ProfileID string `json:"profileId"`
 	} `json:"actor"`
-	Events []struct {
-		Name       string `json:"name"`
-		Type       string `json:"type"`
-		Parameters []struct {
-			Name         string   `json:"name"`
-			Value        string   `json:"value"`
-			IntValue     string   `json:"intValue"`
-			BoolValue    bool     `json:"boolValue"`
-			MultiValue   []string `json:"multiValue"`
-			MessageValue struct {
-				Value []struct {
-					Name  string `json:"name"`
-					Value string `json:"value"`
-				} `json:"parameter"`
-			} `json:"messageValue"`
-		} `json:"parameters"`
-	} `json:"events"`
-	IPAddress string `json:"ipAddress"`
-	RawJSON   []byte `json:"-"`
+	Events    []WorkspaceActivityEvent `json:"events"`
+	IPAddress string                   `json:"ipAddress"`
+	RawJSON   []byte                   `json:"-"`
 }
 
 func NewClient(cfg configstore.GoogleWorkspaceConfig) (*Client, error) {
@@ -181,6 +185,7 @@ func NewClientWithOptions(cfg configstore.GoogleWorkspaceConfig, opts ClientOpti
 	if reportsBaseURL == "" {
 		reportsBaseURL = defaultGoogleReportsBaseURL
 	}
+	explicitTokenURL := strings.TrimSpace(opts.TokenURL) != ""
 	tokenURL := strings.TrimSpace(opts.TokenURL)
 	if tokenURL == "" {
 		tokenURL = defaultGoogleTokenURL
@@ -208,7 +213,7 @@ func NewClientWithOptions(cfg configstore.GoogleWorkspaceConfig, opts ClientOpti
 
 	switch cfg.AuthType {
 	case configstore.GoogleWorkspaceAuthTypeServiceAccountJSON:
-		if err := client.initServiceAccountJSON(); err != nil {
+		if err := client.initServiceAccountJSON(explicitTokenURL); err != nil {
 			return nil, err
 		}
 	case configstore.GoogleWorkspaceAuthTypeADC:
@@ -219,7 +224,7 @@ func NewClientWithOptions(cfg configstore.GoogleWorkspaceConfig, opts ClientOpti
 	return client, nil
 }
 
-func (c *Client) initServiceAccountJSON() error {
+func (c *Client) initServiceAccountJSON(explicitTokenURL bool) error {
 	var payload struct {
 		ClientEmail string `json:"client_email"`
 		PrivateKey  string `json:"private_key"`
@@ -235,8 +240,10 @@ func (c *Client) initServiceAccountJSON() error {
 
 	c.saClientEmail = strings.TrimSpace(payload.ClientEmail)
 	c.parsedPrivatePK = privateKey
-	if tokenURI := strings.TrimSpace(payload.TokenURI); tokenURI != "" {
-		c.tokenURL = tokenURI
+	if !explicitTokenURL {
+		if tokenURI := strings.TrimSpace(payload.TokenURI); tokenURI != "" {
+			c.tokenURL = tokenURI
+		}
 	}
 	return nil
 }
@@ -493,6 +500,42 @@ func (a WorkspaceActivity) EventType() string {
 	return ""
 }
 
+func (e WorkspaceActivityEvent) ParameterValues(name string) []string {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return nil
+	}
+	values := make([]string, 0, 4)
+	for _, param := range e.Parameters {
+		if !strings.EqualFold(strings.TrimSpace(param.Name), name) {
+			continue
+		}
+		if v := strings.TrimSpace(param.Value); v != "" {
+			values = append(values, v)
+		}
+		if v := strings.TrimSpace(param.IntValue); v != "" {
+			values = append(values, v)
+		}
+		if len(param.MultiValue) > 0 {
+			for _, multi := range param.MultiValue {
+				if v := strings.TrimSpace(multi); v != "" {
+					values = append(values, v)
+				}
+			}
+		}
+		for _, messageValue := range param.MessageValue.Value {
+			if v := strings.TrimSpace(messageValue.Value); v != "" {
+				values = append(values, v)
+			}
+		}
+		if !param.BoolValue {
+			continue
+		}
+		values = append(values, "true")
+	}
+	return values
+}
+
 func (a WorkspaceActivity) ParameterValues(name string) []string {
 	name = strings.TrimSpace(name)
 	if name == "" {
@@ -500,33 +543,7 @@ func (a WorkspaceActivity) ParameterValues(name string) []string {
 	}
 	values := make([]string, 0, 4)
 	for _, event := range a.Events {
-		for _, param := range event.Parameters {
-			if !strings.EqualFold(strings.TrimSpace(param.Name), name) {
-				continue
-			}
-			if v := strings.TrimSpace(param.Value); v != "" {
-				values = append(values, v)
-			}
-			if v := strings.TrimSpace(param.IntValue); v != "" {
-				values = append(values, v)
-			}
-			if len(param.MultiValue) > 0 {
-				for _, multi := range param.MultiValue {
-					if v := strings.TrimSpace(multi); v != "" {
-						values = append(values, v)
-					}
-				}
-			}
-			for _, messageValue := range param.MessageValue.Value {
-				if v := strings.TrimSpace(messageValue.Value); v != "" {
-					values = append(values, v)
-				}
-			}
-			if !param.BoolValue {
-				continue
-			}
-			values = append(values, "true")
-		}
+		values = append(values, event.ParameterValues(name)...)
 	}
 	return values
 }
@@ -605,9 +622,11 @@ func (c *Client) doAuthorizedJSONRequest(ctx context.Context, method, requestURL
 	var lastErr error
 	statusCode := 0
 	backoff := 500 * time.Millisecond
+	retriedAuth := false
+	skipBackoff := false
 
-	for attempt := range googleMaxRetries {
-		if attempt > 0 {
+	for attempt := 0; attempt < googleMaxRetries; {
+		if attempt > 0 && !skipBackoff {
 			select {
 			case <-ctx.Done():
 				return nil, statusCode, ctx.Err()
@@ -615,6 +634,7 @@ func (c *Client) doAuthorizedJSONRequest(ctx context.Context, method, requestURL
 			}
 			backoff = min(backoff*2, 8*time.Second)
 		}
+		skipBackoff = false
 
 		accessToken, err := c.accessToken(ctx)
 		if err != nil {
@@ -634,6 +654,7 @@ func (c *Client) doAuthorizedJSONRequest(ctx context.Context, method, requestURL
 		resp, err := c.http.Do(req)
 		if err != nil {
 			lastErr = err
+			attempt++
 			continue
 		}
 
@@ -642,6 +663,7 @@ func (c *Client) doAuthorizedJSONRequest(ctx context.Context, method, requestURL
 		_ = resp.Body.Close()
 		if readErr != nil {
 			lastErr = readErr
+			attempt++
 			continue
 		}
 
@@ -653,11 +675,18 @@ func (c *Client) doAuthorizedJSONRequest(ctx context.Context, method, requestURL
 			return respBody, statusCode, nil
 		}
 
+		if statusCode == http.StatusUnauthorized && !retriedAuth {
+			retriedAuth = true
+			skipBackoff = true
+			continue
+		}
+
 		if !shouldRetryGoogleStatus(statusCode) {
 			return nil, statusCode, fmt.Errorf("google api request failed: status=%d body=%s", statusCode, strings.TrimSpace(string(respBody)))
 		}
 
 		lastErr = fmt.Errorf("google api temporary failure: status=%d body=%s", statusCode, strings.TrimSpace(string(respBody)))
+		attempt++
 	}
 
 	return nil, statusCode, lastErr

@@ -33,6 +33,7 @@ const SELECTORS = Object.freeze({
 });
 
 const findDialog = () => document.querySelector(SELECTORS.dialog);
+const activeConfirmControllers = new WeakMap();
 
 const setText = (root, sel, text) => {
   const el = root.querySelector(sel);
@@ -93,8 +94,13 @@ const dispatchConfirm = (event) => {
   const reason = setupReason(dialog, elt);
 
   let resolved = false;
+  activeConfirmControllers.get(dialog)?.abort();
   const controller = new AbortController();
+  activeConfirmControllers.set(dialog, controller);
   const cleanup = () => {
+    if (activeConfirmControllers.get(dialog) === controller) {
+      activeConfirmControllers.delete(dialog);
+    }
     controller.abort();
   };
   const accept = () => {
@@ -108,8 +114,8 @@ const dispatchConfirm = (event) => {
       detail.issueRequest(true);
     } finally {
       pendingReasonOverride = null;
+      closeDialogModal(dialog);
     }
-    closeDialogModal(dialog);
   };
   const cancel = () => {
     if (resolved) return;

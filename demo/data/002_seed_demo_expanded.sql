@@ -1508,6 +1508,33 @@ ON CONFLICT (app_asset_id, owner_kind, owner_external_id) DO UPDATE SET
   updated_at = EXCLUDED.updated_at
 ;
 
+-- Upgrade legacy unprefixed GitHub demo credential references in place so
+-- re-seeding an existing demo database stays idempotent without duplicating
+-- credential rows or credential audit events.
+WITH ctx AS (SELECT * FROM demo_seed_ctx_v2)
+DELETE FROM credential_artifacts old_ca
+USING credential_artifacts new_ca, ctx
+WHERE old_ca.source_kind = 'github'
+  AND old_ca.source_name = ctx.github_org
+  AND old_ca.asset_ref_kind = 'app_asset'
+  AND strpos(old_ca.asset_ref_external_id, ':') = 0
+  AND new_ca.source_kind = old_ca.source_kind
+  AND new_ca.source_name = old_ca.source_name
+  AND new_ca.credential_kind = old_ca.credential_kind
+  AND new_ca.external_id = old_ca.external_id
+  AND new_ca.asset_ref_kind = 'app_asset'
+  AND new_ca.asset_ref_external_id = 'github_app_installation:' || old_ca.asset_ref_external_id
+;
+
+WITH ctx AS (SELECT * FROM demo_seed_ctx_v2)
+UPDATE credential_artifacts
+SET asset_ref_external_id = 'github_app_installation:' || asset_ref_external_id
+WHERE source_kind = 'github'
+  AND source_name = (SELECT github_org FROM ctx)
+  AND asset_ref_kind = 'app_asset'
+  AND strpos(asset_ref_external_id, ':') = 0
+;
+
 -- Programmatic access credentials.
 WITH
   ctx AS (SELECT * FROM demo_seed_ctx_v2),
@@ -1540,7 +1567,7 @@ WITH
       'github'::text AS source_kind,
       (SELECT github_org FROM ctx)::text AS source_name,
       'app_asset'::text AS asset_ref_kind,
-      gh_assets.external_id AS asset_ref_external_id,
+      format('github_app_installation:%s', gh_assets.external_id) AS asset_ref_external_id,
       'github_deploy_key'::text AS credential_kind,
       format('gdk-%s', lpad(gh_assets.rn::text, 5, '0')) AS external_id,
       format('Deploy key %s', lpad(gh_assets.rn::text, 4, '0')) AS display_name,
@@ -1581,7 +1608,7 @@ WITH
       'github',
       (SELECT github_org FROM ctx),
       'app_asset',
-      gh_assets.external_id,
+      format('github_app_installation:%s', gh_assets.external_id),
       'github_pat_request',
       format('gpr-%s', lpad(gh_assets.rn::text, 5, '0')),
       format('PAT Request %s', lpad(gh_assets.rn::text, 4, '0')),
@@ -1610,7 +1637,7 @@ WITH
       'github',
       (SELECT github_org FROM ctx),
       'app_asset',
-      gh_assets.external_id,
+      format('github_app_installation:%s', gh_assets.external_id),
       'github_pat_fine_grained',
       format('gpat-%s', lpad(gh_assets.rn::text, 5, '0')),
       format('Fine-grained PAT %s', lpad(gh_assets.rn::text, 4, '0')),
@@ -1881,15 +1908,15 @@ WITH
       credential_artifacts.approved_by_external_id,
       credential_artifacts.approved_by_display_name,
       CASE
-        WHEN credential_artifacts.source_kind = 'entra' AND position(':' IN credential_artifacts.asset_ref_external_id) > 0
+        WHEN position(':' IN credential_artifacts.asset_ref_external_id) > 0
           THEN split_part(credential_artifacts.asset_ref_external_id, ':', 1)
         WHEN credential_artifacts.source_kind = 'github'
           THEN 'github_app_installation'
         ELSE 'app_asset'
       END AS target_kind,
       CASE
-        WHEN credential_artifacts.source_kind = 'entra' AND position(':' IN credential_artifacts.asset_ref_external_id) > 0
-          THEN split_part(credential_artifacts.asset_ref_external_id, ':', 2)
+        WHEN position(':' IN credential_artifacts.asset_ref_external_id) > 0
+          THEN substr(credential_artifacts.asset_ref_external_id, position(':' IN credential_artifacts.asset_ref_external_id) + 1)
         ELSE credential_artifacts.asset_ref_external_id
       END AS target_external_id
     FROM credential_artifacts

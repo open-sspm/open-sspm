@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
 
@@ -175,6 +176,63 @@ func TestClientListSAMLExternalIdentities(t *testing.T) {
 		}
 		if _, err := client.ListOrgSAMLExternalIdentities(context.Background(), "missing"); err == nil || !strings.Contains(err.Error(), `organization "missing" not found`) {
 			t.Fatalf("missing err = %v", err)
+		}
+	})
+}
+
+func TestListOrgSCIMUsersNilHTTPAndRetryAndPaginationGuard(t *testing.T) {
+	t.Parallel()
+
+	t.Run("nil HTTP client succeeds and retries 429", func(t *testing.T) {
+		var attempts atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if got := r.Header.Get("Accept"); got != "application/scim+json" {
+				t.Errorf("Accept = %q, want application/scim+json", got)
+			}
+			if attempts.Add(1) == 1 {
+				w.Header().Set("Retry-After", "0")
+				w.WriteHeader(http.StatusTooManyRequests)
+				return
+			}
+			w.Header().Set("Content-Type", "application/scim+json")
+			_, _ = w.Write([]byte(`{"totalResults":1,"startIndex":1,"itemsPerPage":1,"Resources":[{"id":"u1","userName":"alice@acme.test","active":true}]}`))
+		}))
+		defer srv.Close()
+
+		// Intentionally nil HTTP client (BUG038).
+		client := &Client{BaseURL: srv.URL, Token: "tok", HTTP: nil}
+		users, err := client.ListOrgSCIMUsers(context.Background(), "acme")
+		if err != nil {
+			t.Fatalf("ListOrgSCIMUsers() err = %v", err)
+		}
+		if len(users) != 1 || users[0].ID != "u1" {
+			t.Fatalf("users = %+v, want [u1]", users)
+		}
+		if got := attempts.Load(); got != 2 {
+			t.Fatalf("attempts = %d, want 2", got)
+		}
+	})
+
+	t.Run("non-advancing startIndex returns error instead of spinning", func(t *testing.T) {
+		var calls atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			calls.Add(1)
+			w.Header().Set("Content-Type", "application/scim+json")
+			if r.URL.Query().Get("startIndex") == "1" {
+				_, _ = w.Write([]byte(`{"totalResults":10,"startIndex":1,"itemsPerPage":1,"Resources":[{"id":"u1"}]}`))
+				return
+			}
+			// Broken server resets startIndex back to 1 with itemsPerPage=1 (next=2 <= startIndex=2).
+			_, _ = w.Write([]byte(`{"totalResults":10,"startIndex":1,"itemsPerPage":1,"Resources":[{"id":"u1"}]}`))
+		}))
+		defer srv.Close()
+
+		client := &Client{BaseURL: srv.URL, Token: "tok", HTTP: srv.Client()}
+		if _, err := client.ListOrgSCIMUsers(context.Background(), "acme"); err == nil || !strings.Contains(err.Error(), "did not advance") {
+			t.Fatalf("ListOrgSCIMUsers(non-advancing) err = %v, want non-advancing error", err)
+		}
+		if got := calls.Load(); got != 2 {
+			t.Fatalf("calls = %d, want 2", got)
 		}
 	})
 }

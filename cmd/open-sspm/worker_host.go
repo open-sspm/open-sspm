@@ -143,7 +143,7 @@ func (r *workerHostRun) Go(component string, critical bool, fn func(context.Cont
 	component = cmp.Or(strings.TrimSpace(component), "worker")
 	r.wg.Go(func() {
 		err := fn(r.ctx)
-		if err == nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || r.ctx.Err() != nil {
+		if err == nil || r.ctx.Err() != nil {
 			return
 		}
 		if !critical {

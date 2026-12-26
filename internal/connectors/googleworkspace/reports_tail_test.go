@@ -11,9 +11,79 @@ import (
 	"github.com/open-sspm/open-sspm/internal/connectors/configstore"
 	"github.com/open-sspm/open-sspm/internal/connectors/registry"
 	"github.com/open-sspm/open-sspm/internal/db/gen"
+	"github.com/open-sspm/open-sspm/internal/records"
 	"github.com/open-sspm/open-sspm/internal/tail"
 	"github.com/open-sspm/open-sspm/internal/testdb"
 )
+
+func TestGoogleWorkspaceActivityOutcome(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name      string
+		eventName string
+		eventType string
+		want      records.Outcome
+	}{
+		{name: "login success", eventName: "login_success", eventType: "login", want: records.OutcomeSuccess},
+		{name: "login failure", eventName: "login_failure", eventType: "login", want: records.OutcomeFailure},
+		{name: "suspicious login", eventName: "suspicious_login", eventType: "login", want: records.OutcomeFailure},
+		{name: "suspicious less secure", eventName: "suspicious_login_less_secure_app", eventType: "login", want: records.OutcomeFailure},
+		{name: "logout is not success", eventName: "logout", eventType: "login", want: records.OutcomeUnknown},
+		{name: "login challenge is not success", eventName: "login_challenge", eventType: "login", want: records.OutcomeUnknown},
+		{name: "login verification is not success", eventName: "login_verification", eventType: "login", want: records.OutcomeUnknown},
+		{name: "token authorize", eventName: "authorize", eventType: "access", want: records.OutcomeUnknown},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			act := WorkspaceActivity{
+				Events: []WorkspaceActivityEvent{{Name: tc.eventName, Type: tc.eventType}},
+			}
+			if got := googleWorkspaceActivityOutcome(act); got != tc.want {
+				t.Fatalf("googleWorkspaceActivityOutcome(%q, %q) = %q, want %q", tc.eventName, tc.eventType, got, tc.want)
+			}
+		})
+	}
+
+	// Multi-event activities evaluate all events rather than only the first event.
+	challengeThenSuccess := WorkspaceActivity{
+		Events: []WorkspaceActivityEvent{
+			{Name: "login_verification", Type: "login"},
+			{Name: "login_success", Type: "login"},
+		},
+	}
+	if got := googleWorkspaceActivityOutcome(challengeThenSuccess); got != records.OutcomeSuccess {
+		t.Fatalf("challenge+success outcome = %q, want %q", got, records.OutcomeSuccess)
+	}
+	successThenSuspicious := WorkspaceActivity{
+		Events: []WorkspaceActivityEvent{
+			{Name: "login_success", Type: "login"},
+			{Name: "suspicious_login", Type: "login"},
+		},
+	}
+	if got := googleWorkspaceActivityOutcome(successThenSuspicious); got != records.OutcomeFailure {
+		t.Fatalf("success+suspicious outcome = %q, want %q", got, records.OutcomeFailure)
+	}
+
+	// Multi-event targets pair each event's client ID with its own app name and deduplicate repeats.
+	var multiTarget WorkspaceActivity
+	if err := json.Unmarshal([]byte(`{
+		"actor":{"email":"alice@example.com","profileId":"u-1"},
+		"events":[
+			{"name":"authorize","parameters":[{"name":"client_id","value":"client-a"},{"name":"app_name","value":"App Alpha"}]},
+			{"name":"authorize","parameters":[{"name":"client_id","value":"client-a"},{"name":"app_name","value":"App Alpha"}]},
+			{"name":"authorize","parameters":[{"name":"client_id","value":"client-b"},{"name":"app_name","value":"App Beta"}]}
+		]
+	}`), &multiTarget); err != nil {
+		t.Fatalf("unmarshal multiTarget: %v", err)
+	}
+	targets := googleWorkspaceActivityTargets(multiTarget)
+	if len(targets) != 3 || targets[1].ID != "client-a" || targets[1].Name != "App Alpha" || targets[2].ID != "client-b" || targets[2].Name != "App Beta" {
+		t.Fatalf("multi-event targets = %+v, want actor + deduplicated client-a/App Alpha + client-b/App Beta", targets)
+	}
+}
 
 func withGoogleWorkspaceReportsTailDB(t *testing.T, namePrefix string, fn func(ctx context.Context, pool *pgxpool.Pool, q *gen.Queries, sourceName string, runID int64, occurredAt time.Time)) {
 	t.Helper()

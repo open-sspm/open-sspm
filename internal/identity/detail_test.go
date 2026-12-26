@@ -230,3 +230,24 @@ func TestBuildShowHref(t *testing.T) {
 		t.Fatalf("filtered href = %q, want %q", got, want)
 	}
 }
+
+func TestEntitlementItemLessStrictWeakOrderingWithCaseOnlyPermissions(t *testing.T) {
+	t.Parallel()
+
+	a := EntitlementGroupFields{AccountSourceKind: "github", IsAdmin: true, Permission: "Admin", Dormant: true, ResourceLabel: "repo-a"}
+	b := EntitlementGroupFields{AccountSourceKind: "github", IsAdmin: true, Permission: "admin", Dormant: false, ResourceLabel: "repo-a"}
+	c := EntitlementGroupFields{AccountSourceKind: "github", IsAdmin: true, Permission: "Admin", Dormant: false, ResourceLabel: "repo-a"}
+
+	if !entitlementItemLess(a, b) {
+		t.Fatalf("expected dormant Admin (a) to sort before non-dormant admin (b)")
+	}
+	if entitlementItemLess(b, a) {
+		t.Fatalf("expected asymmetry: less(b, a) must be false when less(a, b) is true")
+	}
+	if entitlementItemLess(b, c) || entitlementItemLess(c, b) {
+		t.Fatalf("expected equivalent b and c to compare neither less than the other")
+	}
+	if !entitlementItemLess(a, c) {
+		t.Fatalf("expected less(a, c) to be true")
+	}
+}

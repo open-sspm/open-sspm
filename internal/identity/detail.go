@@ -232,7 +232,7 @@ func entitlementItemLess(left, right EntitlementGroupFields) bool {
 	if left.IsAdmin != right.IsAdmin {
 		return left.IsAdmin
 	}
-	if left.Permission != right.Permission {
+	if !strings.EqualFold(left.Permission, right.Permission) {
 		return strings.ToLower(left.Permission) < strings.ToLower(right.Permission)
 	}
 	if left.Dormant != right.Dormant {

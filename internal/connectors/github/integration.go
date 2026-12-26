@@ -113,13 +113,7 @@ func (i *GitHubIntegration) Run(ctx context.Context, q *gen.Queries, pool *pgxpo
 		return registry.FailSyncRun(ctx, q, runID, err, registry.SyncErrorKindAPI)
 	}
 
-	type externalIdentity struct {
-		nameID       string
-		scimUserName string
-		scimEmail    string
-		userEmail    string
-	}
-	externalByLogin := make(map[string]externalIdentity)
+	externalByLogin := make(map[string]githubExternalIdentity)
 
 	samlIdentities, err := i.client.ListOrgSAMLExternalIdentities(ctx, i.org)
 	if err != nil {
@@ -144,7 +138,7 @@ func (i *GitHubIntegration) Run(ctx context.Context, q *gen.Queries, pool *pgxpo
 			if login == "" || (nameID == "" && scimUserName == "" && scimEmail == "" && userEmail == "") {
 				continue
 			}
-			externalByLogin[login] = externalIdentity{nameID: nameID, scimUserName: scimUserName, scimEmail: scimEmail, userEmail: userEmail}
+			externalByLogin[login] = githubExternalIdentity{nameID: nameID, scimUserName: scimUserName, scimEmail: scimEmail, userEmail: userEmail}
 		}
 	}
 
@@ -170,55 +164,9 @@ func (i *GitHubIntegration) Run(ctx context.Context, q *gen.Queries, pool *pgxpo
 		}
 	}
 
-	resolveEmail := func(login string) string {
-		loginKey := strings.ToLower(strings.TrimSpace(login))
-		if loginKey == "" {
-			return ""
-		}
-
-		identity := externalByLogin[loginKey]
-		nameID := strings.TrimSpace(identity.nameID)
-		scimUserName := strings.TrimSpace(identity.scimUserName)
-		scimEmail := strings.TrimSpace(identity.scimEmail)
-		userEmail := strings.TrimSpace(identity.userEmail)
-
-		if i.scim {
-			if u, ok := scimByLogin[loginKey]; ok {
-				return u.PreferredEmail()
-			}
-			if u, ok := scimByUserName[loginKey]; ok {
-				return u.PreferredEmail()
-			}
-			if scimUserName != "" {
-				if u, ok := scimByUserName[strings.ToLower(scimUserName)]; ok {
-					return u.PreferredEmail()
-				}
-			}
-			if nameID != "" {
-				if u, ok := scimByUserName[strings.ToLower(nameID)]; ok {
-					return u.PreferredEmail()
-				}
-			}
-		}
-
-		if scimUserName != "" && strings.Contains(scimUserName, "@") {
-			return scimUserName
-		}
-		if scimEmail != "" && strings.Contains(scimEmail, "@") {
-			return scimEmail
-		}
-		if userEmail != "" && strings.Contains(userEmail, "@") {
-			return userEmail
-		}
-		if nameID != "" && strings.Contains(nameID, "@") {
-			return nameID
-		}
-		return ""
-	}
-
 	resolvedEmails := 0
 	for idx := range members {
-		if email := strings.TrimSpace(resolveEmail(members[idx].Login)); email != "" {
+		if email := strings.TrimSpace(resolveGitHubMemberEmail(members[idx].Login, i.scim, externalByLogin, scimByLogin, scimByUserName)); email != "" {
 			members[idx].Email = email
 			resolvedEmails++
 		}
@@ -1001,6 +949,73 @@ func normalizeGitHubPATRequestStatus(raw string) string {
 	}
 }
 
+type githubExternalIdentity struct {
+	nameID       string
+	scimUserName string
+	scimEmail    string
+	userEmail    string
+}
+
+func resolveGitHubMemberEmail(
+	login string,
+	scimEnabled bool,
+	externalByLogin map[string]githubExternalIdentity,
+	scimByLogin map[string]SCIMUser,
+	scimByUserName map[string]SCIMUser,
+) string {
+	loginKey := strings.ToLower(strings.TrimSpace(login))
+	if loginKey == "" {
+		return ""
+	}
+
+	identity := externalByLogin[loginKey]
+	nameID := strings.TrimSpace(identity.nameID)
+	scimUserName := strings.TrimSpace(identity.scimUserName)
+	scimEmail := strings.TrimSpace(identity.scimEmail)
+	userEmail := strings.TrimSpace(identity.userEmail)
+
+	if scimEnabled {
+		if u, ok := scimByLogin[loginKey]; ok {
+			if email := strings.TrimSpace(u.PreferredEmail()); email != "" {
+				return email
+			}
+		}
+		if u, ok := scimByUserName[loginKey]; ok {
+			if email := strings.TrimSpace(u.PreferredEmail()); email != "" {
+				return email
+			}
+		}
+		if scimUserName != "" {
+			if u, ok := scimByUserName[strings.ToLower(scimUserName)]; ok {
+				if email := strings.TrimSpace(u.PreferredEmail()); email != "" {
+					return email
+				}
+			}
+		}
+		if nameID != "" {
+			if u, ok := scimByUserName[strings.ToLower(nameID)]; ok {
+				if email := strings.TrimSpace(u.PreferredEmail()); email != "" {
+					return email
+				}
+			}
+		}
+	}
+
+	if scimUserName != "" && strings.Contains(scimUserName, "@") {
+		return scimUserName
+	}
+	if scimEmail != "" && strings.Contains(scimEmail, "@") {
+		return scimEmail
+	}
+	if userEmail != "" && strings.Contains(userEmail, "@") {
+		return userEmail
+	}
+	if nameID != "" && strings.Contains(nameID, "@") {
+		return nameID
+	}
+	return ""
+}
+
 func normalizeGitHubPATStatus(pat PersonalAccessToken) string {
 	status := strings.ToLower(strings.TrimSpace(pat.Status))
 	switch status {
@@ -1014,8 +1029,6 @@ func normalizeGitHubPATStatus(pat PersonalAccessToken) string {
 		return "revoked"
 	case "expired":
 		return "expired"
-	case "approved", "granted", "active":
-		return "active"
 	}
 
 	if pat.Revoked {

@@ -203,7 +203,38 @@ func (r *ConnectorRegistry) loadStatesInternal(ctx context.Context, q *gen.Queri
 	return states, nil
 }
 
+// ConfiguredSourcePairs returns deduplicated normalized (source_kind, source_name)
+// slices for every enabled, configured connector in states.
+func ConfiguredSourcePairs(states []ConnectorState) ([]string, []string) {
+	type pair struct {
+		kind string
+		name string
+	}
+	seen := make(map[pair]struct{}, len(states))
+	kinds := make([]string, 0, len(states))
+	names := make([]string, 0, len(states))
+	for _, state := range states {
+		if !state.Enabled || !state.Configured || state.Definition == nil {
+			continue
+		}
+		kind := configstore.NormalizeSourceKind(state.Definition.Kind())
+		name := strings.TrimSpace(state.SourceName)
+		if kind == "" || name == "" {
+			continue
+		}
+		p := pair{kind: kind, name: name}
+		if _, ok := seen[p]; ok {
+			continue
+		}
+		seen[p] = struct{}{}
+		kinds = append(kinds, kind)
+		names = append(names, name)
+	}
+	return kinds, names
+}
+
 func (r *ConnectorRegistry) populateMetrics(ctx context.Context, q *gen.Queries, states []ConnectorState) {
+	configuredKinds, configuredNames := ConfiguredSourcePairs(states)
 	type batchReq struct {
 		stateIdx       int
 		sourceKind     string
@@ -229,7 +260,7 @@ func (r *ConnectorRegistry) populateMetrics(ctx context.Context, q *gen.Queries,
 			})
 			continue
 		}
-		m, err := provider.FetchMetrics(ctx, q, state.SourceName)
+		m, err := provider.FetchMetrics(ctx, q, state.SourceName, configuredKinds, configuredNames)
 		if err != nil {
 			slog.Warn("connector metrics fetch failed", "kind", state.Definition.Kind(), "name", state.SourceName, "err", err)
 		} else {
@@ -249,15 +280,17 @@ func (r *ConnectorRegistry) populateMetrics(ctx context.Context, q *gen.Queries,
 		cats[i] = req.entityCategory
 	}
 	rows, err := q.ListSourceAccountMetricsBySources(ctx, gen.ListSourceAccountMetricsBySourcesParams{
-		SourceKinds:      kinds,
-		SourceNames:      names,
-		EntityCategories: cats,
+		ConfiguredSourceKinds: configuredKinds,
+		ConfiguredSourceNames: configuredNames,
+		SourceKinds:           kinds,
+		SourceNames:           names,
+		EntityCategories:      cats,
 	})
 	if err != nil {
 		// Fall back per source if bulk query fails.
 		for _, req := range batchReqs {
 			state := &states[req.stateIdx]
-			m, ferr := state.Definition.MetricsProvider().FetchMetrics(ctx, q, state.SourceName)
+			m, ferr := state.Definition.MetricsProvider().FetchMetrics(ctx, q, state.SourceName, configuredKinds, configuredNames)
 			if ferr != nil {
 				slog.Warn("connector metrics fetch failed", "kind", state.Definition.Kind(), "name", state.SourceName, "err", ferr)
 			} else {

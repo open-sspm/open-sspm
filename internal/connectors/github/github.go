@@ -1017,6 +1017,10 @@ func (c *Client) graphQLEndpoint() string {
 }
 
 func (c *Client) doRequest(ctx context.Context, url string) (*http.Response, error) {
+	return c.doRequestWithAccept(ctx, url, "application/vnd.github+json")
+}
+
+func (c *Client) doRequestWithAccept(ctx context.Context, url, accept string) (*http.Response, error) {
 	httpClient, err := c.httpClient()
 	if err != nil {
 		return nil, err
@@ -1032,7 +1036,7 @@ func (c *Client) doRequest(ctx context.Context, url string) (*http.Response, err
 			return nil, err
 		}
 		req.Header.Set("Authorization", "Bearer "+c.Token)
-		req.Header.Set("Accept", "application/vnd.github+json")
+		req.Header.Set("Accept", accept)
 		req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
 		req.Header.Set("User-Agent", "open-sspm")
 

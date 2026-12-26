@@ -92,6 +92,9 @@ func (m *PartitionManager) DropExpiredDailyPartitions(ctx context.Context, cutof
 	if m == nil || m.db == nil {
 		return 0, fmt.Errorf("event partition manager is not configured")
 	}
+	if cutoff.IsZero() {
+		return 0, fmt.Errorf("event partition drop cutoff is required")
+	}
 	cutoff = utcDay(cutoff)
 	dropped := 0
 	// Commit one day at a time so a backlog does not hold DDL locks across days.

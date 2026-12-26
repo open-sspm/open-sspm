@@ -136,4 +136,71 @@ describe("confirm dialog", () => {
     expect(secondIssue).toHaveBeenCalledTimes(1);
     expect(secondIssue).toHaveBeenCalledWith(true);
   });
+
+  it("replaces stale listeners on re-entry so accepting only issues the latest request", () => {
+    renderConfirmShell();
+    bindConfirmListener();
+
+    const trigger = document.getElementById("reject");
+    const firstIssue = vi.fn();
+    const secondIssue = vi.fn();
+
+    document.body.dispatchEvent(
+      new CustomEvent("htmx:confirm", {
+        bubbles: true,
+        cancelable: true,
+        detail: { elt: trigger, question: "First?", issueRequest: firstIssue },
+      }),
+    );
+    document.body.dispatchEvent(
+      new CustomEvent("htmx:confirm", {
+        bubbles: true,
+        cancelable: true,
+        detail: { elt: trigger, question: "Second?", issueRequest: secondIssue },
+      }),
+    );
+
+    document.querySelector("[data-osspm-confirm-accept]").click();
+
+    expect(firstIssue).not.toHaveBeenCalled();
+    expect(secondIssue).toHaveBeenCalledTimes(1);
+    expect(secondIssue).toHaveBeenCalledWith(true);
+  });
+
+  it("closes the dialog even if issueRequest throws synchronously", () => {
+    renderConfirmShell();
+    bindConfirmListener();
+
+    const trigger = document.getElementById("reject");
+    const dialog = document.querySelector("dialog");
+    const failingIssue = vi.fn(() => {
+      throw new Error("request dispatch failed");
+    });
+
+    document.body.dispatchEvent(
+      new CustomEvent("htmx:confirm", {
+        bubbles: true,
+        cancelable: true,
+        detail: { elt: trigger, question: "Proceed?", issueRequest: failingIssue },
+      }),
+    );
+    expect(dialog.hasAttribute("open")).toBe(true);
+
+    const acceptBtn = document.querySelector("[data-osspm-confirm-accept]");
+    const errors = [];
+    const onError = (event) => {
+      event.preventDefault();
+      errors.push(event.error);
+    };
+    window.addEventListener("error", onError);
+    try {
+      acceptBtn.click();
+    } finally {
+      window.removeEventListener("error", onError);
+    }
+
+    expect(failingIssue).toHaveBeenCalledTimes(1);
+    expect(errors).toHaveLength(1);
+    expect(dialog.hasAttribute("open")).toBe(false);
+  });
 });

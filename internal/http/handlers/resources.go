@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/labstack/echo/v5"
+	"github.com/open-sspm/open-sspm/internal/connectors/configstore"
 	"github.com/open-sspm/open-sspm/internal/db/gen"
 	"github.com/open-sspm/open-sspm/internal/http/querystate"
 	"github.com/open-sspm/open-sspm/internal/http/viewmodels"
@@ -24,6 +25,7 @@ func (h *Handlers) HandleResourceShow(c *echo.Context) error {
 	if !IsKnownConnectorKind(sourceKind) || sourceName == "" || resourceKind == "" {
 		return h.RenderPageNotFound(c)
 	}
+	sourceKind = configstore.NormalizeSourceKind(sourceKind)
 
 	rawExternalID := strings.Trim(c.Param("*"), "/")
 	if rawExternalID == "" {
@@ -135,9 +137,7 @@ func (h *Handlers) HandleResourceShow(c *echo.Context) error {
 		if row.IdentityDisplayName.Valid {
 			identityName = strings.TrimSpace(row.IdentityDisplayName.String)
 		}
-		if row.IdentityStatus.Valid {
-			identityStatus = strings.TrimSpace(row.IdentityStatus.String)
-		}
+		identityStatus = strings.TrimSpace(row.IdentityStatus)
 
 		linkReason := ""
 		if row.LinkReason.Valid {

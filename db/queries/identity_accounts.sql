@@ -218,6 +218,11 @@ ORDER BY r.source_kind, r.source_name, r.external_id, i.id ASC;
 
 -- name: GetManualLinkAccount :one
 -- This is the same unanchored, observed user population as the provider queues.
+WITH configured_sources AS (
+  SELECT k.kind AS source_kind, n.name AS source_name
+  FROM unnest(sqlc.arg(configured_source_kinds)::text[]) WITH ORDINALITY AS k(kind, ord)
+  JOIN unnest(sqlc.arg(configured_source_names)::text[]) WITH ORDINALITY AS n(name, ord) USING (ord)
+)
 SELECT a.id, a.source_kind, a.source_name, a.display_name, a.email, a.external_id,
        COALESCE(ia.identity_id, 0)::bigint AS current_identity_id,
        COALESCE(NULLIF(trim(current_person.display_name), ''), current_person.primary_email, '')::text AS current_identity_label
@@ -232,6 +237,8 @@ WHERE a.id = sqlc.arg(account_id)::bigint
     SELECT 1
     FROM identity_accounts other
     JOIN accounts anchor ON anchor.id = other.account_id
+    JOIN configured_sources cs
+      ON cs.source_kind = anchor.source_kind AND cs.source_name = anchor.source_name
     JOIN identity_source_settings iss
       ON iss.source_kind = anchor.source_kind AND iss.source_name = anchor.source_name
     WHERE other.identity_id = ia.identity_id AND iss.is_authoritative

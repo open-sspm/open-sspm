@@ -222,6 +222,13 @@ func (h *Handlers) HandleIdentityResolutionCandidateAccept(c *echo.Context) erro
 		}
 		mergedIdentityID := candidate.ProvisionalIdentityID.Int64
 		if err := h.applyProvisionalIdentityMerge(ctx, qtx, mergedIdentityID, candidate.CandidateIdentityID, candidate.ID, reviewedBy, reviewNote); err != nil {
+			var conflictErr identityResolutionConflictError
+			if errors.As(err, &conflictErr) {
+				return h.identityResolutionConflict(c, conflictErr.Error())
+			}
+			if errors.Is(err, pgx.ErrNoRows) {
+				return h.RenderPageNotFound(c)
+			}
 			return h.RenderError(c, err)
 		}
 	}
@@ -237,16 +244,24 @@ func (h *Handlers) HandleIdentityResolutionCandidateAccept(c *echo.Context) erro
 	})
 }
 
+type identityResolutionConflictError struct {
+	msg string
+}
+
+func (e identityResolutionConflictError) Error() string {
+	return e.msg
+}
+
 func (h *Handlers) applyProvisionalIdentityMerge(ctx context.Context, qtx *gen.Queries, sourceIdentityID, targetIdentityID, candidateID int64, reviewedBy, reviewNote string) error {
 	if sourceIdentityID <= 0 || targetIdentityID <= 0 || sourceIdentityID == targetIdentityID {
-		return errors.New("invalid provisional merge target")
+		return identityResolutionConflictError{msg: "invalid provisional merge target"}
 	}
 	sourceIdentity, err := qtx.GetIdentityForIdentityResolutionUpdate(ctx, sourceIdentityID)
 	if err != nil {
 		return err
 	}
 	if strings.TrimSpace(sourceIdentity.ResolutionState) != "provisional" && strings.TrimSpace(sourceIdentity.ResolutionState) != "needs_review" {
-		return errors.New("source identity is not provisional")
+		return identityResolutionConflictError{msg: "source identity is not provisional"}
 	}
 	wouldCreateCycle, err := qtx.IdentityMergeWouldCreateCycle(ctx, gen.IdentityMergeWouldCreateCycleParams{
 		SourceIdentityID: sourceIdentityID,
@@ -256,7 +271,7 @@ func (h *Handlers) applyProvisionalIdentityMerge(ctx context.Context, qtx *gen.Q
 		return err
 	}
 	if wouldCreateCycle {
-		return errors.New("identity merge would create a redirect cycle")
+		return identityResolutionConflictError{msg: "identity merge would create a redirect cycle"}
 	}
 
 	metadata := identityResolutionJSONMetadata(map[string]any{

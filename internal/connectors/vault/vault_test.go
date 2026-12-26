@@ -231,3 +231,31 @@ func writeJSON(t *testing.T, w http.ResponseWriter, payload map[string]any) {
 		t.Fatalf("encode response: %v", err)
 	}
 }
+
+func TestVaultMapHelpersIgnoreJSONNullValues(t *testing.T) {
+	t.Parallel()
+
+	data := map[string]any{
+		"id":       nil,
+		"name":     nil,
+		"disabled": nil,
+		"metadata": map[string]any{
+			"email": nil,
+			"team":  "platform",
+		},
+	}
+
+	if got := mapString(data, "id"); got != "" {
+		t.Fatalf("mapString(nil) = %q, want empty", got)
+	}
+	if got := mapBool(data, "disabled"); got {
+		t.Fatalf("mapBool(nil) = true, want false")
+	}
+	gotMeta := stringMap(data["metadata"])
+	if _, exists := gotMeta["email"]; exists {
+		t.Fatalf("stringMap kept nil value as %q", gotMeta["email"])
+	}
+	if gotMeta["team"] != "platform" {
+		t.Fatalf("stringMap[team] = %q, want platform", gotMeta["team"])
+	}
+}

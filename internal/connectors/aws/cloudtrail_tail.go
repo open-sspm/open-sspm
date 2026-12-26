@@ -18,7 +18,7 @@ const (
 	AWSCloudTrailTailResource        = "cloudtrail_lookup"
 	awsCloudTrailTailChannel         = "cloudtrail_tail"
 	awsCloudTrailTailDefaultLookback = 15 * time.Minute
-	awsCloudTrailTailOverlap         = 5 * time.Minute
+	awsCloudTrailTailOverlap         = 15 * time.Minute
 )
 
 func (i *AWSIntegration) cloudTrailTailSpec() tail.WatermarkTailSpec[CloudTrailEvent] {

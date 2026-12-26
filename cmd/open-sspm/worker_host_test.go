@@ -120,3 +120,35 @@ func TestWorkerHostRunExternalShutdownSuppressesLateComponentError(t *testing.T)
 		t.Fatalf("Wait() err = %v, want nil after external shutdown", err)
 	}
 }
+
+func TestWorkerHostRunCriticalComponentContextErrorsTriggerFailure(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name string
+		err  error
+	}{
+		{name: "deadline exceeded", err: context.DeadlineExceeded},
+		{name: "child canceled", err: context.Canceled},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			runCtx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			run := newWorkerHostRun(runCtx, cancel, "test-lane")
+
+			run.Go("consumer", true, func(context.Context) error {
+				return tc.err
+			})
+
+			err := run.Wait()
+			if !errors.Is(err, tc.err) {
+				t.Fatalf("Wait() err = %v, want %v", err, tc.err)
+			}
+			if runCtx.Err() == nil {
+				t.Fatalf("expected critical component failure to stop host context")
+			}
+		})
+	}
+}

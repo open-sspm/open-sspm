@@ -162,8 +162,14 @@ func (p *EventQueueProcessor) ProcessQueued(ctx context.Context, limit int32) (E
 		if len(processedIDs) == 0 || errors.Is(stopErr, errEventEvaluationLeaseLost) || ctx.Err() != nil {
 			return
 		}
-		if updated, markErr := claim.MarkProcessedBulk(ctx, processedIDs); markErr == nil {
+		updated, markErr := claim.MarkProcessedBulk(ctx, processedIDs)
+		if markErr != nil {
+			slog.Warn("failed to flush partially processed event evaluations", "count", len(processedIDs), "err", markErr)
+		} else {
 			result.Processed += int(updated)
+			if lost := len(processedIDs) - int(updated); lost > 0 {
+				result.LeaseLost += lost
+			}
 			if updated > 0 {
 				result.Signals += pendingSignals
 				result.Findings += pendingFindings
@@ -174,22 +180,26 @@ func (p *EventQueueProcessor) ProcessQueued(ctx context.Context, limit int32) (E
 		pendingFindings = 0
 	}
 
-	recordFailedRow := func(row gen.EventEvaluationQueue, cause error) error {
+	recordFailedRow := func(row gen.EventEvaluationQueue, cause error) (leaseStop error, hardErr error) {
 		dead, marked, markErr := p.markFailedRowWithClaim(processCtx, claim, row, cause)
 		if markErr != nil {
+			if ctxErr := timing.ContextCauseError(processCtx); ctxErr != nil {
+				flushPartialProcessed(ctxErr)
+				return ctxErr, nil
+			}
 			flushPartialProcessed(nil)
-			return errors.Join(cause, markErr)
+			return nil, errors.Join(cause, markErr)
 		}
 		if !marked {
 			result.LeaseLost++
-			return nil
+			return nil, nil
 		}
 		if dead {
 			result.Dead++
 		} else {
 			result.Retried++
 		}
-		return nil
+		return nil, nil
 	}
 
 	if batchSink, ok := p.signalSink.(BatchEventSignalSink); ok {
@@ -214,7 +224,9 @@ func (p *EventQueueProcessor) ProcessQueued(ctx context.Context, limit int32) (E
 				sigs, evalErr = p.evaluateRowWithEvent(row, ev)
 			}
 			if evalErr != nil {
-				if err := recordFailedRow(row, evalErr); err != nil {
+				if leaseStop, err := recordFailedRow(row, evalErr); leaseStop != nil {
+					return finishEventQueueLeaseStop(result, claim, leaseStop)
+				} else if err != nil {
 					return result, err
 				}
 				continue
@@ -254,7 +266,9 @@ func (p *EventQueueProcessor) ProcessQueued(ctx context.Context, limit int32) (E
 					return finishEventQueueLeaseStop(result, claim, err)
 				}
 				if procErr != nil {
-					if err := recordFailedRow(item.row, procErr); err != nil {
+					if leaseStop, err := recordFailedRow(item.row, procErr); leaseStop != nil {
+						return finishEventQueueLeaseStop(result, claim, leaseStop)
+					} else if err != nil {
 						return result, err
 					}
 					continue
@@ -285,7 +299,9 @@ func (p *EventQueueProcessor) ProcessQueued(ctx context.Context, limit int32) (E
 				return finishEventQueueLeaseStop(result, claim, err)
 			}
 			if procErr != nil {
-				if err := recordFailedRow(row, procErr); err != nil {
+				if leaseStop, err := recordFailedRow(row, procErr); leaseStop != nil {
+					return finishEventQueueLeaseStop(result, claim, leaseStop)
+				} else if err != nil {
 					return result, err
 				}
 				continue
@@ -385,8 +401,10 @@ func (c *eventEvaluationClaim) MarkProcessedBulk(ctx context.Context, ids []int6
 		Ids:       ids,
 		ClaimedBy: c.claimedBy,
 	})
-	for _, id := range ids {
-		c.releaseLocked(id)
+	if err == nil {
+		for _, id := range ids {
+			c.releaseLocked(id)
+		}
 	}
 	return updated, err
 }
@@ -399,7 +417,9 @@ func (c *eventEvaluationClaim) MarkDead(ctx context.Context, id int64, lastError
 		ID:        id,
 		ClaimedBy: c.claimedBy,
 	})
-	c.releaseLocked(id)
+	if err == nil {
+		c.releaseLocked(id)
+	}
 	return updated, err
 }
 
@@ -412,7 +432,9 @@ func (c *eventEvaluationClaim) MarkRetry(ctx context.Context, id int64, availabl
 		ID:          id,
 		ClaimedBy:   c.claimedBy,
 	})
-	c.releaseLocked(id)
+	if err == nil {
+		c.releaseLocked(id)
+	}
 	return updated, err
 }
 

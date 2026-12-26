@@ -224,13 +224,18 @@ func (q *Queries) GetIdentityBySourceAndExternalID(ctx context.Context, arg GetI
 }
 
 const getManualLinkAccount = `-- name: GetManualLinkAccount :one
+WITH configured_sources AS (
+  SELECT k.kind AS source_kind, n.name AS source_name
+  FROM unnest($1::text[]) WITH ORDINALITY AS k(kind, ord)
+  JOIN unnest($2::text[]) WITH ORDINALITY AS n(name, ord) USING (ord)
+)
 SELECT a.id, a.source_kind, a.source_name, a.display_name, a.email, a.external_id,
        COALESCE(ia.identity_id, 0)::bigint AS current_identity_id,
        COALESCE(NULLIF(trim(current_person.display_name), ''), current_person.primary_email, '')::text AS current_identity_label
 FROM accounts a
 LEFT JOIN identity_accounts ia ON ia.account_id = a.id
 LEFT JOIN identities current_person ON current_person.id = ia.identity_id
-WHERE a.id = $1::bigint
+WHERE a.id = $3::bigint
   AND a.source_kind IN ('github', 'entra', 'google_workspace', 'aws', 'datadog')
   AND a.expired_at IS NULL AND a.last_observed_run_id IS NOT NULL
   AND a.entity_category IN ('user', 'unknown')
@@ -238,12 +243,20 @@ WHERE a.id = $1::bigint
     SELECT 1
     FROM identity_accounts other
     JOIN accounts anchor ON anchor.id = other.account_id
+    JOIN configured_sources cs
+      ON cs.source_kind = anchor.source_kind AND cs.source_name = anchor.source_name
     JOIN identity_source_settings iss
       ON iss.source_kind = anchor.source_kind AND iss.source_name = anchor.source_name
     WHERE other.identity_id = ia.identity_id AND iss.is_authoritative
       AND anchor.expired_at IS NULL AND anchor.last_observed_run_id IS NOT NULL
   )
 `
+
+type GetManualLinkAccountParams struct {
+	ConfiguredSourceKinds []string `json:"configured_source_kinds"`
+	ConfiguredSourceNames []string `json:"configured_source_names"`
+	AccountID             int64    `json:"account_id"`
+}
 
 type GetManualLinkAccountRow struct {
 	ID                   int64  `json:"id"`
@@ -257,8 +270,8 @@ type GetManualLinkAccountRow struct {
 }
 
 // This is the same unanchored, observed user population as the provider queues.
-func (q *Queries) GetManualLinkAccount(ctx context.Context, accountID int64) (GetManualLinkAccountRow, error) {
-	row := q.db.QueryRow(ctx, getManualLinkAccount, accountID)
+func (q *Queries) GetManualLinkAccount(ctx context.Context, arg GetManualLinkAccountParams) (GetManualLinkAccountRow, error) {
+	row := q.db.QueryRow(ctx, getManualLinkAccount, arg.ConfiguredSourceKinds, arg.ConfiguredSourceNames, arg.AccountID)
 	var i GetManualLinkAccountRow
 	err := row.Scan(
 		&i.ID,
