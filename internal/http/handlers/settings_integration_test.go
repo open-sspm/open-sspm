@@ -5,17 +5,152 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/labstack/echo/v5"
+	"github.com/labstack/echo/v5/middleware"
 	"github.com/open-sspm/open-sspm/internal/auth"
 	"github.com/open-sspm/open-sspm/internal/connectors/configstore"
 	"github.com/open-sspm/open-sspm/internal/db/gen"
 	"github.com/open-sspm/open-sspm/internal/http/authn"
 )
+
+type connectorReadLog struct {
+	gen.DBTX
+	names []string
+}
+
+func (db *connectorReadLog) record(sql string) {
+	name, _, _ := strings.Cut(strings.TrimPrefix(sql, "-- name: "), " :")
+	db.names = append(db.names, name)
+}
+
+func (db *connectorReadLog) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
+	db.record(sql)
+	return db.DBTX.Query(ctx, sql, args...)
+}
+
+func (db *connectorReadLog) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
+	db.record(sql)
+	return db.DBTX.QueryRow(ctx, sql, args...)
+}
+
+func TestConnectorDialogReads(t *testing.T) {
+	withCommandSearchTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, _ *gen.Queries, h *Handlers) {
+		upsertCommandSearchConnectorConfig(t, ctx, pool, configstore.KindGitHub, true, configstore.GitHubConfig{
+			Org: "sample-org", Token: "synthetic-saved",
+		})
+		h.Registry.EnableStateCache(time.Minute)
+		h.RulesetsCacheTTL = time.Minute
+		db := &connectorReadLog{DBTX: pool}
+		h.Q = gen.New(db)
+		checkReads := func(label string, want ...string) {
+			t.Helper()
+			if !slices.Equal(db.names, want) {
+				t.Errorf("%s reads = %v, want %v", label, db.names, want)
+			}
+			db.names = nil
+		}
+		get := func(kind string) string {
+			t.Helper()
+			path, render := "/settings/connectors?open=github", h.HandleConnectors
+			if kind != "" {
+				path, render = "/settings/connectors/"+kind+"/dialog", h.HandleConnectorDialog
+			}
+			c, rec := newTestContext(http.MethodGet, path)
+			c.SetPathValues(echo.PathValues{{Name: "kind", Value: kind}})
+			c.Set(middleware.DefaultCSRFConfig.ContextKey, "dialog-csrf")
+			c.Set(authn.ContextKeyPrincipal, auth.Principal{Role: auth.RoleAdmin})
+			if err := render(c); err != nil {
+				t.Fatal(err)
+			}
+			if rec.Code != http.StatusOK {
+				t.Fatalf("%s status = %d", path, rec.Code)
+			}
+			body := rec.Body.String()
+			assertNotContains(t, body, "synthetic-saved")
+			return body
+		}
+		// Prime the registry and layout caches before measuring each scenario.
+		get("github")
+		db.names = nil
+		body := get("github")
+		checkReads("GitHub without push")
+		assertContains(t, body, "sample-org")
+		assertContains(t, body, "****aved")
+		assertContains(t, body, "dialog-csrf")
+
+		upsertCommandSearchConnectorConfig(t, ctx, pool, configstore.KindOkta, true, configstore.OktaConfig{
+			Domain: "sample.okta.com", EventHookEnabled: true, EventHookSecret: "synthetic-hook",
+			EventInboxMode: configstore.OktaEventInboxModeEventHook,
+		})
+		h.Registry.InvalidateStateCache()
+		get("github")
+		db.names = nil
+		body = get("github")
+		checkReads("GitHub with push")
+		assertContains(t, body, "GitHub configuration")
+		body = get("okta")
+		checkReads("Okta with push", "GetEventInboxStatusBySource")
+		assertContains(t, body, "Waiting for events")
+		assertNotContains(t, body, "synthetic-hook")
+		body = get("")
+		checkReads("full page", "ListIdentitySourceSettings", "GetEventInboxStatusBySource")
+		assertContains(t, body, "GitHub configuration")
+		assertContains(t, body, "Use Okta as identity source")
+		assertContains(t, body, "Inbox: Waiting for events")
+
+		rejectedSave := func(kind string, form url.Values) string {
+			t.Helper()
+			c, rec := newConnectorActionFormContext(http.MethodPost, "/settings/connectors/"+kind, kind, form)
+			c.Request().Header.Set("HX-Request", "true")
+			c.Set(middleware.DefaultCSRFConfig.ContextKey, "dialog-csrf")
+			if err := h.HandleConnectorAction(c); err != nil {
+				t.Fatal(err)
+			}
+			if rec.Code != http.StatusUnprocessableEntity {
+				t.Fatalf("invalid %s status = %d", kind, rec.Code)
+			}
+			checkReads(kind+" save", "GetConnectorConfig", "ListConnectorSecretsByKind")
+			body := rec.Body.String()
+			assertContains(t, body, "dialog-csrf")
+			assertNotContains(t, body, "synthetic-draft")
+			assertNotContains(t, body, "****raft")
+			return body
+		}
+		body = rejectedSave("github", url.Values{
+			"enterprise": {"draft-enterprise"}, "token": {"synthetic-draft"},
+		})
+		assertContains(t, body, "draft-enterprise")
+		assertContains(t, body, "****aved")
+		assertNotContains(t, body, "synthetic-saved")
+
+		if _, err := pool.Exec(ctx, "UPDATE connector_secrets SET ciphertext = decode('00', 'hex') WHERE kind='github'"); err != nil {
+			t.Fatal(err)
+		}
+		h.Registry.InvalidateStateCache()
+		body = get("github")
+		assertContains(t, body, "Can’t read configuration")
+		assertNotContains(t, body, "GitHub configuration")
+		assertNotContains(t, body, "****aved")
+
+		h.Cfg.ConnectorSecretKey = nil
+		h.Registry.SetConnectorSecretKey(nil)
+		get("vault")
+		db.names = nil
+		body = rejectedSave("vault", url.Values{
+			"address": {"https://draft.example.com"}, "token": {"synthetic-draft"},
+		})
+		assertContains(t, body, "server has no encryption key")
+		assertContains(t, body, "https://draft.example.com")
+	})
+}
 
 func TestHandleConnectorSaveRefreshesSourceStateAndDiscoveryVisibility(t *testing.T) {
 	withCommandSearchTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, q *gen.Queries, h *Handlers) {

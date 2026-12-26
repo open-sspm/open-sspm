@@ -488,7 +488,7 @@ func (h *Handlers) renderConnectorsPage(c *echo.Context, openKind, savedKind str
 }
 
 func (h *Handlers) renderConnectorDialog(c *echo.Context, kind string, alert *viewmodels.AlertViewData, status int) error {
-	data, err := h.buildConnectorsViewData(c.Request().Context(), c, kind, "", alert)
+	data, err := h.loadConnectorsViewData(c.Request().Context(), c, kind, "", alert, true)
 	if err != nil {
 		return h.RenderError(c, err)
 	}
@@ -534,18 +534,26 @@ func (h *Handlers) renderConnectorRowStatus(c *echo.Context, kind string, data v
 }
 
 func (h *Handlers) buildConnectorsViewData(ctx context.Context, c *echo.Context, openKind, savedKind string, alert *viewmodels.AlertViewData) (viewmodels.ConnectorsViewData, error) {
+	return h.loadConnectorsViewData(ctx, c, openKind, savedKind, alert, false)
+}
+
+func (h *Handlers) loadConnectorsViewData(ctx context.Context, c *echo.Context, openKind, savedKind string, alert *viewmodels.AlertViewData, dialogOnly bool) (viewmodels.ConnectorsViewData, error) {
 	now := time.Now()
 	states, err := h.Registry.LoadStates(ctx, h.Q)
 	if err != nil {
 		return viewmodels.ConnectorsViewData{}, err
 	}
-	sourceSettings, err := h.Q.ListIdentitySourceSettings(ctx)
-	if err != nil {
-		return viewmodels.ConnectorsViewData{}, err
-	}
-	authoritativeBySource := make(map[string]bool, len(sourceSettings))
-	for _, source := range sourceSettings {
-		authoritativeBySource[identity.SourceKey(source.SourceKind, source.SourceName)] = source.IsAuthoritative
+	// Only the list renders identity source toggles, including on ?open= pages.
+	var authoritativeBySource map[string]bool
+	if !dialogOnly {
+		sourceSettings, err := h.Q.ListIdentitySourceSettings(ctx)
+		if err != nil {
+			return viewmodels.ConnectorsViewData{}, err
+		}
+		authoritativeBySource = make(map[string]bool, len(sourceSettings))
+		for _, source := range sourceSettings {
+			authoritativeBySource[identity.SourceKey(source.SourceKind, source.SourceName)] = source.IsAuthoritative
+		}
 	}
 
 	data := viewmodels.ConnectorsViewData{UnreadableEnabled: make(map[string]bool)}
@@ -588,7 +596,8 @@ func (h *Handlers) buildConnectorsViewData(ctx context.Context, c *echo.Context,
 						oktaData.EventInboxCompletenessNote = "Event-only discovery is degraded for completeness and backfill until an Okta API token is configured."
 					}
 				}
-				if sourceName != "" && (cfg.EventHookEnabled || cfg.EventBridgeEnabled) {
+				showInbox := !dialogOnly || openKind == configstore.KindOkta
+				if showInbox && sourceName != "" && (cfg.EventHookEnabled || cfg.EventBridgeEnabled) {
 					status, err := h.Q.GetEventInboxStatusBySource(ctx, gen.GetEventInboxStatusBySourceParams{
 						SourceKind: configstore.KindOkta,
 						SourceName: sourceName,
