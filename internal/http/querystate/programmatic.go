@@ -104,7 +104,7 @@ func ParseCredentialsQuery(values url.Values, sources []SourceSelection) Credent
 var credentialsQueryParamKeys = []string{
 	"q", "credential_kind", "status", "risk_level",
 	"expiry_state", "expires_in_days", "owner", "asset",
-	"newer_days", "sort_by", "source_kind", "page",
+	"newer_days", "sort_by", "source_kind", "source_name", "page",
 }
 
 func valuesHasAnyKey(values url.Values, keys ...string) bool {

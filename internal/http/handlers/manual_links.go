@@ -21,7 +21,12 @@ import (
 // Use the same configured instance on each step. An old tab must not make
 // accounts from a replaced tenant, organization or AWS instance actionable.
 func manualLinkAccount(ctx context.Context, q *gen.Queries, states connectorStateView, id int64) (gen.GetManualLinkAccountRow, error) {
-	account, err := q.GetManualLinkAccount(ctx, id)
+	kinds, names := programmaticConfiguredSourcePairs(availableIdentitySourcePairs(states))
+	account, err := q.GetManualLinkAccount(ctx, gen.GetManualLinkAccountParams{
+		ConfiguredSourceKinds: kinds,
+		ConfiguredSourceNames: names,
+		AccountID:             id,
+	})
 	if err != nil {
 		return account, err
 	}

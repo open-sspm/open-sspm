@@ -17,25 +17,15 @@ func RefreshMetrics(ctx context.Context, q *gen.Queries, now time.Time) error {
 		now = time.Now().UTC()
 	}
 
-	metrics.NonHumanPrincipalsTotal.Set(0)
-	metrics.NonHumanPrincipalsWithAccountableOwnerTotal.Set(0)
-	metrics.NonHumanHighRiskCredentialsTotal.Set(0)
-	metrics.NonHumanHighRiskCredentialsWithAttributionTotal.Set(0)
-	metrics.NonHumanIdentitiesWeeklyAdminReviewSessions.Set(0)
-
 	ownerCoverage, err := q.CountConfiguredNonHumanPrincipalOwnerCoverage(ctx)
 	if err != nil {
 		return err
 	}
-	metrics.NonHumanPrincipalsTotal.Set(float64(ownerCoverage.PrincipalCount))
-	metrics.NonHumanPrincipalsWithAccountableOwnerTotal.Set(float64(ownerCoverage.WithOwnerCount))
 
 	credentialCoverage, err := q.CountConfiguredNonHumanHighRiskCredentialAttribution(ctx)
 	if err != nil {
 		return err
 	}
-	metrics.NonHumanHighRiskCredentialsTotal.Set(float64(credentialCoverage.HighRiskCredentialCount))
-	metrics.NonHumanHighRiskCredentialsWithAttributionTotal.Set(float64(credentialCoverage.HighRiskWithAttributionCount))
 
 	weeklySessions, err := q.CountNonHumanAccessWeeklyAdminReviewSessions(ctx, pgtype.Timestamptz{
 		Time:  now.Add(-7 * 24 * time.Hour),
@@ -44,6 +34,11 @@ func RefreshMetrics(ctx context.Context, q *gen.Queries, now time.Time) error {
 	if err != nil {
 		return err
 	}
+
+	metrics.NonHumanPrincipalsTotal.Set(float64(ownerCoverage.PrincipalCount))
+	metrics.NonHumanPrincipalsWithAccountableOwnerTotal.Set(float64(ownerCoverage.WithOwnerCount))
+	metrics.NonHumanHighRiskCredentialsTotal.Set(float64(credentialCoverage.HighRiskCredentialCount))
+	metrics.NonHumanHighRiskCredentialsWithAttributionTotal.Set(float64(credentialCoverage.HighRiskWithAttributionCount))
 	metrics.NonHumanIdentitiesWeeklyAdminReviewSessions.Set(float64(weeklySessions))
 
 	return nil

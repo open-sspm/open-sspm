@@ -615,10 +615,6 @@ func buildGoogleWorkspaceAuditEventRows(activities []WorkspaceActivity) []regist
 	now := time.Now().UTC()
 	rows := make([]registry.CredentialAuditEventRow, 0, len(activities))
 	for _, activity := range activities {
-		clientID, clientName, _ := discoverySourceFromActivity(activity)
-		if clientID == "" {
-			continue
-		}
 		observedAt := parseGoogleTime(activity.ID.Time)
 		if observedAt.IsZero() {
 			observedAt = now
@@ -630,6 +626,10 @@ func buildGoogleWorkspaceAuditEventRows(activities []WorkspaceActivity) []regist
 		}
 
 		for idx, event := range activity.Events {
+			clientID, clientName, _ := discoverySourceFromActivityEvent(event)
+			if clientID == "" {
+				continue
+			}
 			eventType := strings.TrimSpace(event.Name)
 			if eventType == "" {
 				eventType = strings.TrimSpace(event.Type)
@@ -771,25 +771,25 @@ func (i *GoogleWorkspaceIntegration) normalizeDiscovery(loginActivities, tokenAc
 
 	appendActivityEvents := func(activities []WorkspaceActivity, signalKind, eventPrefix string, withScopes bool) {
 		for _, activity := range activities {
-			sourceAppID, sourceAppName, sourceDomain := discoverySourceFromActivity(activity)
 			observedAt := parseGoogleTime(activity.ID.Time)
 			if observedAt.IsZero() {
 				observedAt = now
-			}
-			metadata, ok := upsertSource(sourceAppID, sourceAppName, sourceDomain, sourceAppName, observedAt)
-			if !ok {
-				continue
 			}
 			actorExternalID := strings.TrimSpace(activity.Actor.ProfileID)
 			actorEmail := identity.NormalizeEmail(strings.TrimSpace(activity.Actor.Email))
 			if actorExternalID == "" {
 				actorExternalID = actorEmail
 			}
-			var scopes []string
-			if withScopes {
-				scopes = discovery.NormalizeScopes(append(activity.ParameterValues("scope"), activity.ParameterValues("scopes")...))
-			}
-			for idx := range activity.Events {
+			for idx, event := range activity.Events {
+				sourceAppID, sourceAppName, sourceDomain := discoverySourceFromActivityEvent(event)
+				metadata, ok := upsertSource(sourceAppID, sourceAppName, sourceDomain, sourceAppName, observedAt)
+				if !ok {
+					continue
+				}
+				var scopes []string
+				if withScopes {
+					scopes = discovery.NormalizeScopes(append(event.ParameterValues("scope"), event.ParameterValues("scopes")...))
+				}
 				events = append(events, discovery.EventRow{
 					CanonicalKey:     metadata.CanonicalKey,
 					SignalKind:       signalKind,
@@ -848,8 +848,25 @@ func (i *GoogleWorkspaceIntegration) normalizeDiscovery(loginActivities, tokenAc
 }
 
 func discoverySourceFromActivity(activity WorkspaceActivity) (string, string, string) {
-	sourceAppID := firstGoogleWorkspaceActivityParam(
-		activity,
+	return discoverySourceFromParamLookup(activity.ParameterValues)
+}
+
+func discoverySourceFromActivityEvent(event WorkspaceActivityEvent) (string, string, string) {
+	return discoverySourceFromParamLookup(event.ParameterValues)
+}
+
+func discoverySourceFromParamLookup(lookup func(string) []string) (string, string, string) {
+	firstParam := func(names ...string) string {
+		for _, name := range names {
+			for _, value := range lookup(name) {
+				if trimmed := strings.TrimSpace(value); trimmed != "" {
+					return trimmed
+				}
+			}
+		}
+		return ""
+	}
+	sourceAppID := firstParam(
 		"client_id",
 		"clientId",
 		"oauth_client_id",
@@ -857,16 +874,14 @@ func discoverySourceFromActivity(activity WorkspaceActivity) (string, string, st
 		"application_id",
 		"applicationName",
 	)
-	sourceAppName := firstGoogleWorkspaceActivityParam(
-		activity,
+	sourceAppName := firstParam(
 		"display_name",
 		"application_name",
 		"app_name",
 		"client_name",
 		"target_app_name",
 	)
-	sourceDomain := firstGoogleWorkspaceActivityParam(
-		activity,
+	sourceDomain := firstParam(
 		"app_domain",
 		"domain",
 		"host",

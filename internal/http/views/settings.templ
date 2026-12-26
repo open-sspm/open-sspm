@@ -93,7 +93,7 @@ templ SettingsSyncStatusContent(status string, label string, poll bool, csrfToke
 			<span class="badge-outline">{ label }</span>
 		}
 		if !poll {
-			<form method="post" action="/settings/resync" hx-post="/settings/resync" hx-target="#settings-sync-status" { mutationAttrs... }>
+			<form method="post" action="/settings/resync" hx-post="/settings/resync" hx-target="#settings-sync-status" hx-swap="outerHTML" { mutationAttrs... }>
 				@CSRFInput(csrfToken)
 				<button type="submit" class="btn-sm-primary" disabled?={ !enabled }>Resync now</button>
 			</form>

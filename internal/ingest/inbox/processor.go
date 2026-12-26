@@ -104,6 +104,10 @@ func (p *Processor) RunOnce(ctx context.Context) (RunOnceResult, error) {
 			var outcome BatchDeliveryOutcome
 			if idx < len(outcomes) {
 				outcome = outcomes[idx]
+			} else {
+				outcome = BatchDeliveryOutcome{
+					Err: fmt.Errorf("inbox batch handler omitted outcome for delivery %d", delivery.ID),
+				}
 			}
 			processed, outcomeErr, leaseLost := p.handleDeliveryOutcome(processCtx, claim, delivery, outcome.Result, outcome.Err, &out)
 			if outcomeErr != nil {

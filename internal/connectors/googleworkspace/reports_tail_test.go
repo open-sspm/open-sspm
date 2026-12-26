@@ -11,9 +11,42 @@ import (
 	"github.com/open-sspm/open-sspm/internal/connectors/configstore"
 	"github.com/open-sspm/open-sspm/internal/connectors/registry"
 	"github.com/open-sspm/open-sspm/internal/db/gen"
+	"github.com/open-sspm/open-sspm/internal/records"
 	"github.com/open-sspm/open-sspm/internal/tail"
 	"github.com/open-sspm/open-sspm/internal/testdb"
 )
+
+func TestGoogleWorkspaceActivityOutcome(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name      string
+		eventName string
+		eventType string
+		want      records.Outcome
+	}{
+		{name: "login success", eventName: "login_success", eventType: "login", want: records.OutcomeSuccess},
+		{name: "login failure", eventName: "login_failure", eventType: "login", want: records.OutcomeFailure},
+		{name: "suspicious login", eventName: "suspicious_login", eventType: "login", want: records.OutcomeFailure},
+		{name: "suspicious less secure", eventName: "suspicious_login_less_secure_app", eventType: "login", want: records.OutcomeFailure},
+		{name: "logout is not success", eventName: "logout", eventType: "login", want: records.OutcomeUnknown},
+		{name: "login challenge is not success", eventName: "login_challenge", eventType: "login", want: records.OutcomeUnknown},
+		{name: "login verification is not success", eventName: "login_verification", eventType: "login", want: records.OutcomeUnknown},
+		{name: "token authorize", eventName: "authorize", eventType: "access", want: records.OutcomeUnknown},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			act := WorkspaceActivity{
+				Events: []WorkspaceActivityEvent{{Name: tc.eventName, Type: tc.eventType}},
+			}
+			if got := googleWorkspaceActivityOutcome(act); got != tc.want {
+				t.Fatalf("googleWorkspaceActivityOutcome(%q, %q) = %q, want %q", tc.eventName, tc.eventType, got, tc.want)
+			}
+		})
+	}
+}
 
 func withGoogleWorkspaceReportsTailDB(t *testing.T, namePrefix string, fn func(ctx context.Context, pool *pgxpool.Pool, q *gen.Queries, sourceName string, runID int64, occurredAt time.Time)) {
 	t.Helper()

@@ -198,6 +198,12 @@ func TestPartitionManagerConcurrentRetention(t *testing.T) {
 		assertPartitionMissing(t, ctx, pool, "event_targets_20260327")
 		assertPartitionExists(t, ctx, pool, "events_20260328")
 		assertPartitionExists(t, ctx, pool, "event_targets_20260328")
+
+		// Zero cutoff must be rejected rather than defaulting to today and dropping all history (BUG064).
+		if dropped, err := manager.DropExpiredDailyPartitions(ctx, time.Time{}); err == nil || dropped != 0 {
+			t.Fatalf("DropExpiredDailyPartitions(zero) = (%d, %v), want (0, error)", dropped, err)
+		}
+		assertPartitionExists(t, ctx, pool, "events_20260328")
 	})
 }
 

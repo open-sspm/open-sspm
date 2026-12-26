@@ -50,6 +50,7 @@ const close = () => {
 const handleShortcutKeydown = (e) => {
   const activeElement = document.activeElement;
   const isCommandShortcut =
+    typeof e.key === "string" &&
     e.key.toLowerCase() === "k" &&
     (e.metaKey || e.ctrlKey) &&
     !e.altKey &&

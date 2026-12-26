@@ -106,4 +106,14 @@ describe("command palette", () => {
     expect(event.defaultPrevented).toBe(true);
     expect(restored.hasAttribute("open")).toBe(false);
   });
+
+  it("ignores synthetic keydown events without a string key such as browser autofill", () => {
+    const dialog = renderPalette();
+    wireCommandPalette();
+
+    const autofillEvent = new Event("keydown", { bubbles: true, cancelable: true });
+    expect(() => document.dispatchEvent(autofillEvent)).not.toThrow();
+    expect(autofillEvent.defaultPrevented).toBe(false);
+    expect(dialog.hasAttribute("open")).toBe(false);
+  });
 });

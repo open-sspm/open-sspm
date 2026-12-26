@@ -3,6 +3,7 @@ package identity
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"slices"
 	"strings"
 	"testing"
@@ -1068,5 +1069,24 @@ func TestChooseIdentityKind(t *testing.T) {
 				t.Fatalf("chooseIdentityKind() = %q, want %q", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestMarshalAnchorEvidenceMetadataProducesValidJSONForControlChars(t *testing.T) {
+	t.Parallel()
+
+	raw, err := marshalAnchorEvidenceMetadata("okta:evil\x07\x0b\x00\x1f\"\\issuer", "authoritative")
+	if err != nil {
+		t.Fatalf("marshalAnchorEvidenceMetadata() err = %v", err)
+	}
+	if !json.Valid(raw) {
+		t.Fatalf("invalid JSON produced: %q", string(raw))
+	}
+	var decoded map[string]string
+	if err := json.Unmarshal(raw, &decoded); err != nil {
+		t.Fatalf("json.Unmarshal() err = %v", err)
+	}
+	if decoded["issuer"] != "okta:evil\x07\x0b\x00\x1f\"\\issuer" || decoded["trust_level"] != "authoritative" {
+		t.Fatalf("decoded = %#v", decoded)
 	}
 }

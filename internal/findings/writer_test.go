@@ -300,6 +300,40 @@ func TestListFindingRulesetCurrentByRulesetKeyAggregatesAllConfiguredSources(t *
 		if got := rows[0].CurrentErrorKind; got != "" {
 			t.Fatalf("current_error_kind = %q, want empty retired source ignored", got)
 		}
+
+		// Mixed pass + not_applicable with zero fail/error/unknown must aggregate to pass (BUG011).
+		secondNA := withFindingSource(testRulesetFindingResult(ruleset.Key, rule, "not_applicable", StatusResolved, evaluatedAt.Add(3*time.Minute), ""), "second.okta.com")
+		if err := writer.Write(ctx, secondNA); err != nil {
+			t.Fatalf("Write(second not_applicable) err = %v", err)
+		}
+		rows, err = q.ListFindingRulesetCurrentByRulesetKey(ctx, gen.ListFindingRulesetCurrentByRulesetKeyParams{
+			ScopeKind:  "connector_instance",
+			SourceKind: "okta",
+			SourceName: "",
+			Key:        ruleset.Key,
+		})
+		if err != nil {
+			t.Fatalf("ListFindingRulesetCurrentByRulesetKey(mixed pass+na) err = %v", err)
+		}
+		if len(rows) != 1 || rows[0].CurrentStatus != "pass" {
+			t.Fatalf("mixed pass+not_applicable status = %+v, want pass", rows)
+		}
+		summaries, err := q.ListFindingRulesetSummaries(ctx)
+		if err != nil {
+			t.Fatalf("ListFindingRulesetSummaries() err = %v", err)
+		}
+		var foundSummary bool
+		for _, s := range summaries {
+			if s.RulesetKey == ruleset.Key {
+				foundSummary = true
+				if s.PassedRules != 1 || s.EvaluatedRules != 1 {
+					t.Fatalf("ruleset summary = (evaluated=%d passed=%d), want (1, 1)", s.EvaluatedRules, s.PassedRules)
+				}
+			}
+		}
+		if !foundSummary {
+			t.Fatalf("ruleset %q missing from ListFindingRulesetSummaries", ruleset.Key)
+		}
 	})
 }
 

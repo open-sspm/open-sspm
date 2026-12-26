@@ -265,6 +265,89 @@ func newTestServiceAccountClient(t *testing.T, handler http.HandlerFunc) (*Clien
 	return client, &tokenCalls, server.URL
 }
 
+func TestNewClientWithOptionsHonorsExplicitTokenURLOverServiceAccountJSON(t *testing.T) {
+	t.Parallel()
+
+	var overrideTokenCalls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/override-token":
+			overrideTokenCalls.Add(1)
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"access_token":"override-tok","expires_in":3600}`)
+		case "/admin/directory/v1/users":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"users":[]}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(server.Close)
+
+	// Embed a completely different token_uri in the service account JSON to ensure opts.TokenURL wins.
+	cfg := testServiceAccountConfig(t, "http://127.0.0.1:1/should-not-be-used")
+	client, err := NewClientWithOptions(cfg, ClientOptions{
+		HTTPClient:       server.Client(),
+		DirectoryBaseURL: server.URL + "/admin/directory/v1",
+		TokenURL:         server.URL + "/override-token",
+	})
+	if err != nil {
+		t.Fatalf("NewClientWithOptions() error = %v", err)
+	}
+	if _, err := client.ListUsers(context.Background(), "C0123"); err != nil {
+		t.Fatalf("ListUsers() error = %v", err)
+	}
+	if got := overrideTokenCalls.Load(); got != 1 {
+		t.Fatalf("override token endpoint calls = %d, want 1", got)
+	}
+}
+
+func TestDoAuthorizedJSONRequestRetriesOnceAfter401WithFreshToken(t *testing.T) {
+	t.Parallel()
+
+	var tokenSeq atomic.Int32
+	var apiCalls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/token" {
+			n := tokenSeq.Add(1)
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"access_token":"tok-`+string(rune('0'+n))+`","expires_in":3600}`)
+			return
+		}
+		apiCalls.Add(1)
+		if r.Header.Get("Authorization") == "Bearer tok-1" {
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = io.WriteString(w, `{"error":"expired"}`)
+			return
+		}
+		if r.Header.Get("Authorization") != "Bearer tok-2" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"users":[]}`)
+	}))
+	t.Cleanup(server.Close)
+
+	client, err := NewClientWithOptions(testServiceAccountConfig(t, server.URL+"/token"), ClientOptions{
+		HTTPClient:       server.Client(),
+		DirectoryBaseURL: server.URL + "/admin/directory/v1",
+		TokenURL:         server.URL + "/token",
+	})
+	if err != nil {
+		t.Fatalf("NewClientWithOptions() error = %v", err)
+	}
+	if _, err := client.ListUsers(context.Background(), "C0123"); err != nil {
+		t.Fatalf("ListUsers() after 401 retry error = %v", err)
+	}
+	if got := tokenSeq.Load(); got != 2 {
+		t.Fatalf("token fetches = %d, want 2", got)
+	}
+	if got := apiCalls.Load(); got != 2 {
+		t.Fatalf("api calls = %d, want 2", got)
+	}
+}
+
 func testServiceAccountConfig(t *testing.T, tokenURL string) configstore.GoogleWorkspaceConfig {
 	t.Helper()
 

@@ -9,8 +9,8 @@ import (
 
 // MetricsProvider defines how to fetch metrics for a connector.
 type MetricsProvider interface {
-	// FetchMetrics returns counts for this connector
-	FetchMetrics(ctx context.Context, q *gen.Queries, sourceName string) (ConnectorMetrics, error)
+	// FetchMetrics returns counts for this connector scoped to currently configured sources.
+	FetchMetrics(ctx context.Context, q *gen.Queries, sourceName string, configuredSourceKinds, configuredSourceNames []string) (ConnectorMetrics, error)
 }
 
 // ConnectorMetrics holds the counts for a connector.
@@ -39,11 +39,13 @@ type sourceMetricsProvider struct {
 	entityCategory string
 }
 
-func (m sourceMetricsProvider) FetchMetrics(ctx context.Context, q *gen.Queries, sourceName string) (ConnectorMetrics, error) {
+func (m sourceMetricsProvider) FetchMetrics(ctx context.Context, q *gen.Queries, sourceName string, configuredSourceKinds, configuredSourceNames []string) (ConnectorMetrics, error) {
 	row, err := q.GetSourceAccountMetricsBySource(ctx, gen.GetSourceAccountMetricsBySourceParams{
-		SourceKind:     m.sourceKind,
-		SourceName:     sourceName,
-		EntityCategory: m.entityCategory,
+		ConfiguredSourceKinds: configuredSourceKinds,
+		ConfiguredSourceNames: configuredSourceNames,
+		SourceKind:            m.sourceKind,
+		SourceName:            sourceName,
+		EntityCategory:        m.entityCategory,
 	})
 	if err != nil {
 		return ConnectorMetrics{}, err

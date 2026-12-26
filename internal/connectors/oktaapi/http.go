@@ -8,8 +8,21 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
+	"time"
+
+	"github.com/open-sspm/open-sspm/internal/timing"
 )
+
+const (
+	defaultRequestTimeout = 120 * time.Second
+	maxRateLimitRetries   = 4
+	defaultRateLimitBase  = 500 * time.Millisecond
+	maxRateLimitBackoff   = 30 * time.Second
+)
+
+var defaultHTTPClient = &http.Client{Timeout: defaultRequestTimeout}
 
 func ListJSONPages[T any](ctx context.Context, baseURL, token, apiPath string, extraQuery url.Values, decodeErrContext string) ([]T, error) {
 	baseURL, token, err := validateCredentials(baseURL, token)
@@ -94,30 +107,66 @@ func validateCredentials(baseURL, token string) (string, string, error) {
 }
 
 func getBody(ctx context.Context, reqURL, token string) ([]byte, string, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, reqURL, nil)
-	if err != nil {
-		return nil, "", err
-	}
-	req.Header.Set("Accept", "application/json")
-	req.Header.Set("Authorization", "SSWS "+token)
+	for attempt := 0; ; attempt++ {
+		if err := ctx.Err(); err != nil {
+			return nil, "", err
+		}
 
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		return nil, "", err
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, reqURL, nil)
+		if err != nil {
+			return nil, "", err
+		}
+		req.Header.Set("Accept", "application/json")
+		req.Header.Set("Authorization", "SSWS "+token)
+
+		resp, err := defaultHTTPClient.Do(req)
+		if err != nil {
+			return nil, "", err
+		}
+		body, readErr := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if readErr != nil {
+			return nil, "", readErr
+		}
+		if resp.StatusCode == http.StatusTooManyRequests && attempt < maxRateLimitRetries {
+			delay := rateLimitRetryDelay(resp, attempt, time.Now())
+			if !timing.SleepContext(ctx, delay) {
+				return nil, "", ctx.Err()
+			}
+			continue
+		}
+		if resp.StatusCode >= 300 {
+			return nil, "", &APIError{
+				StatusCode: resp.StatusCode,
+				Status:     resp.Status,
+				Summary:    ErrorSummaryFromBody(body),
+			}
+		}
+		return body, resp.Header.Get("Link"), nil
 	}
-	body, readErr := io.ReadAll(resp.Body)
-	resp.Body.Close()
-	if readErr != nil {
-		return nil, "", readErr
-	}
-	if resp.StatusCode >= 300 {
-		return nil, "", &APIError{
-			StatusCode: resp.StatusCode,
-			Status:     resp.Status,
-			Summary:    ErrorSummaryFromBody(body),
+}
+
+func rateLimitRetryDelay(resp *http.Response, attempt int, now time.Time) time.Duration {
+	if resp != nil {
+		if raw := strings.TrimSpace(resp.Header.Get("Retry-After")); raw != "" {
+			if secs, err := strconv.Atoi(raw); err == nil && secs > 0 {
+				return min(time.Duration(secs)*time.Second, maxRateLimitBackoff)
+			}
+			if until, err := http.ParseTime(raw); err == nil {
+				if d := until.Sub(now); d > 0 {
+					return min(d, maxRateLimitBackoff)
+				}
+			}
+		}
+		if raw := strings.TrimSpace(resp.Header.Get("X-Rate-Limit-Reset")); raw != "" {
+			if resetUnix, err := strconv.ParseInt(raw, 10, 64); err == nil {
+				if d := time.Unix(resetUnix, 0).Sub(now); d > 0 {
+					return min(d, maxRateLimitBackoff)
+				}
+			}
 		}
 	}
-	return body, resp.Header.Get("Link"), nil
+	return timing.ExponentialBackoff(attempt+1, defaultRateLimitBase, maxRateLimitBackoff)
 }
 
 func ErrorSummaryFromBody(body []byte) string {

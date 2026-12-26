@@ -5,8 +5,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/golang-migrate/migrate/v4"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/open-sspm/open-sspm/internal/testdb"
 )
 
 func TestListAppAssetsPageBySourcesAndQueryAndKindPaginatesGlobally(t *testing.T) {
@@ -486,4 +488,120 @@ func insertCredentialArtifact(t *testing.T, ctx context.Context, pool *pgxpool.P
 
 func validTimestamptz(value time.Time) pgtype.Timestamptz {
 	return pgtype.Timestamptz{Time: value.UTC(), Valid: true}
+}
+
+func TestMediumQueryBugFixesIntegration(t *testing.T) {
+	t.Parallel()
+
+	withEntityCategoryTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, q *Queries) {
+		runID := insertSyncRun(t, ctx, pool, "github", "acme")
+		stagedRunID := insertSyncRun(t, ctx, pool, "github", "acme")
+
+		// BUG010: active_credential_artifacts_v must not leak un-promoted app_assets or fan out across asset kinds.
+		if _, err := pool.Exec(ctx, `
+			INSERT INTO app_assets (source_kind, source_name, asset_kind, external_id, display_name, status, raw_json, seen_in_run_id, seen_at, last_observed_run_id, last_observed_at, updated_at)
+			VALUES
+				('github', 'acme', 'github_app', 'shared-1', 'Promoted App', 'active', '{}'::jsonb, $1, now(), $1, now(), now()),
+				('github', 'acme', 'oauth_app', 'shared-1', 'Other Kind App', 'active', '{}'::jsonb, $1, now(), $1, now(), now()),
+				('github', 'acme', 'repository', 'shared-1', 'Staged Repo Should Not Leak', 'active', '{}'::jsonb, $2, now(), NULL, NULL, now())
+		`, runID, stagedRunID); err != nil {
+			t.Fatalf("insert app_assets: %v", err)
+		}
+		insertCredentialArtifact(t, ctx, pool, runID, credentialArtifactSeed{
+			SourceKind: "github", SourceName: "acme", AssetRefKind: "repository", AssetRefExternalID: "shared-1",
+			CredentialKind: "github_deploy_key", ExternalID: "key-1", DisplayName: "Deploy Key", Status: "active",
+		})
+		insertCredentialArtifact(t, ctx, pool, runID, credentialArtifactSeed{
+			SourceKind: "github", SourceName: "acme", AssetRefKind: "app_asset", AssetRefExternalID: "github_app:shared-1",
+			CredentialKind: "github_app_secret", ExternalID: "secret-1", DisplayName: "App Secret", Status: "active",
+		})
+
+		rows, err := q.ListCredentialArtifactsForExportBySourcesAndQueryAndFilters(ctx, ListCredentialArtifactsForExportBySourcesAndQueryAndFiltersParams{
+			ConfiguredSourceKinds: []string{"github"},
+			ConfiguredSourceNames: []string{"acme"},
+			EvaluatedAt:           validTimestamptz(time.Now().UTC()),
+			PageLimit:             20,
+		})
+		if err != nil {
+			t.Fatalf("ListCredentialArtifactsForExportBySourcesAndQueryAndFilters() err = %v", err)
+		}
+		if len(rows) != 2 {
+			t.Fatalf("export rows = %d, want 2 (no fan-out across asset kinds)", len(rows))
+		}
+		byExtID := map[string]string{}
+		for _, r := range rows {
+			byExtID[r.ExternalID] = r.AssetName
+		}
+		if byExtID["key-1"] != "" {
+			t.Fatalf("key-1 asset_name = %q, want empty (staged repo must not leak and github_app/oauth_app must not match)", byExtID["key-1"])
+		}
+		if byExtID["secret-1"] != "Promoted App" {
+			t.Fatalf("secret-1 asset_name = %q, want Promoted App", byExtID["secret-1"])
+		}
+
+		// BUG008: ListEntitlementAccessBySourceAndResourceRefPage returns account lifecycle status, not identity_kind.
+		accID := insertAccount(t, ctx, pool, runID, accountSeed{
+			SourceKind: "github", SourceName: "acme", ExternalID: "gh-alice", Email: "alice@example.com",
+			DisplayName: "Alice", Status: "suspended", AccountKind: "human", EntityCategory: "user", RawJSON: `{"status":"suspended"}`,
+		})
+		identID := insertIdentity(t, ctx, pool, "human", "alice@example.com", "Alice")
+		insertIdentityAccountLink(t, ctx, pool, identID, accID)
+		insertEntitlement(t, ctx, pool, runID, accID, "repository_permission", "repository:acme/api", "admin")
+
+		entRows, err := q.ListEntitlementAccessBySourceAndResourceRefPage(ctx, ListEntitlementAccessBySourceAndResourceRefPageParams{
+			SourceKind: "github", SourceName: "acme", ResourceRef: "repository:acme/api", PageLimit: 10,
+		})
+		if err != nil || len(entRows) != 1 {
+			t.Fatalf("ListEntitlementAccessBySourceAndResourceRefPage() = (%+v, %v), want 1 row", entRows, err)
+		}
+		if entRows[0].IdentityStatus != "suspended" {
+			t.Fatalf("IdentityStatus = %q, want suspended (not identity kind %q)", entRows[0].IdentityStatus, "human")
+		}
+
+		// BUG021: ListTopActorsForSaaSAppByID excludes app_assignment events.
+		now := time.Now().UTC()
+		appID := insertSaaSApp(t, ctx, pool, "acme-saas", "Acme SaaS", "acme.test", "Acme", now, now)
+		if _, err := pool.Exec(ctx, `
+			INSERT INTO saas_app_events (
+				saas_app_id, source_kind, source_name, signal_kind, event_external_id,
+				actor_external_id, actor_email, actor_display_name, observed_at, scopes_json, raw_json,
+				seen_in_run_id, seen_at, last_observed_run_id, last_observed_at
+			)
+			VALUES
+				($1, 'okta', 'acme.okta.com', 'app_assignment', 'evt-assign', 'u1', 'assign@example.com', 'Assign Only', $2, '[]'::jsonb, '{}'::jsonb, $3, $2, $3, $2),
+				($1, 'okta', 'acme.okta.com', 'idp_sso', 'evt-sso', 'u2', 'sso@example.com', 'SSO User', $2, '[]'::jsonb, '{}'::jsonb, $3, $2, $3, $2)
+		`, appID, now, runID); err != nil {
+			t.Fatalf("insert saas_app_events: %v", err)
+		}
+		topActors, err := q.ListTopActorsForSaaSAppByID(ctx, ListTopActorsForSaaSAppByIDParams{
+			SaasAppID: appID, LimitRows: 10,
+		})
+		if err != nil {
+			t.Fatalf("ListTopActorsForSaaSAppByID() err = %v", err)
+		}
+		if len(topActors) != 1 || topActors[0].ActorEmail != "sso@example.com" {
+			t.Fatalf("topActors = %+v, want only sso@example.com (app_assignment excluded)", topActors)
+		}
+	})
+}
+
+func TestMigration000086RoundTrip(t *testing.T) {
+	t.Parallel()
+
+	testdb.WithDatabase(t, testdb.Options{NamePrefix: "mig_86_roundtrip"}, func(ctx context.Context, pool *pgxpool.Pool, migrator *migrate.Migrate) {
+		testdb.MigrateUp(t, migrator)
+		if err := migrator.Steps(-1); err != nil {
+			t.Fatalf("migrator.Steps(-1) err = %v", err)
+		}
+		if err := migrator.Up(); err != nil {
+			t.Fatalf("migrator.Up() after down err = %v", err)
+		}
+		var status string
+		if err := pool.QueryRow(ctx, `SELECT rollup_connector_rule_status(2, 0, 0, 0, 1, 1)`).Scan(&status); err != nil {
+			t.Fatalf("rollup_connector_rule_status query err = %v", err)
+		}
+		if status != "pass" {
+			t.Fatalf("rollup_connector_rule_status(2,0,0,0,1,1) = %q, want pass", status)
+		}
+	})
 }

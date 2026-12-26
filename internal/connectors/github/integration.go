@@ -184,19 +184,27 @@ func (i *GitHubIntegration) Run(ctx context.Context, q *gen.Queries, pool *pgxpo
 
 		if i.scim {
 			if u, ok := scimByLogin[loginKey]; ok {
-				return u.PreferredEmail()
+				if email := strings.TrimSpace(u.PreferredEmail()); email != "" {
+					return email
+				}
 			}
 			if u, ok := scimByUserName[loginKey]; ok {
-				return u.PreferredEmail()
+				if email := strings.TrimSpace(u.PreferredEmail()); email != "" {
+					return email
+				}
 			}
 			if scimUserName != "" {
 				if u, ok := scimByUserName[strings.ToLower(scimUserName)]; ok {
-					return u.PreferredEmail()
+					if email := strings.TrimSpace(u.PreferredEmail()); email != "" {
+						return email
+					}
 				}
 			}
 			if nameID != "" {
 				if u, ok := scimByUserName[strings.ToLower(nameID)]; ok {
-					return u.PreferredEmail()
+					if email := strings.TrimSpace(u.PreferredEmail()); email != "" {
+						return email
+					}
 				}
 			}
 		}
@@ -1014,8 +1022,6 @@ func normalizeGitHubPATStatus(pat PersonalAccessToken) string {
 		return "revoked"
 	case "expired":
 		return "expired"
-	case "approved", "granted", "active":
-		return "active"
 	}
 
 	if pat.Revoked {

@@ -201,7 +201,24 @@ func (o *Orchestrator) RunOnce(ctx context.Context) error {
 		mu   sync.Mutex
 
 		runErrByKey = make(map[integrationKey]error, len(integrations))
+
+		configuredMetricsOnce sync.Once
+		configuredMetricKinds []string
+		configuredMetricNames []string
 	)
+	resolveConfiguredMetricSources := func() ([]string, []string) {
+		configuredMetricsOnce.Do(func() {
+			if o.registry != nil && o.q != nil {
+				if states, loadErr := o.registry.LoadStates(ctx, o.q); loadErr == nil {
+					configuredMetricKinds, configuredMetricNames = registry.ConfiguredSourcePairs(states)
+				}
+			}
+			if len(configuredMetricKinds) == 0 {
+				configuredMetricKinds, configuredMetricNames = configuredSourcePairsFromIntegrations(integrations)
+			}
+		})
+		return configuredMetricKinds, configuredMetricNames
+	}
 
 	for _, i := range integrations {
 		g.Go(func() error {
@@ -249,7 +266,8 @@ func (o *Orchestrator) RunOnce(ctx context.Context) error {
 					metrics.SyncMetricsCollectionFailuresTotal.WithLabelValues(runKind, name, "provider_missing").Inc()
 					return nil
 				}
-				m, err := provider.FetchMetrics(ctx, o.q, name)
+				configuredKinds, configuredNames := resolveConfiguredMetricSources()
+				m, err := provider.FetchMetrics(ctx, o.q, name, configuredKinds, configuredNames)
 				if err != nil {
 					metrics.SyncMetricsCollectionFailuresTotal.WithLabelValues(runKind, name, "fetch_error").Inc()
 					slog.Warn("failed to fetch metrics after sync", "kind", kind, "name", name, "err", err)

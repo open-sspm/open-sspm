@@ -312,10 +312,12 @@ func evaluateResultFromMap(result map[string]any) (osspecv2.EvaluateResult, erro
 		return osspecv2.EvaluateResult{Status: osspecv2.EvaluateStatus_UNKNOWN, ReasonCode: "invalid_status"}, err
 	}
 	var reasonCode string
-	if s, ok := result["reason_code"].(string); ok {
-		reasonCode = strings.TrimSpace(s)
-	} else {
-		reasonCode = strings.TrimSpace(fmt.Sprint(result["reason_code"]))
+	if rawReason, exists := result["reason_code"]; exists && rawReason != nil {
+		if s, ok := rawReason.(string); ok {
+			reasonCode = strings.TrimSpace(s)
+		} else {
+			reasonCode = strings.TrimSpace(fmt.Sprint(rawReason))
+		}
 	}
 	out := osspecv2.EvaluateResult{
 		Status:     status,

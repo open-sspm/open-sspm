@@ -139,10 +139,18 @@ func (q *Queries) CountSourceAccountsBySourceAndQueryAndState(ctx context.Contex
 }
 
 const countSourceAccountsNeedingAnchorBySourceAndQuery = `-- name: CountSourceAccountsNeedingAnchorBySourceAndQuery :one
-WITH authoritative_identities AS (
+WITH configured_sources AS (
+  SELECT k.kind AS source_kind, n.name AS source_name
+  FROM unnest($1::text[]) WITH ORDINALITY AS k(kind, ord)
+  JOIN unnest($2::text[]) WITH ORDINALITY AS n(name, ord) USING (ord)
+),
+authoritative_identities AS (
   SELECT DISTINCT ia.identity_id
   FROM identity_accounts ia
   JOIN accounts anchor ON anchor.id = ia.account_id
+  JOIN configured_sources cs
+    ON cs.source_kind = anchor.source_kind
+   AND cs.source_name = anchor.source_name
   JOIN identity_source_settings iss
     ON iss.source_kind = anchor.source_kind
    AND iss.source_name = anchor.source_name
@@ -155,40 +163,44 @@ FROM accounts au
 LEFT JOIN identity_accounts ia ON ia.account_id = au.id
 LEFT JOIN authoritative_identities ai ON ai.identity_id = ia.identity_id
 WHERE
-  au.source_kind = $1
-  AND au.source_name = $2
+  au.source_kind = $3
+  AND au.source_name = $4
   AND au.expired_at IS NULL
   AND au.last_observed_run_id IS NOT NULL
   AND (
-    $3::text = ''
-    OR au.entity_category = $3::text
+    $5::text = ''
+    OR au.entity_category = $5::text
     -- Pre-classifier rows default to entity_category='unknown' (see migration
     -- 000029). Only GitHub has a follow-up backfill (000030). For all other
     -- connectors, callers asking for 'user' should still see rows that were
     -- ingested before the per-connector classifier ran.
-    OR ($3::text = 'user' AND au.entity_category = 'unknown')
+    OR ($5::text = 'user' AND au.entity_category = 'unknown')
   )
   AND (
     ia.identity_id IS NULL
     OR ai.identity_id IS NULL
   )
   AND (
-    $4::text = ''
-    OR au.external_id ILIKE ('%' || $4::text || '%')
-    OR au.email ILIKE ('%' || $4::text || '%')
-    OR au.display_name ILIKE ('%' || $4::text || '%')
+    $6::text = ''
+    OR au.external_id ILIKE ('%' || $6::text || '%')
+    OR au.email ILIKE ('%' || $6::text || '%')
+    OR au.display_name ILIKE ('%' || $6::text || '%')
   )
 `
 
 type CountSourceAccountsNeedingAnchorBySourceAndQueryParams struct {
-	SourceKind     string `json:"source_kind"`
-	SourceName     string `json:"source_name"`
-	EntityCategory string `json:"entity_category"`
-	Query          string `json:"query"`
+	ConfiguredSourceKinds []string `json:"configured_source_kinds"`
+	ConfiguredSourceNames []string `json:"configured_source_names"`
+	SourceKind            string   `json:"source_kind"`
+	SourceName            string   `json:"source_name"`
+	EntityCategory        string   `json:"entity_category"`
+	Query                 string   `json:"query"`
 }
 
 func (q *Queries) CountSourceAccountsNeedingAnchorBySourceAndQuery(ctx context.Context, arg CountSourceAccountsNeedingAnchorBySourceAndQueryParams) (int64, error) {
 	row := q.db.QueryRow(ctx, countSourceAccountsNeedingAnchorBySourceAndQuery,
+		arg.ConfiguredSourceKinds,
+		arg.ConfiguredSourceNames,
 		arg.SourceKind,
 		arg.SourceName,
 		arg.EntityCategory,
@@ -200,10 +212,18 @@ func (q *Queries) CountSourceAccountsNeedingAnchorBySourceAndQuery(ctx context.C
 }
 
 const getSourceAccountMetricsBySource = `-- name: GetSourceAccountMetricsBySource :one
-WITH authoritative_identities AS (
+WITH configured_sources AS (
+  SELECT k.kind AS source_kind, n.name AS source_name
+  FROM unnest($1::text[]) WITH ORDINALITY AS k(kind, ord)
+  JOIN unnest($2::text[]) WITH ORDINALITY AS n(name, ord) USING (ord)
+),
+authoritative_identities AS (
   SELECT DISTINCT ia.identity_id
   FROM identity_accounts ia
   JOIN accounts anchor ON anchor.id = ia.account_id
+  JOIN configured_sources cs
+    ON cs.source_kind = anchor.source_kind
+   AND cs.source_name = anchor.source_name
   JOIN identity_source_settings iss
     ON iss.source_kind = anchor.source_kind
    AND iss.source_name = anchor.source_name
@@ -218,21 +238,23 @@ SELECT
 FROM accounts au
 LEFT JOIN identity_accounts ia ON ia.account_id = au.id
 LEFT JOIN authoritative_identities ai ON ai.identity_id = ia.identity_id
-WHERE au.source_kind = $1
-  AND au.source_name = $2
+WHERE au.source_kind = $3
+  AND au.source_name = $4
   AND au.expired_at IS NULL
   AND au.last_observed_run_id IS NOT NULL
   AND (
-    $3::text = ''
-    OR au.entity_category = $3::text
-    OR ($3::text = 'user' AND au.entity_category = 'unknown')
+    $5::text = ''
+    OR au.entity_category = $5::text
+    OR ($5::text = 'user' AND au.entity_category = 'unknown')
   )
 `
 
 type GetSourceAccountMetricsBySourceParams struct {
-	SourceKind     string `json:"source_kind"`
-	SourceName     string `json:"source_name"`
-	EntityCategory string `json:"entity_category"`
+	ConfiguredSourceKinds []string `json:"configured_source_kinds"`
+	ConfiguredSourceNames []string `json:"configured_source_names"`
+	SourceKind            string   `json:"source_kind"`
+	SourceName            string   `json:"source_name"`
+	EntityCategory        string   `json:"entity_category"`
 }
 
 type GetSourceAccountMetricsBySourceRow struct {
@@ -242,7 +264,13 @@ type GetSourceAccountMetricsBySourceRow struct {
 }
 
 func (q *Queries) GetSourceAccountMetricsBySource(ctx context.Context, arg GetSourceAccountMetricsBySourceParams) (GetSourceAccountMetricsBySourceRow, error) {
-	row := q.db.QueryRow(ctx, getSourceAccountMetricsBySource, arg.SourceKind, arg.SourceName, arg.EntityCategory)
+	row := q.db.QueryRow(ctx, getSourceAccountMetricsBySource,
+		arg.ConfiguredSourceKinds,
+		arg.ConfiguredSourceNames,
+		arg.SourceKind,
+		arg.SourceName,
+		arg.EntityCategory,
+	)
 	var i GetSourceAccountMetricsBySourceRow
 	err := row.Scan(&i.Total, &i.Anchored, &i.NeedsAnchor)
 	return i, err
@@ -360,19 +388,27 @@ func (q *Queries) ListGitHubUsersPageBySourceAndQuery(ctx context.Context, arg L
 }
 
 const listSourceAccountMetricsBySources = `-- name: ListSourceAccountMetricsBySources :many
-WITH requested_sources AS (
+WITH configured_sources AS (
+  SELECT k.kind AS source_kind, n.name AS source_name
+  FROM unnest($1::text[]) WITH ORDINALITY AS k(kind, ord)
+  JOIN unnest($2::text[]) WITH ORDINALITY AS n(name, ord) USING (ord)
+),
+requested_sources AS (
   SELECT
     k.kind AS source_kind,
     n.name AS source_name,
     c.cat AS entity_category
-  FROM unnest($1::text[]) WITH ORDINALITY AS k(kind, ord)
-  JOIN unnest($2::text[]) WITH ORDINALITY AS n(name, ord) USING (ord)
-  JOIN unnest($3::text[]) WITH ORDINALITY AS c(cat, ord) USING (ord)
+  FROM unnest($3::text[]) WITH ORDINALITY AS k(kind, ord)
+  JOIN unnest($4::text[]) WITH ORDINALITY AS n(name, ord) USING (ord)
+  JOIN unnest($5::text[]) WITH ORDINALITY AS c(cat, ord) USING (ord)
 ),
 authoritative_identities AS (
   SELECT DISTINCT ia.identity_id
   FROM identity_accounts ia
   JOIN accounts anchor ON anchor.id = ia.account_id
+  JOIN configured_sources cs
+    ON cs.source_kind = anchor.source_kind
+   AND cs.source_name = anchor.source_name
   JOIN identity_source_settings iss
     ON iss.source_kind = anchor.source_kind
    AND iss.source_name = anchor.source_name
@@ -404,9 +440,11 @@ GROUP BY rs.source_kind, rs.source_name, rs.entity_category
 `
 
 type ListSourceAccountMetricsBySourcesParams struct {
-	SourceKinds      []string `json:"source_kinds"`
-	SourceNames      []string `json:"source_names"`
-	EntityCategories []string `json:"entity_categories"`
+	ConfiguredSourceKinds []string `json:"configured_source_kinds"`
+	ConfiguredSourceNames []string `json:"configured_source_names"`
+	SourceKinds           []string `json:"source_kinds"`
+	SourceNames           []string `json:"source_names"`
+	EntityCategories      []string `json:"entity_categories"`
 }
 
 type ListSourceAccountMetricsBySourcesRow struct {
@@ -419,7 +457,13 @@ type ListSourceAccountMetricsBySourcesRow struct {
 }
 
 func (q *Queries) ListSourceAccountMetricsBySources(ctx context.Context, arg ListSourceAccountMetricsBySourcesParams) ([]ListSourceAccountMetricsBySourcesRow, error) {
-	rows, err := q.db.Query(ctx, listSourceAccountMetricsBySources, arg.SourceKinds, arg.SourceNames, arg.EntityCategories)
+	rows, err := q.db.Query(ctx, listSourceAccountMetricsBySources,
+		arg.ConfiguredSourceKinds,
+		arg.ConfiguredSourceNames,
+		arg.SourceKinds,
+		arg.SourceNames,
+		arg.EntityCategories,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -446,10 +490,18 @@ func (q *Queries) ListSourceAccountMetricsBySources(ctx context.Context, arg Lis
 }
 
 const listSourceAccountsNeedingAnchorPageBySourceAndQuery = `-- name: ListSourceAccountsNeedingAnchorPageBySourceAndQuery :many
-WITH authoritative_identities AS (
+WITH configured_sources AS (
+  SELECT k.kind AS source_kind, n.name AS source_name
+  FROM unnest($1::text[]) WITH ORDINALITY AS k(kind, ord)
+  JOIN unnest($2::text[]) WITH ORDINALITY AS n(name, ord) USING (ord)
+),
+authoritative_identities AS (
   SELECT DISTINCT ia.identity_id
   FROM identity_accounts ia
   JOIN accounts anchor ON anchor.id = ia.account_id
+  JOIN configured_sources cs
+    ON cs.source_kind = anchor.source_kind
+   AND cs.source_name = anchor.source_name
   JOIN identity_source_settings iss
     ON iss.source_kind = anchor.source_kind
    AND iss.source_name = anchor.source_name
@@ -462,45 +514,49 @@ FROM accounts au
 LEFT JOIN identity_accounts ia ON ia.account_id = au.id
 LEFT JOIN authoritative_identities ai ON ai.identity_id = ia.identity_id
 WHERE
-  au.source_kind = $1
-  AND au.source_name = $2
+  au.source_kind = $3
+  AND au.source_name = $4
   AND au.expired_at IS NULL
   AND au.last_observed_run_id IS NOT NULL
   AND (
-    $3::text = ''
-    OR au.entity_category = $3::text
+    $5::text = ''
+    OR au.entity_category = $5::text
     -- Pre-classifier rows default to entity_category='unknown' (see migration
     -- 000029). Only GitHub has a follow-up backfill (000030). For all other
     -- connectors, callers asking for 'user' should still see rows that were
     -- ingested before the per-connector classifier ran.
-    OR ($3::text = 'user' AND au.entity_category = 'unknown')
+    OR ($5::text = 'user' AND au.entity_category = 'unknown')
   )
   AND (
     ia.identity_id IS NULL
     OR ai.identity_id IS NULL
   )
   AND (
-    $4::text = ''
-    OR au.external_id ILIKE ('%' || $4::text || '%')
-    OR au.email ILIKE ('%' || $4::text || '%')
-    OR au.display_name ILIKE ('%' || $4::text || '%')
+    $6::text = ''
+    OR au.external_id ILIKE ('%' || $6::text || '%')
+    OR au.email ILIKE ('%' || $6::text || '%')
+    OR au.display_name ILIKE ('%' || $6::text || '%')
   )
 ORDER BY au.display_name, au.email, au.external_id
-LIMIT $5::int
-OFFSET $6::int
+LIMIT $7::int
+OFFSET $8::int
 `
 
 type ListSourceAccountsNeedingAnchorPageBySourceAndQueryParams struct {
-	SourceKind     string `json:"source_kind"`
-	SourceName     string `json:"source_name"`
-	EntityCategory string `json:"entity_category"`
-	Query          string `json:"query"`
-	PageLimit      int32  `json:"page_limit"`
-	PageOffset     int32  `json:"page_offset"`
+	ConfiguredSourceKinds []string `json:"configured_source_kinds"`
+	ConfiguredSourceNames []string `json:"configured_source_names"`
+	SourceKind            string   `json:"source_kind"`
+	SourceName            string   `json:"source_name"`
+	EntityCategory        string   `json:"entity_category"`
+	Query                 string   `json:"query"`
+	PageLimit             int32    `json:"page_limit"`
+	PageOffset            int32    `json:"page_offset"`
 }
 
 func (q *Queries) ListSourceAccountsNeedingAnchorPageBySourceAndQuery(ctx context.Context, arg ListSourceAccountsNeedingAnchorPageBySourceAndQueryParams) ([]Account, error) {
 	rows, err := q.db.Query(ctx, listSourceAccountsNeedingAnchorPageBySourceAndQuery,
+		arg.ConfiguredSourceKinds,
+		arg.ConfiguredSourceNames,
 		arg.SourceKind,
 		arg.SourceName,
 		arg.EntityCategory,

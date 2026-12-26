@@ -108,8 +108,12 @@ func normalizeIdentityInput(input IdentityInput) IdentityInput {
 	if input.GovernanceState == "" {
 		input.GovernanceState = "unreviewed"
 	}
-	for i := range input.CredentialSignals {
-		input.CredentialSignals[i] = strings.ToLower(strings.TrimSpace(input.CredentialSignals[i]))
+	if len(input.CredentialSignals) > 0 {
+		signals := make([]string, len(input.CredentialSignals))
+		for i, sig := range input.CredentialSignals {
+			signals[i] = strings.ToLower(strings.TrimSpace(sig))
+		}
+		input.CredentialSignals = signals
 	}
 	return input
 }

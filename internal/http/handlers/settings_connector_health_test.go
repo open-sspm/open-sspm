@@ -194,3 +194,15 @@ func TestConnectorHealthWarningsKeepDifferentSyncTimesSeparate(t *testing.T) {
 		t.Fatal(warnings)
 	}
 }
+
+func TestExpectedIntervalForSyncKindHonorsGoogleWorkspaceInterval(t *testing.T) {
+	t.Parallel()
+
+	cfg := config.Config{
+		SyncInterval:                15 * time.Minute,
+		SyncGoogleWorkspaceInterval: 45 * time.Minute,
+	}
+	if got := expectedIntervalForSyncKind(cfg, "google_workspace"); got != 45*time.Minute {
+		t.Fatalf("expectedIntervalForSyncKind(google_workspace) = %v, want 45m", got)
+	}
+}

@@ -132,6 +132,11 @@ result := {"status": "pass", "reason_code": "all_good", "selected_count": 2, "pa
 					}
 				}
 				want, wantErr := osspecv2.EvaluateRule(&rs, &rule, osspecv2.EvaluateInput{Datasets: datasets})
+				// Upstream open-sspm-spec formats missing reason_code via fmt.Sprint(nil) as "<nil>",
+				// whereas evaluateRuleCached intentionally normalizes missing/nil reason_code to "".
+				if want.ReasonCode == "<nil>" {
+					want.ReasonCode = ""
+				}
 				got, gotErr := evaluateRuleCached(ctx, &rs, &rule, terms, nil)
 				if (wantErr != nil) != (gotErr != nil) {
 					t.Fatalf("%s/%s (withErr=%v) err mismatch: got %v, want %v", rs.Key, rule.Key, withErr, gotErr, wantErr)
@@ -145,5 +150,30 @@ result := {"status": "pass", "reason_code": "all_good", "selected_count": 2, "pa
 	}
 	if checked == 0 {
 		t.Fatal("expected at least one embedded rego rule checked")
+	}
+}
+
+func TestEvaluateResultFromMapTreatsMissingAndNilReasonCodeAsEmpty(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name   string
+		result map[string]any
+		want   string
+	}{
+		{name: "missing reason_code", result: map[string]any{"status": "pass"}, want: ""},
+		{name: "nil reason_code", result: map[string]any{"status": "pass", "reason_code": nil}, want: ""},
+		{name: "string reason_code", result: map[string]any{"status": "fail", "reason_code": " missing_mfa "}, want: "missing_mfa"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			got, err := evaluateResultFromMap(tc.result)
+			if err != nil {
+				t.Fatalf("evaluateResultFromMap() err = %v", err)
+			}
+			if got.ReasonCode != tc.want {
+				t.Fatalf("ReasonCode = %q, want %q", got.ReasonCode, tc.want)
+			}
+		})
 	}
 }

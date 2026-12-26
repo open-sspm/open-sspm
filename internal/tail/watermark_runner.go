@@ -21,7 +21,36 @@ import (
 const (
 	watermarkOverlapCursorKind   = string(capabilities.CursorKindWatermarkOverlap)
 	defaultWatermarkTailLookback = 15 * time.Minute
+	watermarkErrorCommitTimeout  = 5 * time.Second
 )
+
+type tailSyncError struct {
+	kind string
+	err  error
+}
+
+func (e *tailSyncError) Error() string {
+	return e.err.Error()
+}
+
+func (e *tailSyncError) Unwrap() error {
+	return e.err
+}
+
+func wrapTailSyncError(kind string, err error) error {
+	if err == nil {
+		return nil
+	}
+	return &tailSyncError{kind: kind, err: err}
+}
+
+func tailSyncErrorKind(err error) string {
+	var syncErr *tailSyncError
+	if errors.As(err, &syncErr) && strings.TrimSpace(syncErr.kind) != "" {
+		return syncErr.kind
+	}
+	return registry.SyncErrorKindUnknown
+}
 
 // WatermarkStats summarizes one watermark-overlap tail execution.
 type WatermarkStats struct {
@@ -103,7 +132,7 @@ func RunWatermarkTail[E any](ctx context.Context, q *gen.Queries, pool *pgxpool.
 	stats, err := TailWatermarkWithCursor(ctx, pool, runID, spec)
 	if err != nil {
 		emit(registry.Event{Source: spec.SourceKind, Stage: spec.Stage, Current: 1, Total: 1, Message: err.Error(), Err: err})
-		return registry.FailSyncRun(ctx, q, runID, err, registry.SyncErrorKindAPI)
+		return registry.FailSyncRun(ctx, q, runID, err, tailSyncErrorKind(err))
 	}
 
 	duration := time.Since(started)
@@ -162,7 +191,7 @@ func TailWatermarkWithCursor[E any](ctx context.Context, pool *pgxpool.Pool, run
 	store := NewCursorStore(pool)
 	state, err := store.GetOrInitCursor(ctx, cursorKey)
 	if err != nil {
-		return stats, err
+		return stats, wrapTailSyncError(registry.SyncErrorKindDB, err)
 	}
 
 	attemptedAt := time.Now().UTC()
@@ -170,17 +199,23 @@ func TailWatermarkWithCursor[E any](ctx context.Context, pool *pgxpool.Pool, run
 	stats.Since = since
 
 	commitError := func(cause error) (WatermarkStats, error) {
-		if lockErr := store.WithLockedCursor(ctx, cursorKey, func(lockCtx context.Context, qtx *gen.Queries, latest gen.ConnectorCursorState) error {
+		lockParentCtx := ctx
+		if lockParentCtx.Err() != nil {
+			lockParentCtx = context.WithoutCancel(ctx)
+		}
+		errCtx, cancelErrCtx := context.WithTimeout(lockParentCtx, watermarkErrorCommitTimeout)
+		defer cancelErrCtx()
+		if lockErr := store.WithLockedCursor(errCtx, cursorKey, func(lockCtx context.Context, qtx *gen.Queries, latest gen.ConnectorCursorState) error {
 			return updateWatermarkTailCursorError(lockCtx, qtx, spec.SourceKind, latest, runID, attemptedAt, cause)
 		}); lockErr != nil {
-			return stats, lockErr
+			return stats, errors.Join(cause, lockErr)
 		}
 		return stats, cause
 	}
 
 	events, err := spec.List(ctx, since)
 	if err != nil {
-		return commitError(fmt.Errorf("%s since %s: %w", spec.ListErrPrefix, since.Format(time.RFC3339), err))
+		return commitError(wrapTailSyncError(registry.SyncErrorKindAPI, fmt.Errorf("%s since %s: %w", spec.ListErrPrefix, since.Format(time.RFC3339), err)))
 	}
 
 	writeBatch := spec.WriteBatch
@@ -194,7 +229,7 @@ func TailWatermarkWithCursor[E any](ctx context.Context, pool *pgxpool.Pool, run
 		}
 		results, err := writeBatch(ctx, pool, batch)
 		if err != nil {
-			return fmt.Errorf("%s: %w", spec.WriteErrPrefix, err)
+			return wrapTailSyncError(registry.SyncErrorKindDB, fmt.Errorf("%s: %w", spec.WriteErrPrefix, err))
 		}
 		for _, res := range results {
 			if res.Inserted {
@@ -217,7 +252,7 @@ func TailWatermarkWithCursor[E any](ctx context.Context, pool *pgxpool.Pool, run
 		converted, err := spec.Convert(event)
 		if err != nil {
 			_ = flushBatch(recordsBatch)
-			return commitError(err)
+			return commitError(wrapTailSyncError(registry.SyncErrorKindUnknown, err))
 		}
 		occurredAt := converted.OccurredAt.UTC()
 		if !occurredAt.IsZero() && (batchMax.IsZero() || occurredAt.After(batchMax)) {
@@ -245,7 +280,7 @@ func TailWatermarkWithCursor[E any](ctx context.Context, pool *pgxpool.Pool, run
 		stats.Watermark = watermark
 		return updateWatermarkTailCursorSuccess(lockCtx, qtx, spec, latest, runID, attemptedAt, watermark, lastID, stats)
 	}); err != nil {
-		return stats, err
+		return stats, wrapTailSyncError(registry.SyncErrorKindDB, err)
 	}
 	return stats, nil
 }

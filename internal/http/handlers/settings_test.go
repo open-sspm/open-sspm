@@ -10,6 +10,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/open-sspm/open-sspm/internal/auth"
 	"github.com/open-sspm/open-sspm/internal/connectors/configstore"
 	"github.com/open-sspm/open-sspm/internal/db/gen"
 )
@@ -119,5 +120,27 @@ func TestManualSyncTerminalStatusFromRowHandlesNoRows(t *testing.T) {
 	boom := errors.New("db down")
 	if _, _, err := manualSyncTerminalStatusFromRow("", boom); !errors.Is(err, boom) {
 		t.Fatalf("manualSyncTerminalStatusFromRow(error) = %v, want %v", err, boom)
+	}
+}
+
+func TestValidateAndHashUserPasswordPreservesWhitespace(t *testing.T) {
+	t.Parallel()
+
+	raw := "  p@ssword with spaces  "
+	hash, alert, err := validateAndHashUserPassword(raw, raw, "required", "mismatch")
+	if err != nil || alert != nil {
+		t.Fatalf("validateAndHashUserPassword(padded) = (alert=%+v, err=%v), want valid hash", alert, err)
+	}
+	if ok, err := auth.ComparePassword(raw, hash); err != nil || !ok {
+		t.Fatalf("ComparePassword failed for exact whitespace-padded password: ok=%v err=%v", ok, err)
+	}
+	if ok, err := auth.ComparePassword(strings.TrimSpace(raw), hash); err != nil || ok {
+		t.Fatalf("ComparePassword unexpectedly matched trimmed password: ok=%v err=%v", ok, err)
+	}
+	if _, alert, err := validateAndHashUserPassword("        ", "        ", "required", "mismatch"); err != nil || alert == nil {
+		t.Fatalf("whitespace-only password should return validation alert, got alert=%+v err=%v", alert, err)
+	}
+	if _, alert, err := validateAndHashUserPassword("  secret123", "secret123", "required", "mismatch"); err != nil || alert == nil {
+		t.Fatalf("differing whitespace confirm should mismatch, got alert=%+v err=%v", alert, err)
 	}
 }

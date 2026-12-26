@@ -67,6 +67,9 @@ func TestAWSCloudTrailTailWritesCanonicalEventsAndAdvancesCursor(t *testing.T) {
 		if err != nil {
 			t.Fatalf("TailWatermarkWithCursor() err = %v", err)
 		}
+		if got := integration.cloudTrailTailSpec().Overlap; got != 15*time.Minute {
+			t.Fatalf("cloudTrailTailSpec().Overlap = %v, want 15m", got)
+		}
 		if stats.Fetched != 1 || stats.Written != 1 || stats.Duplicates != 0 {
 			t.Fatalf("tail stats = %+v, want fetched=1 written=1 duplicates=0", stats)
 		}

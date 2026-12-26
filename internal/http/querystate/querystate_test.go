@@ -198,6 +198,27 @@ func TestParseCredentialsQuery(t *testing.T) {
 	if href := query.SegmentExpiringSoon().Href(); href != "/credentials?expires_in_days=30&expiry_state=active&source_kind=github" {
 		t.Fatalf("SegmentExpiringSoon().Href() = %q", href)
 	}
+
+	// source_name alone is an explicit scoping param and must not force expiry_state=active (BUG094).
+	bySourceName := ParseCredentialsQuery(url.Values{"source_name": {"acme"}}, sources)
+	if bySourceName.Source != (SourceSelection{Kind: "github"}) || bySourceName.ExpiryState != "" {
+		t.Fatalf("ParseCredentialsQuery(source_name only) = %#v, want Source={Kind:github} and ExpiryState empty", bySourceName)
+	}
+}
+
+func TestParseIdentitiesQueryCanonicalizesSourceNameCasingWhenSourceKindSet(t *testing.T) {
+	sources := []SourceSelection{
+		{Kind: "github", Name: "acme"},
+		{Kind: "okta", Name: "Acme.Okta.com"},
+	}
+
+	got := ParseIdentitiesQuery(url.Values{
+		"source_kind": {"github"},
+		"source_name": {"ACME"},
+	}, sources)
+	if got.Source != (SourceSelection{Kind: "github", Name: "acme"}) {
+		t.Fatalf("Source = %#v, want {Kind:github Name:acme}", got.Source)
+	}
 }
 
 func TestCredentialAllSegmentPreservesExpiredRows(t *testing.T) {

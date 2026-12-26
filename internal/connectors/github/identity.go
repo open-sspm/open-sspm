@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/http"
 	"net/url"
 	"strings"
 )
@@ -268,21 +267,16 @@ func (c *Client) ListOrgSCIMUsers(ctx context.Context, org string) ([]SCIMUser, 
 		return nil, errors.New("github base URL and token are required")
 	}
 
+	const maxSCIMPages = 1000
 	startIndex := 1
 	count := 100
 	var out []SCIMUser
-	for {
-		endpoint := fmt.Sprintf("%s/scim/v2/organizations/%s/Users?startIndex=%d&count=%d", c.BaseURL, url.PathEscape(org), startIndex, count)
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
-		if err != nil {
-			return nil, err
+	for page := 0; ; page++ {
+		if page >= maxSCIMPages {
+			return nil, fmt.Errorf("github scim pagination exceeded %d pages", maxSCIMPages)
 		}
-		req.Header.Set("Authorization", "Bearer "+c.Token)
-		req.Header.Set("Accept", "application/scim+json")
-		req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
-		req.Header.Set("User-Agent", "open-sspm")
-
-		resp, err := c.HTTP.Do(req)
+		endpoint := fmt.Sprintf("%s/scim/v2/organizations/%s/Users?startIndex=%d&count=%d", c.BaseURL, url.PathEscape(org), startIndex, count)
+		resp, err := c.doRequestWithAccept(ctx, endpoint, "application/scim+json")
 		if err != nil {
 			return nil, err
 		}
@@ -361,10 +355,21 @@ func (c *Client) ListOrgSCIMUsers(ctx context.Context, org string) ([]SCIMUser, 
 		}
 
 		total := payload.TotalResults
-		if total <= 0 || payload.ItemsPerPage <= 0 {
+		if total <= 0 || len(payload.Resources) == 0 {
 			break
 		}
-		next := payload.StartIndex + payload.ItemsPerPage
+		step := payload.ItemsPerPage
+		if step <= 0 {
+			step = len(payload.Resources)
+		}
+		effectiveStart := payload.StartIndex
+		if effectiveStart <= 0 {
+			effectiveStart = startIndex
+		}
+		next := effectiveStart + step
+		if next <= startIndex {
+			return nil, fmt.Errorf("github scim pagination did not advance (startIndex=%d, responseStartIndex=%d, itemsPerPage=%d)", startIndex, payload.StartIndex, payload.ItemsPerPage)
+		}
 		if next > total {
 			break
 		}

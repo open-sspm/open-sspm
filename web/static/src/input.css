@@ -681,6 +681,7 @@ html {
       }
     }
     &.max-w-2xl > * { @apply sm:max-w-2xl; }
+    &.max-w-3xl > * { @apply sm:max-w-3xl; }
   }
 }
 

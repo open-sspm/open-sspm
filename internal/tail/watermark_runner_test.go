@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/open-sspm/open-sspm/internal/connectors/registry"
 	"github.com/open-sspm/open-sspm/internal/db/gen"
+	canonevents "github.com/open-sspm/open-sspm/internal/events"
 	"github.com/open-sspm/open-sspm/internal/records"
 	"github.com/open-sspm/open-sspm/internal/testdb"
 )
@@ -397,6 +398,52 @@ func TestTailWatermarkWithCursorErrorsAndMonotonicWatermark(t *testing.T) {
 		}
 		if recentRuns[0].Status != registry.SyncStatusError || recentRuns[0].ErrorKind != registry.SyncErrorKindAPI {
 			t.Fatalf("failed sync run = (status=%q error_kind=%q), want (%q, %q)", recentRuns[0].Status, recentRuns[0].ErrorKind, registry.SyncStatusError, registry.SyncErrorKindAPI)
+		}
+
+		// 5. RunWatermarkTail DB write failure records error_kind='db' (BUG030).
+		specWriteErr := specRunErr
+		specWriteErr.List = func(context.Context, time.Time) ([]stubTailEvent, error) {
+			return []stubTailEvent{{id: "evt-db-fail", occurredAt: t1.Add(time.Minute)}}, nil
+		}
+		specWriteErr.WriteBatch = func(context.Context, *pgxpool.Pool, []records.EventRecord) ([]canonevents.WriteResult, error) {
+			return nil, errors.New("db write exploded")
+		}
+		if err := RunWatermarkTail(ctx, q, pool, nil, specWriteErr); err == nil || !strings.Contains(err.Error(), "db write exploded") {
+			t.Fatalf("RunWatermarkTail(write err) = %v, want db write exploded", err)
+		}
+		recentRuns, err = q.ListRecentFinishedSyncRunsBySource(ctx, gen.ListRecentFinishedSyncRunsBySourceParams{
+			SourceKind: "datadog",
+			SourceName: "datadoghq.com",
+			RunMode:    string(registry.RunModeTail),
+			Limit:      1,
+		})
+		if err != nil || len(recentRuns) != 1 {
+			t.Fatalf("ListRecentFinishedSyncRunsBySource(write err) = %+v, err=%v", recentRuns, err)
+		}
+		if recentRuns[0].ErrorKind != registry.SyncErrorKindDB {
+			t.Fatalf("write failure error_kind = %q, want %q", recentRuns[0].ErrorKind, registry.SyncErrorKindDB)
+		}
+
+		// 6. Canceled list context still commits cursor error via detached context (BUG026).
+		cancelCtx, cancel := context.WithCancel(ctx)
+		specCancel := baseSpec
+		specCancel.List = func(context.Context, time.Time) ([]stubTailEvent, error) {
+			cancel()
+			return nil, context.Canceled
+		}
+		if _, err := TailWatermarkWithCursor(cancelCtx, pool, runID, specCancel); !errors.Is(err, context.Canceled) {
+			t.Fatalf("TailWatermarkWithCursor(canceled) err = %v, want context.Canceled", err)
+		}
+		cursor, err = q.GetConnectorCursorState(ctx, gen.GetConnectorCursorStateParams{
+			SourceKind: "datadog",
+			SourceName: "datadoghq.com",
+			Resource:   "audit_logs",
+		})
+		if err != nil {
+			t.Fatalf("GetConnectorCursorState(after cancel): %v", err)
+		}
+		if !strings.Contains(cursor.LastError, "context canceled") {
+			t.Fatalf("cursor.LastError = %q, want persisted context canceled error", cursor.LastError)
 		}
 	})
 }

@@ -45,6 +45,24 @@ func TestParseOverrideParamsFromFormUsesDefaultTypes(t *testing.T) {
 	}
 }
 
+func TestParseOverrideParamsFromFormRejectsNonNumericJSONForNumbers(t *testing.T) {
+	t.Parallel()
+
+	for _, raw := range []string{"null", "true", "false", "{}", "[]", `"30"`} {
+		t.Run(raw, func(t *testing.T) {
+			t.Parallel()
+			form := url.Values{"param_limit": {raw}}
+			req := httptest.NewRequest(http.MethodPost, "/override", strings.NewReader(form.Encode()))
+			req.Header.Set(echo.HeaderContentType, echo.MIMEApplicationForm)
+			c := echo.New().NewContext(req, httptest.NewRecorder())
+
+			if _, err := parseOverrideParamsFromForm(c, map[string]any{"limit": float64(15)}); err == nil {
+				t.Fatalf("parseOverrideParamsFromForm(%s) err = nil, want validation error", raw)
+			}
+		})
+	}
+}
+
 func TestBuildRuleOverrideViewInfersFieldsFromDefaults(t *testing.T) {
 	t.Parallel()
 

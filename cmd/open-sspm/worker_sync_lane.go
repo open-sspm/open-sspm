@@ -43,6 +43,7 @@ func fullSyncLane() syncWorkerLane {
 				"github":           effectiveConnectorInterval(cfg.SyncGitHubInterval, cfg.SyncInterval),
 				"datadog":          effectiveConnectorInterval(cfg.SyncDatadogInterval, cfg.SyncInterval),
 				"aws":              effectiveConnectorInterval(cfg.SyncAWSInterval, cfg.SyncInterval),
+				"vault":            cfg.SyncInterval,
 			}
 		},
 		notifyChannel: sync.SyncJobNotifyChannelForMode(registry.RunModeFull),

@@ -14,35 +14,45 @@ func RefreshMetrics(ctx context.Context, q *gen.Queries, _ time.Time) error {
 		return nil
 	}
 
-	for _, state := range []string{"managed", "unmanaged"} {
-		metrics.DiscoveryAppsTotal.WithLabelValues(state).Set(0)
-	}
-	for _, level := range []string{"low", "medium", "high", "critical"} {
-		metrics.DiscoveryHotspotsTotal.WithLabelValues(level).Set(0)
-	}
-
 	managedCounts, err := q.CountSaaSAppsGroupedByManagedState(ctx)
 	if err != nil {
 		return err
-	}
-	for _, row := range managedCounts {
-		state := strings.ToLower(strings.TrimSpace(row.ManagedState))
-		if state != "managed" && state != "unmanaged" {
-			continue
-		}
-		metrics.DiscoveryAppsTotal.WithLabelValues(state).Set(float64(row.AppCount))
 	}
 
 	riskCounts, err := q.CountSaaSAppsGroupedByRiskLevel(ctx)
 	if err != nil {
 		return err
 	}
+
+	managedTotals := map[string]float64{
+		"managed":   0,
+		"unmanaged": 0,
+	}
+	for _, row := range managedCounts {
+		state := strings.ToLower(strings.TrimSpace(row.ManagedState))
+		if _, ok := managedTotals[state]; ok {
+			managedTotals[state] = float64(row.AppCount)
+		}
+	}
+	for state, total := range managedTotals {
+		metrics.DiscoveryAppsTotal.WithLabelValues(state).Set(total)
+	}
+
+	hotspotTotals := map[string]float64{
+		"low":      0,
+		"medium":   0,
+		"high":     0,
+		"critical": 0,
+	}
 	for _, row := range riskCounts {
 		level := strings.ToLower(strings.TrimSpace(row.RiskLevel))
 		switch level {
 		case "high", "critical":
-			metrics.DiscoveryHotspotsTotal.WithLabelValues(level).Set(float64(row.AppCount))
+			hotspotTotals[level] = float64(row.AppCount)
 		}
+	}
+	for level, total := range hotspotTotals {
+		metrics.DiscoveryHotspotsTotal.WithLabelValues(level).Set(total)
 	}
 
 	return nil

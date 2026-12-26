@@ -421,6 +421,9 @@ func stringMap(raw any) map[string]string {
 	}
 	out := make(map[string]string, len(value))
 	for key, item := range value {
+		if item == nil {
+			continue
+		}
 		trimmed := strings.TrimSpace(fmt.Sprint(item))
 		if trimmed == "" {
 			continue
@@ -435,7 +438,7 @@ func mapString(data map[string]any, key string) string {
 		return ""
 	}
 	raw, ok := data[key]
-	if !ok {
+	if !ok || raw == nil {
 		return ""
 	}
 	return strings.TrimSpace(fmt.Sprint(raw))
@@ -446,7 +449,7 @@ func mapBool(data map[string]any, key string) bool {
 		return false
 	}
 	raw, ok := data[key]
-	if !ok {
+	if !ok || raw == nil {
 		return false
 	}
 	switch value := raw.(type) {

@@ -73,15 +73,43 @@ func TestBuildGitHubPATCredentialRowsStatus(t *testing.T) {
 			OwnerLogin: "octo-bot",
 			Revoked:    true,
 		},
+		{
+			ID:         9003,
+			Name:       "active but revoked",
+			Status:     "active",
+			OwnerLogin: "octo-bot",
+			Revoked:    true,
+		},
+		{
+			ID:         9004,
+			Name:       "approved but expired flag",
+			Status:     "approved",
+			OwnerLogin: "octo-bot",
+			Expired:    true,
+		},
+		{
+			ID:           9005,
+			Name:         "granted but past expiry",
+			Status:       "granted",
+			OwnerLogin:   "octo-bot",
+			ExpiresAtRaw: "2020-01-01T00:00:00Z",
+		},
+		{
+			ID:           9006,
+			Name:         "active future token",
+			Status:       "active",
+			OwnerLogin:   "octo-bot",
+			ExpiresAtRaw: "2099-01-01T00:00:00Z",
+		},
 	})
-	if len(rows) != 2 {
-		t.Fatalf("expected 2 rows, got %d", len(rows))
+	wantStatuses := []string{"expired", "revoked", "revoked", "expired", "expired", "active"}
+	if len(rows) != len(wantStatuses) {
+		t.Fatalf("expected %d rows, got %d", len(wantStatuses), len(rows))
 	}
-	if rows[0].Status != "expired" {
-		t.Fatalf("row[0] status=%q, want expired", rows[0].Status)
-	}
-	if rows[1].Status != "revoked" {
-		t.Fatalf("row[1] status=%q, want revoked", rows[1].Status)
+	for i, want := range wantStatuses {
+		if rows[i].Status != want {
+			t.Fatalf("row[%d] status=%q, want %q", i, rows[i].Status, want)
+		}
 	}
 }
 

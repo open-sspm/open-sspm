@@ -168,11 +168,19 @@ func googleWorkspaceActivityTargets(activity WorkspaceActivity) []records.Target
 }
 
 func googleWorkspaceActivityOutcome(activity WorkspaceActivity) records.Outcome {
-	value := strings.ToLower(strings.TrimSpace(activity.EventName() + " " + activity.EventType()))
+	eventName := strings.ToLower(strings.TrimSpace(activity.EventName()))
+	eventType := strings.ToLower(strings.TrimSpace(activity.EventType()))
+	combined := strings.TrimSpace(eventName + " " + eventType)
 	switch {
-	case strings.Contains(value, "fail"), strings.Contains(value, "denied"), strings.Contains(value, "error"):
+	case strings.Contains(combined, "fail"),
+		strings.Contains(combined, "denied"),
+		strings.Contains(combined, "error"),
+		strings.Contains(combined, "blocked"),
+		strings.Contains(combined, "reject"),
+		strings.Contains(eventName, "suspicious"):
 		return records.OutcomeFailure
-	case strings.Contains(value, "success"), strings.Contains(value, "login"):
+	case eventName == "login_success",
+		strings.Contains(combined, "success"):
 		return records.OutcomeSuccess
 	default:
 		return records.OutcomeUnknown

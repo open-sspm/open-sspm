@@ -128,10 +128,14 @@ describe("dialogs", () => {
     expect(insideDialog.hasAttribute("data-open")).toBe(false);
   });
 
-  it("binds root-scoped close-navigation handlers and ignores cross-origin targets", () => {
+  it("binds root-scoped close-navigation handlers and allows Escape dismissal when navigation is skipped", () => {
     const startHref = window.location.href;
     const root = document.createElement("div");
-    root.innerHTML = `<dialog id="inside" data-close-href="https://example.com/settings/connectors"></dialog>`;
+    root.innerHTML = `
+      <dialog id="cross-origin" data-close-href="https://example.com/settings/connectors"></dialog>
+      <dialog id="same-url" data-close-href="${window.location.pathname}${window.location.search}${window.location.hash}"></dialog>
+      <dialog id="hash-only" data-close-href="${window.location.pathname}${window.location.search}#connector-okta-configure"></dialog>
+    `;
     document.body.appendChild(root);
 
     const outside = document.createElement("dialog");
@@ -141,11 +145,21 @@ describe("dialogs", () => {
 
     wireDialogCloseNavigation(root);
 
-    const insideCancel = new Event("cancel", { cancelable: true });
-    root.querySelector("#inside").dispatchEvent(insideCancel);
-    root.querySelector("#inside").dispatchEvent(new Event("close"));
-    expect(insideCancel.defaultPrevented).toBe(true);
+    const crossOriginCancel = new Event("cancel", { cancelable: true });
+    root.querySelector("#cross-origin").dispatchEvent(crossOriginCancel);
+    root.querySelector("#cross-origin").dispatchEvent(new Event("close"));
+    expect(crossOriginCancel.defaultPrevented).toBe(false);
     expect(window.location.href).toBe(startHref);
+
+    const sameURLCancel = new Event("cancel", { cancelable: true });
+    root.querySelector("#same-url").dispatchEvent(sameURLCancel);
+    expect(sameURLCancel.defaultPrevented).toBe(false);
+    expect(window.location.href).toBe(startHref);
+
+    const hashOnlyCancel = new Event("cancel", { cancelable: true });
+    root.querySelector("#hash-only").dispatchEvent(hashOnlyCancel);
+    expect(hashOnlyCancel.defaultPrevented).toBe(false);
+    expect(window.location.hash).toBe("#connector-okta-configure");
 
     const outsideCancel = new Event("cancel", { cancelable: true });
     outside.dispatchEvent(outsideCancel);
