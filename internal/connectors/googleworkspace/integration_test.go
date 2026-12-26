@@ -160,7 +160,7 @@ func TestBuildGoogleWorkspaceAdminRoleEntitlementsMapsAssignments(t *testing.T) 
 func TestBuildOAuthInventoryRowsMapsAssetsOwnersAndCredentials(t *testing.T) {
 	t.Parallel()
 
-	integration := NewGoogleWorkspaceIntegration(nil, "C0123", "example.com", true)
+	integration := NewGoogleWorkspaceIntegration(nil, "C0123", true)
 	grants := []WorkspaceOAuthTokenGrant{
 		{
 			UserKey:     "u-1",
@@ -394,7 +394,7 @@ func TestGoogleWorkspaceSyncDiscoveryUsesSeparateSignalWatermarks(t *testing.T) 
 		if err != nil {
 			t.Fatalf("StartSyncRunWithMode(next): %v", err)
 		}
-		integration := NewGoogleWorkspaceIntegration(client, "C0123", "example.com", true)
+		integration := NewGoogleWorkspaceIntegration(client, "C0123", true)
 		if err := integration.syncDiscovery(ctx, q, func(registry.Event) {}, nextRunID); err != nil {
 			t.Fatalf("syncDiscovery(): %v", err)
 		}

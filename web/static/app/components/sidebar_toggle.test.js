@@ -184,17 +184,19 @@ describe("sidebar", () => {
   });
 
   it("closes an open desktop sidebar when the viewport crosses into mobile", async () => {
-    const { sidebar, content } = renderDesktopSidebar(true);
+    const { sidebar, nav, content } = renderDesktopSidebar(true);
     wireSidebarToggle(document);
     await waitForAsyncWork();
 
     expect(sidebar.getAttribute("aria-hidden")).toBe("false");
+    expect(nav.inert).toBe(false);
 
     window.innerWidth = 900;
     window.dispatchEvent(new Event("resize"));
     await waitForAsyncWork();
 
     expect(sidebar.getAttribute("aria-hidden")).toBe("true");
+    expect(nav.inert).toBe(true);
     expect(content.inert).toBe(false);
     expect(document.documentElement.hasAttribute("data-mobile-sidebar-open")).toBe(false);
     expect(localStorage.getItem(DESKTOP_SIDEBAR_STATE_KEY)).toBe("true");

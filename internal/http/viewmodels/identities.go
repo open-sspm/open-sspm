@@ -140,7 +140,6 @@ type IdentityShowBreadcrumb struct {
 	RootLabel string
 	RootHref  string
 	KindLabel string
-	KindHref  string
 }
 
 type IdentityShowProfile struct {

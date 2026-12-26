@@ -113,7 +113,7 @@ type googleWorkspaceCredentialAuditEventRow struct {
 	RawJSON              []byte
 }
 
-func NewGoogleWorkspaceIntegration(client *Client, customerID, _ string, discoveryEnabled bool) *GoogleWorkspaceIntegration {
+func NewGoogleWorkspaceIntegration(client *Client, customerID string, discoveryEnabled bool) *GoogleWorkspaceIntegration {
 	return &GoogleWorkspaceIntegration{
 		client:           client,
 		customerID:       strings.TrimSpace(customerID),

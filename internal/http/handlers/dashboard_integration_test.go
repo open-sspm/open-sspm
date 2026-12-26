@@ -195,6 +195,68 @@ func TestHandleDashboardUsesCanonicalFindingsForFrameworkPosture(t *testing.T) {
 	})
 }
 
+func TestListFindingRulesetSummariesCountsOnlyEvaluatedFailuresBySeverity(t *testing.T) {
+	withCommandSearchTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, q *gen.Queries, _ *Handlers) {
+		upsertCommandSearchConnectorConfig(t, ctx, pool, configstore.KindOkta, true, configstore.OktaConfig{
+			Domain: "acme.okta.com",
+			Token:  "okta-token",
+		})
+
+		ruleset := seedRulesetForFindingsHandler(t, ctx, q)
+		seedRuleWithSeverity := func(key, severity string) gen.Rule {
+			t.Helper()
+			rule, err := q.UpsertRule(ctx, gen.UpsertRuleParams{
+				RulesetID:        ruleset.ID,
+				Key:              key,
+				Title:            "Rule " + key,
+				Summary:          "Summary " + key,
+				Category:         "identity",
+				Severity:         severity,
+				MonitoringStatus: "automated",
+				IsActive:         true,
+				DefinitionJson:   []byte(`{"check":{"type":"manual"}}`),
+			})
+			if err != nil {
+				t.Fatalf("UpsertRule(%s) err = %v", key, err)
+			}
+			return rule
+		}
+
+		critRule := seedRuleWithSeverity("001-crit", "critical")
+		catIIRule := seedRuleWithSeverity("002-cat2", "CAT II")
+		medPassRule := seedRuleWithSeverity("003-med-pass", "medium")
+		_ = seedRuleWithSeverity("004-low-unevaluated", "low")
+
+		evaluatedAt := time.Date(2026, time.May, 22, 9, 0, 0, 0, time.UTC)
+		writer := findings.NewWriter(q)
+		for _, tc := range []struct {
+			rule          gen.Rule
+			currentStatus string
+			status        findings.Status
+		}{
+			{rule: critRule, currentStatus: "fail", status: findings.StatusOpen},
+			{rule: catIIRule, currentStatus: "fail", status: findings.StatusOpen},
+			{rule: medPassRule, currentStatus: "pass", status: findings.StatusResolved},
+		} {
+			if err := writer.Write(ctx, canonicalRuleFindingForHandlerSource(ruleset.Key, tc.rule, "acme.okta.com", tc.currentStatus, tc.status, evaluatedAt)); err != nil {
+				t.Fatalf("Write(%s) err = %v", tc.rule.Key, err)
+			}
+		}
+
+		rows, err := q.ListFindingRulesetSummaries(ctx)
+		if err != nil {
+			t.Fatalf("ListFindingRulesetSummaries() err = %v", err)
+		}
+		if len(rows) != 1 {
+			t.Fatalf("len(rows) = %d, want 1", len(rows))
+		}
+		got := rows[0]
+		if got.TotalRules != 4 || got.EvaluatedRules != 3 || got.PassedRules != 1 || got.OpenFail != 2 || got.CriticalFail != 1 || got.HighFail != 1 || got.MediumFail != 0 || got.LowFail != 0 || got.InfoFail != 0 {
+			t.Fatalf("summary = %+v, want Total=4 Evaluated=3 Passed=1 OpenFail=2 Critical=1 High=1 Medium=0 Low=0 Info=0", got)
+		}
+	})
+}
+
 func TestDashboardCredentialsAttentionMatchesEnabledSources(t *testing.T) {
 	withCommandSearchTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, _ *gen.Queries, h *Handlers) {
 		upsertCommandSearchConnectorConfig(t, ctx, pool, configstore.KindEntra, true, configstore.EntraConfig{TenantID: "tenant-1"})

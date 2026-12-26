@@ -56,5 +56,5 @@ func (d *Definition) NewIntegration(cfg any) (registry.Integration, error) {
 	if err != nil {
 		return nil, err
 	}
-	return NewGoogleWorkspaceIntegration(client, googleCfg.CustomerID, googleCfg.PrimaryDomain, googleCfg.DiscoveryEnabled), nil
+	return NewGoogleWorkspaceIntegration(client, googleCfg.CustomerID, googleCfg.DiscoveryEnabled), nil
 }

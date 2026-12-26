@@ -157,7 +157,7 @@ func (h *Handlers) HandleNonHumanIdentities(c *echo.Context) error {
 		}
 	}
 
-	linkResolver := newIdentityLinkResolver(h, ctx, stateView)
+	linkResolver := newIdentityLinkResolver(h, ctx)
 	for _, row := range rows {
 		if row.AccountableOwnerIdentityID <= 0 && (strings.TrimSpace(row.AccountableOwnerPrimaryEmail) != "" || strings.TrimSpace(row.AccountableOwnerDisplayName) != "") {
 			linkResolver.Queue(row.SourceKind, row.SourceName, "", row.AccountableOwnerPrimaryEmail, row.AccountableOwnerDisplayName)
@@ -189,7 +189,7 @@ func isNonHumanIdentitiesResultsTarget(c *echo.Context) bool {
 
 func (h *Handlers) HandleNonHumanIdentityShow(c *echo.Context) error {
 	ctx := c.Request().Context()
-	layout, stateView, err := h.LayoutData(ctx, c, "Non-Human Identity")
+	layout, _, err := h.LayoutData(ctx, c, "Non-Human Identity")
 	if err != nil {
 		return h.RenderError(c, err)
 	}
@@ -253,7 +253,7 @@ func (h *Handlers) HandleNonHumanIdentityShow(c *echo.Context) error {
 		return h.RenderError(c, err)
 	}
 
-	linkResolver := newIdentityLinkResolver(h, ctx, stateView)
+	linkResolver := newIdentityLinkResolver(h, ctx)
 	if principal.AccountableOwnerIdentityID <= 0 {
 		linkResolver.Queue(principal.SourceKind, principal.SourceName, "", principal.AccountableOwnerPrimaryEmail, principal.AccountableOwnerDisplayName)
 	}

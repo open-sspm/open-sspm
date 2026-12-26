@@ -596,7 +596,7 @@ func (h *Handlers) HandleIdentityShow(c *echo.Context) error {
 	}
 
 	identityTypeLabel := views.HumanizeIdentityType(summary.Kind)
-	breadcrumbRootLabel, breadcrumbRootHref, breadcrumbKindLabel, breadcrumbKindHref := identityBreadcrumbKind(summary.Kind)
+	breadcrumbRootLabel, breadcrumbRootHref, breadcrumbKindLabel := identityBreadcrumbKind(summary.Kind)
 	nonHumanIdentitiesHref := ""
 	if email := strings.TrimSpace(summary.PrimaryEmail); email != "" {
 		nonHumanIdentitiesHref = "/non-human-identities?q=" + url.QueryEscape(email)
@@ -610,7 +610,6 @@ func (h *Handlers) HandleIdentityShow(c *echo.Context) error {
 			RootLabel: breadcrumbRootLabel,
 			RootHref:  breadcrumbRootHref,
 			KindLabel: breadcrumbKindLabel,
-			KindHref:  breadcrumbKindHref,
 		},
 		Profile: viewmodels.IdentityShowProfile{
 			Identity:               summary,
@@ -1002,12 +1001,12 @@ func identityGraphAnchorViews(now time.Time, rows []gen.IdentityAnchor) []viewmo
 	return out
 }
 
-func identityBreadcrumbKind(kind string) (rootLabel, rootHref, kindLabel, kindHref string) {
+func identityBreadcrumbKind(kind string) (rootLabel, rootHref, kindLabel string) {
 	switch strings.ToLower(strings.TrimSpace(kind)) {
 	case "human":
-		return "Identities", "/identities", "", ""
+		return "Identities", "/identities", ""
 	default:
-		return "Identities", "/identities", views.HumanizeIdentityType(kind), ""
+		return "Identities", "/identities", views.HumanizeIdentityType(kind)
 	}
 }
 

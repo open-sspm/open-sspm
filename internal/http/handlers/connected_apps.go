@@ -504,7 +504,7 @@ func (h *Handlers) buildConnectedAppsViewData(ctx context.Context, layout viewmo
 	return data, nil
 }
 
-func (h *Handlers) buildConnectedAppShowViewData(ctx context.Context, layout viewmodels.LayoutData, stateView connectorStateView, appID int64, opts connectedAppShowOptions) (viewmodels.ConnectedAppShowViewData, error) {
+func (h *Handlers) buildConnectedAppShowViewData(ctx context.Context, layout viewmodels.LayoutData, appID int64, opts connectedAppShowOptions) (viewmodels.ConnectedAppShowViewData, error) {
 	data := viewmodels.ConnectedAppShowViewData{}
 
 	summary, err := h.Q.GetAppAssetPostureByID(ctx, appID)
@@ -515,7 +515,7 @@ func (h *Handlers) buildConnectedAppShowViewData(ctx context.Context, layout vie
 		return data, pgx.ErrNoRows
 	}
 
-	linkResolver := newIdentityLinkResolver(h, ctx, stateView)
+	linkResolver := newIdentityLinkResolver(h, ctx)
 
 	owners, err := h.Q.ListAppAssetOwnersByAssetID(ctx, appID)
 	if err != nil {
@@ -698,12 +698,12 @@ func (h *Handlers) buildConnectedAppShowViewData(ctx context.Context, layout vie
 func (h *Handlers) renderAppAssetShow(c *echo.Context, appID int64, opts connectedAppShowOptions) error {
 	addVary(c, "HX-Request", "HX-Target")
 	ctx := c.Request().Context()
-	layout, stateView, err := h.LayoutData(ctx, c, "App Asset")
+	layout, _, err := h.LayoutData(ctx, c, "App Asset")
 	if err != nil {
 		return h.RenderError(c, err)
 	}
 
-	oauthData, err := h.buildConnectedAppShowViewData(ctx, layout, stateView, appID, opts)
+	oauthData, err := h.buildConnectedAppShowViewData(ctx, layout, appID, opts)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return h.RenderPageNotFound(c)

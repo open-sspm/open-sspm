@@ -1,6 +1,6 @@
 # Vault
 
-Use a **Token** or **AppRole** to sync identity entities, groups, authentication mounts and secrets engine mounts. Vault uses scheduled full syncs. The connector reads mount metadata and access relationships. Stored secret values stay in Vault.
+Use a **Token** or **AppRole** to sync identity entities, groups, their attached policies, authentication mounts and secrets engine mounts. Vault uses scheduled full syncs. The connector reads mount metadata and access relationships. Stored secret values stay in Vault.
 
 ## Before you connect
 

@@ -129,13 +129,13 @@ func TestDBRunner_IntegrationSupportsRunMode(t *testing.T) {
 		{
 			name:        "google workspace with discovery disabled skipped",
 			mode:        registry.RunModeDiscovery,
-			integration: googleworkspace.NewGoogleWorkspaceIntegration(&googleworkspace.Client{}, "C0123", "example.com", false),
+			integration: googleworkspace.NewGoogleWorkspaceIntegration(&googleworkspace.Client{}, "C0123", false),
 			want:        false,
 		},
 		{
 			name:        "google workspace with discovery enabled runs",
 			mode:        registry.RunModeDiscovery,
-			integration: googleworkspace.NewGoogleWorkspaceIntegration(&googleworkspace.Client{}, "C0123", "example.com", true),
+			integration: googleworkspace.NewGoogleWorkspaceIntegration(&googleworkspace.Client{}, "C0123", true),
 			want:        true,
 		},
 	}

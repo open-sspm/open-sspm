@@ -340,7 +340,7 @@ func (h *Handlers) HandleAppAssetShow(c *echo.Context) error {
 		return h.renderAppAssetShow(c, assetID, connectedAppShowOptions{})
 	}
 
-	layout, stateView, err := h.LayoutData(ctx, c, "App Asset")
+	layout, _, err := h.LayoutData(ctx, c, "App Asset")
 	if err != nil {
 		return h.RenderError(c, err)
 	}
@@ -350,7 +350,7 @@ func (h *Handlers) HandleAppAssetShow(c *echo.Context) error {
 		return h.RenderError(c, err)
 	}
 
-	linkResolver := newIdentityLinkResolver(h, ctx, stateView)
+	linkResolver := newIdentityLinkResolver(h, ctx)
 
 	ownerItems := make([]viewmodels.AppAssetOwnerItem, 0, len(owners))
 	for _, owner := range owners {
@@ -880,7 +880,7 @@ func (h *Handlers) HandleCredentialShow(c *echo.Context) error {
 		return h.RenderError(c, err)
 	}
 
-	layout, stateView, err := h.LayoutData(ctx, c, "Credential")
+	layout, _, err := h.LayoutData(ctx, c, "Credential")
 	if err != nil {
 		return h.RenderError(c, err)
 	}
@@ -930,7 +930,7 @@ func (h *Handlers) HandleCredentialShow(c *echo.Context) error {
 	}
 	riskLevel := strings.TrimSpace(credential.RiskLevel)
 	riskFindings := credentialRiskFindingsFromSignals(riskSignalsFromStoredJSON(credential.RiskSignalsJson), credential.ExpiresAtSource, credential.LastUsedAtSource, now)
-	linkResolver := newIdentityLinkResolver(h, ctx, stateView)
+	linkResolver := newIdentityLinkResolver(h, ctx)
 
 	data := viewmodels.CredentialShowViewData{
 		Layout: layout,
@@ -1154,8 +1154,6 @@ type queuedIdentityExtRef struct {
 type identityLinkResolver struct {
 	h                    *Handlers
 	ctx                  context.Context
-	configuredKinds      []string
-	configuredNames      []string
 	emailHrefByCandidate map[string]string
 	actorHrefByKey       map[string]string
 	pendingExtRefs       []queuedIdentityExtRef
@@ -1164,13 +1162,10 @@ type identityLinkResolver struct {
 	pendingEmailSet      map[string]struct{}
 }
 
-func newIdentityLinkResolver(h *Handlers, ctx context.Context, stateView connectorStateView) *identityLinkResolver {
-	configuredKinds, configuredNames := configuredIdentitySourcePairsFromView(stateView)
+func newIdentityLinkResolver(h *Handlers, ctx context.Context) *identityLinkResolver {
 	return &identityLinkResolver{
 		h:                    h,
 		ctx:                  ctx,
-		configuredKinds:      configuredKinds,
-		configuredNames:      configuredNames,
 		emailHrefByCandidate: map[string]string{},
 		actorHrefByKey:       map[string]string{},
 	}

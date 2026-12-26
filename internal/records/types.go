@@ -17,7 +17,6 @@ const (
 	ResourceCredential        ResourceName = "credential"
 	ResourceEntitlement       ResourceName = "entitlement"
 	ResourceDiscoveryEvidence ResourceName = "discovery_evidence"
-	ResourcePolicy            ResourceName = "policy"
 	ResourceAuditEvent        ResourceName = "audit_event"
 )
 
