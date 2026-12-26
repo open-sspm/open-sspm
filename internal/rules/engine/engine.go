@@ -30,10 +30,8 @@ type Evaluation struct {
 }
 
 type runCache struct {
-	datasets     map[string]*ast.Term
-	overrides    map[int64]*gen.RuleOverride
-	attestations map[int64]*gen.RuleAttestation
-	specRuleset  *osspecv2.Ruleset
+	datasets    map[string]*ast.Term
+	specRuleset *osspecv2.Ruleset
 }
 
 func (e *Engine) Run(ctx context.Context, evalCtx Context) error {
@@ -83,60 +81,33 @@ func (e *Engine) Run(ctx context.Context, evalCtx Context) error {
 			continue
 		}
 
-		rules, err := e.Q.ListActiveRulesByRulesetID(ctx, rs.ID)
+		rules, err := e.Q.ListRuleEvaluationInputs(ctx, gen.ListRuleEvaluationInputsParams{
+			RulesetID:  rs.ID,
+			ScopeKind:  scopeKind,
+			SourceKind: sourceKind,
+			SourceName: sourceName,
+		})
 		if err != nil {
-			errs = append(errs, fmt.Errorf("%s: list rules: %w", strings.TrimSpace(rs.Key), err))
+			errs = append(errs, fmt.Errorf("%s: list rule evaluation inputs: %w", strings.TrimSpace(rs.Key), err))
 			continue
 		}
 		if len(rules) == 0 {
 			continue
 		}
 
-		// Bulk-load rule overrides and attestations for this ruleset in 2 queries instead of 2*N.
-		rc := &runCache{
-			datasets:     datasetCache,
-			overrides:    make(map[int64]*gen.RuleOverride),
-			attestations: make(map[int64]*gen.RuleAttestation),
-		}
-		if overrides, err := e.Q.ListRuleOverridesByRulesetAndScope(ctx, gen.ListRuleOverridesByRulesetAndScopeParams{
-			RulesetID:  rs.ID,
-			ScopeKind:  scopeKind,
-			SourceKind: sourceKind,
-			SourceName: sourceName,
-		}); err != nil {
-			errs = append(errs, fmt.Errorf("%s: list rule overrides: %w", strings.TrimSpace(rs.Key), err))
-			continue
-		} else {
-			for i := range overrides {
-				row := overrides[i]
-				rc.overrides[row.RuleID] = &row
-			}
-		}
-		if attestations, err := e.Q.ListRuleAttestationsByRulesetAndScope(ctx, gen.ListRuleAttestationsByRulesetAndScopeParams{
-			RulesetID:  rs.ID,
-			ScopeKind:  scopeKind,
-			SourceKind: sourceKind,
-			SourceName: sourceName,
-		}); err != nil {
-			errs = append(errs, fmt.Errorf("%s: list rule attestations: %w", strings.TrimSpace(rs.Key), err))
-			continue
-		} else {
-			for i := range attestations {
-				row := attestations[i]
-				rc.attestations[row.RuleID] = &row
-			}
-		}
+		rc := &runCache{datasets: datasetCache}
 		specRS, err := globalRuleEvalCache.getRuleset(rs.DefinitionJson)
 		if err == nil {
 			rc.specRuleset = specRS
 		}
 
 		type pendingWrite struct {
-			rule gen.Rule
+			rule *gen.ListRuleEvaluationInputsRow
 			ev   Evaluation
 		}
 		pending := make([]pendingWrite, 0, len(rules))
-		for _, rule := range rules {
+		for i := range rules {
+			rule := &rules[i]
 			ev, err := e.evaluateRuleWithCache(ctx, rs, rule, evalCtx, rc)
 			if err != nil {
 				errs = append(errs, fmt.Errorf("%s/%s: %w", strings.TrimSpace(rs.Key), strings.TrimSpace(rule.Key), err))
@@ -214,7 +185,7 @@ func (e *Engine) Run(ctx context.Context, evalCtx Context) error {
 	return errors.Join(errs...)
 }
 
-func (e *Engine) evaluateRuleWithCache(ctx context.Context, ruleset gen.Ruleset, rule gen.Rule, evalCtx Context, rc *runCache) (*Evaluation, error) {
+func (e *Engine) evaluateRuleWithCache(ctx context.Context, ruleset gen.Ruleset, rule *gen.ListRuleEvaluationInputsRow, evalCtx Context, rc *runCache) (*Evaluation, error) {
 	start := time.Now()
 	ev, err := e.evaluateRuleInternal(ctx, ruleset, rule, evalCtx, rc)
 	metrics.PolicyCheckDuration.WithLabelValues(ruleset.Key).Observe(time.Since(start).Seconds())
@@ -228,7 +199,7 @@ func (e *Engine) evaluateRuleWithCache(ctx context.Context, ruleset gen.Ruleset,
 	return ev, err
 }
 
-func (e *Engine) evaluateRuleInternal(ctx context.Context, ruleset gen.Ruleset, rule gen.Rule, evalCtx Context, rc *runCache) (*Evaluation, error) {
+func (e *Engine) evaluateRuleInternal(ctx context.Context, ruleset gen.Ruleset, rule *gen.ListRuleEvaluationInputsRow, evalCtx Context, rc *runCache) (*Evaluation, error) {
 	rulesetKey := strings.TrimSpace(ruleset.Key)
 	ruleKey := strings.TrimSpace(rule.Key)
 	def, err := globalRuleEvalCache.getRule(rule.DefinitionJson)
@@ -245,21 +216,7 @@ func (e *Engine) evaluateRuleInternal(ctx context.Context, ruleset gen.Ruleset, 
 		}
 	}
 
-	scopeKind := strings.TrimSpace(evalCtx.ScopeKind)
-	sourceKind := strings.TrimSpace(evalCtx.SourceKind)
-	sourceName := strings.TrimSpace(evalCtx.SourceName)
-
-	var override *gen.RuleOverride
-	if rc != nil {
-		override = rc.overrides[rule.ID]
-	} else {
-		override, err = e.getRuleOverride(ctx, rule.ID, scopeKind, sourceKind, sourceName)
-		if err != nil {
-			return nil, err
-		}
-	}
-
-	if override != nil && !override.Enabled {
+	if rule.OverrideEnabled.Valid && !rule.OverrideEnabled.Bool {
 		evMap := map[string]any{
 			"schema_version": 1,
 			"rule": map[string]any{
@@ -284,21 +241,9 @@ func (e *Engine) evaluateRuleInternal(ctx context.Context, ruleset gen.Ruleset, 
 		}, nil
 	}
 
-	var att *gen.RuleAttestation
-	if rc != nil {
-		if candidate := rc.attestations[rule.ID]; candidate != nil {
-			if !candidate.ExpiresAt.Valid || !now.After(candidate.ExpiresAt.Time) {
-				att = candidate
-			}
-		}
-	} else {
-		att, err = e.getActiveAttestation(ctx, rule.ID, scopeKind, sourceKind, sourceName, now)
-		if err != nil {
-			return nil, err
-		}
-	}
-	if att != nil {
-		status := strings.TrimSpace(att.Status)
+	// Check expiry after source selection. An expired exact attestation masks the aggregate.
+	if rule.AttestationStatus.Valid && (!rule.ExpiresAt.Valid || !now.After(rule.ExpiresAt.Time)) {
+		status := strings.TrimSpace(rule.AttestationStatus.String)
 		if status == "" {
 			status = "unknown"
 		}
@@ -313,9 +258,9 @@ func (e *Engine) evaluateRuleInternal(ctx context.Context, ruleset gen.Ruleset, 
 				"status": status,
 			},
 			"attestation": map[string]any{
-				"status":     strings.TrimSpace(att.Status),
-				"notes":      strings.TrimSpace(att.Notes),
-				"expires_at": pgTimeString(att.ExpiresAt),
+				"status":     strings.TrimSpace(rule.AttestationStatus.String),
+				"notes":      strings.TrimSpace(rule.AttestationNotes.String),
+				"expires_at": pgTimeString(rule.ExpiresAt),
 			},
 		}
 		return &Evaluation{
@@ -331,8 +276,8 @@ func (e *Engine) evaluateRuleInternal(ctx context.Context, ruleset gen.Ruleset, 
 	defaultParams := def.Parameters
 
 	overrideParams := map[string]any{}
-	if override != nil && len(override.Params) > 0 {
-		overrideParams, err = parseJSONObject(override.Params)
+	if len(rule.OverrideParams) > 0 {
+		overrideParams, err = parseJSONObject(rule.OverrideParams)
 		if err != nil {
 			return errorEvaluation(rulesetKey, ruleKey, "invalid_params", "Invalid override params", checkSummary(def.Check), nil, ""), nil
 		}
@@ -398,23 +343,7 @@ func (e *Engine) isRulesetDisabled(ctx context.Context, rulesetID int64, scopeKi
 	return !row.Enabled, nil
 }
 
-func (e *Engine) getRuleOverride(ctx context.Context, ruleID int64, scopeKind, sourceKind, sourceName string) (*gen.RuleOverride, error) {
-	row, err := e.Q.GetRuleOverride(ctx, gen.GetRuleOverrideParams{
-		RuleID:     ruleID,
-		ScopeKind:  scopeKind,
-		SourceKind: sourceKind,
-		SourceName: sourceName,
-	})
-	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, nil
-		}
-		return nil, err
-	}
-	return &row, nil
-}
-
-func ruleFindingResult(ruleset gen.Ruleset, rule gen.Rule, evalCtx Context, ev Evaluation) findings.FindingResult {
+func ruleFindingResult(ruleset gen.Ruleset, rule *gen.ListRuleEvaluationInputsRow, evalCtx Context, ev Evaluation) findings.FindingResult {
 	evaluatedAt := evalCtx.EvaluatedAt
 	if evaluatedAt.IsZero() {
 		evaluatedAt = time.Now()
@@ -494,26 +423,6 @@ func ruleFindingResult(ruleset gen.Ruleset, rule gen.Rule, evalCtx Context, ev E
 	}
 	result.Key = findings.BuildKey(result)
 	return result
-}
-
-func (e *Engine) getActiveAttestation(ctx context.Context, ruleID int64, scopeKind, sourceKind, sourceName string, now time.Time) (*gen.RuleAttestation, error) {
-	row, err := e.Q.GetRuleAttestation(ctx, gen.GetRuleAttestationParams{
-		RuleID:     ruleID,
-		ScopeKind:  scopeKind,
-		SourceKind: sourceKind,
-		SourceName: sourceName,
-	})
-	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, nil
-		}
-		return nil, err
-	}
-
-	if row.ExpiresAt.Valid && now.After(row.ExpiresAt.Time) {
-		return nil, nil
-	}
-	return &row, nil
 }
 
 type selectionCounts struct {

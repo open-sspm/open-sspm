@@ -142,13 +142,13 @@ func TestEvalCheck(t *testing.T) {
 	}
 }
 
-func TestOverrideLookupsFallbackToAggregateSourceName(t *testing.T) {
+func TestRulesetOverrideFallsBackToAggregateSourceName(t *testing.T) {
 	testdb.WithDatabase(t, testdb.Options{NamePrefix: "rules_engine_overrides"}, func(ctx context.Context, pool *pgxpool.Pool, migrator *migrate.Migrate) {
 		testdb.MigrateUp(t, migrator)
 
 		q := gen.New(pool)
 		e := &Engine{Q: q}
-		ruleset, rule := seedEngineRule(t, ctx, q)
+		ruleset := seedEngineRuleset(t, ctx, q)
 		scopeKind := "connector_instance"
 		sourceKind := "okta"
 		sourceName := "example.okta.com"
@@ -186,86 +186,91 @@ func TestOverrideLookupsFallbackToAggregateSourceName(t *testing.T) {
 		if disabled {
 			t.Fatalf("exact ruleset override did not win over aggregate fallback")
 		}
+	})
+}
 
-		if _, err := q.UpsertRuleOverride(ctx, gen.UpsertRuleOverrideParams{
-			RuleID:     rule.ID,
-			ScopeKind:  scopeKind,
-			SourceKind: sourceKind,
-			SourceName: "",
-			Params:     []byte(`{"source":"aggregate"}`),
-			Enabled:    false,
-		}); err != nil {
-			t.Fatalf("UpsertRuleOverride(aggregate) err = %v", err)
-		}
-		override, err := e.getRuleOverride(ctx, rule.ID, scopeKind, sourceKind, sourceName)
-		if err != nil {
-			t.Fatalf("getRuleOverride(aggregate fallback) err = %v", err)
-		}
-		if override == nil || override.Enabled {
-			t.Fatalf("rule override did not fall back to disabled aggregate override: %#v", override)
-		}
+func TestEngineRunSelectsScopedInputs(t *testing.T) {
+	testdb.WithDatabase(t, testdb.Options{NamePrefix: "rules_engine_inputs"}, func(ctx context.Context, pool *pgxpool.Pool, migrator *migrate.Migrate) {
+		testdb.MigrateUp(t, migrator)
+		q := gen.New(pool)
+		rs, missing := seedEngineRule(t, ctx, q)
+		disabled := seedRule(t, ctx, q, rs.ID, "disabled")
+		enabled := seedRule(t, ctx, q, rs.ID, "enabled")
+		expires := seedRule(t, ctx, q, rs.ID, "expires")
+		now := time.Date(2026, time.May, 21, 12, 0, 0, 0, time.UTC)
+		c := Context{ScopeKind: rs.ScopeKind, SourceKind: "okta", SourceName: "example.okta.com", EvaluatedAt: now}
+		aggregate := c
+		aggregate.SourceName = ""
 
-		if _, err := q.UpsertRuleOverride(ctx, gen.UpsertRuleOverrideParams{
-			RuleID:     rule.ID,
-			ScopeKind:  scopeKind,
-			SourceKind: sourceKind,
-			SourceName: sourceName,
-			Params:     []byte(`{"source":"exact"}`),
-			Enabled:    true,
-		}); err != nil {
-			t.Fatalf("UpsertRuleOverride(exact) err = %v", err)
+		override := func(rule gen.Rule, source string, enabled bool) {
+			t.Helper()
+			if _, err := q.UpsertRuleOverride(ctx, gen.UpsertRuleOverrideParams{
+				RuleID: rule.ID, ScopeKind: c.ScopeKind, SourceKind: c.SourceKind, SourceName: source,
+				Enabled: enabled, Params: []byte(`{"limit":2}`),
+			}); err != nil {
+				t.Fatal(err)
+			}
 		}
-		override, err = e.getRuleOverride(ctx, rule.ID, scopeKind, sourceKind, sourceName)
-		if err != nil {
-			t.Fatalf("getRuleOverride(exact) err = %v", err)
-		}
-		if override == nil || !override.Enabled {
-			t.Fatalf("exact rule override did not win over aggregate fallback: %#v", override)
-		}
-
+		override(missing, "other.okta.com", false)
+		override(disabled, "", false)
+		attestRule(t, ctx, q, c, disabled.ID, "fail")
+		override(enabled, "", false)
+		override(enabled, c.SourceName, true)
+		attestRule(t, ctx, q, aggregate, enabled.ID, "pass")
+		override(expires, "", true)
+		attestRule(t, ctx, q, aggregate, expires.ID, "pass")
 		if _, err := q.UpsertRuleAttestation(ctx, gen.UpsertRuleAttestationParams{
-			RuleID:     rule.ID,
-			ScopeKind:  scopeKind,
-			SourceKind: sourceKind,
-			SourceName: "",
-			Status:     "pass",
-			Notes:      "aggregate",
-			ExpiresAt:  pgtype.Timestamptz{Time: time.Now().Add(time.Hour), Valid: true},
+			RuleID: expires.ID, ScopeKind: c.ScopeKind, SourceKind: c.SourceKind, SourceName: c.SourceName,
+			Status: "fail", Notes: "exact", ExpiresAt: pgtype.Timestamptz{Time: now, Valid: true},
 		}); err != nil {
-			t.Fatalf("UpsertRuleAttestation(aggregate) err = %v", err)
-		}
-		attestation, err := e.getActiveAttestation(ctx, rule.ID, scopeKind, sourceKind, sourceName, time.Now())
-		if err != nil {
-			t.Fatalf("getActiveAttestation(aggregate fallback) err = %v", err)
-		}
-		if attestation == nil || attestation.Status != "pass" || attestation.Notes != "aggregate" {
-			t.Fatalf("attestation did not fall back to aggregate source: %#v", attestation)
+			t.Fatal(err)
 		}
 
-		if _, err := q.UpsertRuleAttestation(ctx, gen.UpsertRuleAttestationParams{
-			RuleID:     rule.ID,
-			ScopeKind:  scopeKind,
-			SourceKind: sourceKind,
-			SourceName: sourceName,
-			Status:     "fail",
-			Notes:      "exact",
-			ExpiresAt:  pgtype.Timestamptz{Time: time.Now().Add(time.Hour), Valid: true},
-		}); err != nil {
-			t.Fatalf("UpsertRuleAttestation(exact) err = %v", err)
+		e := Engine{Q: q, DB: pool}
+		if err := e.Run(ctx, c); err != nil {
+			t.Fatal(err)
 		}
-		attestation, err = e.getActiveAttestation(ctx, rule.ID, scopeKind, sourceKind, sourceName, time.Now())
-		if err != nil {
-			t.Fatalf("getActiveAttestation(exact) err = %v", err)
+		assertEngineCount(t, ctx, pool, `SELECT count(*) FROM findings WHERE ruleset_id = $1`, 4, rs.Key)
+		for key, want := range map[string]string{
+			missing.Key:  "unknown",
+			disabled.Key: "not_applicable",
+			enabled.Key:  "pass",
+			expires.Key:  "fail",
+		} {
+			var got string
+			if err := pool.QueryRow(ctx, `SELECT output #>> '{rule_result,status}' FROM findings
+				WHERE ruleset_id = $1 AND rule_id = $2`, rs.Key, key).Scan(&got); err != nil {
+				t.Fatal(err)
+			}
+			if got != want {
+				t.Errorf("%s status = %q, want %q", key, got, want)
+			}
 		}
-		if attestation == nil || attestation.Status != "fail" || attestation.Notes != "exact" {
-			t.Fatalf("exact attestation did not win over aggregate fallback: %#v", attestation)
+		assertEngineCount(t, ctx, pool, `SELECT count(*) FROM findings WHERE rule_id = $1
+			AND output #>> '{evidence,attestation,notes}' = 'exact'`, 1, expires.Key)
+
+		c.EvaluatedAt = now.Add(time.Microsecond)
+		if err := e.Run(ctx, c); err != nil {
+			t.Fatal(err)
 		}
+		assertEngineCount(t, ctx, pool, `SELECT count(*) FROM findings WHERE rule_id = $1
+			AND output #>> '{rule_result,status}' = 'unknown'
+			AND output #>> '{evidence,params,limit}' = '2'
+			AND output #> '{evidence,attestation}' IS NULL`, 1, expires.Key)
+
+		if err := e.Run(ctx, aggregate); err != nil {
+			t.Fatal(err)
+		}
+		assertEngineCount(t, ctx, pool, `SELECT count(*) FROM findings WHERE scope_source_name = ''
+			AND rule_id = $1 AND output #>> '{rule_result,status}' = 'not_applicable'`, 1, enabled.Key)
+		assertEngineCount(t, ctx, pool, `SELECT count(*) FROM findings WHERE scope_source_name = ''
+			AND rule_id = $1 AND output #>> '{rule_result,status}' = 'pass'`, 1, expires.Key)
 	})
 }
 
 func TestRuleFindingResultKeepsActionableNonPassStatusesOpen(t *testing.T) {
 	ruleset := gen.Ruleset{Key: "cis.okta.idaas_stig.v2"}
-	rule := gen.Rule{Key: "mfa-required", Title: "MFA required", Severity: "high"}
+	rule := &gen.ListRuleEvaluationInputsRow{Key: "mfa-required", Title: "MFA required", Severity: "high"}
 	evalCtx := Context{ScopeKind: "connector_instance", SourceKind: "okta", SourceName: "example.okta.com"}
 	evalCtx.EvaluatedAt = time.Date(2026, time.May, 21, 12, 0, 0, 0, time.UTC)
 
@@ -331,18 +336,13 @@ func TestEngineRunPreservesTransitionsForDuplicateFindingKeys(t *testing.T) {
 	testdb.WithDatabase(t, testdb.Options{NamePrefix: "rules_engine_duplicate"}, func(ctx context.Context, pool *pgxpool.Pool, migrator *migrate.Migrate) {
 		testdb.MigrateUp(t, migrator)
 		q := gen.New(pool)
-		rs, rule := seedEngineRule(t, ctx, q)
-		seedRule(t, ctx, q, rs.ID, rule.Key+" ")
-		rules, err := q.ListActiveRulesByRulesetID(ctx, rs.ID)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if len(rules) != 2 {
-			t.Fatalf("got %d active rules, want 2", len(rules))
-		}
+		rs := seedEngineRuleset(t, ctx, q)
+		// Insert in reverse key order. Both rules normalize to the same finding.
+		second := seedRule(t, ctx, q, rs.ID, "mfa-required ")
+		first := seedRule(t, ctx, q, rs.ID, "mfa-required")
 		c := Context{ScopeKind: rs.ScopeKind, SourceKind: "okta", SourceName: "example.okta.com"}
-		attestRule(t, ctx, q, c, rules[0].ID, "fail")
-		attestRule(t, ctx, q, c, rules[1].ID, "pass")
+		attestRule(t, ctx, q, c, first.ID, "fail")
+		attestRule(t, ctx, q, c, second.ID, "pass")
 		e := Engine{Q: q, DB: pool}
 		if err := e.Run(ctx, c); err != nil {
 			t.Fatal(err)
@@ -389,6 +389,12 @@ func attestRule(t *testing.T, ctx context.Context, q *gen.Queries, c Context, ru
 
 func seedEngineRule(t *testing.T, ctx context.Context, q *gen.Queries) (gen.Ruleset, gen.Rule) {
 	t.Helper()
+	ruleset := seedEngineRuleset(t, ctx, q)
+	return ruleset, seedRule(t, ctx, q, ruleset.ID, "mfa-required")
+}
+
+func seedEngineRuleset(t *testing.T, ctx context.Context, q *gen.Queries) gen.Ruleset {
+	t.Helper()
 	ruleset, err := q.UpsertRuleset(ctx, gen.UpsertRulesetParams{
 		Key:            "cis.okta.idaas_stig.v2",
 		Name:           "CIS Okta",
@@ -405,7 +411,7 @@ func seedEngineRule(t *testing.T, ctx context.Context, q *gen.Queries) (gen.Rule
 	if err != nil {
 		t.Fatalf("UpsertRuleset() err = %v", err)
 	}
-	return ruleset, seedRule(t, ctx, q, ruleset.ID, "mfa-required")
+	return ruleset
 }
 
 func seedRule(t *testing.T, ctx context.Context, q *gen.Queries, rulesetID int64, key string) gen.Rule {
@@ -419,7 +425,7 @@ func seedRule(t *testing.T, ctx context.Context, q *gen.Queries, rulesetID int64
 		Severity:         "high",
 		MonitoringStatus: "manual",
 		IsActive:         true,
-		DefinitionJson:   []byte(`{"check":{"type":"manual"}}`),
+		DefinitionJson:   []byte(`{"monitoring":{"status":"manual"},"parameters":{"limit":1}}`),
 	})
 	if err != nil {
 		t.Fatalf("UpsertRule() err = %v", err)
