@@ -85,7 +85,7 @@ func (q *Queries) GetOktaAccount(ctx context.Context, id int64) (Account, error)
 }
 
 const listOktaAccountsPageByQueryAndState = `-- name: ListOktaAccountsPageByQueryAndState :many
-SELECT id, source_kind, source_name, external_id, email, display_name, raw_json, created_at, updated_at, last_login_at, last_login_ip, last_login_region, seen_in_run_id, seen_at, last_observed_run_id, last_observed_at, expired_at, expired_run_id, status, account_kind, entity_category
+SELECT id, email, display_name, external_id, status
 FROM accounts
 WHERE
   source_kind = 'okta'
@@ -117,7 +117,15 @@ type ListOktaAccountsPageByQueryAndStateParams struct {
 	PageOffset int32  `json:"page_offset"`
 }
 
-func (q *Queries) ListOktaAccountsPageByQueryAndState(ctx context.Context, arg ListOktaAccountsPageByQueryAndStateParams) ([]Account, error) {
+type ListOktaAccountsPageByQueryAndStateRow struct {
+	ID          int64  `json:"id"`
+	Email       string `json:"email"`
+	DisplayName string `json:"display_name"`
+	ExternalID  string `json:"external_id"`
+	Status      string `json:"status"`
+}
+
+func (q *Queries) ListOktaAccountsPageByQueryAndState(ctx context.Context, arg ListOktaAccountsPageByQueryAndStateParams) ([]ListOktaAccountsPageByQueryAndStateRow, error) {
 	rows, err := q.db.Query(ctx, listOktaAccountsPageByQueryAndState,
 		arg.SourceName,
 		arg.Query,
@@ -129,31 +137,15 @@ func (q *Queries) ListOktaAccountsPageByQueryAndState(ctx context.Context, arg L
 		return nil, err
 	}
 	defer rows.Close()
-	var items []Account
+	var items []ListOktaAccountsPageByQueryAndStateRow
 	for rows.Next() {
-		var i Account
+		var i ListOktaAccountsPageByQueryAndStateRow
 		if err := rows.Scan(
 			&i.ID,
-			&i.SourceKind,
-			&i.SourceName,
-			&i.ExternalID,
 			&i.Email,
 			&i.DisplayName,
-			&i.RawJson,
-			&i.CreatedAt,
-			&i.UpdatedAt,
-			&i.LastLoginAt,
-			&i.LastLoginIp,
-			&i.LastLoginRegion,
-			&i.SeenInRunID,
-			&i.SeenAt,
-			&i.LastObservedRunID,
-			&i.LastObservedAt,
-			&i.ExpiredAt,
-			&i.ExpiredRunID,
+			&i.ExternalID,
 			&i.Status,
-			&i.AccountKind,
-			&i.EntityCategory,
 		); err != nil {
 			return nil, err
 		}
