@@ -19,10 +19,25 @@ func TestListAppAssetsPageBySourcesAndQueryAndKindPaginatesGlobally(t *testing.T
 		vaultRunID := insertSyncRun(t, ctx, pool, "vault", "prod")
 		excludedRunID := insertSyncRun(t, ctx, pool, "entra", "tenant-1")
 
-		insertAppAsset(t, ctx, pool, githubRunID, appAssetSeed{SourceKind: "github", SourceName: "acme", AssetKind: "repository", ExternalID: "repo-alpha", DisplayName: "Alpha"})
+		alphaID := insertAppAsset(t, ctx, pool, githubRunID, appAssetSeed{SourceKind: "github", SourceName: "acme", AssetKind: "repository", ExternalID: "repo-alpha", DisplayName: "Alpha"})
 		insertAppAsset(t, ctx, pool, vaultRunID, appAssetSeed{SourceKind: "vault", SourceName: "prod", AssetKind: "secret_engine", ExternalID: "engine-alpha", DisplayName: "Alpha"})
-		insertAppAsset(t, ctx, pool, githubRunID, appAssetSeed{SourceKind: "github", SourceName: "acme", AssetKind: "repository", ExternalID: "repo-beta", DisplayName: "Beta"})
+		betaID := insertAppAsset(t, ctx, pool, githubRunID, appAssetSeed{SourceKind: "github", SourceName: "acme", AssetKind: "repository", ExternalID: "repo-beta", DisplayName: "Beta"})
 		insertAppAsset(t, ctx, pool, excludedRunID, appAssetSeed{SourceKind: "entra", SourceName: "tenant-1", AssetKind: "service_principal", ExternalID: "sp-zeta", DisplayName: "Aardvark"})
+
+		// The stored count is stale. Only promoted, unexpired owners belong on the list.
+		if _, err := pool.Exec(ctx, `UPDATE app_assets SET owner_count = 99 WHERE id = $1`, alphaID); err != nil {
+			t.Fatalf("seed stale owner count: %v", err)
+		}
+		if _, err := pool.Exec(ctx, `
+			INSERT INTO app_asset_owners (app_asset_id, owner_kind, owner_external_id, seen_in_run_id, last_observed_run_id, expired_at)
+			VALUES ($1, 'user', 'one', $3, $3, NULL),
+			       ($1, 'user', 'two', $3, $3, NULL),
+			       ($1, 'user', 'expired', $3, $3, now()),
+			       ($1, 'user', 'pending', $3, NULL, NULL),
+			       ($2, 'user', 'three', $3, $3, NULL)
+		`, alphaID, betaID, githubRunID); err != nil {
+			t.Fatalf("insert app asset owners: %v", err)
+		}
 
 		kinds, names := []string{"github", "vault"}, []string{"acme", "prod"}
 		if count, err := q.CountAppAssetsBySourcesAndQueryAndKind(ctx, CountAppAssetsBySourcesAndQueryAndKindParams{
@@ -39,12 +54,18 @@ func TestListAppAssetsPageBySourcesAndQueryAndKindPaginatesGlobally(t *testing.T
 			firstPage[1].SourceKind != "vault" || firstPage[1].ExternalID != "engine-alpha" {
 			t.Fatalf("first page = (%+v, %v), want [github/repo-alpha vault/engine-alpha]", firstPage, err)
 		}
+		if firstPage[0].OwnerCount != 2 || firstPage[1].OwnerCount != 0 {
+			t.Fatalf("first page owner counts = [%d %d], want [2 0]", firstPage[0].OwnerCount, firstPage[1].OwnerCount)
+		}
 
 		secondPage, err := q.ListAppAssetsPageBySourcesAndQueryAndKind(ctx, ListAppAssetsPageBySourcesAndQueryAndKindParams{
 			ConfiguredSourceKinds: kinds, ConfiguredSourceNames: names, PageLimit: 2, PageOffset: 2,
 		})
 		if err != nil || len(secondPage) != 1 || secondPage[0].SourceKind != "github" || secondPage[0].ExternalID != "repo-beta" {
 			t.Fatalf("second page = (%+v, %v), want [github/repo-beta]", secondPage, err)
+		}
+		if secondPage[0].OwnerCount != 1 {
+			t.Fatalf("second page owner count = %d, want 1", secondPage[0].OwnerCount)
 		}
 	})
 }

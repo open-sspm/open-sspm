@@ -68,14 +68,6 @@ ORDER BY
   lower(COALESCE(NULLIF(trim(owner_display_name), ''), NULLIF(trim(owner_email), ''), owner_external_id)) ASC,
   id ASC;
 
--- name: ListAppAssetOwnersByAssetIDs :many
-SELECT *
-FROM app_asset_owners
-WHERE app_asset_id = ANY(sqlc.arg(asset_ids)::bigint[])
-  AND expired_at IS NULL
-  AND last_observed_run_id IS NOT NULL
-ORDER BY app_asset_id ASC, id ASC;
-
 -- name: PromoteAppAssetOwnersSeenInRunBySource :execrows
 UPDATE app_asset_owners aao
 SET

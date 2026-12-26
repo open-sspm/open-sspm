@@ -80,7 +80,7 @@ func (h *Handlers) HandleAppAssets(c *echo.Context) error {
 	}
 
 	var totalCount int64
-	var assets []gen.AppAsset
+	var assets []gen.ListAppAssetsPageBySourcesAndQueryAndKindRow
 
 	sourceKinds, sourceNames := programmaticConfiguredSourcePairs(activeSources)
 	if page <= 1 {
@@ -141,10 +141,8 @@ func (h *Handlers) HandleAppAssets(c *echo.Context) error {
 		}
 	}
 
-	ownerCounts := map[int64]int{}
 	credentialCounts := map[int64]int{}
 
-	assetIDs := make([]int64, 0, len(assets))
 	type sourceCredentialRefs struct {
 		sourceKind     string
 		sourceName     string
@@ -154,7 +152,6 @@ func (h *Handlers) HandleAppAssets(c *echo.Context) error {
 	refGroups := map[string]*sourceCredentialRefs{}
 	refToAssetID := map[string]int64{}
 	for _, asset := range assets {
-		assetIDs = append(assetIDs, asset.ID)
 		refKind, refExternalID := appAssetCredentialRef(asset)
 		if refKind == "" || refExternalID == "" {
 			continue
@@ -178,11 +175,8 @@ func (h *Handlers) HandleAppAssets(c *echo.Context) error {
 		refToAssetID[credentialSourceRefKey(assetSourceKind, assetSourceName, refKind, refExternalID)] = asset.ID
 	}
 
-	if len(assetIDs) > 0 || len(refGroups) > 0 {
-		var (
-			owners     []gen.AppAssetOwner
-			groupOrder = make([]*sourceCredentialRefs, 0, len(refGroups))
-		)
+	if len(refGroups) > 0 {
+		groupOrder := make([]*sourceCredentialRefs, 0, len(refGroups))
 		for _, group := range refGroups {
 			if len(group.refKinds) == 0 {
 				continue
@@ -193,16 +187,6 @@ func (h *Handlers) HandleAppAssets(c *echo.Context) error {
 
 		g, gctx := errgroup.WithContext(ctx)
 		g.SetLimit(4)
-		if len(assetIDs) > 0 {
-			g.Go(func() error {
-				rows, err := h.Q.ListAppAssetOwnersByAssetIDs(gctx, assetIDs)
-				if err != nil {
-					return err
-				}
-				owners = rows
-				return nil
-			})
-		}
 		for idx, group := range groupOrder {
 			g.Go(func() error {
 				countRows, err := h.Q.ListCredentialArtifactCountsByAssetRef(gctx, gen.ListCredentialArtifactCountsByAssetRefParams{
@@ -220,9 +204,6 @@ func (h *Handlers) HandleAppAssets(c *echo.Context) error {
 		}
 		if err := g.Wait(); err != nil {
 			return h.RenderError(c, err)
-		}
-		for _, owner := range owners {
-			ownerCounts[owner.AppAssetID]++
 		}
 		for idx, group := range groupOrder {
 			for _, row := range groupCounts[idx] {
@@ -251,7 +232,7 @@ func (h *Handlers) HandleAppAssets(c *echo.Context) error {
 			DisplayName:      displayName,
 			ExternalID:       strings.TrimSpace(asset.ExternalID),
 			Status:           fallbackDash(strings.TrimSpace(asset.Status)),
-			OwnersCount:      ownerCounts[asset.ID],
+			OwnersCount:      int(asset.OwnerCount),
 			CredentialsCount: credentialCounts[asset.ID],
 			LastSeen:         calendarDateDisplay(asset.LastObservedAt),
 		})
@@ -1347,7 +1328,7 @@ func credentialSourceRefKey(sourceKind, sourceName, kind, externalID string) str
 	return identity.SourceKey(sourceKind, sourceName) + "|" + credentialRefKey(kind, externalID)
 }
 
-func appAssetCredentialRef(asset gen.AppAsset) (string, string) {
+func appAssetCredentialRef(asset gen.ListAppAssetsPageBySourcesAndQueryAndKindRow) (string, string) {
 	assetKind := strings.TrimSpace(asset.AssetKind)
 	externalID := strings.TrimSpace(asset.ExternalID)
 	if externalID == "" {

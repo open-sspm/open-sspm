@@ -305,32 +305,60 @@ WITH configured_sources AS (
     n.name AS source_name
   FROM unnest($1::text[]) WITH ORDINALITY AS k(kind, ord)
   JOIN unnest($2::text[]) WITH ORDINALITY AS n(name, ord) USING (ord)
+), page AS (
+  SELECT
+    aa.id,
+    aa.source_kind,
+    aa.source_name,
+    aa.asset_kind,
+    aa.external_id,
+    aa.display_name,
+    aa.status,
+    aa.last_observed_at,
+    lower(COALESCE(NULLIF(trim(aa.display_name), ''), aa.external_id)) AS sort_name
+  FROM app_assets aa
+  JOIN configured_sources cs
+    ON cs.source_kind = aa.source_kind
+   AND cs.source_name = aa.source_name
+  WHERE
+    aa.expired_at IS NULL
+    AND aa.last_observed_run_id IS NOT NULL
+    AND (
+      $3::text = ''
+      OR aa.asset_kind = $3::text
+    )
+    AND (
+      $4::text = ''
+      OR aa.display_name ILIKE ('%' || $4::text || '%')
+      OR aa.external_id ILIKE ('%' || $4::text || '%')
+      OR aa.parent_external_id ILIKE ('%' || $4::text || '%')
+    )
+  ORDER BY
+    sort_name ASC,
+    aa.source_kind ASC,
+    aa.source_name ASC,
+    aa.id ASC
+  LIMIT $5::int
+  OFFSET $6::int
 )
-SELECT aa.id, aa.source_kind, aa.source_name, aa.asset_kind, aa.external_id, aa.parent_external_id, aa.display_name, aa.status, aa.created_at_source, aa.updated_at_source, aa.raw_json, aa.seen_in_run_id, aa.seen_at, aa.last_observed_run_id, aa.last_observed_at, aa.expired_at, aa.expired_run_id, aa.created_at, aa.updated_at, aa.owner_count, aa.grant_count, aa.actor_count, aa.discovery_source_count, aa.discovery_event_count_30d, aa.evidence_last_seen_at, aa.projection_refreshed_at
-FROM app_assets aa
-JOIN configured_sources cs
-  ON cs.source_kind = aa.source_kind
- AND cs.source_name = aa.source_name
-WHERE
-  aa.expired_at IS NULL
-  AND aa.last_observed_run_id IS NOT NULL
-  AND (
-    $3::text = ''
-    OR aa.asset_kind = $3::text
-  )
-  AND (
-    $4::text = ''
-    OR aa.display_name ILIKE ('%' || $4::text || '%')
-    OR aa.external_id ILIKE ('%' || $4::text || '%')
-    OR aa.parent_external_id ILIKE ('%' || $4::text || '%')
-  )
-ORDER BY
-  lower(COALESCE(NULLIF(trim(aa.display_name), ''), aa.external_id)) ASC,
-  aa.source_kind ASC,
-  aa.source_name ASC,
-  aa.id ASC
-LIMIT $5::int
-OFFSET $6::int
+SELECT
+  p.id,
+  p.source_kind,
+  p.source_name,
+  p.asset_kind,
+  p.external_id,
+  p.display_name,
+  p.status,
+  p.last_observed_at,
+  (
+    SELECT count(*)
+    FROM app_asset_owners aao
+    WHERE aao.app_asset_id = p.id
+      AND aao.expired_at IS NULL
+      AND aao.last_observed_run_id IS NOT NULL
+  ) AS owner_count
+FROM page p
+ORDER BY p.sort_name ASC, p.source_kind ASC, p.source_name ASC, p.id ASC
 `
 
 type ListAppAssetsPageBySourcesAndQueryAndKindParams struct {
@@ -342,7 +370,19 @@ type ListAppAssetsPageBySourcesAndQueryAndKindParams struct {
 	PageOffset            int32    `json:"page_offset"`
 }
 
-func (q *Queries) ListAppAssetsPageBySourcesAndQueryAndKind(ctx context.Context, arg ListAppAssetsPageBySourcesAndQueryAndKindParams) ([]AppAsset, error) {
+type ListAppAssetsPageBySourcesAndQueryAndKindRow struct {
+	ID             int64              `json:"id"`
+	SourceKind     string             `json:"source_kind"`
+	SourceName     string             `json:"source_name"`
+	AssetKind      string             `json:"asset_kind"`
+	ExternalID     string             `json:"external_id"`
+	DisplayName    string             `json:"display_name"`
+	Status         string             `json:"status"`
+	LastObservedAt pgtype.Timestamptz `json:"last_observed_at"`
+	OwnerCount     int64              `json:"owner_count"`
+}
+
+func (q *Queries) ListAppAssetsPageBySourcesAndQueryAndKind(ctx context.Context, arg ListAppAssetsPageBySourcesAndQueryAndKindParams) ([]ListAppAssetsPageBySourcesAndQueryAndKindRow, error) {
 	rows, err := q.db.Query(ctx, listAppAssetsPageBySourcesAndQueryAndKind,
 		arg.ConfiguredSourceKinds,
 		arg.ConfiguredSourceNames,
@@ -355,36 +395,19 @@ func (q *Queries) ListAppAssetsPageBySourcesAndQueryAndKind(ctx context.Context,
 		return nil, err
 	}
 	defer rows.Close()
-	var items []AppAsset
+	var items []ListAppAssetsPageBySourcesAndQueryAndKindRow
 	for rows.Next() {
-		var i AppAsset
+		var i ListAppAssetsPageBySourcesAndQueryAndKindRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.SourceKind,
 			&i.SourceName,
 			&i.AssetKind,
 			&i.ExternalID,
-			&i.ParentExternalID,
 			&i.DisplayName,
 			&i.Status,
-			&i.CreatedAtSource,
-			&i.UpdatedAtSource,
-			&i.RawJson,
-			&i.SeenInRunID,
-			&i.SeenAt,
-			&i.LastObservedRunID,
 			&i.LastObservedAt,
-			&i.ExpiredAt,
-			&i.ExpiredRunID,
-			&i.CreatedAt,
-			&i.UpdatedAt,
 			&i.OwnerCount,
-			&i.GrantCount,
-			&i.ActorCount,
-			&i.DiscoverySourceCount,
-			&i.DiscoveryEventCount30d,
-			&i.EvidenceLastSeenAt,
-			&i.ProjectionRefreshedAt,
 		); err != nil {
 			return nil, err
 		}
