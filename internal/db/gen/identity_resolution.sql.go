@@ -509,18 +509,13 @@ func (q *Queries) ListIdentityLinkEvidenceForCandidateIDs(ctx context.Context, c
 const listIdentityMatchCandidateDetailsByFilters = `-- name: ListIdentityMatchCandidateDetailsByFilters :many
 SELECT
   imc.id,
-  imc.account_id,
   imc.candidate_identity_id,
   imc.provisional_identity_id,
   imc.status,
   imc.confidence_band,
   imc.score,
   imc.match_reason,
-  imc.ambiguity_key,
-  imc.resolver_version,
-  imc.resolver_fingerprint,
   imc.created_at,
-  imc.updated_at,
   a.source_kind AS account_source_kind,
   a.source_name AS account_source_name,
   a.external_id AS account_external_id,
@@ -535,17 +530,11 @@ SELECT
   current_identity.primary_email AS current_identity_primary_email,
   candidate.display_name AS candidate_display_name,
   candidate.primary_email AS candidate_primary_email,
-  candidate.kind AS candidate_kind,
   candidate.resolution_state AS candidate_resolution_state,
   candidate.identity_kind AS candidate_identity_kind,
   provisional.display_name AS provisional_display_name,
   provisional.primary_email AS provisional_primary_email,
   provisional.resolution_state AS provisional_resolution_state,
-  (
-    SELECT count(*)::bigint
-    FROM identity_link_evidence evidence
-    WHERE evidence.candidate_id = imc.id
-  ) AS evidence_count,
   (
     SELECT count(*)::bigint
     FROM account_identity_relationships rel
@@ -582,18 +571,13 @@ type ListIdentityMatchCandidateDetailsByFiltersParams struct {
 
 type ListIdentityMatchCandidateDetailsByFiltersRow struct {
 	ID                          int64              `json:"id"`
-	AccountID                   int64              `json:"account_id"`
 	CandidateIdentityID         int64              `json:"candidate_identity_id"`
 	ProvisionalIdentityID       pgtype.Int8        `json:"provisional_identity_id"`
 	Status                      string             `json:"status"`
 	ConfidenceBand              string             `json:"confidence_band"`
 	Score                       int32              `json:"score"`
 	MatchReason                 string             `json:"match_reason"`
-	AmbiguityKey                pgtype.Text        `json:"ambiguity_key"`
-	ResolverVersion             string             `json:"resolver_version"`
-	ResolverFingerprint         string             `json:"resolver_fingerprint"`
 	CreatedAt                   pgtype.Timestamptz `json:"created_at"`
-	UpdatedAt                   pgtype.Timestamptz `json:"updated_at"`
 	AccountSourceKind           string             `json:"account_source_kind"`
 	AccountSourceName           string             `json:"account_source_name"`
 	AccountExternalID           string             `json:"account_external_id"`
@@ -608,13 +592,11 @@ type ListIdentityMatchCandidateDetailsByFiltersRow struct {
 	CurrentIdentityPrimaryEmail pgtype.Text        `json:"current_identity_primary_email"`
 	CandidateDisplayName        string             `json:"candidate_display_name"`
 	CandidatePrimaryEmail       string             `json:"candidate_primary_email"`
-	CandidateKind               string             `json:"candidate_kind"`
 	CandidateResolutionState    string             `json:"candidate_resolution_state"`
 	CandidateIdentityKind       string             `json:"candidate_identity_kind"`
 	ProvisionalDisplayName      pgtype.Text        `json:"provisional_display_name"`
 	ProvisionalPrimaryEmail     pgtype.Text        `json:"provisional_primary_email"`
 	ProvisionalResolutionState  pgtype.Text        `json:"provisional_resolution_state"`
-	EvidenceCount               int64              `json:"evidence_count"`
 	RelationshipCount           int64              `json:"relationship_count"`
 }
 
@@ -635,18 +617,13 @@ func (q *Queries) ListIdentityMatchCandidateDetailsByFilters(ctx context.Context
 		var i ListIdentityMatchCandidateDetailsByFiltersRow
 		if err := rows.Scan(
 			&i.ID,
-			&i.AccountID,
 			&i.CandidateIdentityID,
 			&i.ProvisionalIdentityID,
 			&i.Status,
 			&i.ConfidenceBand,
 			&i.Score,
 			&i.MatchReason,
-			&i.AmbiguityKey,
-			&i.ResolverVersion,
-			&i.ResolverFingerprint,
 			&i.CreatedAt,
-			&i.UpdatedAt,
 			&i.AccountSourceKind,
 			&i.AccountSourceName,
 			&i.AccountExternalID,
@@ -661,13 +638,11 @@ func (q *Queries) ListIdentityMatchCandidateDetailsByFilters(ctx context.Context
 			&i.CurrentIdentityPrimaryEmail,
 			&i.CandidateDisplayName,
 			&i.CandidatePrimaryEmail,
-			&i.CandidateKind,
 			&i.CandidateResolutionState,
 			&i.CandidateIdentityKind,
 			&i.ProvisionalDisplayName,
 			&i.ProvisionalPrimaryEmail,
 			&i.ProvisionalResolutionState,
-			&i.EvidenceCount,
 			&i.RelationshipCount,
 		); err != nil {
 			return nil, err
