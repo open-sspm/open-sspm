@@ -1441,6 +1441,11 @@ func (h *Handlers) listCredentialArtifactsForAsset(ctx context.Context, asset ge
 	for i, row := range rows {
 		out[i] = gen.ListCredentialArtifactsForAssetRefRow(row)
 	}
+	sortAssetCredentials(out)
+	return out, nil
+}
+
+func sortAssetCredentials(out []gen.ListCredentialArtifactsForAssetRefRow) {
 	sort.SliceStable(out, func(i, j int) bool {
 		left := strings.ToLower(strings.TrimSpace(out[i].DisplayName))
 		right := strings.ToLower(strings.TrimSpace(out[j].DisplayName))
@@ -1449,7 +1454,6 @@ func (h *Handlers) listCredentialArtifactsForAsset(ctx context.Context, asset ge
 		}
 		return left < right
 	})
-	return out, nil
 }
 
 func credentialAssetLookupKeyValues(assetRefKind, assetRefExternalID string) (string, string, bool) {
