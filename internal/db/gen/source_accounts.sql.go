@@ -278,7 +278,9 @@ func (q *Queries) GetSourceAccountMetricsBySource(ctx context.Context, arg GetSo
 
 const listGitHubUsersPageBySourceAndQuery = `-- name: ListGitHubUsersPageBySourceAndQuery :many
 SELECT
-  au.id, au.source_kind, au.source_name, au.external_id, au.email, au.display_name, au.raw_json, au.created_at, au.updated_at, au.last_login_at, au.last_login_ip, au.last_login_region, au.seen_in_run_id, au.seen_at, au.last_observed_run_id, au.last_observed_at, au.expired_at, au.expired_run_id, au.status, au.account_kind, au.entity_category,
+  au.id,
+  au.external_id,
+  au.display_name,
   COALESCE(ia.identity_id, 0) AS identity_id
 FROM accounts au
 LEFT JOIN identity_accounts ia ON ia.account_id = au.id
@@ -314,28 +316,10 @@ type ListGitHubUsersPageBySourceAndQueryParams struct {
 }
 
 type ListGitHubUsersPageBySourceAndQueryRow struct {
-	ID                int64              `json:"id"`
-	SourceKind        string             `json:"source_kind"`
-	SourceName        string             `json:"source_name"`
-	ExternalID        string             `json:"external_id"`
-	Email             string             `json:"email"`
-	DisplayName       string             `json:"display_name"`
-	RawJson           []byte             `json:"raw_json"`
-	CreatedAt         pgtype.Timestamptz `json:"created_at"`
-	UpdatedAt         pgtype.Timestamptz `json:"updated_at"`
-	LastLoginAt       pgtype.Timestamptz `json:"last_login_at"`
-	LastLoginIp       string             `json:"last_login_ip"`
-	LastLoginRegion   string             `json:"last_login_region"`
-	SeenInRunID       pgtype.Int8        `json:"seen_in_run_id"`
-	SeenAt            pgtype.Timestamptz `json:"seen_at"`
-	LastObservedRunID pgtype.Int8        `json:"last_observed_run_id"`
-	LastObservedAt    pgtype.Timestamptz `json:"last_observed_at"`
-	ExpiredAt         pgtype.Timestamptz `json:"expired_at"`
-	ExpiredRunID      pgtype.Int8        `json:"expired_run_id"`
-	Status            string             `json:"status"`
-	AccountKind       string             `json:"account_kind"`
-	EntityCategory    string             `json:"entity_category"`
-	IdentityID        int64              `json:"identity_id"`
+	ID          int64  `json:"id"`
+	ExternalID  string `json:"external_id"`
+	DisplayName string `json:"display_name"`
+	IdentityID  int64  `json:"identity_id"`
 }
 
 func (q *Queries) ListGitHubUsersPageBySourceAndQuery(ctx context.Context, arg ListGitHubUsersPageBySourceAndQueryParams) ([]ListGitHubUsersPageBySourceAndQueryRow, error) {
@@ -355,26 +339,8 @@ func (q *Queries) ListGitHubUsersPageBySourceAndQuery(ctx context.Context, arg L
 		var i ListGitHubUsersPageBySourceAndQueryRow
 		if err := rows.Scan(
 			&i.ID,
-			&i.SourceKind,
-			&i.SourceName,
 			&i.ExternalID,
-			&i.Email,
 			&i.DisplayName,
-			&i.RawJson,
-			&i.CreatedAt,
-			&i.UpdatedAt,
-			&i.LastLoginAt,
-			&i.LastLoginIp,
-			&i.LastLoginRegion,
-			&i.SeenInRunID,
-			&i.SeenAt,
-			&i.LastObservedRunID,
-			&i.LastObservedAt,
-			&i.ExpiredAt,
-			&i.ExpiredRunID,
-			&i.Status,
-			&i.AccountKind,
-			&i.EntityCategory,
 			&i.IdentityID,
 		); err != nil {
 			return nil, err
