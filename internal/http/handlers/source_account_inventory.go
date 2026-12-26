@@ -84,9 +84,12 @@ func (h *Handlers) buildSourceAccountInventoryPage(c *echo.Context, opts sourceA
 	}
 
 	pagination = newPaginatedListState(totalCount, query.Page, sourceAccountInventoryPerPage)
-	accounts, err := opts.List(ctx, sourceName, query.Q, pagination.Offset(), sourceAccountInventoryPerPage)
-	if err != nil {
-		return sourceAccountInventoryResult{}, err
+	accounts := []sourceAccountInventoryAccount{}
+	if totalCount != 0 {
+		accounts, err = opts.List(ctx, sourceName, query.Q, pagination.Offset(), sourceAccountInventoryPerPage)
+		if err != nil {
+			return sourceAccountInventoryResult{}, err
+		}
 	}
 
 	emptyState := opts.SyncedEmptyState
