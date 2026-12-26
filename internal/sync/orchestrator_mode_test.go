@@ -329,8 +329,6 @@ func TestOrchestrator_OktaMetricSources(t *testing.T) {
 		}
 
 		builtin := okta.NewDefinition(1).MetricsProvider()
-		custom := &capturingMetricsProvider{}
-		peer := &capturingMetricsProvider{}
 		for _, tc := range []struct {
 			name                     string
 			provider                 registry.MetricsProvider
@@ -339,8 +337,8 @@ func TestOrchestrator_OktaMetricSources(t *testing.T) {
 			wantLists, wantSummaries int
 		}{
 			{"built-in", builtin, false, nil, 0, 1},
-			{"custom", custom, false, nil, 1, 0},
-			{"mixed", builtin, true, peer, 1, 1},
+			{"custom", &capturingMetricsProvider{}, false, nil, 1, 0},
+			{"mixed", builtin, true, &capturingMetricsProvider{}, 1, 1},
 			{"mixed without peer metrics", builtin, true, nil, 1, 1},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
@@ -370,12 +368,14 @@ func TestOrchestrator_OktaMetricSources(t *testing.T) {
 				if db.lists != tc.wantLists || db.summaries != tc.wantSummaries {
 					t.Errorf("metric reads = (%d, %d), want (%d, %d)", db.lists, db.summaries, tc.wantLists, tc.wantSummaries)
 				}
+				for _, provider := range []registry.MetricsProvider{tc.provider, tc.github} {
+					if p, ok := provider.(*capturingMetricsProvider); ok {
+						if !slices.Equal(p.gotKinds, []string{"okta", "github"}) || !slices.Equal(p.gotNames, []string{"metrics.okta.com", "acme"}) {
+							t.Errorf("unexpected configured sources: (%v, %v)", p.gotKinds, p.gotNames)
+						}
+					}
+				}
 			})
-		}
-		for _, p := range []*capturingMetricsProvider{custom, peer} {
-			if !slices.Equal(p.gotKinds, []string{"okta", "github"}) || !slices.Equal(p.gotNames, []string{"metrics.okta.com", "acme"}) {
-				t.Errorf("unexpected configured sources: (%v, %v)", p.gotKinds, p.gotNames)
-			}
 		}
 	})
 }
