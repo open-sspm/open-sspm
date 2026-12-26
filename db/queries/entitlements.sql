@@ -197,57 +197,15 @@ ORDER BY
 LIMIT sqlc.arg(page_limit)::int
 OFFSET sqlc.arg(page_offset)::int;
 
--- name: CountOktaAppAssignedAccountsFromEntitlementsByQuery :one
-SELECT count(DISTINCT au.id)
-FROM entitlements e
-JOIN accounts au ON au.id = e.app_user_id
-WHERE au.source_kind = 'okta'
-  AND au.source_name = sqlc.arg(source_name)::text
-  AND (
-    au.entity_category = 'user'
-    OR (
-      au.entity_category = 'unknown'
-      AND lower(trim(au.external_id)) NOT LIKE 'group:%'
-    )
-  )
-  AND e.kind = 'application_assignment'
-  AND e.resource = sqlc.arg(app_external_id)::text
-  AND au.expired_at IS NULL
-  AND au.last_observed_run_id IS NOT NULL
-  AND e.expired_at IS NULL
-  AND e.last_observed_run_id IS NOT NULL
-  AND (
-    sqlc.arg(state)::text = ''
-    OR (sqlc.arg(state)::text = 'active' AND au.status = 'ACTIVE')
-    OR (sqlc.arg(state)::text = 'inactive' AND au.status <> 'ACTIVE')
-  )
-  AND (
-    sqlc.arg(query)::text = ''
-    OR au.email ILIKE ('%' || sqlc.arg(query)::text || '%')
-    OR au.display_name ILIKE ('%' || sqlc.arg(query)::text || '%')
-    OR au.external_id ILIKE ('%' || sqlc.arg(query)::text || '%')
-  );
-
 -- name: ListOktaAppAssignedAccountsFromEntitlementsPageByQuery :many
-WITH ranked AS (
-  SELECT
+WITH winners AS (
+  SELECT DISTINCT ON (au.id)
     au.id AS okta_account_id,
     au.external_id AS okta_account_external_id,
     au.email AS okta_account_email,
     au.display_name AS okta_account_display_name,
     au.status AS okta_account_status,
-    e.permission AS scope,
-    COALESCE((e.raw_json #> '{attributes,profile}')::text, (e.raw_json -> 'profile')::text, '{}'::text) AS profile_json,
-    row_number() OVER (
-      PARTITION BY au.id
-      ORDER BY
-        CASE UPPER(TRIM(e.permission))
-          WHEN 'USER' THEN 0
-          WHEN 'GROUP' THEN 1
-          ELSE 2
-        END,
-        e.id
-    ) AS assignment_rank
+    e.id AS entitlement_id
   FROM entitlements e
   JOIN accounts au ON au.id = e.app_user_id
   WHERE au.source_kind = 'okta'
@@ -276,20 +234,37 @@ WITH ranked AS (
       OR au.display_name ILIKE ('%' || sqlc.arg(query)::text || '%')
       OR au.external_id ILIKE ('%' || sqlc.arg(query)::text || '%')
     )
+  ORDER BY au.id,
+    CASE UPPER(TRIM(e.permission))
+      WHEN 'USER' THEN 0
+      WHEN 'GROUP' THEN 1
+      ELSE 2
+    END,
+    e.id
+), totals AS (
+  SELECT count(*) AS total_count FROM winners
 )
 SELECT
-  okta_account_id,
-  okta_account_external_id,
-  okta_account_email,
-  okta_account_display_name,
-  okta_account_status,
-  scope,
-  profile_json
-FROM ranked
-WHERE assignment_rank = 1
-ORDER BY (okta_account_display_name = ''), okta_account_display_name, okta_account_email, okta_account_external_id
-LIMIT sqlc.arg(page_limit)::int
-OFFSET sqlc.arg(page_offset)::int;
+  page.okta_account_id,
+  page.okta_account_external_id,
+  page.okta_account_email,
+  page.okta_account_display_name,
+  page.okta_account_status,
+  e.permission AS scope,
+  COALESCE((e.raw_json #> '{attributes,profile}')::text, (e.raw_json -> 'profile')::text, '{}'::text) AS profile_json,
+  totals.total_count
+FROM totals
+CROSS JOIN LATERAL (
+  SELECT * FROM winners
+  ORDER BY (okta_account_display_name = ''), okta_account_display_name, okta_account_email, okta_account_external_id
+  LIMIT sqlc.arg(page_limit)::int
+  OFFSET LEAST(
+    GREATEST(sqlc.arg(requested_page)::bigint, 1) - 1,
+    (totals.total_count - 1) / sqlc.arg(page_limit)::int
+  ) * sqlc.arg(page_limit)::int
+) page
+JOIN entitlements e ON e.id = page.entitlement_id
+ORDER BY (page.okta_account_display_name = ''), page.okta_account_display_name, page.okta_account_email, page.okta_account_external_id;
 
 -- name: ListOktaAppGrantingGroupsFromEntitlementsForAccounts :many
 SELECT DISTINCT

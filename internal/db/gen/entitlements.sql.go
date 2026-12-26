@@ -70,57 +70,6 @@ func (q *Queries) CountEntitlementAccessBySourceAndResourceRefQuery(ctx context.
 	return column_1, err
 }
 
-const countOktaAppAssignedAccountsFromEntitlementsByQuery = `-- name: CountOktaAppAssignedAccountsFromEntitlementsByQuery :one
-SELECT count(DISTINCT au.id)
-FROM entitlements e
-JOIN accounts au ON au.id = e.app_user_id
-WHERE au.source_kind = 'okta'
-  AND au.source_name = $1::text
-  AND (
-    au.entity_category = 'user'
-    OR (
-      au.entity_category = 'unknown'
-      AND lower(trim(au.external_id)) NOT LIKE 'group:%'
-    )
-  )
-  AND e.kind = 'application_assignment'
-  AND e.resource = $2::text
-  AND au.expired_at IS NULL
-  AND au.last_observed_run_id IS NOT NULL
-  AND e.expired_at IS NULL
-  AND e.last_observed_run_id IS NOT NULL
-  AND (
-    $3::text = ''
-    OR ($3::text = 'active' AND au.status = 'ACTIVE')
-    OR ($3::text = 'inactive' AND au.status <> 'ACTIVE')
-  )
-  AND (
-    $4::text = ''
-    OR au.email ILIKE ('%' || $4::text || '%')
-    OR au.display_name ILIKE ('%' || $4::text || '%')
-    OR au.external_id ILIKE ('%' || $4::text || '%')
-  )
-`
-
-type CountOktaAppAssignedAccountsFromEntitlementsByQueryParams struct {
-	SourceName    string `json:"source_name"`
-	AppExternalID string `json:"app_external_id"`
-	State         string `json:"state"`
-	Query         string `json:"query"`
-}
-
-func (q *Queries) CountOktaAppAssignedAccountsFromEntitlementsByQuery(ctx context.Context, arg CountOktaAppAssignedAccountsFromEntitlementsByQueryParams) (int64, error) {
-	row := q.db.QueryRow(ctx, countOktaAppAssignedAccountsFromEntitlementsByQuery,
-		arg.SourceName,
-		arg.AppExternalID,
-		arg.State,
-		arg.Query,
-	)
-	var count int64
-	err := row.Scan(&count)
-	return count, err
-}
-
 const getEntitlementAccessResourceSummary = `-- name: GetEntitlementAccessResourceSummary :one
 SELECT
   count(*)::bigint AS entitlement_count,
@@ -388,25 +337,14 @@ func (q *Queries) ListEntitlementsForAccountIDs(ctx context.Context, accountIds 
 }
 
 const listOktaAppAssignedAccountsFromEntitlementsPageByQuery = `-- name: ListOktaAppAssignedAccountsFromEntitlementsPageByQuery :many
-WITH ranked AS (
-  SELECT
+WITH winners AS (
+  SELECT DISTINCT ON (au.id)
     au.id AS okta_account_id,
     au.external_id AS okta_account_external_id,
     au.email AS okta_account_email,
     au.display_name AS okta_account_display_name,
     au.status AS okta_account_status,
-    e.permission AS scope,
-    COALESCE((e.raw_json #> '{attributes,profile}')::text, (e.raw_json -> 'profile')::text, '{}'::text) AS profile_json,
-    row_number() OVER (
-      PARTITION BY au.id
-      ORDER BY
-        CASE UPPER(TRIM(e.permission))
-          WHEN 'USER' THEN 0
-          WHEN 'GROUP' THEN 1
-          ELSE 2
-        END,
-        e.id
-    ) AS assignment_rank
+    e.id AS entitlement_id
   FROM entitlements e
   JOIN accounts au ON au.id = e.app_user_id
   WHERE au.source_kind = 'okta'
@@ -435,20 +373,37 @@ WITH ranked AS (
       OR au.display_name ILIKE ('%' || $4::text || '%')
       OR au.external_id ILIKE ('%' || $4::text || '%')
     )
+  ORDER BY au.id,
+    CASE UPPER(TRIM(e.permission))
+      WHEN 'USER' THEN 0
+      WHEN 'GROUP' THEN 1
+      ELSE 2
+    END,
+    e.id
+), totals AS (
+  SELECT count(*) AS total_count FROM winners
 )
 SELECT
-  okta_account_id,
-  okta_account_external_id,
-  okta_account_email,
-  okta_account_display_name,
-  okta_account_status,
-  scope,
-  profile_json
-FROM ranked
-WHERE assignment_rank = 1
-ORDER BY (okta_account_display_name = ''), okta_account_display_name, okta_account_email, okta_account_external_id
-LIMIT $5::int
-OFFSET $6::int
+  page.okta_account_id,
+  page.okta_account_external_id,
+  page.okta_account_email,
+  page.okta_account_display_name,
+  page.okta_account_status,
+  e.permission AS scope,
+  COALESCE((e.raw_json #> '{attributes,profile}')::text, (e.raw_json -> 'profile')::text, '{}'::text) AS profile_json,
+  totals.total_count
+FROM totals
+CROSS JOIN LATERAL (
+  SELECT okta_account_id, okta_account_external_id, okta_account_email, okta_account_display_name, okta_account_status, entitlement_id FROM winners
+  ORDER BY (okta_account_display_name = ''), okta_account_display_name, okta_account_email, okta_account_external_id
+  LIMIT $5::int
+  OFFSET LEAST(
+    GREATEST($6::bigint, 1) - 1,
+    (totals.total_count - 1) / $5::int
+  ) * $5::int
+) page
+JOIN entitlements e ON e.id = page.entitlement_id
+ORDER BY (page.okta_account_display_name = ''), page.okta_account_display_name, page.okta_account_email, page.okta_account_external_id
 `
 
 type ListOktaAppAssignedAccountsFromEntitlementsPageByQueryParams struct {
@@ -457,7 +412,7 @@ type ListOktaAppAssignedAccountsFromEntitlementsPageByQueryParams struct {
 	State         string `json:"state"`
 	Query         string `json:"query"`
 	PageLimit     int32  `json:"page_limit"`
-	PageOffset    int32  `json:"page_offset"`
+	RequestedPage int64  `json:"requested_page"`
 }
 
 type ListOktaAppAssignedAccountsFromEntitlementsPageByQueryRow struct {
@@ -468,6 +423,7 @@ type ListOktaAppAssignedAccountsFromEntitlementsPageByQueryRow struct {
 	OktaAccountStatus      string `json:"okta_account_status"`
 	Scope                  string `json:"scope"`
 	ProfileJson            any    `json:"profile_json"`
+	TotalCount             int64  `json:"total_count"`
 }
 
 func (q *Queries) ListOktaAppAssignedAccountsFromEntitlementsPageByQuery(ctx context.Context, arg ListOktaAppAssignedAccountsFromEntitlementsPageByQueryParams) ([]ListOktaAppAssignedAccountsFromEntitlementsPageByQueryRow, error) {
@@ -477,7 +433,7 @@ func (q *Queries) ListOktaAppAssignedAccountsFromEntitlementsPageByQuery(ctx con
 		arg.State,
 		arg.Query,
 		arg.PageLimit,
-		arg.PageOffset,
+		arg.RequestedPage,
 	)
 	if err != nil {
 		return nil, err
@@ -494,6 +450,7 @@ func (q *Queries) ListOktaAppAssignedAccountsFromEntitlementsPageByQuery(ctx con
 			&i.OktaAccountStatus,
 			&i.Scope,
 			&i.ProfileJson,
+			&i.TotalCount,
 		); err != nil {
 			return nil, err
 		}
