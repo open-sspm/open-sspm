@@ -260,7 +260,7 @@ CROSS JOIN LATERAL (
   LIMIT sqlc.arg(page_limit)::int
   OFFSET LEAST(
     GREATEST(sqlc.arg(requested_page)::bigint, 1) - 1,
-    (totals.total_count - 1) / sqlc.arg(page_limit)::int
+    GREATEST(totals.total_count - 1, 0) / GREATEST(sqlc.arg(page_limit)::int, 1)
   ) * sqlc.arg(page_limit)::int
 ) page
 JOIN entitlements e ON e.id = page.entitlement_id

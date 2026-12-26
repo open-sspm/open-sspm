@@ -178,6 +178,14 @@ func TestHandleOktaAppAssignmentsClampsFilteredPages(t *testing.T) {
 		upsertCommandSearchConnectorConfig(t, ctx, pool, configstore.KindOkta, true, configstore.OktaConfig{Domain: source})
 		runID := insertCommandSearchSyncRun(t, ctx, pool, configstore.KindOkta, source)
 		insertCommandSearchOktaApp(t, ctx, q, runID, "payroll", "Payroll", "payroll", "active")
+		for _, limit := range []int32{0, 1} {
+			rows, err := q.ListOktaAppAssignedAccountsFromEntitlementsPageByQuery(ctx, gen.ListOktaAppAssignedAccountsFromEntitlementsPageByQueryParams{
+				SourceName: source, AppExternalID: "payroll", RequestedPage: 1, PageLimit: limit,
+			})
+			if err != nil || len(rows) != 0 {
+				t.Errorf("empty app with limit %d returned %d rows, err = %v", limit, len(rows), err)
+			}
+		}
 		assign := func(name, status, category string) int64 {
 			t.Helper()
 			id := insertCommandSearchAccount(t, ctx, pool, runID, commandSearchAccountSeed{

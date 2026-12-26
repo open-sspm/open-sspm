@@ -399,7 +399,7 @@ CROSS JOIN LATERAL (
   LIMIT $5::int
   OFFSET LEAST(
     GREATEST($6::bigint, 1) - 1,
-    (totals.total_count - 1) / $5::int
+    GREATEST(totals.total_count - 1, 0) / GREATEST($5::int, 1)
   ) * $5::int
 ) page
 JOIN entitlements e ON e.id = page.entitlement_id
