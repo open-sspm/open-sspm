@@ -269,7 +269,12 @@ func (o *Orchestrator) RunOnce(ctx context.Context) error {
 					metrics.SyncMetricsCollectionFailuresTotal.WithLabelValues(runKind, name, "provider_missing").Inc()
 					return nil
 				}
-				configuredKinds, configuredNames := resolveConfiguredMetricSources()
+				// Keep the first successful provider's snapshot timing in mixed runs.
+				var configuredKinds, configuredNames []string
+				scope, ok := provider.(interface{ NeedsConfiguredSources() bool })
+				if len(integrations) != 1 || !ok || scope.NeedsConfiguredSources() {
+					configuredKinds, configuredNames = resolveConfiguredMetricSources()
+				}
 				m, err := provider.FetchMetrics(ctx, o.q, name, configuredKinds, configuredNames)
 				if err != nil {
 					metrics.SyncMetricsCollectionFailuresTotal.WithLabelValues(runKind, name, "fetch_error").Inc()
