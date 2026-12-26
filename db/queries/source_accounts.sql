@@ -279,55 +279,6 @@ ORDER BY au.id DESC
 LIMIT sqlc.arg(page_limit)::int
 OFFSET sqlc.arg(page_offset)::int;
 
--- name: CountSourceAccountsNeedingAnchorBySourceAndQuery :one
-WITH configured_sources AS (
-  SELECT k.kind AS source_kind, n.name AS source_name
-  FROM unnest(sqlc.arg(configured_source_kinds)::text[]) WITH ORDINALITY AS k(kind, ord)
-  JOIN unnest(sqlc.arg(configured_source_names)::text[]) WITH ORDINALITY AS n(name, ord) USING (ord)
-),
-authoritative_identities AS (
-  SELECT DISTINCT ia.identity_id
-  FROM identity_accounts ia
-  JOIN accounts anchor ON anchor.id = ia.account_id
-  JOIN configured_sources cs
-    ON cs.source_kind = anchor.source_kind
-   AND cs.source_name = anchor.source_name
-  JOIN identity_source_settings iss
-    ON iss.source_kind = anchor.source_kind
-   AND iss.source_name = anchor.source_name
-   AND iss.is_authoritative
-  WHERE anchor.expired_at IS NULL
-    AND anchor.last_observed_run_id IS NOT NULL
-)
-SELECT count(*)
-FROM accounts au
-LEFT JOIN identity_accounts ia ON ia.account_id = au.id
-LEFT JOIN authoritative_identities ai ON ai.identity_id = ia.identity_id
-WHERE
-  au.source_kind = sqlc.arg(source_kind)
-  AND au.source_name = sqlc.arg(source_name)
-  AND au.expired_at IS NULL
-  AND au.last_observed_run_id IS NOT NULL
-  AND (
-    sqlc.arg(entity_category)::text = ''
-    OR au.entity_category = sqlc.arg(entity_category)::text
-    -- Pre-classifier rows default to entity_category='unknown' (see migration
-    -- 000029). Only GitHub has a follow-up backfill (000030). For all other
-    -- connectors, callers asking for 'user' should still see rows that were
-    -- ingested before the per-connector classifier ran.
-    OR (sqlc.arg(entity_category)::text = 'user' AND au.entity_category = 'unknown')
-  )
-  AND (
-    ia.identity_id IS NULL
-    OR ai.identity_id IS NULL
-  )
-  AND (
-    sqlc.arg(query)::text = ''
-    OR au.external_id ILIKE ('%' || sqlc.arg(query)::text || '%')
-    OR au.email ILIKE ('%' || sqlc.arg(query)::text || '%')
-    OR au.display_name ILIKE ('%' || sqlc.arg(query)::text || '%')
-  );
-
 -- name: ListSourceAccountsNeedingAnchorPageBySourceAndQuery :many
 WITH configured_sources AS (
   SELECT k.kind AS source_kind, n.name AS source_name
@@ -347,38 +298,49 @@ authoritative_identities AS (
    AND iss.is_authoritative
   WHERE anchor.expired_at IS NULL
     AND anchor.last_observed_run_id IS NOT NULL
+),
+filtered AS (
+  SELECT au.id, au.display_name, au.email, au.external_id
+  FROM accounts au
+  LEFT JOIN identity_accounts ia ON ia.account_id = au.id
+  LEFT JOIN authoritative_identities ai ON ai.identity_id = ia.identity_id
+  WHERE
+    au.source_kind = sqlc.arg(source_kind)
+    AND au.source_name = sqlc.arg(source_name)
+    AND au.expired_at IS NULL
+    AND au.last_observed_run_id IS NOT NULL
+    AND (
+      sqlc.arg(entity_category)::text = ''
+      OR au.entity_category = sqlc.arg(entity_category)::text
+      -- Pre-classifier rows default to entity_category='unknown' (see migration
+      -- 000029). Only GitHub has a follow-up backfill (000030). For all other
+      -- connectors, callers asking for 'user' should still see rows that were
+      -- ingested before the per-connector classifier ran.
+      OR (sqlc.arg(entity_category)::text = 'user' AND au.entity_category = 'unknown')
+    )
+    AND ai.identity_id IS NULL
+    AND (
+      sqlc.arg(query)::text = ''
+      OR au.external_id ILIKE ('%' || sqlc.arg(query)::text || '%')
+      OR au.email ILIKE ('%' || sqlc.arg(query)::text || '%')
+      OR au.display_name ILIKE ('%' || sqlc.arg(query)::text || '%')
+    )
+),
+totals AS (
+  SELECT count(*) AS total_count FROM filtered
 )
-SELECT au.*
-FROM accounts au
-LEFT JOIN identity_accounts ia ON ia.account_id = au.id
-LEFT JOIN authoritative_identities ai ON ai.identity_id = ia.identity_id
-WHERE
-  au.source_kind = sqlc.arg(source_kind)
-  AND au.source_name = sqlc.arg(source_name)
-  AND au.expired_at IS NULL
-  AND au.last_observed_run_id IS NOT NULL
-  AND (
-    sqlc.arg(entity_category)::text = ''
-    OR au.entity_category = sqlc.arg(entity_category)::text
-    -- Pre-classifier rows default to entity_category='unknown' (see migration
-    -- 000029). Only GitHub has a follow-up backfill (000030). For all other
-    -- connectors, callers asking for 'user' should still see rows that were
-    -- ingested before the per-connector classifier ran.
-    OR (sqlc.arg(entity_category)::text = 'user' AND au.entity_category = 'unknown')
-  )
-  AND (
-    ia.identity_id IS NULL
-    OR ai.identity_id IS NULL
-  )
-  AND (
-    sqlc.arg(query)::text = ''
-    OR au.external_id ILIKE ('%' || sqlc.arg(query)::text || '%')
-    OR au.email ILIKE ('%' || sqlc.arg(query)::text || '%')
-    OR au.display_name ILIKE ('%' || sqlc.arg(query)::text || '%')
-  )
-ORDER BY au.display_name, au.email, au.external_id
+SELECT id, display_name, email, external_id, (SELECT total_count FROM totals) AS total_count
+FROM filtered
+ORDER BY display_name, email, external_id, id
 LIMIT sqlc.arg(page_limit)::int
-OFFSET sqlc.arg(page_offset)::int;
+-- Clamp the zero-based page before multiplying so even MaxInt lands on the last page.
+OFFSET (
+  SELECT LEAST(
+    GREATEST(sqlc.arg(requested_page)::bigint, 1) - 1,
+    GREATEST(total_count - 1, 0) / sqlc.arg(page_limit)::int
+  ) * sqlc.arg(page_limit)::int
+  FROM totals
+);
 
 -- name: GetSourceAccountMetricsBySource :one
 WITH configured_sources AS (

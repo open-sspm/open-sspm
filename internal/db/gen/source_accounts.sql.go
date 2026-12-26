@@ -138,79 +138,6 @@ func (q *Queries) CountSourceAccountsBySourceAndQueryAndState(ctx context.Contex
 	return count, err
 }
 
-const countSourceAccountsNeedingAnchorBySourceAndQuery = `-- name: CountSourceAccountsNeedingAnchorBySourceAndQuery :one
-WITH configured_sources AS (
-  SELECT k.kind AS source_kind, n.name AS source_name
-  FROM unnest($1::text[]) WITH ORDINALITY AS k(kind, ord)
-  JOIN unnest($2::text[]) WITH ORDINALITY AS n(name, ord) USING (ord)
-),
-authoritative_identities AS (
-  SELECT DISTINCT ia.identity_id
-  FROM identity_accounts ia
-  JOIN accounts anchor ON anchor.id = ia.account_id
-  JOIN configured_sources cs
-    ON cs.source_kind = anchor.source_kind
-   AND cs.source_name = anchor.source_name
-  JOIN identity_source_settings iss
-    ON iss.source_kind = anchor.source_kind
-   AND iss.source_name = anchor.source_name
-   AND iss.is_authoritative
-  WHERE anchor.expired_at IS NULL
-    AND anchor.last_observed_run_id IS NOT NULL
-)
-SELECT count(*)
-FROM accounts au
-LEFT JOIN identity_accounts ia ON ia.account_id = au.id
-LEFT JOIN authoritative_identities ai ON ai.identity_id = ia.identity_id
-WHERE
-  au.source_kind = $3
-  AND au.source_name = $4
-  AND au.expired_at IS NULL
-  AND au.last_observed_run_id IS NOT NULL
-  AND (
-    $5::text = ''
-    OR au.entity_category = $5::text
-    -- Pre-classifier rows default to entity_category='unknown' (see migration
-    -- 000029). Only GitHub has a follow-up backfill (000030). For all other
-    -- connectors, callers asking for 'user' should still see rows that were
-    -- ingested before the per-connector classifier ran.
-    OR ($5::text = 'user' AND au.entity_category = 'unknown')
-  )
-  AND (
-    ia.identity_id IS NULL
-    OR ai.identity_id IS NULL
-  )
-  AND (
-    $6::text = ''
-    OR au.external_id ILIKE ('%' || $6::text || '%')
-    OR au.email ILIKE ('%' || $6::text || '%')
-    OR au.display_name ILIKE ('%' || $6::text || '%')
-  )
-`
-
-type CountSourceAccountsNeedingAnchorBySourceAndQueryParams struct {
-	ConfiguredSourceKinds []string `json:"configured_source_kinds"`
-	ConfiguredSourceNames []string `json:"configured_source_names"`
-	SourceKind            string   `json:"source_kind"`
-	SourceName            string   `json:"source_name"`
-	EntityCategory        string   `json:"entity_category"`
-	Query                 string   `json:"query"`
-}
-
-func (q *Queries) CountSourceAccountsNeedingAnchorBySourceAndQuery(ctx context.Context, arg CountSourceAccountsNeedingAnchorBySourceAndQueryParams) (int64, error) {
-	row := q.db.QueryRow(ctx, countSourceAccountsNeedingAnchorBySourceAndQuery,
-		arg.ConfiguredSourceKinds,
-		arg.ConfiguredSourceNames,
-		arg.SourceKind,
-		arg.SourceName,
-		arg.EntityCategory,
-		arg.Query,
-	)
-	var count int64
-	err := row.Scan(&count)
-	return count, err
-}
-
 const getSourceAccountMetricsBySource = `-- name: GetSourceAccountMetricsBySource :one
 WITH configured_sources AS (
   SELECT k.kind AS source_kind, n.name AS source_name
@@ -474,38 +401,48 @@ authoritative_identities AS (
    AND iss.is_authoritative
   WHERE anchor.expired_at IS NULL
     AND anchor.last_observed_run_id IS NOT NULL
+),
+filtered AS (
+  SELECT au.id, au.display_name, au.email, au.external_id
+  FROM accounts au
+  LEFT JOIN identity_accounts ia ON ia.account_id = au.id
+  LEFT JOIN authoritative_identities ai ON ai.identity_id = ia.identity_id
+  WHERE
+    au.source_kind = $3
+    AND au.source_name = $4
+    AND au.expired_at IS NULL
+    AND au.last_observed_run_id IS NOT NULL
+    AND (
+      $5::text = ''
+      OR au.entity_category = $5::text
+      -- Pre-classifier rows default to entity_category='unknown' (see migration
+      -- 000029). Only GitHub has a follow-up backfill (000030). For all other
+      -- connectors, callers asking for 'user' should still see rows that were
+      -- ingested before the per-connector classifier ran.
+      OR ($5::text = 'user' AND au.entity_category = 'unknown')
+    )
+    AND ai.identity_id IS NULL
+    AND (
+      $6::text = ''
+      OR au.external_id ILIKE ('%' || $6::text || '%')
+      OR au.email ILIKE ('%' || $6::text || '%')
+      OR au.display_name ILIKE ('%' || $6::text || '%')
+    )
+),
+totals AS (
+  SELECT count(*) AS total_count FROM filtered
 )
-SELECT au.id, au.source_kind, au.source_name, au.external_id, au.email, au.display_name, au.raw_json, au.created_at, au.updated_at, au.last_login_at, au.last_login_ip, au.last_login_region, au.seen_in_run_id, au.seen_at, au.last_observed_run_id, au.last_observed_at, au.expired_at, au.expired_run_id, au.status, au.account_kind, au.entity_category
-FROM accounts au
-LEFT JOIN identity_accounts ia ON ia.account_id = au.id
-LEFT JOIN authoritative_identities ai ON ai.identity_id = ia.identity_id
-WHERE
-  au.source_kind = $3
-  AND au.source_name = $4
-  AND au.expired_at IS NULL
-  AND au.last_observed_run_id IS NOT NULL
-  AND (
-    $5::text = ''
-    OR au.entity_category = $5::text
-    -- Pre-classifier rows default to entity_category='unknown' (see migration
-    -- 000029). Only GitHub has a follow-up backfill (000030). For all other
-    -- connectors, callers asking for 'user' should still see rows that were
-    -- ingested before the per-connector classifier ran.
-    OR ($5::text = 'user' AND au.entity_category = 'unknown')
-  )
-  AND (
-    ia.identity_id IS NULL
-    OR ai.identity_id IS NULL
-  )
-  AND (
-    $6::text = ''
-    OR au.external_id ILIKE ('%' || $6::text || '%')
-    OR au.email ILIKE ('%' || $6::text || '%')
-    OR au.display_name ILIKE ('%' || $6::text || '%')
-  )
-ORDER BY au.display_name, au.email, au.external_id
+SELECT id, display_name, email, external_id, (SELECT total_count FROM totals) AS total_count
+FROM filtered
+ORDER BY display_name, email, external_id, id
 LIMIT $7::int
-OFFSET $8::int
+OFFSET (
+  SELECT LEAST(
+    GREATEST($8::bigint, 1) - 1,
+    GREATEST(total_count - 1, 0) / $7::int
+  ) * $7::int
+  FROM totals
+)
 `
 
 type ListSourceAccountsNeedingAnchorPageBySourceAndQueryParams struct {
@@ -516,10 +453,19 @@ type ListSourceAccountsNeedingAnchorPageBySourceAndQueryParams struct {
 	EntityCategory        string   `json:"entity_category"`
 	Query                 string   `json:"query"`
 	PageLimit             int32    `json:"page_limit"`
-	PageOffset            int32    `json:"page_offset"`
+	RequestedPage         int64    `json:"requested_page"`
 }
 
-func (q *Queries) ListSourceAccountsNeedingAnchorPageBySourceAndQuery(ctx context.Context, arg ListSourceAccountsNeedingAnchorPageBySourceAndQueryParams) ([]Account, error) {
+type ListSourceAccountsNeedingAnchorPageBySourceAndQueryRow struct {
+	ID          int64  `json:"id"`
+	DisplayName string `json:"display_name"`
+	Email       string `json:"email"`
+	ExternalID  string `json:"external_id"`
+	TotalCount  int64  `json:"total_count"`
+}
+
+// Clamp the zero-based page before multiplying so even MaxInt lands on the last page.
+func (q *Queries) ListSourceAccountsNeedingAnchorPageBySourceAndQuery(ctx context.Context, arg ListSourceAccountsNeedingAnchorPageBySourceAndQueryParams) ([]ListSourceAccountsNeedingAnchorPageBySourceAndQueryRow, error) {
 	rows, err := q.db.Query(ctx, listSourceAccountsNeedingAnchorPageBySourceAndQuery,
 		arg.ConfiguredSourceKinds,
 		arg.ConfiguredSourceNames,
@@ -528,37 +474,21 @@ func (q *Queries) ListSourceAccountsNeedingAnchorPageBySourceAndQuery(ctx contex
 		arg.EntityCategory,
 		arg.Query,
 		arg.PageLimit,
-		arg.PageOffset,
+		arg.RequestedPage,
 	)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []Account
+	var items []ListSourceAccountsNeedingAnchorPageBySourceAndQueryRow
 	for rows.Next() {
-		var i Account
+		var i ListSourceAccountsNeedingAnchorPageBySourceAndQueryRow
 		if err := rows.Scan(
 			&i.ID,
-			&i.SourceKind,
-			&i.SourceName,
-			&i.ExternalID,
-			&i.Email,
 			&i.DisplayName,
-			&i.RawJson,
-			&i.CreatedAt,
-			&i.UpdatedAt,
-			&i.LastLoginAt,
-			&i.LastLoginIp,
-			&i.LastLoginRegion,
-			&i.SeenInRunID,
-			&i.SeenAt,
-			&i.LastObservedRunID,
-			&i.LastObservedAt,
-			&i.ExpiredAt,
-			&i.ExpiredRunID,
-			&i.Status,
-			&i.AccountKind,
-			&i.EntityCategory,
+			&i.Email,
+			&i.ExternalID,
+			&i.TotalCount,
 		); err != nil {
 			return nil, err
 		}

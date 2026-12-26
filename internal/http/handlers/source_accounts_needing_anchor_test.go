@@ -2,6 +2,8 @@ package handlers
 
 import (
 	"context"
+	"fmt"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -51,6 +53,54 @@ func TestHandleGitHubAccountsNeedingAnchorRendersAccounts(t *testing.T) {
 		assertContains(t, body, "octocat")
 		assertContains(t, body, "1 result")
 		assertNotContains(t, body, "All GitHub accounts are linked to an identity.")
+	})
+}
+
+func TestHandleGitHubAccountsNeedingAnchorPagination(t *testing.T) {
+	withCommandSearchTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, _ *gen.Queries, h *Handlers) {
+		upsertCommandSearchConnectorConfig(t, ctx, pool, configstore.KindGitHub, true, configstore.GitHubConfig{
+			Org: "acme", Token: "token-1",
+		})
+		runID := insertCommandSearchSyncRun(t, ctx, pool, configstore.KindGitHub, "acme")
+		render := func(query string) string {
+			t.Helper()
+			c, rec := newTestContext(http.MethodGet, "http://example.com/accounts/needs-anchor/github/acme?"+query)
+			c.SetPath("/accounts/needs-anchor/github/:org")
+			c.SetPathValues(echo.PathValues{{Name: "org", Value: "acme"}})
+			if err := h.HandleGitHubAccountsNeedingAnchor(c); err != nil || rec.Code != http.StatusOK {
+				t.Fatalf("render %q: status %d, err %v", query, rec.Code, err)
+			}
+			return rec.Body.String()
+		}
+
+		assertContains(t, render(""), "All GitHub accounts are linked to an identity.")
+		addMember := func(i int, category string) {
+			t.Helper()
+			insertCommandSearchAccount(t, ctx, pool, runID, commandSearchAccountSeed{
+				SourceKind: configstore.KindGitHub, SourceName: "acme", ExternalID: fmt.Sprintf("member%02d", i),
+				DisplayName: "Member", Status: "active", AccountKind: "human", EntityCategory: category, RawJSON: "{}",
+			})
+		}
+		// Equal display names and emails force the external ID tie-breaker.
+		for i := 20; i > 0; i-- {
+			addMember(i, "user")
+		}
+		assertContains(t, render("page=2"), "Showing 1–20 of 20")
+
+		addMember(21, "unknown")
+		first := render("q=member")
+		assertContains(t, first, "Showing 1–20 of 21")
+		assertContains(t, first, "member20")
+		assertNotContains(t, first, "member21")
+
+		last := render("q=member&page=" + strconv.Itoa(math.MaxInt))
+		assertContains(t, last, "Result 21 of 21")
+		assertContains(t, last, "member21")
+		assertNotContains(t, last, "member20")
+
+		empty := render("q=absent&page=99")
+		assertContains(t, empty, "No unlinked GitHub accounts match the current search.")
+		assertContains(t, empty, "Clear search")
 	})
 }
 
