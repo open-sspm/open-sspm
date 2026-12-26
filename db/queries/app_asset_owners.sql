@@ -68,6 +68,29 @@ ORDER BY
   lower(COALESCE(NULLIF(trim(owner_display_name), ''), NULLIF(trim(owner_email), ''), owner_external_id)) ASC,
   id ASC;
 
+-- name: ListCredentialAssetOwners :many
+SELECT
+  a.id AS asset_id,
+  a.display_name AS asset_display_name,
+  o.id AS owner_id,
+  o.owner_display_name,
+  o.owner_email,
+  o.owner_external_id
+FROM app_assets a
+LEFT JOIN app_asset_owners o
+  ON o.app_asset_id = a.id
+  AND o.expired_at IS NULL
+  AND o.last_observed_run_id IS NOT NULL
+WHERE a.source_kind = sqlc.arg(source_kind)::text
+  AND a.source_name = sqlc.arg(source_name)::text
+  AND a.asset_kind = sqlc.arg(asset_kind)::text
+  AND a.external_id = sqlc.arg(external_id)::text
+  AND a.expired_at IS NULL
+  AND a.last_observed_run_id IS NOT NULL
+ORDER BY
+  lower(COALESCE(NULLIF(trim(o.owner_display_name), ''), NULLIF(trim(o.owner_email), ''), o.owner_external_id)) ASC,
+  o.id ASC;
+
 -- name: PromoteAppAssetOwnersSeenInRunBySource :execrows
 UPDATE app_asset_owners aao
 SET

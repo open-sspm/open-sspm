@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -235,5 +236,82 @@ func TestHandleCredentialsHTMXReturnsResultsAndHintState(t *testing.T) {
 		assertContains(t, body, `aria-current="page">owner:me`)
 		assertNotContains(t, body, `data-osspm-askbar`)
 		assertNotContains(t, body, "<!doctype html>")
+	})
+}
+
+func TestCredentialAsset(t *testing.T) {
+	withCommandSearchTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, q *gen.Queries, h *Handlers) {
+		db := &resourceQueryCounter{DBTX: pool}
+		h.Q = gen.New(db)
+		check := func(ref string, reads int, want credentialAssetDetails) {
+			t.Helper()
+			db.reads = 0
+			got, err := h.credentialAsset(ctx, " google_workspace ", " acme ", "app_asset", ref)
+			if err != nil || db.reads != reads || got.Href != want.Href || got.Name != want.Name ||
+				got.LikelyOwners != want.LikelyOwners || !slices.Equal(got.Owners, want.Owners) {
+				t.Fatalf("%q: got %+v, %d reads, err=%v; want %+v, %d reads", ref, got, db.reads, err, want, reads)
+			}
+		}
+
+		const ref = "google_oauth_client:client:1"
+		check("unqualified", 0, credentialAssetDetails{})
+		check(ref, 1, credentialAssetDetails{})
+		run := insertCommandSearchSyncRun(t, ctx, pool, "google_workspace", "acme")
+		exec := func(sql string, args ...any) {
+			t.Helper()
+			if _, err := pool.Exec(ctx, sql, args...); err != nil {
+				t.Fatal(err)
+			}
+		}
+		exec(`INSERT INTO app_assets (source_kind, source_name, asset_kind, external_id, last_observed_run_id, expired_at)
+			VALUES ('google_workspace', 'other', 'google_oauth_client', 'client:1', $1, NULL),
+			       ('other', 'acme', 'google_oauth_client', 'client:1', $1, NULL),
+			       ('google_workspace', 'acme', 'google_oauth_client', 'expired', $1, now()),
+			       ('google_workspace', 'acme', 'google_oauth_client', 'unseen', NULL, NULL)`, run)
+		other := insertCommandSearchAppAsset(t, ctx, q, run, "google_workspace", "acme", "other", "client:1", "", "Other", "active")
+		check("other:client:1", 1, credentialAssetDetails{Href: fmt.Sprintf("/app-assets/%d", other), Name: "Other"})
+		check(ref, 1, credentialAssetDetails{})
+		check("google_oauth_client:expired", 1, credentialAssetDetails{})
+		check("google_oauth_client:unseen", 1, credentialAssetDetails{})
+
+		id := insertCommandSearchAppAsset(t, ctx, q, run, "google_workspace", "acme", "google_oauth_client", "client:1", "", " Client ", "active")
+		want := credentialAssetDetails{Href: fmt.Sprintf("/app-assets/%d", id), Name: "Client", LikelyOwners: true}
+		check(ref, 1, want)
+		exec(`INSERT INTO app_asset_owners (app_asset_id, owner_kind, owner_external_id, last_observed_run_id, expired_at)
+			VALUES ($1, 'user', 'expired', $2, now()), ($1, 'user', 'unseen', NULL, NULL)`, id, run)
+		check(ref, 1, want)
+
+		exec(`INSERT INTO app_asset_owners (app_asset_id, owner_kind, owner_external_id, owner_display_name, owner_email, last_observed_run_id)
+			VALUES ($1, 'user', 'Zulu', '', '', $2),
+			       ($1, 'user', 'email', ' ', ' beta@example.test ', $2),
+			       ($1, 'user', 'first', ' alpha ', 'ignored', $2),
+			       ($1, 'user', 'second', 'ALPHA', '', $2),
+			       ($1, 'user', 'third', 'ALPHA', '', $2),
+			       ($1, 'user', '', '', '', $2)`, id, run)
+		want.Owners = []string{"—", "alpha", "ALPHA", "ALPHA", "beta@example.test", "Zulu"}
+		check(ref, 1, want)
+	})
+}
+
+func TestCredentialAssetManyGoogleOwners(t *testing.T) {
+	withCommandSearchTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, q *gen.Queries, h *Handlers) {
+		run := insertCommandSearchSyncRun(t, ctx, pool, "google_workspace", "acme")
+		id := insertCommandSearchAppAsset(t, ctx, q, run, "google_workspace", "acme", "google_oauth_client", "client", "", "Client", "active")
+		_, err := pool.Exec(ctx, `INSERT INTO app_asset_owners (app_asset_id, owner_kind, owner_external_id, last_observed_run_id)
+			SELECT $1, 'user', 'user-' || lpad(i::text, 4, '0'), $2 FROM generate_series(1000, 1, -1) i`, id, run)
+		if err != nil {
+			t.Fatal(err)
+		}
+		db := &resourceQueryCounter{DBTX: pool}
+		h.Q = gen.New(db)
+		asset, err := h.credentialAsset(ctx, "google_workspace", "acme", "google_oauth_client", "client")
+		if err != nil || db.reads != 1 || !asset.LikelyOwners || len(asset.Owners) != 1000 {
+			t.Fatalf("owners=%d likely=%v reads=%d err=%v", len(asset.Owners), asset.LikelyOwners, db.reads, err)
+		}
+		for i, owner := range asset.Owners {
+			if want := fmt.Sprintf("user-%04d", i+1); owner != want {
+				t.Fatalf("owner %d = %q, want %q", i, owner, want)
+			}
+		}
 	})
 }
