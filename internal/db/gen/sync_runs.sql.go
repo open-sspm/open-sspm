@@ -364,26 +364,35 @@ func (q *Queries) ListRecentFinishedSyncRunsForSources(ctx context.Context, arg 
 	return items, nil
 }
 
-const listRecentNonSuccessSyncRunsBySource = `-- name: ListRecentNonSuccessSyncRunsBySource :many
-SELECT id, status, finished_at, error_kind, message
-FROM sync_runs
-WHERE source_kind = $1
-  AND source_name = $2
-  AND run_mode = $3
-  AND finished_at IS NOT NULL
-  AND status <> 'success'
-ORDER BY finished_at DESC
-LIMIT $4
+const listRecentNonSuccessSyncRunsForLanes = `-- name: ListRecentNonSuccessSyncRunsForLanes :many
+SELECT r.source_kind, r.run_mode, r.id, r.status, r.finished_at, r.error_kind, r.message
+FROM unnest($1::text[]) WITH ORDINALITY AS k(kind, ord)
+JOIN unnest($2::text[]) WITH ORDINALITY AS m(mode, ord) USING (ord)
+CROSS JOIN LATERAL (
+  SELECT source_kind, run_mode, id, status, finished_at, error_kind, message
+  FROM sync_runs
+  WHERE source_kind = k.kind
+    AND source_name = $3::text
+    AND run_mode = m.mode
+    AND finished_at IS NOT NULL
+    AND status <> 'success'
+  ORDER BY finished_at DESC, id DESC
+  LIMIT $4::int
+) AS r
+ORDER BY r.finished_at DESC, k.ord, r.id DESC
+LIMIT $4::int
 `
 
-type ListRecentNonSuccessSyncRunsBySourceParams struct {
-	SourceKind string `json:"source_kind"`
-	SourceName string `json:"source_name"`
-	RunMode    string `json:"run_mode"`
-	Limit      int32  `json:"limit"`
+type ListRecentNonSuccessSyncRunsForLanesParams struct {
+	SourceKinds []string `json:"source_kinds"`
+	RunModes    []string `json:"run_modes"`
+	SourceName  string   `json:"source_name"`
+	LimitRows   int32    `json:"limit_rows"`
 }
 
-type ListRecentNonSuccessSyncRunsBySourceRow struct {
+type ListRecentNonSuccessSyncRunsForLanesRow struct {
+	SourceKind string             `json:"source_kind"`
+	RunMode    string             `json:"run_mode"`
 	ID         int64              `json:"id"`
 	Status     string             `json:"status"`
 	FinishedAt pgtype.Timestamptz `json:"finished_at"`
@@ -391,21 +400,23 @@ type ListRecentNonSuccessSyncRunsBySourceRow struct {
 	Message    string             `json:"message"`
 }
 
-func (q *Queries) ListRecentNonSuccessSyncRunsBySource(ctx context.Context, arg ListRecentNonSuccessSyncRunsBySourceParams) ([]ListRecentNonSuccessSyncRunsBySourceRow, error) {
-	rows, err := q.db.Query(ctx, listRecentNonSuccessSyncRunsBySource,
-		arg.SourceKind,
+func (q *Queries) ListRecentNonSuccessSyncRunsForLanes(ctx context.Context, arg ListRecentNonSuccessSyncRunsForLanesParams) ([]ListRecentNonSuccessSyncRunsForLanesRow, error) {
+	rows, err := q.db.Query(ctx, listRecentNonSuccessSyncRunsForLanes,
+		arg.SourceKinds,
+		arg.RunModes,
 		arg.SourceName,
-		arg.RunMode,
-		arg.Limit,
+		arg.LimitRows,
 	)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []ListRecentNonSuccessSyncRunsBySourceRow
+	var items []ListRecentNonSuccessSyncRunsForLanesRow
 	for rows.Next() {
-		var i ListRecentNonSuccessSyncRunsBySourceRow
+		var i ListRecentNonSuccessSyncRunsForLanesRow
 		if err := rows.Scan(
+			&i.SourceKind,
+			&i.RunMode,
 			&i.ID,
 			&i.Status,
 			&i.FinishedAt,

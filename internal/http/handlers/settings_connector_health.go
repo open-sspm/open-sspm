@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
-	"sort"
 	"strings"
 	"time"
 
@@ -190,49 +189,25 @@ func (h *Handlers) HandleConnectorHealthErrorDetails(c *echo.Context) error {
 		connectorName = sourceKinds[0]
 	}
 
-	type connectorHealthErrorRun struct {
-		sourceKind string
-		runMode    string
-		row        gen.ListRecentNonSuccessSyncRunsBySourceRow
-	}
-
-	allRows := make([]connectorHealthErrorRun, 0, len(sourceKinds)*int(connectorHealthDetailsRunLimit))
-	for idx, sourceKind := range sourceKinds {
-		runMode := runModes[idx]
-		rows, err := h.Q.ListRecentNonSuccessSyncRunsBySource(c.Request().Context(), gen.ListRecentNonSuccessSyncRunsBySourceParams{
-			SourceKind: sourceKind,
-			SourceName: sourceName,
-			RunMode:    runMode,
-			Limit:      connectorHealthDetailsRunLimit,
-		})
-		if err != nil {
-			return h.RenderError(c, err)
-		}
-		for _, row := range rows {
-			allRows = append(allRows, connectorHealthErrorRun{
-				sourceKind: sourceKind,
-				runMode:    runMode,
-				row:        row,
-			})
-		}
-	}
-	sort.Slice(allRows, func(i, j int) bool {
-		return allRows[i].row.FinishedAt.Time.After(allRows[j].row.FinishedAt.Time)
+	rows, err := h.Q.ListRecentNonSuccessSyncRunsForLanes(c.Request().Context(), gen.ListRecentNonSuccessSyncRunsForLanesParams{
+		SourceKinds: sourceKinds,
+		SourceName:  sourceName,
+		RunModes:    runModes,
+		LimitRows:   connectorHealthDetailsRunLimit,
 	})
-	if len(allRows) > int(connectorHealthDetailsRunLimit) {
-		allRows = allRows[:connectorHealthDetailsRunLimit]
+	if err != nil {
+		return h.RenderError(c, err)
 	}
 
 	now := time.Now()
-	viewRows := make([]viewmodels.ConnectorHealthErrorDetailsRow, 0, len(allRows))
-	for idx, run := range allRows {
-		row := run.row
+	viewRows := make([]viewmodels.ConnectorHealthErrorDetailsRow, 0, len(rows))
+	for idx, row := range rows {
 		message := strings.TrimSpace(row.Message)
 		preview, full, previewTruncated, fullTruncated := sizeConnectorHealthErrorMessage(message)
 
-		runKey := fmt.Sprintf("connector-health-run-%s-%d-%d", sanitizeDialogIDPart(run.sourceKind), row.ID, idx)
+		runKey := fmt.Sprintf("connector-health-run-%s-%d-%d", sanitizeDialogIDPart(row.SourceKind), row.ID, idx)
 		viewRows = append(viewRows, viewmodels.ConnectorHealthErrorDetailsRow{
-			LaneLabel:         connectorHealthLaneLabel(run.runMode),
+			LaneLabel:         connectorHealthLaneLabel(row.RunMode),
 			StatusLabel:       connectorHealthRunStatusLabel(row.Status),
 			StatusClass:       connectorHealthRunStatusClass(row.Status),
 			FinishedAt:        relativeWithTitleDisplay(now, row.FinishedAt, "", ""),
