@@ -57,78 +57,87 @@ func (q *Queries) DeleteEventDedupeKeysBefore(ctx context.Context, cutoff pgtype
 	return result.RowsAffected(), nil
 }
 
-const insertEvent = `-- name: InsertEvent :exec
-INSERT INTO events (
-  id,
-  received_at,
-  occurred_at,
-  observed_at,
-  ingest_id,
-  source_kind,
-  source_id,
-  source_name,
-  channel,
-  provider_event_id,
-  dedupe_key,
-  dedupe_hash,
-  event_type,
-  category,
-  action,
-  severity,
-  actor_kind,
-  actor_id,
-  actor_email,
-  actor_display_name,
-  target_kind,
-  target_id,
-  target_name,
-  target_ref,
-  outcome,
-  ip,
-  user_agent,
-  identity_id,
-  saas_app_id,
-  envelope,
-  raw,
-  trace_id
+const insertEventAndEnqueueEvaluation = `-- name: InsertEventAndEnqueueEvaluation :exec
+WITH inserted AS (
+  INSERT INTO events (
+    id,
+    received_at,
+    occurred_at,
+    observed_at,
+    ingest_id,
+    source_kind,
+    source_id,
+    source_name,
+    channel,
+    provider_event_id,
+    dedupe_key,
+    dedupe_hash,
+    event_type,
+    category,
+    action,
+    severity,
+    actor_kind,
+    actor_id,
+    actor_email,
+    actor_display_name,
+    target_kind,
+    target_id,
+    target_name,
+    target_ref,
+    outcome,
+    ip,
+    user_agent,
+    identity_id,
+    saas_app_id,
+    envelope,
+    raw,
+    trace_id
+  )
+  VALUES (
+    $1::uuid,
+    $2::timestamptz,
+    $3::timestamptz,
+    $4::timestamptz,
+    $5::bigint,
+    $6::text,
+    $7::bigint,
+    $8::text,
+    $9::text,
+    $10::text,
+    $11::text,
+    $12::bytea,
+    $13::text,
+    $14::text,
+    $15::text,
+    $16::smallint,
+    $17::text,
+    $18::text,
+    $19::text,
+    $20::text,
+    $21::text,
+    $22::text,
+    $23::text,
+    $24::jsonb,
+    $25::text,
+    $26::inet,
+    $27::text,
+    $28::bigint,
+    $29::bigint,
+    $30::jsonb,
+    $31::jsonb,
+    $32::text
+  )
+  RETURNING received_at, id
+), queued AS (
+  INSERT INTO event_evaluation_queue (event_received_at, event_id, status, available_at, updated_at)
+  SELECT received_at, id, 'queued', now(), now()
+  FROM inserted
+  ON CONFLICT (event_received_at, event_id) DO NOTHING
 )
-VALUES (
-  $1::uuid,
-  $2::timestamptz,
-  $3::timestamptz,
-  $4::timestamptz,
-  $5::bigint,
-  $6::text,
-  $7::bigint,
-  $8::text,
-  $9::text,
-  $10::text,
-  $11::text,
-  $12::bytea,
-  $13::text,
-  $14::text,
-  $15::text,
-  $16::smallint,
-  $17::text,
-  $18::text,
-  $19::text,
-  $20::text,
-  $21::text,
-  $22::text,
-  $23::text,
-  $24::jsonb,
-  $25::text,
-  $26::inet,
-  $27::text,
-  $28::bigint,
-  $29::bigint,
-  $30::jsonb,
-  $31::jsonb,
-  $32::text
-)
+SELECT 1 WHERE false
 `
 
-type InsertEventParams struct {
+type InsertEventAndEnqueueEvaluationParams struct {
 	ID               pgtype.UUID        `json:"id"`
 	ReceivedAt       pgtype.Timestamptz `json:"received_at"`
 	OccurredAt       pgtype.Timestamptz `json:"occurred_at"`
@@ -163,8 +172,10 @@ type InsertEventParams struct {
 	TraceID          string             `json:"trace_id"`
 }
 
-func (q *Queries) InsertEvent(ctx context.Context, arg InsertEventParams) error {
-	_, err := q.db.Exec(ctx, insertEvent,
+// Keep both writes in ordered CTEs so cached plans lock events first,
+// matching partition maintenance. Both execute even with an empty result.
+func (q *Queries) InsertEventAndEnqueueEvaluation(ctx context.Context, arg InsertEventAndEnqueueEvaluationParams) error {
+	_, err := q.db.Exec(ctx, insertEventAndEnqueueEvaluation,
 		arg.ID,
 		arg.ReceivedAt,
 		arg.OccurredAt,
@@ -510,78 +521,87 @@ func (q *Queries) InsertEventTargetsBulk(ctx context.Context, arg InsertEventTar
 	return err
 }
 
-const insertEventsBulk = `-- name: InsertEventsBulk :exec
-INSERT INTO events (
-  id,
-  received_at,
-  occurred_at,
-  observed_at,
-  ingest_id,
-  source_kind,
-  source_id,
-  source_name,
-  channel,
-  provider_event_id,
-  dedupe_key,
-  dedupe_hash,
-  event_type,
-  category,
-  action,
-  severity,
-  actor_kind,
-  actor_id,
-  actor_email,
-  actor_display_name,
-  target_kind,
-  target_id,
-  target_name,
-  target_ref,
-  outcome,
-  ip,
-  user_agent,
-  identity_id,
-  saas_app_id,
-  envelope,
-  raw,
-  trace_id
+const insertEventsAndEnqueueEvaluationsBulk = `-- name: InsertEventsAndEnqueueEvaluationsBulk :exec
+WITH inserted AS (
+  INSERT INTO events (
+    id,
+    received_at,
+    occurred_at,
+    observed_at,
+    ingest_id,
+    source_kind,
+    source_id,
+    source_name,
+    channel,
+    provider_event_id,
+    dedupe_key,
+    dedupe_hash,
+    event_type,
+    category,
+    action,
+    severity,
+    actor_kind,
+    actor_id,
+    actor_email,
+    actor_display_name,
+    target_kind,
+    target_id,
+    target_name,
+    target_ref,
+    outcome,
+    ip,
+    user_agent,
+    identity_id,
+    saas_app_id,
+    envelope,
+    raw,
+    trace_id
+  )
+  SELECT
+    ($1::uuid[])[i],
+    ($2::timestamptz[])[i],
+    ($3::timestamptz[])[i],
+    ($4::timestamptz[])[i],
+    NULLIF(($5::bigint[])[i], 0),
+    ($6::text[])[i],
+    NULLIF(($7::bigint[])[i], 0),
+    ($8::text[])[i],
+    ($9::text[])[i],
+    ($10::text[])[i],
+    ($11::text[])[i],
+    ($12::bytea[])[i],
+    ($13::text[])[i],
+    ($14::text[])[i],
+    ($15::text[])[i],
+    ($16::smallint[])[i],
+    ($17::text[])[i],
+    ($18::text[])[i],
+    ($19::text[])[i],
+    ($20::text[])[i],
+    ($21::text[])[i],
+    ($22::text[])[i],
+    ($23::text[])[i],
+    ($24::jsonb[])[i],
+    ($25::text[])[i],
+    NULLIF(($26::text[])[i], '')::inet,
+    ($27::text[])[i],
+    NULLIF(($28::bigint[])[i], 0),
+    NULLIF(($29::bigint[])[i], 0),
+    ($30::jsonb[])[i],
+    ($31::jsonb[])[i],
+    ($32::text[])[i]
+  FROM generate_subscripts($1::uuid[], 1) AS s(i)
+  RETURNING received_at, id
+), queued AS (
+  INSERT INTO event_evaluation_queue (event_received_at, event_id, status, available_at, updated_at)
+  SELECT received_at, id, 'queued', now(), now()
+  FROM inserted
+  ON CONFLICT (event_received_at, event_id) DO NOTHING
 )
-SELECT
-  ($1::uuid[])[i],
-  ($2::timestamptz[])[i],
-  ($3::timestamptz[])[i],
-  ($4::timestamptz[])[i],
-  NULLIF(($5::bigint[])[i], 0),
-  ($6::text[])[i],
-  NULLIF(($7::bigint[])[i], 0),
-  ($8::text[])[i],
-  ($9::text[])[i],
-  ($10::text[])[i],
-  ($11::text[])[i],
-  ($12::bytea[])[i],
-  ($13::text[])[i],
-  ($14::text[])[i],
-  ($15::text[])[i],
-  ($16::smallint[])[i],
-  ($17::text[])[i],
-  ($18::text[])[i],
-  ($19::text[])[i],
-  ($20::text[])[i],
-  ($21::text[])[i],
-  ($22::text[])[i],
-  ($23::text[])[i],
-  ($24::jsonb[])[i],
-  ($25::text[])[i],
-  NULLIF(($26::text[])[i], '')::inet,
-  ($27::text[])[i],
-  NULLIF(($28::bigint[])[i], 0),
-  NULLIF(($29::bigint[])[i], 0),
-  ($30::jsonb[])[i],
-  ($31::jsonb[])[i],
-  ($32::text[])[i]
-FROM generate_subscripts($1::uuid[], 1) AS s(i)
+SELECT 1 WHERE false
 `
 
-type InsertEventsBulkParams struct {
+type InsertEventsAndEnqueueEvaluationsBulkParams struct {
 	Ids               []pgtype.UUID        `json:"ids"`
 	ReceivedAts       []pgtype.Timestamptz `json:"received_ats"`
 	OccurredAts       []pgtype.Timestamptz `json:"occurred_ats"`
@@ -616,8 +636,10 @@ type InsertEventsBulkParams struct {
 	TraceIds          []string             `json:"trace_ids"`
 }
 
-func (q *Queries) InsertEventsBulk(ctx context.Context, arg InsertEventsBulkParams) error {
-	_, err := q.db.Exec(ctx, insertEventsBulk,
+// Keep both writes in ordered CTEs so cached plans lock events first,
+// matching partition maintenance. Both execute even with an empty result.
+func (q *Queries) InsertEventsAndEnqueueEvaluationsBulk(ctx context.Context, arg InsertEventsAndEnqueueEvaluationsBulkParams) error {
+	_, err := q.db.Exec(ctx, insertEventsAndEnqueueEvaluationsBulk,
 		arg.Ids,
 		arg.ReceivedAts,
 		arg.OccurredAts,

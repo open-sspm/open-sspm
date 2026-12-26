@@ -76,23 +76,6 @@ DELETE FROM event_evaluation_queue
 WHERE status IN ('processed', 'dead')
   AND updated_at < sqlc.arg(cutoff)::timestamptz;
 
--- name: EnqueueEventEvaluationsBulk :exec
-INSERT INTO event_evaluation_queue (
-  event_received_at,
-  event_id,
-  status,
-  available_at,
-  updated_at
-)
-SELECT
-  (sqlc.arg(event_received_ats)::timestamptz[])[i],
-  (sqlc.arg(event_ids)::uuid[])[i],
-  'queued',
-  now(),
-  now()
-FROM generate_subscripts(sqlc.arg(event_ids)::uuid[], 1) AS s(i)
-ON CONFLICT (event_received_at, event_id) DO NOTHING;
-
 -- name: MarkEventEvaluationsProcessedBulk :execrows
 UPDATE event_evaluation_queue
 SET

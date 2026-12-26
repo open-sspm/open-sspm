@@ -150,7 +150,7 @@ func (w *Writer) writeEventsChunk(ctx context.Context, chunk []records.EventReco
 
 	if len(insertedIndices) > 0 {
 		m := len(insertedIndices)
-		evParams := gen.InsertEventsBulkParams{
+		evParams := gen.InsertEventsAndEnqueueEvaluationsBulkParams{
 			Ids:               make([]pgtype.UUID, 0, m),
 			ReceivedAts:       make([]pgtype.Timestamptz, 0, m),
 			OccurredAts:       make([]pgtype.Timestamptz, 0, m),
@@ -185,10 +185,6 @@ func (w *Writer) writeEventsChunk(ctx context.Context, chunk []records.EventReco
 			TraceIds:          make([]string, 0, m),
 		}
 		targetParams := gen.InsertEventTargetsBulkParams{}
-		evalParams := gen.EnqueueEventEvaluationsBulkParams{
-			EventReceivedAts: make([]pgtype.Timestamptz, 0, m),
-			EventIds:         make([]pgtype.UUID, 0, m),
-		}
 
 		var ingestIDVal int64
 		if opts.IngestID != nil {
@@ -251,9 +247,6 @@ func (w *Writer) writeEventsChunk(ctx context.Context, chunk []records.EventReco
 			evParams.Raws = append(evParams.Raws, db.MustJSON(rec.Raw))
 			evParams.TraceIds = append(evParams.TraceIds, rec.TraceID)
 
-			evalParams.EventReceivedAts = append(evalParams.EventReceivedAts, recvAt)
-			evalParams.EventIds = append(evalParams.EventIds, evID)
-
 			for ord, target := range rec.Targets {
 				role := target.Role
 				if role == "" {
@@ -280,16 +273,13 @@ func (w *Writer) writeEventsChunk(ctx context.Context, chunk []records.EventReco
 			}
 		}
 
-		if err := q.InsertEventsBulk(ctx, evParams); err != nil {
-			return nil, fmt.Errorf("insert events bulk: %w", err)
+		if err := q.InsertEventsAndEnqueueEvaluationsBulk(ctx, evParams); err != nil {
+			return nil, fmt.Errorf("insert events and enqueue evaluations bulk: %w", err)
 		}
 		if len(targetParams.EventIds) > 0 {
 			if err := q.InsertEventTargetsBulk(ctx, targetParams); err != nil {
 				return nil, fmt.Errorf("insert event targets bulk: %w", err)
 			}
-		}
-		if err := q.EnqueueEventEvaluationsBulk(ctx, evalParams); err != nil {
-			return nil, fmt.Errorf("enqueue event evaluations bulk: %w", err)
 		}
 	}
 
@@ -342,19 +332,13 @@ func (w *Writer) WriteEvent(ctx context.Context, record records.EventRecord, opt
 		return WriteResult{EventID: uuidFromPG(dedupe.EventID), ReceivedAt: db.TimeFromPG(dedupe.EventReceivedAt), Inserted: false}, nil
 	}
 
-	if err := q.InsertEvent(ctx, insertEventParams(eventID, dedupeHash, normalized, opts)); err != nil {
-		return WriteResult{}, fmt.Errorf("insert event: %w", err)
+	if err := q.InsertEventAndEnqueueEvaluation(ctx, insertEventParams(eventID, dedupeHash, normalized, opts)); err != nil {
+		return WriteResult{}, fmt.Errorf("insert event and enqueue evaluation: %w", err)
 	}
 	for idx, target := range normalized.Targets {
 		if err := q.InsertEventTarget(ctx, insertTargetParams(eventID, normalized.ReceivedAt, idx, target)); err != nil {
 			return WriteResult{}, fmt.Errorf("insert event target %d: %w", idx, err)
 		}
-	}
-	if err := q.EnqueueEventEvaluationsBulk(ctx, gen.EnqueueEventEvaluationsBulkParams{
-		EventReceivedAts: []pgtype.Timestamptz{db.Timestamptz(normalized.ReceivedAt)},
-		EventIds:         []pgtype.UUID{db.UUIDFromGoogle(eventID)},
-	}); err != nil {
-		return WriteResult{}, fmt.Errorf("enqueue event evaluation: %w", err)
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return WriteResult{}, fmt.Errorf("commit event write: %w", err)
@@ -436,12 +420,12 @@ func normalizeEventRecord(record records.EventRecord, opts WriteOptions) (normal
 	return normalizedEventRecord{EventRecord: record, ReceivedAt: receivedAt}, nil
 }
 
-func insertEventParams(eventID uuid.UUID, dedupeHash []byte, record normalizedEventRecord, opts WriteOptions) gen.InsertEventParams {
+func insertEventParams(eventID uuid.UUID, dedupeHash []byte, record normalizedEventRecord, opts WriteOptions) gen.InsertEventAndEnqueueEvaluationParams {
 	primaryTarget := records.TargetRef{}
 	if record.PrimaryTarget != nil {
 		primaryTarget = *record.PrimaryTarget
 	}
-	return gen.InsertEventParams{
+	return gen.InsertEventAndEnqueueEvaluationParams{
 		ID:               db.UUIDFromGoogle(eventID),
 		ReceivedAt:       db.Timestamptz(record.ReceivedAt),
 		OccurredAt:       db.Timestamptz(record.OccurredAt),
