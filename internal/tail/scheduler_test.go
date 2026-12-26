@@ -2,62 +2,153 @@ package tail
 
 import (
 	"context"
+	"errors"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/golang-migrate/migrate/v4"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/open-sspm/open-sspm/internal/db/gen"
 	"github.com/open-sspm/open-sspm/internal/testdb"
 )
 
+type wakeQueryCounter struct{ count int }
+
+func (c *wakeQueryCounter) TraceQueryStart(ctx context.Context, _ *pgx.Conn, _ pgx.TraceQueryStartData) context.Context {
+	c.count++
+	return ctx
+}
+
+func (*wakeQueryCounter) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
+
 func TestSchedulerCoalescesTailWakeupsBySourceResource(t *testing.T) {
 	testdb.WithDatabase(t, testdb.Options{NamePrefix: "tail_scheduler"}, func(ctx context.Context, pool *pgxpool.Pool, migrator *migrate.Migrate) {
 		testdb.MigrateUp(t, migrator)
 
-		scheduler := NewScheduler(gen.New(pool))
-		created, err := scheduler.Wake(ctx, Wakeup{
+		var queries wakeQueryCounter
+		var notifications int
+		cfg := pool.Config().ConnConfig
+		cfg.Tracer = &queries
+		cfg.OnNotification = func(*pgconn.PgConn, *pgconn.Notification) { notifications++ }
+		conn, err := pgx.ConnectConfig(ctx, cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.Close(ctx)
+		// Listen on the waking connection so self-notifications arrive before Exec returns.
+		if _, err := conn.Exec(ctx, "LISTEN open_sspm_sync_jobs_tail"); err != nil {
+			t.Fatal(err)
+		}
+
+		scheduler := NewScheduler(gen.New(conn))
+		wakeup := Wakeup{
 			SourceKind: "Okta",
 			SourceName: "example.okta.com",
 			Resource:   "system_log",
 			Reason:     "push_wakeup",
 			Priority:   10,
-		})
-		if err != nil {
-			t.Fatalf("first wake: %v", err)
 		}
-		if !created {
-			t.Fatal("expected first wake to create a tail job")
-		}
-
-		created, err = scheduler.Wake(ctx, Wakeup{
-			SourceKind: "okta",
-			SourceName: "example.okta.com",
-			Resource:   "system_log",
-			Reason:     "push_wakeup",
-			Priority:   10,
-		})
-		if err != nil {
-			t.Fatalf("duplicate wake: %v", err)
-		}
-		if created {
-			t.Fatal("expected duplicate wake to coalesce")
+		checkWake := func(label string, wantCreated bool, wantQueries, wantNotifications int) {
+			t.Helper()
+			queries.count, notifications = 0, 0
+			created, err := scheduler.Wake(ctx, wakeup)
+			if err != nil {
+				t.Fatalf("%s: %v", label, err)
+			}
+			t.Logf("%s: created=%t queries=%d notifications=%d", label, created, queries.count, notifications)
+			if created != wantCreated {
+				t.Errorf("%s: created = %t, want %t", label, created, wantCreated)
+			}
+			if queries.count != wantQueries || notifications != wantNotifications {
+				t.Errorf("%s: got %d queries and %d notifications, want %d and %d", label, queries.count, notifications, wantQueries, wantNotifications)
+			}
 		}
 
+		checkWake("first wake", true, 2, 1)
+		wakeup.SourceKind = "okta"
+		checkWake("duplicate wake", false, 1, 0)
+		wakeup.Resource = "users"
+		checkWake("distinct resource", true, 2, 1)
+
+		wakeup.Resource = "system_log"
+		for _, status := range []string{"claimed", "running", "succeeded", "failed"} {
+			tag, err := pool.Exec(ctx, `
+				UPDATE sync_jobs SET status = $1,
+				  finished_at = CASE WHEN $1 IN ('succeeded', 'failed') THEN now() END
+				WHERE lane = 'tail' AND connector_kind = 'okta'
+				  AND source_name = 'example.okta.com' AND resource = 'system_log'
+				  AND status IN ('pending', 'claimed', 'running')
+			`, status)
+			if err != nil || tag.RowsAffected() != 1 {
+				t.Fatalf("set status %s: %v, %v", status, tag, err)
+			}
+			if status == "claimed" || status == "running" {
+				checkWake(status, false, 1, 0)
+			} else {
+				checkWake(status, true, 2, 1)
+			}
+		}
+
+		// An unrelated ID collision must not look like a coalesced wake.
+		var existingID pgtype.UUID
+		if err := pool.QueryRow(ctx, "SELECT id FROM sync_jobs WHERE resource = 'users'").Scan(&existingID); err != nil {
+			t.Fatal(err)
+		}
+		_, err = gen.New(conn).CreateTailSyncJob(ctx, gen.CreateTailSyncJobParams{
+			ID: existingID, ConnectorKind: "okta", SourceName: wakeup.SourceName, Resource: "other",
+			AvailableAt: pgtype.Timestamptz{Time: time.Now(), Valid: true}, Payload: []byte("{}"),
+		})
+		var dbErr *pgconn.PgError
+		if !errors.As(err, &dbErr) || dbErr.Code != "23505" || dbErr.ConstraintName != "sync_jobs_pkey" {
+			t.Fatalf("duplicate job ID: %v, want primary key violation", err)
+		}
+
+		canceled, cancel := context.WithCancel(ctx)
+		cancel()
+		notifications = 0
+		if created, err := scheduler.Wake(canceled, wakeup); created || !errors.Is(err, context.Canceled) || notifications != 0 {
+			t.Fatalf("canceled wake: created=%t err=%v notifications=%d", created, err, notifications)
+		}
+	})
+}
+
+func TestSchedulerCoalescesConcurrentWakeups(t *testing.T) {
+	testdb.WithDatabase(t, testdb.Options{NamePrefix: "tail_scheduler"}, func(ctx context.Context, pool *pgxpool.Pool, migrator *migrate.Migrate) {
+		testdb.MigrateUp(t, migrator)
+
+		scheduler := NewScheduler(gen.New(pool))
+		wakeup := Wakeup{SourceKind: "okta", SourceName: "example.okta.com", Resource: "system_log"}
+		start := make(chan struct{})
+		var winners atomic.Int32
+		var wg sync.WaitGroup
+		for range 8 {
+			wg.Go(func() {
+				<-start
+				created, err := scheduler.Wake(ctx, wakeup)
+				if err != nil {
+					t.Errorf("concurrent wake: %v", err)
+				}
+				if created {
+					winners.Add(1)
+				}
+			})
+		}
+		close(start)
+		wg.Wait()
+		if got := winners.Load(); got != 1 {
+			t.Errorf("wakes reporting creation = %d, want 1", got)
+		}
 		var count int
-		if err := pool.QueryRow(ctx, `
-			SELECT count(*)
-			FROM sync_jobs
-			WHERE lane = 'tail'
-			  AND connector_kind = 'okta'
-			  AND source_name = 'example.okta.com'
-			  AND resource = 'system_log'
-		`).Scan(&count); err != nil {
-			t.Fatalf("count tail jobs: %v", err)
+		if err := pool.QueryRow(ctx, "SELECT count(*) FROM sync_jobs WHERE lane = 'tail'").Scan(&count); err != nil {
+			t.Fatal(err)
 		}
 		if count != 1 {
-			t.Fatalf("tail jobs = %d, want 1", count)
+			t.Errorf("tail jobs = %d, want 1", count)
 		}
 	})
 }

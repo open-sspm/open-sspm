@@ -11,7 +11,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-const createTailSyncJob = `-- name: CreateTailSyncJob :one
+const createTailSyncJob = `-- name: CreateTailSyncJob :execrows
 INSERT INTO sync_jobs (
   id,
   lane,
@@ -41,7 +41,9 @@ INSERT INTO sync_jobs (
   $8::text,
   false
 )
-RETURNING id, lane, connector_kind, source_name, trigger_kind, status, attempt_count, claimed_by, claimed_at, heartbeat_at, lease_expires_at, started_at, finished_at, last_error, created_at, updated_at, available_at, rerun_requested, resource, payload, priority, created_reason
+ON CONFLICT (lane, COALESCE(connector_kind, ''), COALESCE(source_name, ''), COALESCE(resource, ''))
+  WHERE status IN ('pending', 'claimed', 'running')
+DO NOTHING
 `
 
 type CreateTailSyncJobParams struct {
@@ -55,8 +57,8 @@ type CreateTailSyncJobParams struct {
 	CreatedReason string             `json:"created_reason"`
 }
 
-func (q *Queries) CreateTailSyncJob(ctx context.Context, arg CreateTailSyncJobParams) (SyncJob, error) {
-	row := q.db.QueryRow(ctx, createTailSyncJob,
+func (q *Queries) CreateTailSyncJob(ctx context.Context, arg CreateTailSyncJobParams) (int64, error) {
+	result, err := q.db.Exec(ctx, createTailSyncJob,
 		arg.ID,
 		arg.ConnectorKind,
 		arg.SourceName,
@@ -66,79 +68,10 @@ func (q *Queries) CreateTailSyncJob(ctx context.Context, arg CreateTailSyncJobPa
 		arg.Priority,
 		arg.CreatedReason,
 	)
-	var i SyncJob
-	err := row.Scan(
-		&i.ID,
-		&i.Lane,
-		&i.ConnectorKind,
-		&i.SourceName,
-		&i.TriggerKind,
-		&i.Status,
-		&i.AttemptCount,
-		&i.ClaimedBy,
-		&i.ClaimedAt,
-		&i.HeartbeatAt,
-		&i.LeaseExpiresAt,
-		&i.StartedAt,
-		&i.FinishedAt,
-		&i.LastError,
-		&i.CreatedAt,
-		&i.UpdatedAt,
-		&i.AvailableAt,
-		&i.RerunRequested,
-		&i.Resource,
-		&i.Payload,
-		&i.Priority,
-		&i.CreatedReason,
-	)
-	return i, err
-}
-
-const getActiveTailSyncJobByScope = `-- name: GetActiveTailSyncJobByScope :one
-SELECT id, lane, connector_kind, source_name, trigger_kind, status, attempt_count, claimed_by, claimed_at, heartbeat_at, lease_expires_at, started_at, finished_at, last_error, created_at, updated_at, available_at, rerun_requested, resource, payload, priority, created_reason
-FROM sync_jobs
-WHERE lane = 'tail'
-  AND COALESCE(connector_kind, '') = COALESCE($1, '')
-  AND COALESCE(source_name, '') = COALESCE($2, '')
-  AND COALESCE(resource, '') = COALESCE($3, '')
-  AND status IN ('pending', 'claimed', 'running')
-LIMIT 1
-`
-
-type GetActiveTailSyncJobByScopeParams struct {
-	ConnectorKind pgtype.Text `json:"connector_kind"`
-	SourceName    pgtype.Text `json:"source_name"`
-	Resource      pgtype.Text `json:"resource"`
-}
-
-func (q *Queries) GetActiveTailSyncJobByScope(ctx context.Context, arg GetActiveTailSyncJobByScopeParams) (SyncJob, error) {
-	row := q.db.QueryRow(ctx, getActiveTailSyncJobByScope, arg.ConnectorKind, arg.SourceName, arg.Resource)
-	var i SyncJob
-	err := row.Scan(
-		&i.ID,
-		&i.Lane,
-		&i.ConnectorKind,
-		&i.SourceName,
-		&i.TriggerKind,
-		&i.Status,
-		&i.AttemptCount,
-		&i.ClaimedBy,
-		&i.ClaimedAt,
-		&i.HeartbeatAt,
-		&i.LeaseExpiresAt,
-		&i.StartedAt,
-		&i.FinishedAt,
-		&i.LastError,
-		&i.CreatedAt,
-		&i.UpdatedAt,
-		&i.AvailableAt,
-		&i.RerunRequested,
-		&i.Resource,
-		&i.Payload,
-		&i.Priority,
-		&i.CreatedReason,
-	)
-	return i, err
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const notifyTailSyncJobs = `-- name: NotifyTailSyncJobs :exec
