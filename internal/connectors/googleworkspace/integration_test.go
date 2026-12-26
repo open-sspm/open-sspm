@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -382,6 +383,94 @@ func TestMultiEventWorkspaceActivityPreservesPerEventClientAndScopes(t *testing.
 	if events[1].SourceAppID != "client-b" || len(events[1].Scopes) != 1 || events[1].Scopes[0] != "scope.b" {
 		t.Fatalf("events[1] = (app=%q scopes=%v), want (client-b, [scope.b])", events[1].SourceAppID, events[1].Scopes)
 	}
+}
+
+func TestGoogleWorkspaceAutoBindingCandidates(t *testing.T) {
+	t.Parallel()
+
+	testdb.WithDatabase(t, testdb.Options{NamePrefix: "opensspm_gws_bindings"}, func(ctx context.Context, pool *pgxpool.Pool, migrator *migrate.Migrate) {
+		testdb.MigrateUp(t, migrator)
+		tx, err := pool.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback(ctx)
+
+		_, err = tx.Exec(ctx, `
+			INSERT INTO sync_runs (id, source_kind, source_name, run_mode, status, started_at, finished_at) VALUES
+				(1, 'google_workspace', 'C1', 'discovery', 'success', now(), now()),
+				(2, 'google_workspace', 'C1', 'discovery', 'running', now(), NULL);
+			INSERT INTO saas_apps (id, canonical_key) SELECT n, 'app-' || n FROM generate_series(1, 16) n;
+
+			INSERT INTO saas_app_sources
+				(saas_app_id, source_kind, source_name, source_app_id, seen_in_run_id, last_observed_run_id, expired_at)
+			VALUES
+				(1, 'google_workspace', 'C1', 'duplicate-a', 2, 2, NULL),
+				(1, 'google_workspace', 'C1', 'duplicate-b', 2, 2, NULL),
+				(2, 'google_workspace', 'C1', 'older-only', 1, 1, NULL),
+				(3, 'google_workspace', 'C1', 'current', 2, NULL, NULL),
+				(3, E'\u00a0google_workspace\t', E' C1\u3000', E'\u2003older-client\n', 1, 1, NULL),
+				(4, 'google_workspace', 'C2', 'other-candidate', 2, 2, NULL),
+				(4, 'google_workspace', 'C1', 'other-sibling', 1, 1, NULL),
+				(5, 'google_workspace ', 'C1', 'padded-kind', 2, 2, NULL),
+				(6, 'google_workspace', ' C1', 'padded-name', 2, 2, NULL),
+				(7, 'google_workspace', 'C1', 'pending-source', 2, NULL, NULL),
+				(8, 'google_workspace', 'C1', 'expired-source', 2, 1, now()),
+				(9, 'google_workspace', 'C1', E'\t\u202f', 2, 2, NULL),
+				(10, 'google_workspace', 'C1', 'pending-asset', 2, 2, NULL),
+				(11, 'google_workspace', 'C1', 'expired-asset', 2, 2, NULL),
+				(12, 'google_workspace', 'C1', 'other-asset', 2, 2, NULL),
+				(13, 'google_workspace', 'C1', 'wrong-kind', 2, 2, NULL),
+				(14, 'google_workspace', 'C1', 'padded-asset', 2, 2, NULL),
+				(15, 'google_workspace', 'C1', 'no-client', 2, 2, NULL),
+				(15, 'google_workspace', 'C2', 'wrong-customer', 1, 1, NULL),
+				(15, 'okta', 'C1', 'wrong-source', 1, 1, NULL),
+				(16, 'google_workspace', 'C1', E'\u200bzero-width', 2, 2, NULL);
+
+			INSERT INTO app_assets (source_kind, source_name, asset_kind, external_id, last_observed_run_id)
+			SELECT 'google_workspace', 'C1', 'google_oauth_client', client, 1
+			FROM unnest(ARRAY['duplicate-a', 'duplicate-b', 'older-only', 'older-client', 'other-sibling',
+				'padded-kind', 'padded-name', 'pending-source', 'expired-source', '', ' padded-asset ',
+				'wrong-customer', 'wrong-source', 'zero-width']) AS client;
+			INSERT INTO app_assets (source_kind, source_name, asset_kind, external_id, last_observed_run_id, expired_at) VALUES
+				('google_workspace', 'C1', 'google_oauth_client', 'pending-asset', NULL, NULL),
+				('google_workspace', 'C1', 'google_oauth_client', 'expired-asset', 1, now()),
+				('google_workspace', 'C2', 'google_oauth_client', 'other-asset', 1, NULL),
+				('okta', 'C1', 'google_oauth_client', 'wrong-kind', 1, NULL),
+				('google_workspace', 'C1', 'other_kind', 'wrong-kind', 1, NULL);
+		`)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		q := gen.New(tx)
+		got, err := q.ListGoogleWorkspaceAutoBindingAppIDs(ctx, gen.ListGoogleWorkspaceAutoBindingAppIDsParams{
+			SourceName: "C1", SeenInRunID: 2,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := []int64{1, 3}
+		if !slices.Equal(got, want) {
+			t.Fatalf("candidate IDs = %v, want %v", got, want)
+		}
+
+		integration := GoogleWorkspaceIntegration{customerID: "C1"}
+		if err := integration.seedGoogleWorkspaceAutoBindings(ctx, q, 2); err != nil {
+			t.Fatal(err)
+		}
+		var bound []int64
+		if err := tx.QueryRow(ctx, `
+			SELECT array_agg(saas_app_id ORDER BY saas_app_id) FROM saas_app_bindings
+			WHERE connector_kind = 'google_workspace' AND connector_source_name = 'C1'
+			  AND binding_source = 'auto' AND confidence = 0.8::real AND is_primary
+		`).Scan(&bound); err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(bound, want) {
+			t.Fatalf("bound IDs = %v, want %v", bound, want)
+		}
+	})
 }
 
 func TestGoogleWorkspaceSyncDiscoveryUsesSeparateSignalWatermarks(t *testing.T) {

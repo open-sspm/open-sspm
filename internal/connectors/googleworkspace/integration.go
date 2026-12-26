@@ -2,14 +2,12 @@ package googleworkspace
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"hash/fnv"
 	"log/slog"
 	"strings"
 	"time"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/open-sspm/open-sspm/internal/connectors/configstore"
@@ -915,8 +913,7 @@ func activityEventExternalID(prefix string, activity WorkspaceActivity, idx int)
 }
 
 func (i *GoogleWorkspaceIntegration) seedGoogleWorkspaceAutoBindings(ctx context.Context, q *gen.Queries, runID int64) error {
-	appIDs, err := q.ListSaaSAppIDsFromSourcesSeenInRunBySource(ctx, gen.ListSaaSAppIDsFromSourcesSeenInRunBySourceParams{
-		SourceKind:  configstore.KindGoogleWorkspace,
+	appIDs, err := q.ListGoogleWorkspaceAutoBindingAppIDs(ctx, gen.ListGoogleWorkspaceAutoBindingAppIDsParams{
 		SourceName:  i.customerID,
 		SeenInRunID: runID,
 	})
@@ -929,37 +926,6 @@ func (i *GoogleWorkspaceIntegration) seedGoogleWorkspaceAutoBindings(ctx context
 
 	bindings := make([]gen.UpsertSaaSAppBindingParams, 0, len(appIDs))
 	for _, appID := range appIDs {
-		sources, err := q.ListSaaSAppSourcesBySaaSAppID(ctx, appID)
-		if err != nil {
-			return fmt.Errorf("list source rows for saas app %d: %w", appID, err)
-		}
-		shouldBind := false
-		for _, source := range sources {
-			if strings.TrimSpace(source.SourceKind) != configstore.KindGoogleWorkspace || strings.TrimSpace(source.SourceName) != i.customerID {
-				continue
-			}
-			sourceAppID := strings.TrimSpace(source.SourceAppID)
-			if sourceAppID == "" {
-				continue
-			}
-			_, err := q.GetAppAssetBySourceAndKindAndExternalID(ctx, gen.GetAppAssetBySourceAndKindAndExternalIDParams{
-				SourceKind: configstore.KindGoogleWorkspace,
-				SourceName: i.customerID,
-				AssetKind:  "google_oauth_client",
-				ExternalID: sourceAppID,
-			})
-			if err == nil {
-				shouldBind = true
-				break
-			}
-			if !errors.Is(err, pgx.ErrNoRows) {
-				return fmt.Errorf("lookup google managed app asset for saas app %d: %w", appID, err)
-			}
-		}
-		if !shouldBind {
-			continue
-		}
-
 		bindings = append(bindings, gen.UpsertSaaSAppBindingParams{
 			SaasAppID:           appID,
 			ConnectorKind:       configstore.KindGoogleWorkspace,
