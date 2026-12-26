@@ -124,6 +124,35 @@ func TestHandleOktaAppShowRejectsNestedExternalIDs(t *testing.T) {
 	}
 }
 
+func TestHandleAppsResultsSkipStatusOptions(t *testing.T) {
+	withCommandSearchTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, q *gen.Queries, h *Handlers) {
+		upsertCommandSearchConnectorConfig(t, ctx, pool, configstore.KindOkta, true, configstore.OktaConfig{Domain: "example.okta.com"})
+		runID := insertCommandSearchSyncRun(t, ctx, pool, configstore.KindOkta, "example.okta.com")
+		insertCommandSearchOktaApp(t, ctx, q, runID, "payroll", "Payroll", "payroll", "ACTIVE")
+		insertCommandSearchOktaApp(t, ctx, q, runID, "archive", "Archive", "archive", "INACTIVE")
+
+		const target = "http://example.com/assigned-apps?status=ACTIVE"
+		c, rec := newTestContext(http.MethodGet, target)
+		c.Request().Header.Set("HX-Request", "true")
+		c.Request().Header.Set("HX-Target", "apps-results")
+		if err := h.HandleApps(c); err != nil || rec.Code != http.StatusOK {
+			t.Fatalf("results status=%d err=%v", rec.Code, err)
+		}
+		assertContains(t, rec.Body.String(), "Payroll")
+		assertNotContains(t, rec.Body.String(), "Archive")
+		if len(h.oktaAppStatusesCache.entries) != 0 {
+			t.Error("results fragment populated the status options cache")
+		}
+
+		// The full page still suggests statuses outside the filtered results.
+		c, rec = newTestContext(http.MethodGet, target)
+		if err := h.HandleApps(c); err != nil || rec.Code != http.StatusOK {
+			t.Fatalf("full page status=%d err=%v", rec.Code, err)
+		}
+		assertContains(t, rec.Body.String(), "INACTIVE")
+	})
+}
+
 func TestHandleAppsScopesToConfiguredOktaSource(t *testing.T) {
 	withCommandSearchTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, q *gen.Queries, h *Handlers) {
 		upsertCommandSearchConnectorConfig(t, ctx, pool, configstore.KindOkta, true, configstore.OktaConfig{Domain: "acme.okta.com"})

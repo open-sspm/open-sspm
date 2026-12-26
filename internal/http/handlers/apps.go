@@ -91,6 +91,9 @@ func (h *Handlers) HandleApps(c *echo.Context) error {
 			apps = rows
 			return nil
 		})
+		if isPartial {
+			return
+		}
 		g.Go(func() error {
 			opts, err := h.listOktaAppStatuses(gctx, sourceName)
 			if err != nil {
@@ -151,7 +154,7 @@ func (h *Handlers) HandleApps(c *echo.Context) error {
 		HasApps:       len(items) > 0,
 	}
 
-	if isHX(c) && isHXTarget(c, "apps-results") {
+	if isPartial {
 		return h.RenderComponent(c, views.AppsPageResults(data))
 	}
 	return h.RenderComponent(c, views.AppsPage(data))
