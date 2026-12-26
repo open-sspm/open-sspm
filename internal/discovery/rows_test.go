@@ -65,6 +65,49 @@ func TestWriteRowsZeroTimeDoesNotClobberFirstSeenAt(t *testing.T) {
 	})
 }
 
+func TestDiscoveryRefreshMetricsMixedBins(t *testing.T) {
+	testdb.WithDatabase(t, testdb.Options{NamePrefix: "discovery_metrics"}, func(ctx context.Context, pool *pgxpool.Pool, migrator *migrate.Migrate) {
+		testdb.MigrateUp(t, migrator)
+		if _, err := pool.Exec(ctx, `
+			INSERT INTO connector_source_state (source_kind, source_name, enabled, configured, discovery_enabled, last_success_at, fresh_until_at)
+			VALUES ('entra', 'tenant', true, true, true, now(), now() + interval '1 hour');
+
+			INSERT INTO saas_apps (canonical_key) VALUES
+				('managed-high-1'), ('managed-high-2'),
+				('unmanaged-high'), ('unmanaged-critical'), ('unmanaged-medium'), ('unmanaged-low');
+			INSERT INTO saas_app_bindings (saas_app_id, connector_kind, connector_source_name, binding_source, is_primary)
+			SELECT id, 'entra', 'tenant', 'manual', true FROM saas_apps WHERE canonical_key LIKE 'managed-%';
+			INSERT INTO saas_app_risk_read_models (saas_app_id, risk_level)
+			SELECT id, split_part(canonical_key, '-', 2) FROM saas_apps;
+
+			WITH run AS (
+				INSERT INTO sync_runs (source_kind, source_name, status, finished_at)
+				VALUES ('entra', 'tenant', 'success', now()) RETURNING id
+			)
+			INSERT INTO saas_app_sources (saas_app_id, source_kind, source_name, source_app_id, last_observed_run_id)
+			SELECT a.id, 'entra', 'tenant', a.canonical_key, run.id FROM saas_apps a CROSS JOIN run;
+		`); err != nil {
+			t.Fatalf("seed discovery metrics: %v", err)
+		}
+
+		metrics.DiscoveryHotspotsTotal.WithLabelValues("low").Set(9)
+		metrics.DiscoveryHotspotsTotal.WithLabelValues("medium").Set(9)
+		if err := RefreshMetrics(ctx, gen.New(pool), time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		for state, want := range map[string]float64{"managed": 2, "unmanaged": 4} {
+			if got := testutil.ToFloat64(metrics.DiscoveryAppsTotal.WithLabelValues(state)); got != want {
+				t.Errorf("DiscoveryAppsTotal[%s] = %v, want %v", state, got, want)
+			}
+		}
+		for level, want := range map[string]float64{"low": 0, "medium": 0, "high": 3, "critical": 1} {
+			if got := testutil.ToFloat64(metrics.DiscoveryHotspotsTotal.WithLabelValues(level)); got != want {
+				t.Errorf("DiscoveryHotspotsTotal[%s] = %v, want %v", level, got, want)
+			}
+		}
+	})
+}
+
 func TestDiscoveryRefreshMetricsPreservesGaugesOnQueryError(t *testing.T) {
 	testdb.WithDatabase(t, testdb.Options{NamePrefix: "discovery_metrics_err"}, func(ctx context.Context, pool *pgxpool.Pool, migrator *migrate.Migrate) {
 		testdb.MigrateUp(t, migrator)
@@ -72,14 +115,13 @@ func TestDiscoveryRefreshMetricsPreservesGaugesOnQueryError(t *testing.T) {
 		metrics.DiscoveryAppsTotal.WithLabelValues("managed").Set(7)
 		metrics.DiscoveryHotspotsTotal.WithLabelValues("high").Set(3)
 
-		// Break the second query (CountSaaSAppsGroupedByRiskLevel) while allowing the first
-		// query (CountSaaSAppsGroupedByManagedState) to succeed so partial gauge updates fail the test.
+		// Break the discovery view so the metrics query fails.
 		if _, err := pool.Exec(ctx, `DROP TABLE saas_app_risk_read_models CASCADE`); err != nil {
 			t.Fatalf("drop saas_app_risk_read_models: %v", err)
 		}
 
 		if err := RefreshMetrics(ctx, gen.New(pool), time.Now()); err == nil {
-			t.Fatal("RefreshMetrics(second query failed) err = nil, want error")
+			t.Fatal("RefreshMetrics() err = nil, want query error")
 		}
 		if got := testutil.ToFloat64(metrics.DiscoveryAppsTotal.WithLabelValues("managed")); got != 7 {
 			t.Fatalf("DiscoveryAppsTotal[managed] = %v, want preserved 7", got)

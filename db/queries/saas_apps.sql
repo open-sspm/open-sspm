@@ -278,8 +278,11 @@ WHERE pr.risk_level IN ('high', 'critical')
 ORDER BY pr.risk_score DESC, pr.last_seen_at DESC, pr.id ASC
 LIMIT sqlc.arg(limit_rows)::int;
 
--- name: CountSaaSAppsGroupedByManagedState :many
-SELECT pr.managed_state::text AS managed_state, count(*) AS app_count
+-- name: CountSaaSAppsGroupedByManagedStateAndRiskLevel :many
+SELECT
+  pr.managed_state::text AS managed_state,
+  pr.risk_level::text AS risk_level,
+  count(*) AS app_count
 FROM discovery_app_read_models_v pr
 WHERE EXISTS (
     SELECT 1
@@ -293,26 +296,7 @@ WHERE EXISTS (
       AND css.configured
       AND css.discovery_enabled
   )
-GROUP BY 1
-ORDER BY 1;
-
--- name: CountSaaSAppsGroupedByRiskLevel :many
-SELECT pr.risk_level::text AS risk_level, count(*) AS app_count
-FROM discovery_app_read_models_v pr
-WHERE EXISTS (
-    SELECT 1
-    FROM saas_app_sources sas
-    JOIN connector_source_state css
-      ON lower(trim(css.source_kind)) = lower(trim(sas.source_kind))
-     AND lower(trim(css.source_name)) = lower(trim(sas.source_name))
-    WHERE sas.saas_app_id = pr.id
-      AND sas.expired_at IS NULL
-      AND sas.last_observed_run_id IS NOT NULL
-      AND css.configured
-      AND css.discovery_enabled
-  )
-GROUP BY 1
-ORDER BY 1;
+GROUP BY 1, 2;
 
 -- name: SummarizeDiscoveryAppsForDashboard :one
 SELECT
