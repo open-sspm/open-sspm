@@ -375,28 +375,43 @@ DO UPDATE SET
 WHERE identity_anchors.identity_id = EXCLUDED.identity_id;
 
 -- name: ListIdentityAnchorMatchesForAccount :many
-SELECT
-  aa.account_id,
-  ia.identity_id,
-  ia.anchor_kind,
-  ia.issuer,
-  ia.normalized_anchor_value,
-  ia.trust_level
-FROM account_anchors aa
-JOIN identity_anchors ia
-  ON ia.anchor_kind = aa.anchor_kind
- AND ia.issuer = aa.issuer
- AND ia.normalized_anchor_value = aa.normalized_anchor_value
- AND ia.lifecycle_state = 'active'
-WHERE aa.account_id = $1
+-- A link created since page selection wins in the missing-link pass.
+-- The provisional upgrade pass always needs the anchors instead.
+WITH existing_link AS (
+  SELECT identity_id, link_reason
+  FROM identity_accounts
+  WHERE account_id = sqlc.arg(account_id)::bigint
+    AND sqlc.arg(prefer_existing_link)::boolean
+)
+SELECT matches.*
+FROM (
+  SELECT
+    identity_id, true AS existing_link, link_reason,
+    ''::text AS anchor_kind, ''::text AS issuer,
+    ''::text AS normalized_anchor_value, ''::text AS trust_level
+  FROM existing_link
+  UNION ALL
+  SELECT
+    ia.identity_id, false, ''::text,
+    ia.anchor_kind, ia.issuer, ia.normalized_anchor_value, ia.trust_level
+  FROM account_anchors aa
+  JOIN identity_anchors ia
+    ON ia.anchor_kind = aa.anchor_kind
+   AND ia.issuer = aa.issuer
+   AND ia.normalized_anchor_value = aa.normalized_anchor_value
+   AND ia.lifecycle_state = 'active'
+  WHERE aa.account_id = sqlc.arg(account_id)::bigint
+    AND sqlc.arg(match_anchors)::boolean
+    AND NOT EXISTS (SELECT 1 FROM existing_link)
+) matches
 ORDER BY
-  CASE ia.trust_level
+  CASE matches.trust_level
     WHEN 'authoritative' THEN 0
     WHEN 'manual' THEN 1
     WHEN 'source_observed' THEN 2
     ELSE 3
   END,
-  ia.identity_id;
+  matches.identity_id;
 
 -- name: UpsertIdentityMatchCandidate :one
 WITH existing_rejected AS (

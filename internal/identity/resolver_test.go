@@ -355,13 +355,21 @@ func (s *resolverStub) UpsertIdentityAnchor(_ context.Context, p gen.UpsertIdent
 	return row, nil
 }
 
-func (s *resolverStub) ListIdentityAnchorMatchesForAccount(_ context.Context, accountID int64) ([]gen.ListIdentityAnchorMatchesForAccountRow, error) {
+func (s *resolverStub) ListIdentityAnchorMatchesForAccount(_ context.Context, p gen.ListIdentityAnchorMatchesForAccountParams) ([]gen.ListIdentityAnchorMatchesForAccountRow, error) {
+	if link, ok := s.linksByAccount[p.AccountID]; ok && p.PreferExistingLink {
+		return []gen.ListIdentityAnchorMatchesForAccountRow{{
+			ExistingLink: true, IdentityID: link.IdentityID, LinkReason: link.LinkReason,
+		}}, nil
+	}
+	if !p.MatchAnchors {
+		return nil, nil
+	}
 	var out []gen.ListIdentityAnchorMatchesForAccountRow
-	for _, aa := range s.accountAnchors[accountID] {
+	for _, aa := range s.accountAnchors[p.AccountID] {
 		for _, ia := range s.identityAnchors {
 			if ia.LifecycleState == "active" && aa.AnchorKind == ia.AnchorKind && aa.Issuer == ia.Issuer && aa.NormalizedAnchorValue == ia.NormalizedAnchorValue {
 				out = append(out, gen.ListIdentityAnchorMatchesForAccountRow{
-					AccountID: accountID, IdentityID: ia.IdentityID, AnchorKind: ia.AnchorKind,
+					IdentityID: ia.IdentityID, AnchorKind: ia.AnchorKind,
 					Issuer: ia.Issuer, NormalizedAnchorValue: ia.NormalizedAnchorValue, TrustLevel: ia.TrustLevel,
 				})
 			}

@@ -35,7 +35,7 @@ type queryRunner interface {
 	GetIdentityAccountLinkByAccountID(context.Context, int64) (gen.IdentityAccount, error)
 	UpsertIdentityEmail(context.Context, gen.UpsertIdentityEmailParams) (bool, error)
 	UpsertAccountAnchor(context.Context, gen.UpsertAccountAnchorParams) (gen.AccountAnchor, error)
-	ListIdentityAnchorMatchesForAccount(context.Context, int64) ([]gen.ListIdentityAnchorMatchesForAccountRow, error)
+	ListIdentityAnchorMatchesForAccount(context.Context, gen.ListIdentityAnchorMatchesForAccountParams) ([]gen.ListIdentityAnchorMatchesForAccountRow, error)
 	UpsertIdentityAnchor(context.Context, gen.UpsertIdentityAnchorParams) (gen.IdentityAnchor, error)
 	UpsertIdentityMatchCandidate(context.Context, gen.UpsertIdentityMatchCandidateParams) (gen.UpsertIdentityMatchCandidateRow, error)
 	UpsertCandidateLinkEvidence(context.Context, gen.UpsertCandidateLinkEvidenceParams) (gen.IdentityLinkEvidence, error)
@@ -348,7 +348,10 @@ func (r Resolver) upgradeProvisionalLinkByAnchors(ctx context.Context, account g
 		return out, nil
 	}
 
-	anchorMatches, err := r.Q.ListIdentityAnchorMatchesForAccount(ctx, account.ID)
+	anchorMatches, err := r.Q.ListIdentityAnchorMatchesForAccount(ctx, gen.ListIdentityAnchorMatchesForAccountParams{
+		AccountID:    account.ID,
+		MatchAnchors: true,
+	})
 	if err != nil {
 		return out, err
 	}
@@ -486,25 +489,26 @@ func (r Resolver) mergeEmptyProvisionalIdentity(ctx context.Context, sourceIdent
 }
 
 func (r Resolver) resolveIdentityIDForAccountWithAnchors(ctx context.Context, account gen.Account, preExtractedAnchors []accountAnchor) (identityID int64, reason string, createdIdentity bool, anchors []accountAnchor, err error) {
-	existing, err := r.Q.GetIdentityAccountLinkByAccountID(ctx, account.ID)
-	if err == nil {
-		if strings.EqualFold(strings.TrimSpace(existing.LinkReason), "manual") {
-			return existing.IdentityID, "manual", false, preExtractedAnchors, nil
-		}
-		return existing.IdentityID, strings.TrimSpace(existing.LinkReason), false, preExtractedAnchors, nil
-	}
-	if !errors.Is(err, pgx.ErrNoRows) {
+	anchorMatches, err := r.Q.ListIdentityAnchorMatchesForAccount(ctx, gen.ListIdentityAnchorMatchesForAccountParams{
+		AccountID:          account.ID,
+		PreferExistingLink: true,
+		MatchAnchors:       len(preExtractedAnchors) > 0,
+	})
+	if err != nil {
 		return 0, "", false, nil, err
+	}
+	if len(anchorMatches) > 0 && anchorMatches[0].ExistingLink {
+		reason := strings.TrimSpace(anchorMatches[0].LinkReason)
+		if strings.EqualFold(reason, "manual") {
+			reason = "manual"
+		}
+		return anchorMatches[0].IdentityID, reason, false, preExtractedAnchors, nil
 	}
 
 	email := NormalizeEmail(account.Email)
 	accountKind := registry.NormalizeAccountKind(account.AccountKind)
 	anchors = preExtractedAnchors
-	if len(anchors) > 0 {
-		anchorMatches, err := r.Q.ListIdentityAnchorMatchesForAccount(ctx, account.ID)
-		if err != nil {
-			return 0, "", false, anchors, err
-		}
+	if len(anchorMatches) > 0 {
 		if identityID, ok := uniqueAnchorIdentity(anchorMatches); ok {
 			if err := r.persistAutoAnchorEvidence(ctx, account, identityID, anchorMatches); err != nil {
 				return 0, "", false, anchors, err

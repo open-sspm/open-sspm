@@ -311,41 +311,63 @@ func (q *Queries) GetIdentityMatchCandidateForUpdate(ctx context.Context, id int
 }
 
 const listIdentityAnchorMatchesForAccount = `-- name: ListIdentityAnchorMatchesForAccount :many
-SELECT
-  aa.account_id,
-  ia.identity_id,
-  ia.anchor_kind,
-  ia.issuer,
-  ia.normalized_anchor_value,
-  ia.trust_level
-FROM account_anchors aa
-JOIN identity_anchors ia
-  ON ia.anchor_kind = aa.anchor_kind
- AND ia.issuer = aa.issuer
- AND ia.normalized_anchor_value = aa.normalized_anchor_value
- AND ia.lifecycle_state = 'active'
-WHERE aa.account_id = $1
+WITH existing_link AS (
+  SELECT identity_id, link_reason
+  FROM identity_accounts
+  WHERE account_id = $1::bigint
+    AND $2::boolean
+)
+SELECT matches.identity_id, matches.existing_link, matches.link_reason, matches.anchor_kind, matches.issuer, matches.normalized_anchor_value, matches.trust_level
+FROM (
+  SELECT
+    identity_id, true AS existing_link, link_reason,
+    ''::text AS anchor_kind, ''::text AS issuer,
+    ''::text AS normalized_anchor_value, ''::text AS trust_level
+  FROM existing_link
+  UNION ALL
+  SELECT
+    ia.identity_id, false, ''::text,
+    ia.anchor_kind, ia.issuer, ia.normalized_anchor_value, ia.trust_level
+  FROM account_anchors aa
+  JOIN identity_anchors ia
+    ON ia.anchor_kind = aa.anchor_kind
+   AND ia.issuer = aa.issuer
+   AND ia.normalized_anchor_value = aa.normalized_anchor_value
+   AND ia.lifecycle_state = 'active'
+  WHERE aa.account_id = $1::bigint
+    AND $3::boolean
+    AND NOT EXISTS (SELECT 1 FROM existing_link)
+) matches
 ORDER BY
-  CASE ia.trust_level
+  CASE matches.trust_level
     WHEN 'authoritative' THEN 0
     WHEN 'manual' THEN 1
     WHEN 'source_observed' THEN 2
     ELSE 3
   END,
-  ia.identity_id
+  matches.identity_id
 `
 
+type ListIdentityAnchorMatchesForAccountParams struct {
+	AccountID          int64 `json:"account_id"`
+	PreferExistingLink bool  `json:"prefer_existing_link"`
+	MatchAnchors       bool  `json:"match_anchors"`
+}
+
 type ListIdentityAnchorMatchesForAccountRow struct {
-	AccountID             int64  `json:"account_id"`
 	IdentityID            int64  `json:"identity_id"`
+	ExistingLink          bool   `json:"existing_link"`
+	LinkReason            string `json:"link_reason"`
 	AnchorKind            string `json:"anchor_kind"`
 	Issuer                string `json:"issuer"`
 	NormalizedAnchorValue string `json:"normalized_anchor_value"`
 	TrustLevel            string `json:"trust_level"`
 }
 
-func (q *Queries) ListIdentityAnchorMatchesForAccount(ctx context.Context, accountID int64) ([]ListIdentityAnchorMatchesForAccountRow, error) {
-	rows, err := q.db.Query(ctx, listIdentityAnchorMatchesForAccount, accountID)
+// A link created since page selection wins in the missing-link pass.
+// The provisional upgrade pass always needs the anchors instead.
+func (q *Queries) ListIdentityAnchorMatchesForAccount(ctx context.Context, arg ListIdentityAnchorMatchesForAccountParams) ([]ListIdentityAnchorMatchesForAccountRow, error) {
+	rows, err := q.db.Query(ctx, listIdentityAnchorMatchesForAccount, arg.AccountID, arg.PreferExistingLink, arg.MatchAnchors)
 	if err != nil {
 		return nil, err
 	}
@@ -354,8 +376,9 @@ func (q *Queries) ListIdentityAnchorMatchesForAccount(ctx context.Context, accou
 	for rows.Next() {
 		var i ListIdentityAnchorMatchesForAccountRow
 		if err := rows.Scan(
-			&i.AccountID,
 			&i.IdentityID,
+			&i.ExistingLink,
+			&i.LinkReason,
 			&i.AnchorKind,
 			&i.Issuer,
 			&i.NormalizedAnchorValue,
