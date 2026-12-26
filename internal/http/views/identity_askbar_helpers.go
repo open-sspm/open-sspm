@@ -60,8 +60,8 @@ func identitiesAskBarChips(q querystate.IdentitiesQuery) []AskBarChip {
 			Label:    HumanizeConnectorKind(q.Source.Kind),
 		})
 	}
-	// The identities page always lists humans, so the type is not a
-	// removable filter chip. The hidden input still carries it.
+	// The identities page always lists humans, so identity type is not a
+	// filter chip.
 	switch q.AnchorState {
 	case "anchored":
 		chips = append(chips, AskBarChip{

@@ -3,6 +3,7 @@ package sync
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -171,17 +172,43 @@ func TestOrchestrator_GlobalComplianceOnIdentityFailure(t *testing.T) {
 	}
 }
 
-func TestRunGlobalComplianceEvaluations_StrictSkipsOnPrerequisiteErrors(t *testing.T) {
+func TestRunGlobalComplianceEvaluations_StrictSkipGuard(t *testing.T) {
 	t.Parallel()
 
-	var events []registry.Event
-	err := runGlobalComplianceEvaluations(context.Background(), nil, nil, globalEvalModeStrict, true, func(e registry.Event) {
-		events = append(events, e)
+	t.Run("strict with prerequisite errors skips without touching db", func(t *testing.T) {
+		t.Parallel()
+		var events []registry.Event
+		err := runGlobalComplianceEvaluations(context.Background(), nil, nil, globalEvalModeStrict, true, func(e registry.Event) {
+			events = append(events, e)
+		})
+		if err != nil {
+			t.Fatalf("runGlobalComplianceEvaluations(strict, prereqErr=true) error = %v, want nil", err)
+		}
+		if len(events) != 1 || events[0].Source != "rules" || events[0].Stage != "global" {
+			t.Fatalf("reported events = %+v, want 1 rules/global skip event", events)
+		}
 	})
-	if err != nil {
-		t.Fatalf("runGlobalComplianceEvaluations(strict, prereqErr=true) error = %v, want nil", err)
-	}
-	if len(events) != 1 || events[0].Source != "rules" || events[0].Stage != "global" {
-		t.Fatalf("reported events = %+v, want 1 rules/global skip event", events)
+
+	for _, tc := range []struct {
+		name      string
+		mode      string
+		prereqErr bool
+	}{
+		{name: "best-effort with prerequisite errors runs engine", mode: globalEvalModeBestEffort, prereqErr: true},
+		{name: "strict without prerequisite errors runs engine", mode: globalEvalModeStrict, prereqErr: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var events []registry.Event
+			err := runGlobalComplianceEvaluations(context.Background(), nil, nil, tc.mode, tc.prereqErr, func(e registry.Event) {
+				events = append(events, e)
+			})
+			if err == nil || !strings.Contains(err.Error(), "missing db queries") {
+				t.Fatalf("runGlobalComplianceEvaluations(%s, prereqErr=%v) error = %v, want missing db queries", tc.mode, tc.prereqErr, err)
+			}
+			if len(events) != 0 {
+				t.Fatalf("reported events = %+v, want none when engine runs", events)
+			}
+		})
 	}
 }

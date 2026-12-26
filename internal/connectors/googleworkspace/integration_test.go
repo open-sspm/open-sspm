@@ -39,6 +39,24 @@ func TestGoogleWorkspaceClientExternalIDFallsBackToSynthetic(t *testing.T) {
 		t.Fatalf("normalized duplicate scopes changed synthetic client id: %q vs %q", again, got)
 	}
 
+	diffUser := grant
+	diffUser.UserKey = "user-2"
+	if other := googleWorkspaceClientExternalID(diffUser); other == got {
+		t.Fatalf("different UserKey produced identical synthetic client id %q", other)
+	}
+
+	diffDisplay := grant
+	diffDisplay.DisplayText = "Other App"
+	if other := googleWorkspaceClientExternalID(diffDisplay); other == got {
+		t.Fatalf("different DisplayText produced identical synthetic client id %q", other)
+	}
+
+	diffScopes := grant
+	diffScopes.Scopes = []string{"scope.a", "scope.c"}
+	if other := googleWorkspaceClientExternalID(diffScopes); other == got {
+		t.Fatalf("different Scopes produced identical synthetic client id %q", other)
+	}
+
 	explicit := grant
 	explicit.ClientID = " 12345.apps.googleusercontent.com "
 	if gotExplicit := googleWorkspaceClientExternalID(explicit); gotExplicit != "12345.apps.googleusercontent.com" {
