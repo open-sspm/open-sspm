@@ -98,34 +98,6 @@ func (h *Handlers) HandleGoogleWorkspaceGroups(c *echo.Context) error {
 		return h.RenderError(c, err)
 	}
 
-	externalIDs := make([]string, 0, len(groups))
-	for _, group := range groups {
-		externalIDs = append(externalIDs, strings.TrimSpace(group.ExternalID))
-	}
-
-	type membershipCounts struct {
-		members  int
-		owners   int
-		managers int
-	}
-	countsByGroupExternalID := map[string]membershipCounts{}
-	if len(externalIDs) > 0 {
-		rows, err := h.Q.ListGoogleWorkspaceGroupMemberCountsByGroupExternalIDs(ctx, gen.ListGoogleWorkspaceGroupMemberCountsByGroupExternalIDsParams{
-			GroupExternalIds: externalIDs, SourceName: sourceName,
-		})
-		if err != nil {
-			return h.RenderError(c, err)
-		}
-		for _, row := range rows {
-			externalID := strings.TrimSpace(row.GroupExternalID)
-			countsByGroupExternalID[externalID] = membershipCounts{
-				members:  int(row.MemberCount),
-				owners:   int(row.OwnerCount),
-				managers: int(row.ManagerCount),
-			}
-		}
-	}
-
 	items := make([]viewmodels.GoogleWorkspaceGroupListItem, 0, len(groups))
 	for _, group := range groups {
 		externalID := strings.TrimSpace(group.ExternalID)
@@ -136,9 +108,8 @@ func (h *Handlers) HandleGoogleWorkspaceGroups(c *echo.Context) error {
 		if displayName == "" {
 			displayName = externalID
 		}
-		counts := countsByGroupExternalID[externalID]
 		var href string
-		if counts.members > 0 {
+		if group.MemberCount > 0 {
 			href = identitydomain.BuildResourceHref(configstore.KindGoogleWorkspace, sourceName, "google_group", externalID)
 		}
 		items = append(items, viewmodels.GoogleWorkspaceGroupListItem{
@@ -146,9 +117,9 @@ func (h *Handlers) HandleGoogleWorkspaceGroups(c *echo.Context) error {
 			ExternalID:   externalID,
 			Email:        strings.TrimSpace(group.Email),
 			DisplayName:  displayName,
-			MemberCount:  counts.members,
-			OwnerCount:   counts.owners,
-			ManagerCount: counts.managers,
+			MemberCount:  int(group.MemberCount),
+			OwnerCount:   int(group.OwnerCount),
+			ManagerCount: int(group.ManagerCount),
 		})
 	}
 

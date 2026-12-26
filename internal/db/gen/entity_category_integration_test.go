@@ -134,8 +134,38 @@ func TestGoogleWorkspaceQueriesUseEntityCategoryColumn(t *testing.T) {
 		groupRows, err := q.ListGoogleWorkspaceGroupsPageBySourceAndQuery(ctx, ListGoogleWorkspaceGroupsPageBySourceAndQueryParams{
 			SourceKind: "google_workspace", SourceName: "C0123", PageLimit: 20,
 		})
-		if err != nil || len(groupRows) != 1 || groupRows[0].ExternalID != "gw-group-1" || groupRows[0].EntityCategory != "group" {
-			t.Fatalf("ListGoogleWorkspaceGroupsPageBySourceAndQuery = (%v, %v), want [gw-group-1] with entity_category=group", accountExternalIDs(groupRows), err)
+		if err != nil || len(groupRows) != 1 || groupRows[0].ExternalID != "gw-group-1" {
+			t.Fatalf("ListGoogleWorkspaceGroupsPageBySourceAndQuery = (%+v, %v), want only gw-group-1 despite conflicting raw JSON", groupRows, err)
+		}
+	})
+}
+
+func TestGoogleWorkspaceGroupPageUsesTrimmedNonblankMembershipIDs(t *testing.T) {
+	t.Parallel()
+
+	withEntityCategoryTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, q *Queries) {
+		runID := insertSyncRun(t, ctx, pool, "google_workspace", "C0123")
+		group := func(id, name string) int64 {
+			return insertAccount(t, ctx, pool, runID, accountSeed{
+				SourceKind: "google_workspace", SourceName: "C0123", ExternalID: id, DisplayName: name,
+				Status: "active", AccountKind: "unknown", EntityCategory: "group", RawJSON: "{}",
+			})
+		}
+		member := group("nested", "Alpha")
+		group("\tstaff\u00a0", " Team ")
+		group(" ", "team")
+		group("other", "Zulu")
+		insertEntitlement(t, ctx, pool, runID, member, "google_group_member", "google_group:staff", "owner")
+		insertEntitlement(t, ctx, pool, runID, member, "google_group_member", "google_group:", "owner")
+
+		rows, err := q.ListGoogleWorkspaceGroupsPageBySourceAndQuery(ctx, ListGoogleWorkspaceGroupsPageBySourceAndQueryParams{
+			SourceKind: "google_workspace", SourceName: "C0123", PageOffset: 1, PageLimit: 2,
+		})
+		if err != nil || len(rows) != 2 || rows[0].ExternalID != "\tstaff\u00a0" || rows[1].ExternalID != " " {
+			t.Fatalf("expected tied names in account ID order on the selected page, got %+v (%v)", rows, err)
+		}
+		if rows[0].MemberCount != 1 || rows[0].OwnerCount != 1 || rows[1].MemberCount != 0 {
+			t.Fatalf("only the nonblank ID should match a membership, got %+v", rows)
 		}
 	})
 }
