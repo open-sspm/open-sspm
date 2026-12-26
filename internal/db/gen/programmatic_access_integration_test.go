@@ -341,7 +341,7 @@ func TestListSaaSAppHotspotsUsesStoredPolicyRiskLevel(t *testing.T) {
 	})
 }
 
-func TestUpsertSaaSAppReviewGovernanceSyncsGovernanceState(t *testing.T) {
+func TestSaveSaaSAppReviewGovernanceSyncsGovernanceState(t *testing.T) {
 	t.Parallel()
 
 	withEntityCategoryTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, q *Queries) {
@@ -359,10 +359,10 @@ func TestUpsertSaaSAppReviewGovernanceSyncsGovernanceState(t *testing.T) {
 		for _, tc := range tests {
 			t.Run(tc.disposition, func(t *testing.T) {
 				saasAppID := insertSaaSApp(t, ctx, pool, "sync-state-"+tc.disposition, "Sync State "+tc.disposition, tc.disposition+".example.com", "Example", evaluatedAt.Add(-48*time.Hour), evaluatedAt.Add(-24*time.Hour))
-				if _, err := q.UpsertSaaSAppReviewGovernance(ctx, UpsertSaaSAppReviewGovernanceParams{
+				if _, err := q.SaveSaaSAppReviewGovernance(ctx, SaveSaaSAppReviewGovernanceParams{
 					SaasAppID: saasAppID, ReviewDisposition: tc.disposition,
 				}); err != nil {
-					t.Fatalf("UpsertSaaSAppReviewGovernance(): %v", err)
+					t.Fatalf("SaveSaaSAppReviewGovernance(): %v", err)
 				}
 				var governanceState string
 				if err := pool.QueryRow(ctx, `

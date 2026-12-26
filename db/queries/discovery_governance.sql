@@ -1,60 +1,70 @@
--- name: UpsertSaaSAppReviewGovernance :one
-INSERT INTO governance_subject_overrides (
-  subject_kind,
-  subject_id,
-  governance_state,
-  owner_identity_id,
-  ticket_ref,
-  notes,
-  review_disposition,
-  review_owner_identity_id,
-  follow_up_due_date,
-  replacement_saas_app_id,
-  updated_by_auth_user_id,
-  updated_at
-)
-VALUES (
-  'saas_app',
-  sqlc.arg(saas_app_id)::bigint,
-  CASE sqlc.arg(review_disposition)::text
-    WHEN 'under_review' THEN 'in_review'
-    WHEN 'sanctioned' THEN 'approved'
-    WHEN 'tolerated' THEN 'approved'
-    WHEN 'replace' THEN 'action_required'
-    ELSE 'unreviewed'
-  END,
-  sqlc.narg(owner_identity_id)::bigint,
-  sqlc.arg(ticket_ref)::text,
-  sqlc.arg(notes)::text,
-  sqlc.arg(review_disposition)::text,
-  sqlc.narg(review_owner_identity_id)::bigint,
-  sqlc.narg(follow_up_due_date)::date,
-  sqlc.narg(replacement_saas_app_id)::bigint,
-  sqlc.narg(updated_by_auth_user_id)::bigint,
-  now()
-)
-ON CONFLICT (subject_kind, subject_id) DO UPDATE SET
-  governance_state = EXCLUDED.governance_state,
-  owner_identity_id = EXCLUDED.owner_identity_id,
-  ticket_ref = EXCLUDED.ticket_ref,
-  notes = EXCLUDED.notes,
-  review_disposition = EXCLUDED.review_disposition,
-  review_owner_identity_id = EXCLUDED.review_owner_identity_id,
-  follow_up_due_date = EXCLUDED.follow_up_due_date,
-  replacement_saas_app_id = EXCLUDED.replacement_saas_app_id,
-  updated_by_auth_user_id = EXCLUDED.updated_by_auth_user_id,
-  updated_at = now()
-RETURNING *;
-
 -- name: LockSaaSAppForGovernanceUpdate :one
 SELECT id
 FROM saas_apps
 WHERE id = sqlc.arg(saas_app_id)::bigint
 FOR UPDATE;
 
--- name: InsertSaaSAppReviewDecisionIfChanged :execrows
--- Call after LockSaaSAppForGovernanceUpdate in the same transaction. The
--- per-app row lock serializes this latest-decision comparison.
+-- name: SaveSaaSAppReviewGovernance :execrows
+-- LockSaaSAppForGovernanceUpdate must run in a prior statement in this
+-- transaction so the comparison sees the previous lock holder's decision.
+-- The row count reports new history entries, even though we always save.
+WITH saved AS (
+  INSERT INTO governance_subject_overrides (
+    subject_kind,
+    subject_id,
+    governance_state,
+    owner_identity_id,
+    ticket_ref,
+    notes,
+    review_disposition,
+    review_owner_identity_id,
+    follow_up_due_date,
+    replacement_saas_app_id,
+    updated_by_auth_user_id,
+    updated_at
+  )
+  VALUES (
+    'saas_app',
+    sqlc.arg(saas_app_id)::bigint,
+    CASE sqlc.arg(review_disposition)::text
+      WHEN 'under_review' THEN 'in_review'
+      WHEN 'sanctioned' THEN 'approved'
+      WHEN 'tolerated' THEN 'approved'
+      WHEN 'replace' THEN 'action_required'
+      ELSE 'unreviewed'
+    END,
+    sqlc.narg(owner_identity_id)::bigint,
+    sqlc.arg(ticket_ref)::text,
+    sqlc.arg(notes)::text,
+    sqlc.arg(review_disposition)::text,
+    sqlc.narg(review_owner_identity_id)::bigint,
+    sqlc.narg(follow_up_due_date)::date,
+    sqlc.narg(replacement_saas_app_id)::bigint,
+    sqlc.narg(updated_by_auth_user_id)::bigint,
+    now()
+  )
+  ON CONFLICT (subject_kind, subject_id) DO UPDATE SET
+    governance_state = EXCLUDED.governance_state,
+    owner_identity_id = EXCLUDED.owner_identity_id,
+    ticket_ref = EXCLUDED.ticket_ref,
+    notes = EXCLUDED.notes,
+    review_disposition = EXCLUDED.review_disposition,
+    review_owner_identity_id = EXCLUDED.review_owner_identity_id,
+    follow_up_due_date = EXCLUDED.follow_up_due_date,
+    replacement_saas_app_id = EXCLUDED.replacement_saas_app_id,
+    updated_by_auth_user_id = EXCLUDED.updated_by_auth_user_id,
+    updated_at = now()
+  RETURNING
+    subject_id,
+    owner_identity_id,
+    review_owner_identity_id,
+    review_disposition,
+    ticket_ref,
+    notes,
+    follow_up_due_date,
+    replacement_saas_app_id,
+    updated_by_auth_user_id
+)
 INSERT INTO saas_app_review_decisions (
   saas_app_id,
   owner_identity_id,
@@ -68,16 +78,17 @@ INSERT INTO saas_app_review_decisions (
   changed_at
 )
 SELECT
-  sqlc.arg(saas_app_id)::bigint,
-  sqlc.narg(owner_identity_id)::bigint,
-  sqlc.narg(review_owner_identity_id)::bigint,
-  sqlc.arg(review_disposition)::text,
-  sqlc.arg(ticket_ref)::text,
-  sqlc.arg(notes)::text,
-  sqlc.narg(follow_up_due_date)::date,
-  sqlc.narg(replacement_saas_app_id)::bigint,
-  sqlc.narg(changed_by_auth_user_id)::bigint,
+  saved.subject_id,
+  saved.owner_identity_id,
+  saved.review_owner_identity_id,
+  saved.review_disposition,
+  saved.ticket_ref,
+  saved.notes,
+  saved.follow_up_due_date,
+  saved.replacement_saas_app_id,
+  saved.updated_by_auth_user_id,
   now()
+FROM saved
 WHERE NOT EXISTS (
   SELECT 1
   FROM (
@@ -91,18 +102,18 @@ WHERE NOT EXISTS (
       d.replacement_saas_app_id,
       d.changed_by_auth_user_id
     FROM saas_app_review_decisions d
-    WHERE d.saas_app_id = sqlc.arg(saas_app_id)::bigint
+    WHERE d.saas_app_id = saved.subject_id
     ORDER BY d.changed_at DESC, d.id DESC
     LIMIT 1
   ) latest
-  WHERE latest.owner_identity_id IS NOT DISTINCT FROM sqlc.narg(owner_identity_id)::bigint
-    AND latest.review_owner_identity_id IS NOT DISTINCT FROM sqlc.narg(review_owner_identity_id)::bigint
-    AND latest.review_disposition = sqlc.arg(review_disposition)::text
-    AND latest.ticket_ref = sqlc.arg(ticket_ref)::text
-    AND latest.notes = sqlc.arg(notes)::text
-    AND latest.follow_up_due_date IS NOT DISTINCT FROM sqlc.narg(follow_up_due_date)::date
-    AND latest.replacement_saas_app_id IS NOT DISTINCT FROM sqlc.narg(replacement_saas_app_id)::bigint
-    AND latest.changed_by_auth_user_id IS NOT DISTINCT FROM sqlc.narg(changed_by_auth_user_id)::bigint
+  WHERE latest.owner_identity_id IS NOT DISTINCT FROM saved.owner_identity_id
+    AND latest.review_owner_identity_id IS NOT DISTINCT FROM saved.review_owner_identity_id
+    AND latest.review_disposition = saved.review_disposition
+    AND latest.ticket_ref = saved.ticket_ref
+    AND latest.notes = saved.notes
+    AND latest.follow_up_due_date IS NOT DISTINCT FROM saved.follow_up_due_date
+    AND latest.replacement_saas_app_id IS NOT DISTINCT FROM saved.replacement_saas_app_id
+    AND latest.changed_by_auth_user_id IS NOT DISTINCT FROM saved.updated_by_auth_user_id
 );
 
 -- name: ListSaaSAppReviewDecisionsBySaaSAppID :many

@@ -18,6 +18,7 @@ import (
 	"github.com/open-sspm/open-sspm/internal/db/gen"
 	"github.com/open-sspm/open-sspm/internal/http/authn"
 	"github.com/open-sspm/open-sspm/internal/readmodels"
+	"golang.org/x/sync/errgroup"
 )
 
 func TestHandleDiscoveryAppsFiltersManagedState(t *testing.T) {
@@ -188,13 +189,7 @@ func TestHandleDiscoveryAppGovernanceUpdatePersistsDecisionHistory(t *testing.T)
 			t.Fatalf("replacement = %d/%q, want %d/Approved App", row.ReplacementSaasAppID, row.ReplacementDisplayName, replacementID)
 		}
 
-		history, err := q.ListSaaSAppReviewDecisionsBySaaSAppID(ctx, gen.ListSaaSAppReviewDecisionsBySaaSAppIDParams{
-			SaasAppID: currentID,
-			LimitRows: 10,
-		})
-		if err != nil {
-			t.Fatalf("ListSaaSAppReviewDecisionsBySaaSAppID(): %v", err)
-		}
+		history := discoveryDecisionHistory(t, ctx, q, currentID)
 		if len(history) != 1 {
 			t.Fatalf("history len = %d, want 1", len(history))
 		}
@@ -208,15 +203,62 @@ func TestHandleDiscoveryAppGovernanceUpdatePersistsDecisionHistory(t *testing.T)
 		}
 		changedForm.Set("notes", "Migration approved")
 		submit(changedForm)
-		history, err = q.ListSaaSAppReviewDecisionsBySaaSAppID(ctx, gen.ListSaaSAppReviewDecisionsBySaaSAppIDParams{
-			SaasAppID: currentID,
-			LimitRows: 10,
-		})
-		if err != nil {
-			t.Fatalf("ListSaaSAppReviewDecisionsBySaaSAppID() after change: %v", err)
-		}
+		history = discoveryDecisionHistory(t, ctx, q, currentID)
 		if len(history) != 2 || history[0].Notes != "Migration approved" {
 			t.Fatalf("changed history = %+v, want a second decision", history)
+		}
+
+		cleared := url.Values{"review_disposition": {"under_review"}}
+		submit(cleared)
+		submit(cleared)
+		row = getDiscoveryAppByIDForTest(t, ctx, q, h, currentID)
+		if row.OwnerIdentityID != 0 || row.ReviewOwnerIdentityID != 0 || row.FollowUpDueDate.Valid || row.ReplacementSaasAppID != 0 {
+			t.Fatal("governance retained cleared fields")
+		}
+		history = discoveryDecisionHistory(t, ctx, q, currentID)
+		if len(history) != 3 || history[0].OwnerPrimaryEmail != "" || history[0].ReviewOwnerPrimaryEmail != "" ||
+			history[0].FollowUpDueDate.Valid || history[0].ReplacementSaasAppID != 0 {
+			t.Fatalf("want one decision with cleared fields, got %+v", history)
+		}
+	})
+}
+
+func TestPersistDiscoveryGovernanceUpdateSerializesDecisionsAndRollsBackOnRefreshError(t *testing.T) {
+	withCommandSearchTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, q *gen.Queries, h *Handlers) {
+		runID := insertCommandSearchSyncRun(t, ctx, pool, configstore.KindEntra, "tenant-1")
+		appID := insertCommandSearchDiscoveryApp(t, ctx, pool, q, runID, configstore.KindEntra, "tenant-1", "shadow-app", "Shadow App", "shadow.example.com", "Example", "shadow-app")
+		first := insertDiscoveryAuthUser(t, ctx, pool, "first@example.com", "admin")
+		second := insertDiscoveryAuthUser(t, ctx, pool, "second@example.com", "admin")
+		save := func(actor int64, notes string) error {
+			form := discoveryGovernanceFormInput{reviewDispositionInput: "under_review", notesInput: notes}
+			return h.persistDiscoveryGovernanceUpdate(ctx, appID, form, discoveryGovernanceIdentityRefs{}, discoveryGovernanceValidatedInput{}, auth.Principal{UserID: actor})
+		}
+		if err := save(first, "Pending"); err != nil {
+			t.Fatal(err)
+		}
+
+		// A different actor alone is a new decision. Concurrent retries are not.
+		var group errgroup.Group
+		for range 4 {
+			group.Go(func() error { return save(second, "Pending") })
+		}
+		if err := group.Wait(); err != nil {
+			t.Fatal(err)
+		}
+
+		// Fail the subsequent risk write after both governance writes succeeded.
+		if _, err := pool.Exec(ctx, `ALTER TABLE saas_app_risk_read_models ADD CONSTRAINT reject_refresh CHECK (false) NOT VALID`); err != nil {
+			t.Fatal(err)
+		}
+		if err := save(first, "Rejected"); err == nil || !strings.Contains(err.Error(), "reject_refresh") {
+			t.Fatalf("expected risk refresh failure, got %v", err)
+		}
+		if row := getDiscoveryAppByIDForTest(t, ctx, q, h, appID); row.Notes != "Pending" {
+			t.Fatalf("notes after rollback = %q, want Pending", row.Notes)
+		}
+		history := discoveryDecisionHistory(t, ctx, q, appID)
+		if len(history) != 2 || history[0].ChangedByAuthUserEmail != "second@example.com" || history[1].ChangedByAuthUserEmail != "first@example.com" {
+			t.Fatalf("want one decision per actor, got %+v", history)
 		}
 	})
 }
@@ -394,14 +436,14 @@ func TestHandleDiscoveryAppGovernanceUpdateValidation(t *testing.T) {
 		}
 
 		t.Run("preserves cleared owners on validation error", func(t *testing.T) {
-			if _, err := q.UpsertSaaSAppReviewGovernance(ctx, gen.UpsertSaaSAppReviewGovernanceParams{
+			if _, err := q.SaveSaaSAppReviewGovernance(ctx, gen.SaveSaaSAppReviewGovernanceParams{
 				SaasAppID:             currentID,
 				OwnerIdentityID:       pgtype.Int8{Int64: ownerID, Valid: true},
 				ReviewOwnerIdentityID: pgtype.Int8{Int64: reviewOwnerID, Valid: true},
 				ReviewDisposition:     "under_review",
 				UpdatedByAuthUserID:   pgtype.Int8{Int64: adminUserID, Valid: true},
 			}); err != nil {
-				t.Fatalf("UpsertSaaSAppReviewGovernance(): %v", err)
+				t.Fatalf("SaveSaaSAppReviewGovernance(): %v", err)
 			}
 
 			form := url.Values{
@@ -460,23 +502,14 @@ func TestHandleDiscoveryAppShowRendersGovernanceForAdminAndViewer(t *testing.T) 
 		appID := insertCommandSearchDiscoveryApp(t, ctx, pool, q, runID, configstore.KindEntra, "tenant-1", "shadow-app", "Shadow App", "shadow.example.com", "Example", "shadow-app")
 
 		adminUserID := insertDiscoveryAuthUser(t, ctx, pool, "admin@example.com", "admin")
-		if _, err := q.UpsertSaaSAppReviewGovernance(ctx, gen.UpsertSaaSAppReviewGovernanceParams{
+		if _, err := q.SaveSaaSAppReviewGovernance(ctx, gen.SaveSaaSAppReviewGovernanceParams{
 			SaasAppID:           appID,
 			TicketRef:           "SEC-999",
 			Notes:               "Escalated to app owner",
 			ReviewDisposition:   "under_review",
 			UpdatedByAuthUserID: pgtype.Int8{Int64: adminUserID, Valid: true},
 		}); err != nil {
-			t.Fatalf("UpsertSaaSAppReviewGovernance(): %v", err)
-		}
-		if _, err := q.InsertSaaSAppReviewDecisionIfChanged(ctx, gen.InsertSaaSAppReviewDecisionIfChangedParams{
-			SaasAppID:           appID,
-			ReviewDisposition:   "under_review",
-			TicketRef:           "SEC-999",
-			Notes:               "Escalated to app owner",
-			ChangedByAuthUserID: pgtype.Int8{Int64: adminUserID, Valid: true},
-		}); err != nil {
-			t.Fatalf("InsertSaaSAppReviewDecisionIfChanged(): %v", err)
+			t.Fatalf("SaveSaaSAppReviewGovernance(): %v", err)
 		}
 
 		viewerBody := renderDiscoveryAppShow(t, h, appID)
@@ -597,6 +630,17 @@ func upsertDiscoveryPrimaryBinding(t *testing.T, ctx context.Context, q *gen.Que
 	if err := projector.RefreshSaaSAppRiskReadModelByID(ctx, appID); err != nil {
 		t.Fatalf("RefreshSaaSAppRiskReadModelByID(%d): %v", appID, err)
 	}
+}
+
+func discoveryDecisionHistory(t *testing.T, ctx context.Context, q *gen.Queries, appID int64) []gen.ListSaaSAppReviewDecisionsBySaaSAppIDRow {
+	t.Helper()
+	history, err := q.ListSaaSAppReviewDecisionsBySaaSAppID(ctx, gen.ListSaaSAppReviewDecisionsBySaaSAppIDParams{
+		SaasAppID: appID, LimitRows: 10,
+	})
+	if err != nil {
+		t.Fatalf("ListSaaSAppReviewDecisionsBySaaSAppID(%d): %v", appID, err)
+	}
+	return history
 }
 
 func getDiscoveryAppByIDForTest(t *testing.T, ctx context.Context, q *gen.Queries, h *Handlers, appID int64) gen.GetSaaSAppByIDRow {
