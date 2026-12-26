@@ -118,9 +118,16 @@ func (h *Handlers) HandleFindingsRuleset(c *echo.Context) error {
 }
 
 func (h *Handlers) buildFindingsRulesetViewData(ctx context.Context, c *echo.Context, rs gen.Ruleset, rulesCardOnly bool, alert *viewmodels.AlertViewData) (viewmodels.FindingsRulesetViewData, error) {
-	layout, _, err := h.LayoutData(ctx, c, "Ruleset")
-	if err != nil {
-		return viewmodels.FindingsRulesetViewData{}, err
+	var layout viewmodels.LayoutData
+	if rulesCardOnly {
+		// Sidebar failures shouldn't block a card swap. Leave flash toasts for the next page.
+		layout = h.PartialLayoutData(c, "Ruleset")
+	} else {
+		var err error
+		layout, _, err = h.LayoutData(ctx, c, "Ruleset")
+		if err != nil {
+			return viewmodels.FindingsRulesetViewData{}, err
+		}
 	}
 
 	scope, err := h.findingsScopeForRuleset(ctx, rs)
@@ -259,8 +266,9 @@ func (h *Handlers) findingsScopeForRulesetMode(ctx context.Context, rs gen.Rules
 		if rs.ConnectorKind.Valid {
 			connectorKind = strings.TrimSpace(rs.ConnectorKind.String)
 		}
-		if connectorKind == "" {
-			return findingsScope{ScopeKind: "connector_instance"}, nil
+		// An empty source name lets the ruleset query aggregate all configured sources.
+		if connectorKind == "" || !concreteSource {
+			return findingsScope{ScopeKind: "connector_instance", SourceKind: connectorKind}, nil
 		}
 
 		sourceName := ""
@@ -272,14 +280,12 @@ func (h *Handlers) findingsScopeForRulesetMode(ctx context.Context, rs gen.Rules
 			}
 			for _, st := range states {
 				if strings.EqualFold(strings.TrimSpace(st.Definition.Kind()), connectorKind) {
-					if concreteSource {
-						sourceName = strings.TrimSpace(st.SourceName)
-					}
+					sourceName = strings.TrimSpace(st.SourceName)
 					break
 				}
 			}
 		}
-		if concreteSource && sourceName == "" && h.Pool != nil {
+		if sourceName == "" && h.Pool != nil {
 			err := h.Pool.QueryRow(ctx, `
 				WITH configured_sources AS (
 				  SELECT source_name, count(*) OVER () AS source_count
