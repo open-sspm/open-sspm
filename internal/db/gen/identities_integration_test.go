@@ -3,6 +3,7 @@ package gen
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -88,6 +89,14 @@ func TestPrimaryEmailIdentityLookupHandlesDuplicateClaimsAndAliases(t *testing.T
 			}
 		}
 
+		checkResolution := func(t *testing.T, params ResolveIdentityByPrimaryEmailParams, want ...ResolveIdentityByPrimaryEmailRow) {
+			t.Helper()
+			got, err := q.ResolveIdentityByPrimaryEmail(ctx, params)
+			if err != nil || !slices.Equal(got, want) {
+				t.Fatalf("ResolveIdentityByPrimaryEmail(%+v) = (%+v, %v), want %+v", params, got, err, want)
+			}
+		}
+
 		t.Run("duplicate claims", func(t *testing.T) {
 			runID := insertSyncRun(t, ctx, pool, "seed", "identity-scope")
 			retiredIdentityID := insertIdentity(t, ctx, pool, "human", "team@example.com", "Retired Anchor")
@@ -104,17 +113,13 @@ func TestPrimaryEmailIdentityLookupHandlesDuplicateClaimsAndAliases(t *testing.T
 				t.Fatalf("FindUnambiguousIdentityByPrimaryEmail(duplicate claim) err = %v, want ErrNoRows", err)
 			}
 
-			if _, err := q.ResolveIdentityByPrimaryEmail(ctx, ResolveIdentityByPrimaryEmailParams{
+			checkResolution(t, ResolveIdentityByPrimaryEmailParams{
 				ConfiguredSourceKinds: []string{"github"}, ConfiguredSourceNames: []string{"acme"}, PrimaryEmail: "team@example.com",
-			}); !errors.Is(err, pgx.ErrNoRows) {
-				t.Fatalf("ResolveIdentityByPrimaryEmail(github scope) err = %v, want ErrNoRows", err)
-			}
-			resolved, err := q.ResolveIdentityByPrimaryEmail(ctx, ResolveIdentityByPrimaryEmailParams{
+			}, ResolveIdentityByPrimaryEmailRow{IdentityID: retiredIdentityID, PrimaryEmail: "team@example.com"},
+				ResolveIdentityByPrimaryEmailRow{IdentityID: currentIdentityID, PrimaryEmail: "team@example.com"})
+			checkResolution(t, ResolveIdentityByPrimaryEmailParams{
 				ConfiguredSourceKinds: []string{"github", "okta"}, ConfiguredSourceNames: []string{"acme", "retired.okta.com"}, PrimaryEmail: "team@example.com",
-			})
-			if err != nil || resolved.IdentityID != retiredIdentityID {
-				t.Fatalf("ResolveIdentityByPrimaryEmail(github+okta scope) = (%d, %v), want (%d, nil)", resolved.IdentityID, err, retiredIdentityID)
-			}
+			}, ResolveIdentityByPrimaryEmailRow{IdentityID: retiredIdentityID, PrimaryEmail: "team@example.com", IsAuthoritative: true, AutoEmail: true})
 		})
 
 		t.Run("identity email aliases", func(t *testing.T) {
@@ -132,12 +137,43 @@ func TestPrimaryEmailIdentityLookupHandlesDuplicateClaimsAndAliases(t *testing.T
 				t.Fatalf("FindUnambiguousIdentityByPrimaryEmail(alias) = (%d, %v), want (%d, nil)", resolved.ID, err, identityID)
 			}
 
-			match, err := q.ResolveIdentityByPrimaryEmail(ctx, ResolveIdentityByPrimaryEmailParams{
-				ConfiguredSourceKinds: []string{}, ConfiguredSourceNames: []string{}, PrimaryEmail: "alias@example.com",
-			})
-			if err != nil || match.IdentityID != identityID {
-				t.Fatalf("ResolveIdentityByPrimaryEmail(alias) = (%d, %v), want (%d, nil)", match.IdentityID, err, identityID)
+			checkResolution(t, ResolveIdentityByPrimaryEmailParams{PrimaryEmail: " ALIAS@example.com "},
+				ResolveIdentityByPrimaryEmailRow{IdentityID: identityID, PrimaryEmail: "primary@example.com", AutoEmail: true})
+		})
+
+		t.Run("rank confirmed claims only and return all claims on a tie", func(t *testing.T) {
+			const email = "mixed@example.com"
+			params := ResolveIdentityByPrimaryEmailParams{
+				ConfiguredSourceKinds: []string{"okta"}, ConfiguredSourceNames: []string{"org"}, PrimaryEmail: email,
 			}
+			runID := insertSyncRun(t, ctx, pool, "okta", "org")
+			insertIdentitySourceSetting(t, ctx, pool, "okta", "org", true)
+			claim := func(state, name string, authoritative bool) ResolveIdentityByPrimaryEmailRow {
+				t.Helper()
+				identity, err := q.CreateIdentity(ctx, CreateIdentityParams{Kind: "human", PrimaryEmail: email, ResolutionState: state})
+				if err != nil {
+					t.Fatal(err)
+				}
+				claimPrimary(t, identity.ID, email)
+				if authoritative {
+					accountID := insertAccount(t, ctx, pool, runID, accountSeed{
+						SourceKind: "okta", SourceName: "org", ExternalID: name, Email: email,
+						Status: "active", AccountKind: "human", EntityCategory: "user", RawJSON: "{}",
+					})
+					insertIdentityAccountLink(t, ctx, pool, identity.ID, accountID)
+				}
+				return ResolveIdentityByPrimaryEmailRow{IdentityID: identity.ID, PrimaryEmail: email, IsAuthoritative: authoritative}
+			}
+
+			checkResolution(t, params)
+			provisional := claim("provisional", "provisional", true)
+			checkResolution(t, params, provisional)
+			review := claim("needs_review", "review", false)
+			confirmed := claim("confirmed", "confirmed", false)
+			checkResolution(t, params, ResolveIdentityByPrimaryEmailRow{IdentityID: confirmed.IdentityID, PrimaryEmail: email, AutoEmail: true})
+			first := claim("confirmed", "first", true)
+			second := claim("confirmed", "second", true)
+			checkResolution(t, params, provisional, first, second, review, confirmed)
 		})
 
 		t.Run("rejects unconfirmed provisional identity", func(t *testing.T) {

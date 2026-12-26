@@ -29,9 +29,7 @@ type queryRunner interface {
 	CountAccountsMissingIdentityLinkByConfiguredSources(context.Context, gen.CountAccountsMissingIdentityLinkByConfiguredSourcesParams) (int64, error)
 	ListAccountsMissingIdentityLinkPageByConfiguredSources(context.Context, gen.ListAccountsMissingIdentityLinkPageByConfiguredSourcesParams) ([]gen.Account, error)
 	ListProvisionalIdentityLinkAccountsPageByConfiguredSources(context.Context, gen.ListProvisionalIdentityLinkAccountsPageByConfiguredSourcesParams) ([]gen.Account, error)
-	ResolveIdentityByPrimaryEmail(context.Context, gen.ResolveIdentityByPrimaryEmailParams) (gen.ResolveIdentityByPrimaryEmailRow, error)
-	CountIdentitiesByPrimaryEmail(context.Context, string) (int64, error)
-	ListIdentityCandidatesByPrimaryEmail(context.Context, gen.ListIdentityCandidatesByPrimaryEmailParams) ([]gen.ListIdentityCandidatesByPrimaryEmailRow, error)
+	ResolveIdentityByPrimaryEmail(context.Context, gen.ResolveIdentityByPrimaryEmailParams) ([]gen.ResolveIdentityByPrimaryEmailRow, error)
 	CreateIdentity(context.Context, gen.CreateIdentityParams) (gen.Identity, error)
 	UpsertIdentityAccountLink(context.Context, gen.UpsertIdentityAccountLinkParams) (gen.IdentityAccount, error)
 	GetIdentityAccountLinkByAccountID(context.Context, int64) (gen.IdentityAccount, error)
@@ -532,33 +530,22 @@ func (r Resolver) resolveIdentityIDForAccountWithAnchors(ctx context.Context, ac
 	}
 
 	provisionalReason := linkReasonAutoProvisionalIdentity
-	var ambiguousCandidates []gen.ListIdentityCandidatesByPrimaryEmailRow
+	var ambiguousCandidates []gen.ResolveIdentityByPrimaryEmailRow
 	if email != "" && accountKind != registry.AccountKindService && accountKind != registry.AccountKindBot {
-		match, matchErr := r.Q.ResolveIdentityByPrimaryEmail(ctx, gen.ResolveIdentityByPrimaryEmailParams{
+		candidates, err := r.Q.ResolveIdentityByPrimaryEmail(ctx, gen.ResolveIdentityByPrimaryEmailParams{
 			ConfiguredSourceKinds: r.ConfiguredSourceKinds,
 			ConfiguredSourceNames: r.ConfiguredSourceNames,
 			PrimaryEmail:          email,
 		})
-		if matchErr == nil {
-			return match.IdentityID, strings.TrimSpace(match.LinkReason), false, anchors, nil
-		}
-		if !errors.Is(matchErr, pgx.ErrNoRows) {
-			return 0, "", false, anchors, matchErr
-		}
-		candidateCount, err := r.Q.CountIdentitiesByPrimaryEmail(ctx, email)
 		if err != nil {
 			return 0, "", false, anchors, err
 		}
-		if candidateCount > 0 {
-			provisionalReason = linkReasonAutoProvisionalAmbiguousEmail
-			ambiguousCandidates, err = r.Q.ListIdentityCandidatesByPrimaryEmail(ctx, gen.ListIdentityCandidatesByPrimaryEmailParams{
-				ConfiguredSourceKinds: r.ConfiguredSourceKinds,
-				ConfiguredSourceNames: r.ConfiguredSourceNames,
-				PrimaryEmail:          email,
-			})
-			if err != nil {
-				return 0, "", false, anchors, err
+		if len(candidates) > 0 {
+			if candidates[0].AutoEmail {
+				return candidates[0].IdentityID, linkReasonAutoEmail, false, anchors, nil
 			}
+			provisionalReason = linkReasonAutoProvisionalAmbiguousEmail
+			ambiguousCandidates = candidates
 		}
 	}
 
@@ -580,7 +567,7 @@ func (r Resolver) resolveIdentityIDForAccountWithAnchors(ctx context.Context, ac
 	return identity.ID, provisionalReason, true, anchors, nil
 }
 
-func (r Resolver) persistAmbiguousEmailCandidates(ctx context.Context, account gen.Account, provisionalIdentityID int64, email string, candidates []gen.ListIdentityCandidatesByPrimaryEmailRow) error {
+func (r Resolver) persistAmbiguousEmailCandidates(ctx context.Context, account gen.Account, provisionalIdentityID int64, email string, candidates []gen.ResolveIdentityByPrimaryEmailRow) error {
 	for _, candidate := range candidates {
 		score := int32(40)
 		if candidate.IsAuthoritative {

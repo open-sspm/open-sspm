@@ -162,68 +162,23 @@ func (s *resolverStub) authoritativeIdentityIDs(kinds, names []string) map[int64
 	return authByIdentity
 }
 
-func (s *resolverStub) ResolveIdentityByPrimaryEmail(_ context.Context, p gen.ResolveIdentityByPrimaryEmailParams) (gen.ResolveIdentityByPrimaryEmailRow, error) {
-	target := NormalizeEmail(p.PrimaryEmail)
-	if target == "" {
-		return gen.ResolveIdentityByPrimaryEmailRow{}, pgx.ErrNoRows
-	}
-	authByIdentity := s.authoritativeIdentityIDs(p.ConfiguredSourceKinds, p.ConfiguredSourceNames)
-
-	var candidates []gen.Identity
-	anyAuth := false
-	for _, id := range s.identities {
-		if NormalizeEmail(id.PrimaryEmail) != target || !isConfirmedTestIdentity(id) {
-			continue
-		}
-		candidates = append(candidates, id)
-		if _, ok := authByIdentity[id.ID]; ok {
-			anyAuth = true
-		}
-	}
-	var topTier []gen.Identity
-	for _, id := range candidates {
-		_, isAuth := authByIdentity[id.ID]
-		if isAuth == anyAuth {
-			topTier = append(topTier, id)
-		}
-	}
-	if len(topTier) != 1 {
-		return gen.ResolveIdentityByPrimaryEmailRow{}, pgx.ErrNoRows
-	}
-	return gen.ResolveIdentityByPrimaryEmailRow{IdentityID: topTier[0].ID, LinkReason: linkReasonAutoEmail}, nil
-}
-
-func (s *resolverStub) CountIdentitiesByPrimaryEmail(_ context.Context, email string) (int64, error) {
-	target := NormalizeEmail(email)
-	if target == "" {
-		return 0, nil
-	}
-	var count int64
-	for _, id := range s.identities {
-		if NormalizeEmail(id.PrimaryEmail) == target && isActiveIdentityState(id.ResolutionState) {
-			count++
-		}
-	}
-	return count, nil
-}
-
-func (s *resolverStub) ListIdentityCandidatesByPrimaryEmail(_ context.Context, p gen.ListIdentityCandidatesByPrimaryEmailParams) ([]gen.ListIdentityCandidatesByPrimaryEmailRow, error) {
+func (s *resolverStub) ResolveIdentityByPrimaryEmail(_ context.Context, p gen.ResolveIdentityByPrimaryEmailParams) ([]gen.ResolveIdentityByPrimaryEmailRow, error) {
 	target := NormalizeEmail(p.PrimaryEmail)
 	if target == "" {
 		return nil, nil
 	}
 	authByIdentity := s.authoritativeIdentityIDs(p.ConfiguredSourceKinds, p.ConfiguredSourceNames)
-	var rows []gen.ListIdentityCandidatesByPrimaryEmailRow
+	var rows []gen.ResolveIdentityByPrimaryEmailRow
 	for _, id := range s.identities {
 		if NormalizeEmail(id.PrimaryEmail) != target || !isActiveIdentityState(id.ResolutionState) {
 			continue
 		}
 		_, isAuth := authByIdentity[id.ID]
-		rows = append(rows, gen.ListIdentityCandidatesByPrimaryEmailRow{
+		rows = append(rows, gen.ResolveIdentityByPrimaryEmailRow{
 			IdentityID: id.ID, IsAuthoritative: isAuth, PrimaryEmail: id.PrimaryEmail,
 		})
 	}
-	slices.SortFunc(rows, func(a, b gen.ListIdentityCandidatesByPrimaryEmailRow) int {
+	slices.SortFunc(rows, func(a, b gen.ResolveIdentityByPrimaryEmailRow) int {
 		if a.IsAuthoritative != b.IsAuthoritative {
 			if a.IsAuthoritative {
 				return -1
@@ -232,6 +187,20 @@ func (s *resolverStub) ListIdentityCandidatesByPrimaryEmail(_ context.Context, p
 		}
 		return cmp.Compare(a.IdentityID, b.IdentityID)
 	})
+	var topTier []gen.ResolveIdentityByPrimaryEmailRow
+	for _, row := range rows {
+		if !isConfirmedTestIdentity(s.identities[row.IdentityID]) {
+			continue
+		}
+		if len(topTier) > 0 && row.IsAuthoritative != topTier[0].IsAuthoritative {
+			break
+		}
+		topTier = append(topTier, row)
+	}
+	if len(topTier) == 1 {
+		topTier[0].AutoEmail = true
+		return topTier, nil
+	}
 	return rows, nil
 }
 
