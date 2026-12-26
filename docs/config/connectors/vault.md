@@ -1,11 +1,11 @@
 # Vault
 
-Use a **Token** or **AppRole** to sync identity entities, groups, ACL policies, authentication mounts and secrets engine mounts. Vault uses scheduled full syncs. The connector reads mount metadata and access relationships. Stored secret values stay in Vault.
+Use a **Token** or **AppRole** to sync identity entities, groups, authentication mounts and secrets engine mounts. Vault uses scheduled full syncs. The connector reads mount metadata and access relationships. Stored secret values stay in Vault.
 
 ## Before you connect
 
 - Identify the Vault address reachable from the worker and the namespace, if any.
-- Give the connector access to list and read identity entities and groups, list ACL policies, and inspect authentication and secrets engine mounts.
+- Give the connector access to list and read identity entities and groups, and inspect authentication and secrets engine mounts.
 - For optional role inventory, allow listing and reading roles on the relevant AppRole, Kubernetes, JWT or OIDC mounts.
 
 ## Choose authentication

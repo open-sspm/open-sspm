@@ -48,7 +48,7 @@ func (h *Handlers) HandleIdentities(c *echo.Context) error {
 	pagination := newPaginatedListState(0, page, perPage)
 
 	data := viewmodels.IdentitiesViewData{
-		PaginatedListPageData: pagination.PageData(layout, 0, "No identities found yet.", ""),
+		PaginatedListPageData: pagination.PageData(layout, 0, "No identities found yet."),
 		HasFilters:            hasFilters,
 		Items:                 nil,
 		Query:                 queryState,
@@ -173,7 +173,6 @@ func (h *Handlers) HandleIdentities(c *echo.Context) error {
 			ID:                row.ID,
 			NamePrimary:       identityNamePrimary(row.DisplayName, row.PrimaryEmail, row.ID),
 			NameSecondary:     identityNameSecondary(row.DisplayName, row.PrimaryEmail),
-			IdentityType:      strings.TrimSpace(row.IdentityType),
 			AnchorState:       strings.TrimSpace(row.AnchorState),
 			SourceKind:        strings.TrimSpace(row.SourceKind),
 			SourceName:        strings.TrimSpace(row.SourceName),
@@ -186,7 +185,7 @@ func (h *Handlers) HandleIdentities(c *echo.Context) error {
 	}
 
 	data.Items = items
-	data.PaginatedListPageData = pagination.PageData(layout, len(items), "No identities found yet.", "")
+	data.PaginatedListPageData = pagination.PageData(layout, len(items), "No identities found yet.")
 	data.HasIdentities = len(items) > 0
 	if hasFilters {
 		data.PaginatedListPageData.EmptyStateMsg = "No identities match the current filters."
@@ -338,12 +337,8 @@ type strictOwnerLookupResult struct {
 //
 // `role` is the human-readable noun used in the alert title (e.g. "Owner",
 // "Accountable owner", "Review owner", "Identity").
-func (h *Handlers) resolveStrictOwnerByEmail(ctx context.Context, role, normalizedEmail string, configuredSourceKinds, configuredSourceNames []string) (strictOwnerLookupResult, error) {
-	identity, err := h.Q.FindUnambiguousIdentityByPrimaryEmail(ctx, gen.FindUnambiguousIdentityByPrimaryEmailParams{
-		ConfiguredSourceKinds: configuredSourceKinds,
-		ConfiguredSourceNames: configuredSourceNames,
-		PrimaryEmail:          normalizedEmail,
-	})
+func (h *Handlers) resolveStrictOwnerByEmail(ctx context.Context, role, normalizedEmail string) (strictOwnerLookupResult, error) {
+	identity, err := h.Q.FindUnambiguousIdentityByPrimaryEmail(ctx, normalizedEmail)
 	if err == nil {
 		return strictOwnerLookupResult{Identity: identity}, nil
 	}
@@ -364,11 +359,7 @@ func (h *Handlers) resolveStrictOwnerByEmail(ctx context.Context, role, normaliz
 			Destructive: true,
 		}}, nil
 	case summary.TotalCount == 1 && summary.ConfirmedCount == 1:
-		identity, err := h.Q.FindUnambiguousIdentityByPrimaryEmail(ctx, gen.FindUnambiguousIdentityByPrimaryEmailParams{
-			ConfiguredSourceKinds: configuredSourceKinds,
-			ConfiguredSourceNames: configuredSourceNames,
-			PrimaryEmail:          normalizedEmail,
-		})
+		identity, err := h.Q.FindUnambiguousIdentityByPrimaryEmail(ctx, normalizedEmail)
 		if err == nil {
 			return strictOwnerLookupResult{Identity: identity}, nil
 		}
@@ -1015,10 +1006,6 @@ func identityBreadcrumbKind(kind string) (rootLabel, rootHref, kindLabel, kindHr
 	switch strings.ToLower(strings.TrimSpace(kind)) {
 	case "human":
 		return "Identities", "/identities", "", ""
-	case "service":
-		return "Non-human identities", "/non-human-identities", "Service", "/non-human-identities"
-	case "bot":
-		return "Non-human identities", "/non-human-identities", "Bot", "/non-human-identities"
 	default:
 		return "Identities", "/identities", views.HumanizeIdentityType(kind), ""
 	}
@@ -1063,13 +1050,6 @@ func identityReviewSummary(anchorState string, adminCount, dormantAccountCount i
 	default:
 		return viewmodels.IdentityReviewSummary{Label: "No review needed", Tone: "ok"}
 	}
-}
-
-func countNoun(count int, singular, plural string) string {
-	if count == 1 {
-		return "1 " + singular
-	}
-	return strconv.Itoa(count) + " " + plural
 }
 
 func identityProfileHints(accounts []gen.Account) identityProfileHintSet {

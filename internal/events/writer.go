@@ -74,7 +74,6 @@ func (w *Writer) WriteEvents(ctx context.Context, input []records.EventRecord, o
 func (w *Writer) writeEventsChunk(ctx context.Context, chunk []records.EventRecord, opts WriteOptions) ([]WriteResult, error) {
 	n := len(chunk)
 	normalized := make([]normalizedEventRecord, n)
-	eventIDs := make([]uuid.UUID, n)
 	dedupeHashes := make([][]byte, n)
 
 	sourceKinds := make([]string, n)
@@ -95,7 +94,6 @@ func (w *Writer) writeEventsChunk(ctx context.Context, chunk []records.EventReco
 		}
 		hash := EventDedupeHash(norm.Source, norm.DedupeKeyValue)
 		normalized[i] = norm
-		eventIDs[i] = id
 		dedupeHashes[i] = hash
 
 		sourceKinds[i] = norm.SourceKind()

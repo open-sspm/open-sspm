@@ -5,13 +5,10 @@ import "github.com/open-sspm/open-sspm/internal/http/querystate"
 type NonHumanIdentitiesListItem struct {
 	RelationshipRole       string
 	PrincipalRef           string
-	IdentityID             int64
-	AppAssetID             int64
 	PrincipalType          string
 	SourceKind             string
 	SourceName             string
 	DisplayName            string
-	SecondaryName          string
 	LinkedAssetsCount      int64
 	LinkedCredentialsCount int64
 	LastSeen               TimeDisplay
@@ -37,7 +34,6 @@ type NonHumanIdentitiesSummaryView struct {
 	PrincipalRef                 string
 	IdentityID                   int64
 	IdentityHref                 string
-	AppAssetID                   int64
 	AppAssetHref                 string
 	PrincipalType                string
 	DisplayName                  string
@@ -58,14 +54,10 @@ type NonHumanIdentitiesSummaryView struct {
 	RiskLevel                    string
 	HasCriticalCredential        bool
 	HasHighRiskCredential        bool
-	HasExpiredCredential         bool
-	HasExpiringCredential        bool
-	HasUnusedCredential          bool
 	HasStaleEvidence             bool
 }
 
 type NonHumanIdentitiesRelatedAssetItem struct {
-	ID                  int64
 	Href                string
 	SourceKind          string
 	SourceName          string
@@ -83,7 +75,6 @@ type NonHumanIdentitiesRelatedAssetItem struct {
 }
 
 type NonHumanIdentitiesRelatedCredentialItem struct {
-	ID              int64
 	Href            string
 	SourceKind      string
 	SourceName      string
@@ -98,7 +89,6 @@ type NonHumanIdentitiesRelatedCredentialItem struct {
 	CreatedByHref   string
 	ApprovedBy      string
 	ApprovedByHref  string
-	AppAssetID      int64
 	AppAssetDisplay string
 	AppAssetHref    string
 }
@@ -110,21 +100,16 @@ type NonHumanIdentitiesRiskSignal struct {
 }
 
 type NonHumanIdentityRelationshipItem struct {
-	ID                          int64
-	AccountID                   int64
-	AccountDisplayName          string
-	AccountExternalID           string
-	AccountSourceKind           string
-	AccountSourceName           string
-	IdentityID                  int64
-	IdentityHref                string
-	IdentityDisplayName         string
-	IdentityPrimaryEmail        string
-	RelationshipType            string
-	RelationshipIdentityKind    string
-	RelationshipResolutionState string
-	Confidence                  int32
-	LastSeen                    TimeDisplay
+	AccountDisplayName       string
+	AccountExternalID        string
+	AccountSourceKind        string
+	IdentityID               int64
+	IdentityHref             string
+	IdentityDisplayName      string
+	IdentityPrimaryEmail     string
+	RelationshipType         string
+	RelationshipIdentityKind string
+	LastSeen                 TimeDisplay
 }
 
 type NonHumanIdentitiesShowViewData struct {

@@ -5,8 +5,6 @@ import (
 	"time"
 
 	"github.com/open-sspm/open-sspm/internal/connectors/capabilities"
-	"github.com/open-sspm/open-sspm/internal/connectors/configstore"
-	"github.com/open-sspm/open-sspm/internal/connectors/registry"
 	"github.com/open-sspm/open-sspm/internal/discovery"
 	"github.com/open-sspm/open-sspm/internal/records"
 )
@@ -15,41 +13,6 @@ const (
 	PushChannelEventHook   = "event_hook"
 	PushChannelEventBridge = "eventbridge"
 )
-
-func (i *OktaIntegration) Descriptor() capabilities.Descriptor {
-	name := ""
-	if i != nil {
-		name = strings.TrimSpace(i.sourceName)
-	}
-	return capabilities.Descriptor{
-		Kind:        configstore.KindOkta,
-		DisplayName: name,
-		Role:        registry.RoleIdP,
-		Resources: []records.ResourceName{
-			records.ResourceIdentity,
-			records.ResourceGroup,
-			records.ResourceApplication,
-			records.ResourceEntitlement,
-			records.ResourceDiscoveryEvidence,
-			records.ResourceAuditEvent,
-		},
-		EventTypes: []string{
-			"user.authentication.sso",
-			"app.oauth2.signon",
-			"application.user_membership.add",
-			"application.user_membership.remove",
-			"application.user_membership.update",
-			"group.user_membership.add",
-			"group.user_membership.remove",
-			"group.user_membership.update",
-			"user.lifecycle.*",
-			"user.account.*",
-			"group.lifecycle.*",
-			"application.lifecycle.*",
-			"app.lifecycle.*",
-		},
-	}
-}
 
 func (i *OktaIntegration) Capabilities() capabilities.Capabilities {
 	caps := capabilities.Capabilities{

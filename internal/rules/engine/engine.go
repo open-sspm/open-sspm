@@ -206,10 +206,6 @@ func (e *Engine) Run(ctx context.Context, evalCtx Context) error {
 	return errors.Join(errs...)
 }
 
-func (e *Engine) EvaluateRule(ctx context.Context, ruleset gen.Ruleset, rule gen.Rule, evalCtx Context) (*Evaluation, error) {
-	return e.evaluateRuleWithCache(ctx, ruleset, rule, evalCtx, nil)
-}
-
 func (e *Engine) evaluateRuleWithCache(ctx context.Context, ruleset gen.Ruleset, rule gen.Rule, evalCtx Context, rc *runCache) (*Evaluation, error) {
 	start := time.Now()
 	ev, err := e.evaluateRuleInternal(ctx, ruleset, rule, evalCtx, rc)
@@ -425,29 +421,6 @@ func (e *Engine) evaluateRuleInternal(ctx context.Context, ruleset gen.Ruleset, 
 	}
 
 	return out, nil
-}
-
-func (e *Engine) writeEvaluation(ctx context.Context, ruleset gen.Ruleset, rule gen.Rule, evalCtx Context, ev Evaluation) error {
-	if evalCtx.EvaluatedAt.IsZero() && e.Now != nil {
-		evalCtx.EvaluatedAt = e.Now()
-	}
-	if e.DB != nil {
-		tx, err := e.DB.Begin(ctx)
-		if err != nil {
-			return err
-		}
-		defer tx.Rollback(ctx)
-
-		if err := writeEvaluation(ctx, e.Q.WithTx(tx), ruleset, rule, evalCtx, ev); err != nil {
-			return err
-		}
-		return tx.Commit(ctx)
-	}
-	return writeEvaluation(ctx, e.Q, ruleset, rule, evalCtx, ev)
-}
-
-func writeEvaluation(ctx context.Context, q *gen.Queries, ruleset gen.Ruleset, rule gen.Rule, evalCtx Context, ev Evaluation) error {
-	return writeEvaluationWithWriter(ctx, findings.NewWriter(q), ruleset, rule, evalCtx, ev)
 }
 
 func writeEvaluationWithWriter(ctx context.Context, writer *findings.Writer, ruleset gen.Ruleset, rule gen.Rule, evalCtx Context, ev Evaluation) error {

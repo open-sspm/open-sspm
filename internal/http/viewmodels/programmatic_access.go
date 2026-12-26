@@ -11,7 +11,6 @@ type ProgrammaticSourceOption struct {
 type AppAssetListItem struct {
 	ID               int64
 	SourceKind       string
-	SourceName       string
 	AssetKind        string
 	DisplayName      string
 	ExternalID       string
@@ -49,7 +48,6 @@ type AppAssetOwnerItem struct {
 }
 
 type AppAssetCredentialItem struct {
-	ID             int64
 	Href           string
 	CredentialKind string
 	DisplayName    string
@@ -62,7 +60,6 @@ type AppAssetCredentialItem struct {
 }
 
 type AppAssetSummaryView struct {
-	ID               int64
 	SourceKind       string
 	SourceName       string
 	AssetKind        string
@@ -126,7 +123,6 @@ type CredentialsViewData struct {
 }
 
 type CredentialArtifactSummaryView struct {
-	ID                 int64
 	SourceKind         string
 	SourceName         string
 	CredentialKind     string

@@ -32,7 +32,6 @@ type vaultAccountUpsertRow struct {
 	DisplayName    string
 	AccountKind    string
 	EntityCategory string
-	Status         string
 	RawJSON        []byte
 }
 
@@ -75,7 +74,6 @@ func (i *VaultIntegration) InitEvents() []registry.Event {
 	return []registry.Event{
 		{Source: "vault", Stage: "list-entities", Current: 0, Total: 1, Message: "listing Vault identity entities"},
 		{Source: "vault", Stage: "list-groups", Current: 0, Total: 1, Message: "listing Vault identity groups"},
-		{Source: "vault", Stage: "list-policies", Current: 0, Total: 1, Message: "listing Vault ACL policies"},
 		{Source: "vault", Stage: "list-mounts", Current: 0, Total: 1, Message: "listing Vault auth and secrets mounts"},
 		{Source: "vault", Stage: "list-auth-roles", Current: 0, Total: 1, Message: "listing Vault auth roles"},
 		{Source: "vault", Stage: "write-users", Current: 0, Total: registry.UnknownTotal, Message: "writing Vault principals"},
@@ -118,27 +116,6 @@ func (i *VaultIntegration) Run(ctx context.Context, q *gen.Queries, pool *pgxpoo
 		Total:   1,
 		Message: fmt.Sprintf("found %d groups", len(groups)),
 	})
-
-	policies, err := i.client.ListACLPolicies(ctx)
-	if err != nil {
-		slog.Warn("vault ACL policy listing failed; continuing without policy inventory", "source", i.sourceName, "err", err)
-		report(registry.Event{
-			Source:  "vault",
-			Stage:   "list-policies",
-			Current: 1,
-			Total:   1,
-			Message: fmt.Sprintf("skipped ACL policy inventory: %v", err),
-		})
-		policies = nil
-	} else {
-		report(registry.Event{
-			Source:  "vault",
-			Stage:   "list-policies",
-			Current: 1,
-			Total:   1,
-			Message: fmt.Sprintf("found %d ACL policies", len(policies)),
-		})
-	}
 
 	authMounts, err := i.client.ListAuthMounts(ctx)
 	if err != nil {
@@ -201,7 +178,6 @@ func (i *VaultIntegration) Run(ctx context.Context, q *gen.Queries, pool *pgxpoo
 		"source", i.sourceName,
 		"entities", len(entities),
 		"groups", len(groups),
-		"policies", len(policies),
 		"auth_mounts", len(authMounts),
 		"secrets_mounts", len(secretsMounts),
 		"auth_roles", len(authRoles),
@@ -231,7 +207,6 @@ func buildVaultAccountRows(entities []Entity, groups []Group, authRoles []AuthRo
 			DisplayName:    displayName,
 			AccountKind:    vaultEntityAccountKind(entity),
 			EntityCategory: registry.EntityCategoryEntity,
-			Status:         status,
 			RawJSON:        registry.WithEntityCategory(withAccountStatus(entity.RawJSON, status), registry.EntityCategoryEntity),
 		}
 		byExternalID[row.ExternalID] = row
@@ -247,7 +222,6 @@ func buildVaultAccountRows(entities []Entity, groups []Group, authRoles []AuthRo
 				DisplayName:    displayName,
 				AccountKind:    registry.AccountKindService,
 				EntityCategory: registry.EntityCategoryGroup,
-				Status:         "active",
 				RawJSON:        registry.WithEntityCategory(withAccountStatus(group.RawJSON, "active"), registry.EntityCategoryGroup),
 			}
 		}
@@ -266,7 +240,6 @@ func buildVaultAccountRows(entities []Entity, groups []Group, authRoles []AuthRo
 				DisplayName:    memberID,
 				AccountKind:    registry.AccountKindUnknown,
 				EntityCategory: registry.EntityCategoryEntity,
-				Status:         "active",
 				RawJSON: registry.WithEntityCategory(registry.MarshalJSON(map[string]any{
 					"id":     memberID,
 					"status": "active",
@@ -286,7 +259,6 @@ func buildVaultAccountRows(entities []Entity, groups []Group, authRoles []AuthRo
 			DisplayName:    firstNonEmptyString(role.Name, externalID),
 			AccountKind:    registry.AccountKindService,
 			EntityCategory: registry.EntityCategoryAuthRole,
-			Status:         "active",
 			RawJSON:        registry.WithEntityCategory(withAccountStatus(role.RawJSON, "active"), registry.EntityCategoryAuthRole),
 		}
 		byExternalID[row.ExternalID] = row

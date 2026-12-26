@@ -1,7 +1,6 @@
 package viewmodels
 
 type AWSUserListItem struct {
-	ID              int64
 	ExternalID      string
 	Email           string
 	DisplayName     string

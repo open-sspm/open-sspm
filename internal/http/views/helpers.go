@@ -765,19 +765,6 @@ func HumanizeAppAssetEvidenceFreshness(value string) string {
 	}
 }
 
-func AppAssetEvidenceConfidenceBadgeClass(value string) string {
-	switch strings.ToLower(strings.TrimSpace(value)) {
-	case "high":
-		return quietStatusClass
-	case "medium":
-		return "badge bg-sky-100 text-sky-800 dark:bg-sky-900/50 dark:text-sky-100"
-	case "low":
-		return "badge bg-amber-100 text-amber-800 dark:bg-amber-900/50 dark:text-amber-100"
-	default:
-		return "badge-outline"
-	}
-}
-
 func HumanizeAppAssetEvidenceConfidence(value string) string {
 	switch strings.ToLower(strings.TrimSpace(value)) {
 	case "high":
@@ -1085,21 +1072,6 @@ func CopyableValue(value string) bool {
 	return value != "" && value != "—"
 }
 
-func RuleStatusBadgeClass(status string) string {
-	switch strings.ToLower(strings.TrimSpace(status)) {
-	case "pass":
-		return "badge bg-emerald-100 text-emerald-800 dark:bg-emerald-900/50 dark:text-emerald-100"
-	case "fail":
-		return "badge bg-rose-100 text-rose-800 dark:bg-rose-900/50 dark:text-rose-100"
-	case "error":
-		return "badge bg-amber-100 text-amber-800 dark:bg-amber-900/50 dark:text-amber-100"
-	case "not_applicable":
-		return "badge bg-slate-100 text-slate-800 dark:bg-slate-900/50 dark:text-slate-100"
-	default:
-		return "badge-outline"
-	}
-}
-
 func RuleStatusTextClass(status string) string {
 	switch strings.ToLower(strings.TrimSpace(status)) {
 	case "pass":
@@ -1255,13 +1227,6 @@ func HumanizeAuthUserRole(role string) string {
 	}
 }
 
-func tableColspan(isAdmin bool, adminCols, viewerCols int) string {
-	if isAdmin {
-		return strconv.Itoa(adminCols)
-	}
-	return strconv.Itoa(viewerCols)
-}
-
 func identityResolutionMatchReasonLabel(reason string) string {
 	switch strings.ToLower(strings.TrimSpace(reason)) {
 	case "ambiguous_primary_email":
@@ -1307,28 +1272,6 @@ func identityResolutionLinkStateLabel(state string) string {
 	}
 }
 
-func identityResolutionBandBadgeClass(band string) string {
-	switch strings.ToLower(strings.TrimSpace(band)) {
-	case "exact":
-		return "badge bg-emerald-100 text-emerald-800 dark:bg-emerald-900/50 dark:text-emerald-100"
-	case "high":
-		return "badge bg-sky-100 text-sky-800 dark:bg-sky-900/50 dark:text-sky-100"
-	case "medium":
-		return "badge bg-amber-100 text-amber-800 dark:bg-amber-900/50 dark:text-amber-100"
-	case "conflict":
-		return "badge bg-rose-100 text-rose-800 dark:bg-rose-900/50 dark:text-rose-100"
-	default:
-		return "badge-outline"
-	}
-}
-
-func identityResolutionEvidenceBadgeClass(positive bool) string {
-	if positive {
-		return "badge bg-emerald-100 text-emerald-800 dark:bg-emerald-900/50 dark:text-emerald-100"
-	}
-	return "badge bg-rose-100 text-rose-800 dark:bg-rose-900/50 dark:text-rose-100"
-}
-
 func identityResolutionPageHref(page int, status string, group string) string {
 	values := make([]string, 0, 3)
 	status = strings.TrimSpace(status)
@@ -1348,29 +1291,11 @@ func identityResolutionPageHref(page int, status string, group string) string {
 	return "/identity-resolution?" + strings.Join(values, "&")
 }
 
-func AuthUserRoleBadgeClass(role string) string {
-	switch strings.ToLower(strings.TrimSpace(role)) {
-	case "admin":
-		return "badge bg-sky-100 text-sky-800 dark:bg-sky-900/50 dark:text-sky-100"
-	case "viewer":
-		return "badge bg-slate-100 text-slate-800 dark:bg-slate-900/50 dark:text-slate-100"
-	default:
-		return "badge-outline"
-	}
-}
-
 func AuthUserStatusLabel(active bool) string {
 	if active {
 		return "Active"
 	}
 	return "Disabled"
-}
-
-func AuthUserStatusBadgeClass(active bool) string {
-	if active {
-		return quietStatusClass
-	}
-	return "badge bg-amber-100 text-amber-800 dark:bg-amber-900/50 dark:text-amber-100"
 }
 
 // HumanizeStatus title-cases an enum-style status like "ACTIVE" -> "Active".

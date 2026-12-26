@@ -249,9 +249,6 @@ func (c *SyncJobConsumer) processJob(ctx context.Context, job syncJobRecord) err
 			if !marked {
 				return errSyncJobLeaseLost
 			}
-			if isOnlyNoWorkError(runErr) {
-				return nil
-			}
 			return nil
 		}
 
@@ -271,9 +268,6 @@ func (c *SyncJobConsumer) processJob(ctx context.Context, job syncJobRecord) err
 			}
 			if !marked {
 				return errors.Join(runErr, errSyncJobLeaseLost)
-			}
-			if isOnlyNoWorkError(runErr) {
-				return nil
 			}
 			return nil
 		}

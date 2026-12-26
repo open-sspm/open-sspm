@@ -19,7 +19,6 @@ func (h *Handlers) HandleEntraUsers(c *echo.Context) error {
 		BasePath:           "/accounts/entra",
 		ConnectorName:      "Microsoft Entra ID",
 		ConnectorKind:      "entra",
-		EmptyStateHref:     "/settings/connectors?open=entra",
 		SyncedEmptyState:   "No Microsoft Entra ID users synced yet.",
 		FilteredEmptyState: "No Microsoft Entra ID users match the current search.",
 		UnavailableMessageFn: func(configured, enabled bool) string {
@@ -37,7 +36,6 @@ func (h *Handlers) HandleEntraUsers(c *echo.Context) error {
 
 	items := mapSourceAccountInventoryItems(inventory.Accounts, func(user sourceAccountInventoryAccount) viewmodels.EntraUserListItem {
 		return viewmodels.EntraUserListItem{
-			ID:                 user.ID,
 			ExternalID:         user.ExternalID,
 			Email:              user.Email,
 			DisplayName:        user.DisplayName,
@@ -64,7 +62,6 @@ func (h *Handlers) HandleEntraAccountsNeedingAnchor(c *echo.Context) error {
 		ConnectorKind:      "entra",
 		SourceKind:         "entra",
 		EntityCategory:     registry.EntityCategoryUser,
-		EmptyStateHref:     "/settings/connectors?open=entra",
 		SyncedEmptyState:   "All Microsoft Entra ID users are linked to an identity.",
 		FilteredEmptyState: "No unlinked Microsoft Entra ID users match the current search.",
 		UnavailableMessageFn: func(configured, enabled bool) string {

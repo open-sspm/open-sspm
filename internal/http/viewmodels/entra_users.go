@@ -1,7 +1,6 @@
 package viewmodels
 
 type EntraUserListItem struct {
-	ID                 int64
 	ExternalID         string
 	Email              string
 	DisplayName        string

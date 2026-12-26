@@ -21,7 +21,6 @@ type logReporterKey struct {
 type logReporterState struct {
 	lastLoggedAt      time.Time
 	lastLoggedPercent int64
-	lastLoggedCurrent int64
 }
 
 // LogReporter is a simple reporter that logs events to the default slog logger.
@@ -125,7 +124,6 @@ func (r *LogReporter) shouldLogEvent(now time.Time, e registry.Event) bool {
 		r.state[key] = logReporterState{
 			lastLoggedAt:      now,
 			lastLoggedPercent: percent,
-			lastLoggedCurrent: current,
 		}
 		return true
 	}
@@ -151,7 +149,6 @@ func (r *LogReporter) shouldLogEvent(now time.Time, e registry.Event) bool {
 	r.state[key] = logReporterState{
 		lastLoggedAt:      now,
 		lastLoggedPercent: percent,
-		lastLoggedCurrent: current,
 	}
 	return true
 }

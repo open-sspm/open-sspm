@@ -525,10 +525,6 @@ func FinalizeAppDeltaRun(ctx context.Context, q *gen.Queries, pool *pgxpool.Pool
 	return nil
 }
 
-func FinalizeDiscoveryRun(ctx context.Context, q *gen.Queries, pool *pgxpool.Pool, runID int64, sourceKind, sourceName string, duration time.Duration) error {
-	return FinalizeDiscoveryRunWithHooks(ctx, q, pool, runID, sourceKind, sourceName, duration, nil, nil)
-}
-
 func FinalizeDiscoveryRunWithCounts(ctx context.Context, q *gen.Queries, pool *pgxpool.Pool, runID int64, sourceKind, sourceName string, duration time.Duration, extraCounts map[string]int64) error {
 	return FinalizeDiscoveryRunWithHooks(ctx, q, pool, runID, sourceKind, sourceName, duration, extraCounts, nil)
 }

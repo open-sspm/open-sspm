@@ -299,25 +299,19 @@ func TestWriteEvaluationRejectsInvalidCanonicalFinding(t *testing.T) {
 		badRule := rule
 		badRule.Key = ""
 		evaluatedAt := time.Date(2026, time.May, 21, 13, 0, 0, 0, time.UTC)
-		e := &Engine{
-			Q:  q,
-			DB: pool,
-			Now: func() time.Time {
-				return evaluatedAt
-			},
-		}
 
-		err := e.writeEvaluation(ctx, ruleset, badRule, Context{
-			ScopeKind:  "connector_instance",
-			SourceKind: "okta",
-			SourceName: "example.okta.com",
+		err := writeEvaluationWithWriter(ctx, findings.NewWriter(q), ruleset, badRule, Context{
+			ScopeKind:   "connector_instance",
+			SourceKind:  "okta",
+			SourceName:  "example.okta.com",
+			EvaluatedAt: evaluatedAt,
 		}, Evaluation{
 			Status:          "fail",
 			EvidenceSummary: "Rule failed",
 			EvidenceJSON:    []byte(`{}`),
 		})
 		if err == nil {
-			t.Fatalf("writeEvaluation() err = nil, want invalid finding error")
+			t.Fatalf("writeEvaluationWithWriter() err = nil, want invalid finding error")
 		}
 
 		assertEngineCount(t, ctx, pool, `SELECT count(*) FROM findings WHERE ruleset_id = $1`, 0, ruleset.Key)

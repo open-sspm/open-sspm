@@ -362,11 +362,7 @@ func TestHandleIdentityResolutionCandidateAcceptCanMergeProvisionalIdentity(t *t
 		if len(matches) != 1 || matches[0].ID != seeded.candidateIdentityID {
 			t.Fatalf("active alias matches = %+v, want only target identity %d", matches, seeded.candidateIdentityID)
 		}
-		resolved, err := q.FindUnambiguousIdentityByPrimaryEmail(ctx, gen.FindUnambiguousIdentityByPrimaryEmailParams{
-			ConfiguredSourceKinds: []string{},
-			ConfiguredSourceNames: []string{},
-			PrimaryEmail:          "ambiguous@example.com",
-		})
+		resolved, err := q.FindUnambiguousIdentityByPrimaryEmail(ctx, "ambiguous@example.com")
 		if err != nil {
 			t.Fatalf("FindUnambiguousIdentityByPrimaryEmail(merged identity email): %v", err)
 		}

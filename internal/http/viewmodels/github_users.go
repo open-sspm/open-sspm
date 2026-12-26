@@ -1,7 +1,6 @@
 package viewmodels
 
 type GitHubUserListItem struct {
-	ID          int64
 	ExternalID  string
 	DisplayName string
 	IdentityID  int64

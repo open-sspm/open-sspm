@@ -1,41 +1,12 @@
 package googleworkspace
 
 import (
-	"strings"
 	"time"
 
 	"github.com/open-sspm/open-sspm/internal/connectors/capabilities"
-	"github.com/open-sspm/open-sspm/internal/connectors/configstore"
-	"github.com/open-sspm/open-sspm/internal/connectors/registry"
 	"github.com/open-sspm/open-sspm/internal/discovery"
 	"github.com/open-sspm/open-sspm/internal/records"
 )
-
-func (i *GoogleWorkspaceIntegration) Descriptor() capabilities.Descriptor {
-	name := ""
-	if i != nil {
-		name = strings.TrimSpace(i.customerID)
-	}
-	return capabilities.Descriptor{
-		Kind:        configstore.KindGoogleWorkspace,
-		DisplayName: name,
-		Role:        registry.RoleApp,
-		Resources: []records.ResourceName{
-			records.ResourceIdentity,
-			records.ResourceGroup,
-			records.ResourceApplication,
-			records.ResourceAppAsset,
-			records.ResourceCredential,
-			records.ResourceEntitlement,
-			records.ResourceDiscoveryEvidence,
-			records.ResourceAuditEvent,
-		},
-		EventTypes: []string{
-			"google_workspace.login.*",
-			"google_workspace.token.*",
-		},
-	}
-}
 
 func (i *GoogleWorkspaceIntegration) Capabilities() capabilities.Capabilities {
 	caps := capabilities.Capabilities{}

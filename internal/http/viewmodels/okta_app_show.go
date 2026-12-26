@@ -16,7 +16,6 @@ type ProfileAttributeBadge struct {
 }
 
 type OktaAppAssignedAccountView struct {
-	OktaAccountID         int64
 	AccountHref           string
 	AccountDisplayName    string
 	AccountEmail          string

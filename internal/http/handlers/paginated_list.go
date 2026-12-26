@@ -23,16 +23,15 @@ func (s paginatedListState) Offset() int {
 	return s.offset
 }
 
-func (s paginatedListState) PageData(layout viewmodels.LayoutData, showingCount int, emptyStateMsg, emptyStateHref string) viewmodels.PaginatedListPageData {
+func (s paginatedListState) PageData(layout viewmodels.LayoutData, showingCount int, emptyStateMsg string) viewmodels.PaginatedListPageData {
 	showingFrom, showingTo := showingRange(s.totalCount, s.offset, showingCount)
 	return viewmodels.PaginatedListPageData{
-		Layout:         layout,
-		ShowingFrom:    showingFrom,
-		ShowingTo:      showingTo,
-		TotalCount:     s.totalCount,
-		Page:           s.page,
-		TotalPages:     s.totalPages,
-		EmptyStateMsg:  emptyStateMsg,
-		EmptyStateHref: emptyStateHref,
+		Layout:        layout,
+		ShowingFrom:   showingFrom,
+		ShowingTo:     showingTo,
+		TotalCount:    s.totalCount,
+		Page:          s.page,
+		TotalPages:    s.totalPages,
+		EmptyStateMsg: emptyStateMsg,
 	}
 }

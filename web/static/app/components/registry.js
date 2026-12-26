@@ -71,22 +71,10 @@ const runCleanup = (el) => {
   initializedElements.delete(el);
 };
 
-const cleanupTree = (root, { force = false } = {}) => {
+const cleanupTree = (root) => {
   if (!isElementNode(root)) return;
-  if (!force && root.isConnected) return;
-
-  if (force) {
-    for (const el of Array.from(initializedElements)) {
-      if (el === root || root.contains(el)) {
-        runCleanup(el);
-      }
-    }
-    return;
-  }
-
-  if (initializedElements.size === 0) return;
   for (const el of Array.from(initializedElements)) {
-    if (!el.isConnected && (el === root || root.contains(el))) {
+    if (el === root || root.contains(el)) {
       runCleanup(el);
     }
   }
@@ -175,5 +163,5 @@ export const stop = () => {
     observer.disconnect();
     observer = null;
   }
-  cleanupTree(document.body, { force: true });
+  cleanupTree(document.body);
 };

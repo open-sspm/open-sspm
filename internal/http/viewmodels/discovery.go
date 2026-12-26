@@ -14,7 +14,6 @@ type DiscoveryAppListItem struct {
 	Domain                 string
 	VendorName             string
 	ManagedState           string
-	ManagedReason          string
 	RiskScore              int32
 	RiskLevel              string
 	Owner                  string

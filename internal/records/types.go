@@ -21,15 +21,6 @@ const (
 	ResourceAuditEvent        ResourceName = "audit_event"
 )
 
-type RecordKind string
-
-const (
-	RecordKindEvent            RecordKind = "event"
-	RecordKindStateUpsert      RecordKind = "state_upsert"
-	RecordKindStateDelete      RecordKind = "state_delete"
-	RecordKindSnapshotBoundary RecordKind = "snapshot_boundary"
-)
-
 type SourceRef struct {
 	Kind string
 	ID   *int64
@@ -40,7 +31,6 @@ type InboundRecord interface {
 	SourceKind() string
 	SourceName() string
 	DedupeKey() string
-	RecordKind() RecordKind
 }
 
 type ActorRef struct {
@@ -102,9 +92,6 @@ type EventRecord struct {
 func (r EventRecord) SourceKind() string { return normalizeLower(r.Source.Kind) }
 func (r EventRecord) SourceName() string { return strings.TrimSpace(r.Source.Name) }
 func (r EventRecord) DedupeKey() string  { return strings.TrimSpace(r.DedupeKeyValue) }
-func (r EventRecord) RecordKind() RecordKind {
-	return RecordKindEvent
-}
 
 type StateUpsert struct {
 	Source         SourceRef
@@ -119,9 +106,6 @@ type StateUpsert struct {
 func (r StateUpsert) SourceKind() string { return normalizeLower(r.Source.Kind) }
 func (r StateUpsert) SourceName() string { return strings.TrimSpace(r.Source.Name) }
 func (r StateUpsert) DedupeKey() string  { return strings.TrimSpace(r.DedupeKeyValue) }
-func (r StateUpsert) RecordKind() RecordKind {
-	return RecordKindStateUpsert
-}
 
 func (r StateUpsert) Validate() error {
 	if strings.TrimSpace(string(r.Resource)) == "" {
@@ -157,9 +141,6 @@ type StateDelete struct {
 func (r StateDelete) SourceKind() string { return normalizeLower(r.Source.Kind) }
 func (r StateDelete) SourceName() string { return strings.TrimSpace(r.Source.Name) }
 func (r StateDelete) DedupeKey() string  { return strings.TrimSpace(r.DedupeKeyValue) }
-func (r StateDelete) RecordKind() RecordKind {
-	return RecordKindStateDelete
-}
 
 type FullScope struct {
 	Resource ResourceName
@@ -179,9 +160,6 @@ type SnapshotBegin struct {
 func (r SnapshotBegin) SourceKind() string { return normalizeLower(r.Source.Kind) }
 func (r SnapshotBegin) SourceName() string { return strings.TrimSpace(r.Source.Name) }
 func (r SnapshotBegin) DedupeKey() string  { return strings.TrimSpace(r.DedupeKeyValue) }
-func (r SnapshotBegin) RecordKind() RecordKind {
-	return RecordKindSnapshotBoundary
-}
 
 type SnapshotComplete struct {
 	Source         SourceRef
@@ -196,9 +174,6 @@ type SnapshotComplete struct {
 func (r SnapshotComplete) SourceKind() string { return normalizeLower(r.Source.Kind) }
 func (r SnapshotComplete) SourceName() string { return strings.TrimSpace(r.Source.Name) }
 func (r SnapshotComplete) DedupeKey() string  { return strings.TrimSpace(r.DedupeKeyValue) }
-func (r SnapshotComplete) RecordKind() RecordKind {
-	return RecordKindSnapshotBoundary
-}
 
 func normalizeLower(value string) string {
 	return strings.ToLower(strings.TrimSpace(value))

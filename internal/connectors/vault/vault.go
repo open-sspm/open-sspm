@@ -58,10 +58,6 @@ type Group struct {
 	RawJSON         []byte
 }
 
-type Policy struct {
-	Name string
-}
-
 type AuthMount struct {
 	Path        string
 	Type        string
@@ -217,23 +213,6 @@ func (c *Client) ListGroups(ctx context.Context) ([]Group, error) {
 		}
 		out = append(out, group)
 	}
-	return out, nil
-}
-
-func (c *Client) ListACLPolicies(ctx context.Context) ([]Policy, error) {
-	names, err := c.client.Sys().ListPoliciesWithContext(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("vault list ACL policies: %w", c.withNamespaceHint(err))
-	}
-	out := make([]Policy, 0, len(names))
-	for _, name := range names {
-		name = strings.TrimSpace(name)
-		if name == "" {
-			continue
-		}
-		out = append(out, Policy{Name: name})
-	}
-	slices.SortFunc(out, func(a, b Policy) int { return strings.Compare(a.Name, b.Name) })
 	return out, nil
 }
 

@@ -3,7 +3,6 @@ package viewmodels
 import "github.com/open-sspm/open-sspm/internal/http/querystate"
 
 type GoogleWorkspaceUserListItem struct {
-	ID             int64
 	ExternalID     string
 	Email          string
 	DisplayName    string
@@ -20,7 +19,6 @@ type GoogleWorkspaceUsersViewData struct {
 
 type GoogleWorkspaceGroupListItem struct {
 	ResourceHref string
-	ID           int64
 	ExternalID   string
 	Email        string
 	DisplayName  string

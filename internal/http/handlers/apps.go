@@ -104,7 +104,7 @@ func (h *Handlers) HandleApps(c *echo.Context) error {
 		unavailablePagination := newPaginatedListState(0, page, perPage)
 		message := connectorUnavailableMessage("Okta", okta.Configured(), okta.Enabled())
 		data := viewmodels.AppsViewData{
-			PaginatedListPageData: unavailablePagination.PageData(layout, 0, message, "/settings/connectors?open=okta"),
+			PaginatedListPageData: unavailablePagination.PageData(layout, 0, message),
 			Query:                 queryState,
 			HasApps:               false,
 		}
@@ -216,7 +216,7 @@ func (h *Handlers) HandleApps(c *echo.Context) error {
 				return "No assigned apps match the current filters."
 			}
 			return "No assigned apps have been synced yet. Run a sync to discover assignments."
-		}(), ""),
+		}()),
 		Apps:          items,
 		Query:         queryState,
 		StatusOptions: statusOptions,
@@ -360,7 +360,7 @@ func (h *Handlers) renderOktaApp(c *echo.Context, showAssignments bool) error {
 				return "No assigned users match the current search."
 			}
 			return "No Okta users are assigned to this app."
-		}(), ""),
+		}()),
 		App:         oktaAppSummaryView(app),
 		Accounts:    items,
 		Query:       queryState,
@@ -431,7 +431,6 @@ func oktaAppDetailPath(sourceName, externalID string) string {
 
 func oktaAppAssignedAccountView(assignment gen.ListOktaAppAssignedAccountsFromEntitlementsPageByQueryRow, grantingGroups []string) viewmodels.OktaAppAssignedAccountView {
 	return viewmodels.OktaAppAssignedAccountView{
-		OktaAccountID:         assignment.OktaAccountID,
 		AccountHref:           fmt.Sprintf("/accounts/okta/%d", assignment.OktaAccountID),
 		AccountDisplayName:    firstNonEmpty(assignment.OktaAccountDisplayName, assignment.OktaAccountEmail, assignment.OktaAccountExternalID, "—"),
 		AccountEmail:          strings.TrimSpace(assignment.OktaAccountEmail),

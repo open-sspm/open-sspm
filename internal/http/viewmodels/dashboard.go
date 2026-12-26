@@ -34,7 +34,6 @@ type DashboardFindingSeverity struct {
 }
 
 type DashboardFrameworkPostureItem struct {
-	Key         string
 	Name        string
 	PassedCount int64
 	TotalCount  int64

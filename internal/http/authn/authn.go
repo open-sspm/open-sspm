@@ -128,31 +128,20 @@ func LoadPrincipal(ctx *echo.Context, sessions *scs.SessionManager, q *gen.Queri
 	}, true, nil
 }
 
-func RequireAuth(sessions *scs.SessionManager, q *gen.Queries) echo.MiddlewareFunc {
-	return requireAuthInternal(sessions, q, false)
-}
-
-// RequireAuthCached behaves like RequireAuth but caches active auth_user
-// lookups briefly in-process. Call InvalidateUser on user mutations.
+// RequireAuthCached requires an authenticated active user and caches active
+// auth_user lookups briefly in-process. Call InvalidateUser on user mutations.
 func RequireAuthCached(sessions *scs.SessionManager, q *gen.Queries) echo.MiddlewareFunc {
-	return requireAuthInternal(sessions, q, true)
-}
-
-func requireAuthInternal(sessions *scs.SessionManager, q *gen.Queries, useCache bool) echo.MiddlewareFunc {
 	return func(next echo.HandlerFunc) echo.HandlerFunc {
 		return func(c *echo.Context) error {
-			var startGen uint64
-			if useCache {
-				userID := sessions.GetInt64(c.Request().Context(), SessionKeyUserID)
-				if userID <= 0 {
-					return handleUnauth(c)
-				}
-				if principal, ok := defaultAuthUserCache.get(userID); ok {
-					c.Set(ContextKeyPrincipal, principal)
-					return next(c)
-				}
-				startGen = defaultAuthUserCache.currentGen()
+			userID := sessions.GetInt64(c.Request().Context(), SessionKeyUserID)
+			if userID <= 0 {
+				return handleUnauth(c)
 			}
+			if principal, ok := defaultAuthUserCache.get(userID); ok {
+				c.Set(ContextKeyPrincipal, principal)
+				return next(c)
+			}
+			startGen := defaultAuthUserCache.currentGen()
 			principal, ok, err := LoadPrincipal(c, sessions, q)
 			if err != nil {
 				return err
@@ -160,9 +149,7 @@ func requireAuthInternal(sessions *scs.SessionManager, q *gen.Queries, useCache 
 			if !ok {
 				return handleUnauth(c)
 			}
-			if useCache {
-				defaultAuthUserCache.set(principal.UserID, principal, startGen)
-			}
+			defaultAuthUserCache.set(principal.UserID, principal, startGen)
 			c.Set(ContextKeyPrincipal, principal)
 			return next(c)
 		}

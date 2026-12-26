@@ -107,15 +107,8 @@ func TestPrimaryEmailIdentityLookupHandlesDuplicateClaimsAndAliases(t *testing.T
 			insertIdentityAccountLink(t, ctx, pool, currentIdentityID, githubAccountID)
 			insertIdentitySourceSetting(t, ctx, pool, "okta", "retired.okta.com", true)
 
-			if _, err := q.FindUnambiguousIdentityByPrimaryEmail(ctx, FindUnambiguousIdentityByPrimaryEmailParams{
-				ConfiguredSourceKinds: []string{"github"}, ConfiguredSourceNames: []string{"acme"}, PrimaryEmail: "team@example.com",
-			}); !errors.Is(err, pgx.ErrNoRows) {
-				t.Fatalf("FindUnambiguousIdentityByPrimaryEmail(github scope) err = %v, want ErrNoRows", err)
-			}
-			if _, err := q.FindUnambiguousIdentityByPrimaryEmail(ctx, FindUnambiguousIdentityByPrimaryEmailParams{
-				ConfiguredSourceKinds: []string{"github", "okta"}, ConfiguredSourceNames: []string{"acme", "retired.okta.com"}, PrimaryEmail: "team@example.com",
-			}); !errors.Is(err, pgx.ErrNoRows) {
-				t.Fatalf("FindUnambiguousIdentityByPrimaryEmail(github+okta scope) err = %v, want ErrNoRows", err)
+			if _, err := q.FindUnambiguousIdentityByPrimaryEmail(ctx, "team@example.com"); !errors.Is(err, pgx.ErrNoRows) {
+				t.Fatalf("FindUnambiguousIdentityByPrimaryEmail(duplicate claim) err = %v, want ErrNoRows", err)
 			}
 
 			if _, err := q.ResolveIdentityByPrimaryEmail(ctx, ResolveIdentityByPrimaryEmailParams{
@@ -141,9 +134,7 @@ func TestPrimaryEmailIdentityLookupHandlesDuplicateClaimsAndAliases(t *testing.T
 				t.Fatalf("insert identity alias: %v", err)
 			}
 
-			resolved, err := q.FindUnambiguousIdentityByPrimaryEmail(ctx, FindUnambiguousIdentityByPrimaryEmailParams{
-				ConfiguredSourceKinds: []string{}, ConfiguredSourceNames: []string{}, PrimaryEmail: "ALIAS@example.com",
-			})
+			resolved, err := q.FindUnambiguousIdentityByPrimaryEmail(ctx, "ALIAS@example.com")
 			if err != nil || resolved.ID != identityID {
 				t.Fatalf("FindUnambiguousIdentityByPrimaryEmail(alias) = (%d, %v), want (%d, nil)", resolved.ID, err, identityID)
 			}
@@ -165,9 +156,7 @@ func TestPrimaryEmailIdentityLookupHandlesDuplicateClaimsAndAliases(t *testing.T
 			}
 			claimPrimary(t, provisional.ID, provisional.PrimaryEmail)
 
-			if _, err := q.FindUnambiguousIdentityByPrimaryEmail(ctx, FindUnambiguousIdentityByPrimaryEmailParams{
-				ConfiguredSourceKinds: []string{}, ConfiguredSourceNames: []string{}, PrimaryEmail: "provisional@example.com",
-			}); !errors.Is(err, pgx.ErrNoRows) {
+			if _, err := q.FindUnambiguousIdentityByPrimaryEmail(ctx, "provisional@example.com"); !errors.Is(err, pgx.ErrNoRows) {
 				t.Fatalf("FindUnambiguousIdentityByPrimaryEmail(provisional) err = %v, want ErrNoRows", err)
 			}
 		})

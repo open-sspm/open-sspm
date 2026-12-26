@@ -9,21 +9,6 @@ import (
 	"context"
 )
 
-const countOktaAccounts = `-- name: CountOktaAccounts :one
-SELECT count(*)
-FROM accounts
-WHERE source_kind = 'okta'
-  AND expired_at IS NULL
-  AND last_observed_run_id IS NOT NULL
-`
-
-func (q *Queries) CountOktaAccounts(ctx context.Context) (int64, error) {
-	row := q.db.QueryRow(ctx, countOktaAccounts)
-	var count int64
-	err := row.Scan(&count)
-	return count, err
-}
-
 const countOktaAccountsByQueryAndState = `-- name: CountOktaAccountsByQueryAndState :one
 SELECT count(*)
 FROM accounts

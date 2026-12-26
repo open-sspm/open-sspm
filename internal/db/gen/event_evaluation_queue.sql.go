@@ -143,59 +143,6 @@ func (q *Queries) EnqueueEventEvaluationsBulk(ctx context.Context, arg EnqueueEv
 	return err
 }
 
-const getEventForEvaluation = `-- name: GetEventForEvaluation :one
-SELECT id, received_at, occurred_at, observed_at, normalized_at, ingest_id, source_kind, source_id, source_name, channel, provider_event_id, dedupe_key, dedupe_hash, event_type, category, action, severity, actor_kind, actor_id, actor_email, actor_display_name, target_kind, target_id, target_name, target_ref, outcome, ip, user_agent, identity_id, saas_app_id, envelope, raw, trace_id
-FROM events
-WHERE received_at = $1::timestamptz
-  AND id = $2::uuid
-`
-
-type GetEventForEvaluationParams struct {
-	ReceivedAt pgtype.Timestamptz `json:"received_at"`
-	ID         pgtype.UUID        `json:"id"`
-}
-
-func (q *Queries) GetEventForEvaluation(ctx context.Context, arg GetEventForEvaluationParams) (Event, error) {
-	row := q.db.QueryRow(ctx, getEventForEvaluation, arg.ReceivedAt, arg.ID)
-	var i Event
-	err := row.Scan(
-		&i.ID,
-		&i.ReceivedAt,
-		&i.OccurredAt,
-		&i.ObservedAt,
-		&i.NormalizedAt,
-		&i.IngestID,
-		&i.SourceKind,
-		&i.SourceID,
-		&i.SourceName,
-		&i.Channel,
-		&i.ProviderEventID,
-		&i.DedupeKey,
-		&i.DedupeHash,
-		&i.EventType,
-		&i.Category,
-		&i.Action,
-		&i.Severity,
-		&i.ActorKind,
-		&i.ActorID,
-		&i.ActorEmail,
-		&i.ActorDisplayName,
-		&i.TargetKind,
-		&i.TargetID,
-		&i.TargetName,
-		&i.TargetRef,
-		&i.Outcome,
-		&i.Ip,
-		&i.UserAgent,
-		&i.IdentityID,
-		&i.SaasAppID,
-		&i.Envelope,
-		&i.Raw,
-		&i.TraceID,
-	)
-	return i, err
-}
-
 const listEventsForEvaluationByKeys = `-- name: ListEventsForEvaluationByKeys :many
 WITH keys AS (
   SELECT

@@ -8,13 +8,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/labstack/echo/v5"
 	"github.com/open-sspm/open-sspm/internal/connectors/configstore"
 	"github.com/open-sspm/open-sspm/internal/db/gen"
 	"github.com/open-sspm/open-sspm/internal/findings"
-	"github.com/open-sspm/open-sspm/internal/http/viewmodels"
 )
 
 func TestUnreadableConfigurationDoesNotReportHealthyOrExposeSecrets(t *testing.T) {
@@ -195,22 +193,6 @@ func TestHandleDashboardUsesCanonicalFindingsForFrameworkPosture(t *testing.T) {
 		assertContains(t, body, "50%")
 		assertContains(t, body, "Open findings by severity")
 	})
-}
-
-func TestDashboardAccumulateFindingSeverityCountsOnlyEvaluatedFailures(t *testing.T) {
-	evaluatedAt := pgtype.Timestamptz{Time: time.Now(), Valid: true}
-	rows := []gen.ListFindingRulesetCurrentByRulesetKeyRow{
-		{Severity: "critical", CurrentStatus: "fail", CurrentEvaluatedAt: evaluatedAt},
-		{Severity: "CAT II", CurrentStatus: "fail", CurrentEvaluatedAt: evaluatedAt},
-		{Severity: "medium", CurrentStatus: "pass", CurrentEvaluatedAt: evaluatedAt},
-		{Severity: "low", CurrentStatus: "fail"},
-	}
-
-	var got viewmodels.DashboardFindingSeverity
-	dashboardAccumulateFindingSeverity(&got, rows)
-	if got.Evaluated != 3 || got.Open != 2 || got.Critical != 1 || got.High != 1 || got.Medium != 0 {
-		t.Fatalf("severity summary = %+v", got)
-	}
 }
 
 func TestDashboardCredentialsAttentionMatchesEnabledSources(t *testing.T) {

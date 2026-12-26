@@ -72,10 +72,6 @@ func computeStaticAssetVersion(staticDir string) string {
 	return hex.EncodeToString(h.Sum(nil))[:16]
 }
 
-func revalidateStaticAssets(next echo.HandlerFunc) echo.HandlerFunc {
-	return revalidateStaticAssetsForVersion("")(next)
-}
-
 // revalidateStaticAssetsForVersion marks responses immutable only when the
 // requested ?v= query parameter matches the content fingerprint served by this
 // process. Unversioned assets (including /static/vendor/*) and mismatched

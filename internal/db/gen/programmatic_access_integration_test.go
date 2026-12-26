@@ -111,22 +111,6 @@ func TestCredentialArtifactCountUsesSameLineageRepresentativeAsList(t *testing.T
 			t.Fatal(err)
 		}
 
-		if got, err := q.CountCredentialArtifactsBySourceAndQueryAndFilters(ctx, CountCredentialArtifactsBySourceAndQueryAndFiltersParams{
-			EvaluatedAt: evaluatedAt, SourceKind: "entra", SourceName: "tenant-1", RiskLevels: []string{"critical"},
-		}); err != nil || got != 1 {
-			t.Fatalf("single-source critical count = (%d, %v), want (1, nil)", got, err)
-		}
-		if got, err := q.CountCredentialArtifactsBySourceAndQueryAndFilters(ctx, CountCredentialArtifactsBySourceAndQueryAndFiltersParams{
-			EvaluatedAt: evaluatedAt, SourceKind: "entra", SourceName: "tenant-1", RiskLevels: []string{"low"},
-		}); err != nil || got != 0 {
-			t.Fatalf("single-source low count = (%d, %v), want (0, nil)", got, err)
-		}
-		if rows, err := q.ListCredentialArtifactsPageBySourceAndQueryAndFilters(ctx, ListCredentialArtifactsPageBySourceAndQueryAndFiltersParams{
-			EvaluatedAt: evaluatedAt, SourceKind: "entra", SourceName: "tenant-1", RiskLevels: []string{"critical"}, PageLimit: 10,
-		}); err != nil || len(rows) != 1 || rows[0].ID != criticalID {
-			t.Fatalf("single-source rows = (%+v, %v), want critical id %d", rows, err, criticalID)
-		}
-
 		kinds, names := []string{"entra"}, []string{"tenant-1"}
 		// The pending version is not the highest-risk version. Status applies before
 		// grouping, while text and risk filters apply to the selected representative.
@@ -453,8 +437,7 @@ func upsertSaaSAppRiskReadModel(t *testing.T, ctx context.Context, pool *pgxpool
 
 type credentialArtifactSeed struct {
 	SourceKind, SourceName, AssetRefKind, AssetRefExternalID, CredentialKind, ExternalID, DisplayName, Status string
-	ExpiresAtSource, LastUsedAtSource                                                                         time.Time
-	CreatedByExternalID, ApprovedByExternalID                                                                 string
+	ExpiresAtSource                                                                                           time.Time
 }
 
 func insertCredentialArtifact(t *testing.T, ctx context.Context, pool *pgxpool.Pool, runID int64, seed credentialArtifactSeed) int64 {
@@ -466,7 +449,7 @@ func insertCredentialArtifact(t *testing.T, ctx context.Context, pool *pgxpool.P
 			source_kind, source_name, asset_ref_kind, asset_ref_external_id, credential_kind,
 			external_id, display_name, scope_json, raw_json, lineage_key, status,
 			seen_in_run_id, seen_at, last_observed_run_id, last_observed_at,
-			expires_at_source, last_used_at_source, created_by_external_id, approved_by_external_id, updated_at
+			expires_at_source, updated_at
 		)
 		VALUES (
 			$1, $2, $3, $4, $5, $6, $7, '{}'::jsonb, '{}'::jsonb,
@@ -478,10 +461,10 @@ func insertCredentialArtifact(t *testing.T, ctx context.Context, pool *pgxpool.P
 					ELSE 'id:' || coalesce($6, '') || '|' || lower(trim(coalesce($7, '')))
 				END
 			),
-			$8, $9, now(), $9, now(), $10, $11, $12, $13, now()
+			$8, $9, now(), $9, now(), $10, now()
 		)
 		RETURNING id
-	`, seed.SourceKind, seed.SourceName, seed.AssetRefKind, seed.AssetRefExternalID, seed.CredentialKind, seed.ExternalID, seed.DisplayName, seed.Status, runID, nullableTime(seed.ExpiresAtSource), nullableTime(seed.LastUsedAtSource), seed.CreatedByExternalID, seed.ApprovedByExternalID).Scan(&id); err != nil {
+	`, seed.SourceKind, seed.SourceName, seed.AssetRefKind, seed.AssetRefExternalID, seed.CredentialKind, seed.ExternalID, seed.DisplayName, seed.Status, runID, nullableTime(seed.ExpiresAtSource)).Scan(&id); err != nil {
 		t.Fatalf("insert credential artifact %s/%s: %v", seed.SourceKind, seed.ExternalID, err)
 	}
 	return id

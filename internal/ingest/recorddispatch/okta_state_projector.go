@@ -647,20 +647,6 @@ func (p *OktaStateProjector) upsertAppGroupAssignment(ctx context.Context, sourc
 	return err
 }
 
-func (p *OktaStateProjector) upsertGroupAccount(ctx context.Context, sourceName string, payload records.GroupPayload) error {
-	display := strings.TrimSpace(payload.DisplayName)
-	if display == "" {
-		display = strings.TrimSpace(payload.ExternalID)
-	}
-	return p.upsertAccount(ctx, sourceName, registry.SourceAccountRow{
-		ExternalID:     oktaGroupAccountExternalID(payload.ExternalID),
-		DisplayName:    display,
-		AccountKind:    registry.AccountKindService,
-		EntityCategory: registry.EntityCategoryGroup,
-		RawJSON:        registry.WithEntityCategory(payloadRaw(payload.ToEnvelope()), registry.EntityCategoryGroup),
-	})
-}
-
 func (p *OktaStateProjector) upsertAccount(ctx context.Context, sourceName string, row registry.SourceAccountRow) error {
 	_, err := registry.WriteSourceAccountRows(ctx, p.q, registry.WriteSourceAccountRowsParams{
 		SourceKind: "okta",

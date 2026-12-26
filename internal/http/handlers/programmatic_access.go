@@ -42,7 +42,7 @@ func (h *Handlers) HandleAppAssets(c *echo.Context) error {
 	pagination := newPaginatedListState(0, page, perPage)
 
 	data := viewmodels.AppAssetsViewData{
-		PaginatedListPageData: pagination.PageData(layout, 0, "", ""),
+		PaginatedListPageData: pagination.PageData(layout, 0, ""),
 		Sources:               sources,
 		Query:                 queryState,
 	}
@@ -305,7 +305,6 @@ func (h *Handlers) HandleAppAssets(c *echo.Context) error {
 		items = append(items, viewmodels.AppAssetListItem{
 			ID:               asset.ID,
 			SourceKind:       strings.TrimSpace(asset.SourceKind),
-			SourceName:       strings.TrimSpace(asset.SourceName),
 			AssetKind:        strings.TrimSpace(asset.AssetKind),
 			DisplayName:      displayName,
 			ExternalID:       strings.TrimSpace(asset.ExternalID),
@@ -317,7 +316,7 @@ func (h *Handlers) HandleAppAssets(c *echo.Context) error {
 	}
 
 	data.Items = items
-	data.PaginatedListPageData = pagination.PageData(layout, len(items), "", "")
+	data.PaginatedListPageData = pagination.PageData(layout, len(items), "")
 	data.HasItems = len(items) > 0
 
 	return renderAppAssets()
@@ -377,7 +376,6 @@ func (h *Handlers) HandleAppAssetShow(c *echo.Context) error {
 			displayName = strings.TrimSpace(credential.ExternalID)
 		}
 		credentialItems = append(credentialItems, viewmodels.AppAssetCredentialItem{
-			ID:             credential.ID,
 			Href:           "/credentials/" + strconv.FormatInt(credential.ID, 10),
 			CredentialKind: fallbackDash(strings.TrimSpace(credential.CredentialKind)),
 			DisplayName:    fallbackDash(displayName),
@@ -429,7 +427,6 @@ func (h *Handlers) HandleAppAssetShow(c *echo.Context) error {
 	data := viewmodels.AppAssetShowViewData{
 		Layout: layout,
 		Asset: viewmodels.AppAssetSummaryView{
-			ID:               asset.ID,
 			SourceKind:       strings.TrimSpace(asset.SourceKind),
 			SourceName:       strings.TrimSpace(asset.SourceName),
 			AssetKind:        strings.TrimSpace(asset.AssetKind),
@@ -471,7 +468,7 @@ func (h *Handlers) HandleCredentials(c *echo.Context) error {
 	pagination := newPaginatedListState(0, page, perPage)
 
 	data := viewmodels.CredentialsViewData{
-		PaginatedListPageData: pagination.PageData(layout, 0, "No credentials found for the current filters.", ""),
+		PaginatedListPageData: pagination.PageData(layout, 0, "No credentials found for the current filters."),
 		Sources:               sources,
 		Query:                 queryState,
 	}
@@ -614,7 +611,7 @@ func (h *Handlers) HandleCredentials(c *echo.Context) error {
 	}
 
 	data.Items = items
-	data.PaginatedListPageData = pagination.PageData(layout, len(items), "No credentials found for the current filters.", "")
+	data.PaginatedListPageData = pagination.PageData(layout, len(items), "No credentials found for the current filters.")
 	data.HasItems = len(items) > 0
 	data.HasLastUsedData = views.CredentialsHasLastUsedVariance(items)
 	if queryState.HasFilters() {
@@ -938,7 +935,6 @@ func (h *Handlers) HandleCredentialShow(c *echo.Context) error {
 	data := viewmodels.CredentialShowViewData{
 		Layout: layout,
 		Credential: viewmodels.CredentialArtifactSummaryView{
-			ID:                 credential.ID,
 			SourceKind:         strings.TrimSpace(credential.SourceKind),
 			SourceName:         strings.TrimSpace(credential.SourceName),
 			CredentialKind:     fallbackDash(strings.TrimSpace(credential.CredentialKind)),
@@ -973,33 +969,10 @@ func (h *Handlers) HandleCredentialShow(c *echo.Context) error {
 }
 
 func availableProgrammaticSources(stateView connectorStateView) []viewmodels.ProgrammaticSourceOption {
-	return programmaticSourcesByView(stateView, true)
-}
-
-func configuredProgrammaticSources(stateView connectorStateView) []viewmodels.ProgrammaticSourceOption {
-	return programmaticSourcesByView(stateView, false)
-}
-
-func programmaticConfiguredSourcePairs(sourcePairs []viewmodels.ProgrammaticSourceOption) ([]string, []string) {
-	kinds := make([]string, 0, len(sourcePairs))
-	names := make([]string, 0, len(sourcePairs))
-	for _, source := range sourcePairs {
-		kind := strings.TrimSpace(source.SourceKind)
-		name := strings.TrimSpace(source.SourceName)
-		if kind == "" || name == "" {
-			continue
-		}
-		kinds = append(kinds, kind)
-		names = append(names, name)
-	}
-	return kinds, names
-}
-
-func programmaticSourcesByView(stateView connectorStateView, requireEnabled bool) []viewmodels.ProgrammaticSourceOption {
 	sources := make([]viewmodels.ProgrammaticSourceOption, 0, 4)
 
 	entra := stateView.Entra()
-	if entra.Configured() && (!requireEnabled || entra.Enabled()) {
+	if entra.Configured() && entra.Enabled() {
 		if sourceName := entra.SourceName(); sourceName != "" {
 			sources = append(sources, viewmodels.ProgrammaticSourceOption{
 				SourceKind: querySourceKind("entra"),
@@ -1009,7 +982,7 @@ func programmaticSourcesByView(stateView connectorStateView, requireEnabled bool
 		}
 	}
 	google := stateView.GoogleWorkspace()
-	if google.Configured() && (!requireEnabled || google.Enabled()) {
+	if google.Configured() && google.Enabled() {
 		if sourceName := google.SourceName(); sourceName != "" {
 			sources = append(sources, viewmodels.ProgrammaticSourceOption{
 				SourceKind: configstore.KindGoogleWorkspace,
@@ -1019,7 +992,7 @@ func programmaticSourcesByView(stateView connectorStateView, requireEnabled bool
 		}
 	}
 	github := stateView.GitHub()
-	if github.Configured() && (!requireEnabled || github.Enabled()) {
+	if github.Configured() && github.Enabled() {
 		if sourceName := github.SourceName(); sourceName != "" {
 			sources = append(sources, viewmodels.ProgrammaticSourceOption{
 				SourceKind: querySourceKind("github"),
@@ -1029,7 +1002,7 @@ func programmaticSourcesByView(stateView connectorStateView, requireEnabled bool
 		}
 	}
 	vault := stateView.Vault()
-	if vault.Configured() && (!requireEnabled || vault.Enabled()) {
+	if vault.Configured() && vault.Enabled() {
 		if sourceName := vault.SourceName(); sourceName != "" {
 			sources = append(sources, viewmodels.ProgrammaticSourceOption{
 				SourceKind: querySourceKind("vault"),
@@ -1046,6 +1019,21 @@ func programmaticSourcesByView(stateView connectorStateView, requireEnabled bool
 		return sources[i].Label < sources[j].Label
 	})
 	return sources
+}
+
+func programmaticConfiguredSourcePairs(sourcePairs []viewmodels.ProgrammaticSourceOption) ([]string, []string) {
+	kinds := make([]string, 0, len(sourcePairs))
+	names := make([]string, 0, len(sourcePairs))
+	for _, source := range sourcePairs {
+		kind := strings.TrimSpace(source.SourceKind)
+		name := strings.TrimSpace(source.SourceName)
+		if kind == "" || name == "" {
+			continue
+		}
+		kinds = append(kinds, kind)
+		names = append(names, name)
+	}
+	return kinds, names
 }
 
 func effectiveProgrammaticSources(selected querystate.SourceSelection, all []viewmodels.ProgrammaticSourceOption) []viewmodels.ProgrammaticSourceOption {
@@ -1381,11 +1369,7 @@ func (r *identityLinkResolver) resolveByEmail(candidate string) string {
 	// "two identities claim this email". Either case is a non-link for
 	// rendering purposes — the badge collapses to a non-clickable label rather
 	// than risk routing the operator to an arbitrary identity.
-	identity, err := r.h.Q.FindUnambiguousIdentityByPrimaryEmail(r.ctx, gen.FindUnambiguousIdentityByPrimaryEmailParams{
-		ConfiguredSourceKinds: r.configuredKinds,
-		ConfiguredSourceNames: r.configuredNames,
-		PrimaryEmail:          candidate,
-	})
+	identity, err := r.h.Q.FindUnambiguousIdentityByPrimaryEmail(r.ctx, candidate)
 	if err != nil {
 		r.emailHrefByCandidate[candidate] = ""
 		return ""

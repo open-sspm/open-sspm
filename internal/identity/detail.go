@@ -531,32 +531,8 @@ func jsonValueText(value any) string {
 	switch typed := value.(type) {
 	case string:
 		return strings.TrimSpace(typed)
-	case float64:
-		return strconv.FormatFloat(typed, 'f', -1, 64)
-	case bool:
-		if typed {
-			return "Yes"
-		}
-		return "No"
 	case map[string]any:
 		return firstJSONText(typed, "displayName", "display_name", "name", "email", "mail", "userPrincipalName", "user_principal_name")
-	case []any:
-		parts := make([]string, 0, len(typed))
-		for _, item := range typed {
-			if text := jsonValueText(item); text != "" {
-				parts = append(parts, text)
-			}
-			if len(parts) == 2 {
-				break
-			}
-		}
-		if len(parts) == 0 {
-			return ""
-		}
-		if len(typed) > len(parts) {
-			return strings.Join(parts, " · ") + " · +" + strconv.Itoa(len(typed)-len(parts))
-		}
-		return strings.Join(parts, " · ")
 	default:
 		return ""
 	}

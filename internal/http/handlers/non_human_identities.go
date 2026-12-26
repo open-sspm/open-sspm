@@ -99,7 +99,7 @@ func (h *Handlers) HandleNonHumanIdentities(c *echo.Context) error {
 	pagination := newPaginatedListState(0, queryState.Page, nonHumanIdentitiesPerPage)
 
 	data := viewmodels.NonHumanIdentitiesViewData{
-		PaginatedListPageData: pagination.PageData(layout, 0, "", ""),
+		PaginatedListPageData: pagination.PageData(layout, 0, ""),
 		Sources:               sourceKindOptions,
 		Query:                 queryState,
 	}
@@ -171,7 +171,7 @@ func (h *Handlers) HandleNonHumanIdentities(c *echo.Context) error {
 	}
 
 	data.Items = items
-	data.PaginatedListPageData = pagination.PageData(layout, len(items), "", "")
+	data.PaginatedListPageData = pagination.PageData(layout, len(items), "")
 	data.HasItems = len(items) > 0
 
 	h.trackNonHumanIdentitiesListEvents(c, queryState)
@@ -346,11 +346,7 @@ func (h *Handlers) HandleNonHumanIdentityRelationshipCreate(c *echo.Context) err
 		})
 	}
 
-	configuredSourceKinds, configuredSourceNames, err := h.loadConfiguredIdentitySourcePairs(ctx)
-	if err != nil {
-		return h.RenderError(c, err)
-	}
-	result, err := h.resolveStrictOwnerByEmail(ctx, "Identity", identityEmail, configuredSourceKinds, configuredSourceNames)
+	result, err := h.resolveStrictOwnerByEmail(ctx, "Identity", identityEmail)
 	if err != nil {
 		return h.RenderError(c, err)
 	}
@@ -419,13 +415,10 @@ func nonHumanIdentitiesListItemFromRow(linkResolver *identityLinkResolver, row g
 	return viewmodels.NonHumanIdentitiesListItem{
 		RelationshipRole:       row.RelationshipRole,
 		PrincipalRef:           row.PrincipalRef,
-		IdentityID:             row.IdentityID,
-		AppAssetID:             row.AppAssetID,
 		PrincipalType:          strings.TrimSpace(row.PrincipalType),
 		SourceKind:             sourceKind,
 		SourceName:             sourceName,
 		DisplayName:            fallbackDash(strings.TrimSpace(row.DisplayName)),
-		SecondaryName:          strings.TrimSpace(row.SecondaryName),
 		LinkedAssetsCount:      row.LinkedAssetsCount,
 		LinkedCredentialsCount: row.LinkedCredentialsCount,
 		LastSeen:               calendarDateWithRelativeDisplay(row.LastSeenAt),
@@ -448,7 +441,6 @@ func nonHumanIdentitiesSummaryFromRow(linkResolver *identityLinkResolver, princi
 		PrincipalRef:           principal.PrincipalRef,
 		IdentityID:             principal.IdentityID,
 		IdentityHref:           identityHrefForPrincipal(principal.PrincipalRef, principal.IdentityID),
-		AppAssetID:             principal.AppAssetID,
 		AppAssetHref:           nonHumanAppAssetHref(principal.AppAssetID),
 		PrincipalType:          strings.TrimSpace(principal.PrincipalType),
 		DisplayName:            fallbackDash(strings.TrimSpace(principal.DisplayName)),
@@ -467,9 +459,6 @@ func nonHumanIdentitiesSummaryFromRow(linkResolver *identityLinkResolver, princi
 		RiskLevel:              strings.TrimSpace(principal.RiskLevel),
 		HasCriticalCredential:  principal.HasCriticalCredential,
 		HasHighRiskCredential:  principal.HasHighRiskCredential,
-		HasExpiredCredential:   principal.HasExpiredCredential,
-		HasExpiringCredential:  principal.HasExpiringCredential,
-		HasUnusedCredential:    principal.HasUnusedCredential,
 		HasStaleEvidence:       principal.HasStaleEvidence,
 	}
 }
@@ -480,7 +469,6 @@ func nonHumanIdentitiesRelatedAssetItemFromRow(linkResolver *identityLinkResolve
 	ownerPresence := ownerPresenceForIDOrValue(row.GovernanceOwnerIdentityID, row.GovernanceOwnerDisplayName, row.GovernanceOwnerPrimaryEmail)
 
 	return viewmodels.NonHumanIdentitiesRelatedAssetItem{
-		ID:                  row.ID,
 		Href:                "/app-assets/" + views.FormatInt64(row.ID),
 		SourceKind:          sourceKind,
 		SourceName:          sourceName,
@@ -503,7 +491,6 @@ func nonHumanIdentitiesRelatedCredentialItemFromRow(linkResolver *identityLinkRe
 	sourceName := strings.TrimSpace(row.SourceName)
 
 	return viewmodels.NonHumanIdentitiesRelatedCredentialItem{
-		ID:              row.ID,
 		Href:            "/credentials/" + views.FormatInt64(row.ID),
 		SourceKind:      sourceKind,
 		SourceName:      sourceName,
@@ -518,7 +505,6 @@ func nonHumanIdentitiesRelatedCredentialItemFromRow(linkResolver *identityLinkRe
 		CreatedByHref:   linkResolver.Resolve(sourceKind, sourceName, row.CreatedByExternalID, "", row.CreatedByDisplayName),
 		ApprovedBy:      fallbackDash(actorDisplayName(row.ApprovedByDisplayName, row.ApprovedByExternalID)),
 		ApprovedByHref:  linkResolver.Resolve(sourceKind, sourceName, row.ApprovedByExternalID, "", row.ApprovedByDisplayName),
-		AppAssetID:      row.AppAssetID,
 		AppAssetDisplay: fallbackDash(strings.TrimSpace(row.AppAssetDisplayName)),
 		AppAssetHref:    nonHumanAppAssetHref(row.AppAssetID),
 	}
@@ -526,21 +512,16 @@ func nonHumanIdentitiesRelatedCredentialItemFromRow(linkResolver *identityLinkRe
 
 func nonHumanIdentityRelationshipItemFromRow(row gen.ListIdentityScopedAccountRelationshipsRow) viewmodels.NonHumanIdentityRelationshipItem {
 	return viewmodels.NonHumanIdentityRelationshipItem{
-		ID:                          row.ID,
-		AccountID:                   row.AccountID,
-		AccountDisplayName:          fallbackNonEmpty(row.AccountDisplayName, row.AccountExternalID),
-		AccountExternalID:           strings.TrimSpace(row.AccountExternalID),
-		AccountSourceKind:           strings.TrimSpace(row.AccountSourceKind),
-		AccountSourceName:           strings.TrimSpace(row.AccountSourceName),
-		IdentityID:                  row.IdentityID,
-		IdentityHref:                nonHumanIdentityHref(row.IdentityID),
-		IdentityDisplayName:         fallbackNonEmpty(row.RelationshipDisplayName, row.RelationshipPrimaryEmail, views.FormatInt64(row.IdentityID)),
-		IdentityPrimaryEmail:        strings.TrimSpace(row.RelationshipPrimaryEmail),
-		RelationshipType:            strings.TrimSpace(row.RelationshipType),
-		RelationshipIdentityKind:    strings.TrimSpace(row.RelationshipIdentityKind),
-		RelationshipResolutionState: strings.TrimSpace(row.RelationshipResolutionState),
-		Confidence:                  row.Confidence,
-		LastSeen:                    calendarDateWithRelativeDisplay(row.LastSeenAt),
+		AccountDisplayName:       fallbackNonEmpty(row.AccountDisplayName, row.AccountExternalID),
+		AccountExternalID:        strings.TrimSpace(row.AccountExternalID),
+		AccountSourceKind:        strings.TrimSpace(row.AccountSourceKind),
+		IdentityID:               row.IdentityID,
+		IdentityHref:             nonHumanIdentityHref(row.IdentityID),
+		IdentityDisplayName:      fallbackNonEmpty(row.RelationshipDisplayName, row.RelationshipPrimaryEmail, views.FormatInt64(row.IdentityID)),
+		IdentityPrimaryEmail:     strings.TrimSpace(row.RelationshipPrimaryEmail),
+		RelationshipType:         strings.TrimSpace(row.RelationshipType),
+		RelationshipIdentityKind: strings.TrimSpace(row.RelationshipIdentityKind),
+		LastSeen:                 calendarDateWithRelativeDisplay(row.LastSeenAt),
 	}
 }
 

@@ -304,8 +304,6 @@ type SCIMUser struct {
 
 	// GitHubLogin may be populated from GitHub SCIM extensions when available.
 	GitHubLogin string
-
-	RawJSON []byte
 }
 
 func (u SCIMUser) PreferredEmail() string {
@@ -422,7 +420,6 @@ func (c *Client) ListOrgSCIMUsers(ctx context.Context, org string) ([]SCIMUser, 
 				Active:      core.Active,
 				Emails:      core.Emails,
 				GitHubLogin: login,
-				RawJSON:     raw,
 			})
 		}
 

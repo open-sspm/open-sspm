@@ -32,7 +32,6 @@ const (
 type GoogleWorkspaceIntegration struct {
 	client           *Client
 	customerID       string
-	primaryDomain    string
 	discoveryEnabled bool
 
 	// reportsActivityLister is a test hook for the Reports API tail. Production
@@ -46,7 +45,6 @@ type googleWorkspaceAccountRow struct {
 	DisplayName    string
 	AccountKind    string
 	EntityCategory string
-	Status         string
 	RawJSON        []byte
 }
 
@@ -115,11 +113,10 @@ type googleWorkspaceCredentialAuditEventRow struct {
 	RawJSON              []byte
 }
 
-func NewGoogleWorkspaceIntegration(client *Client, customerID, primaryDomain string, discoveryEnabled bool) *GoogleWorkspaceIntegration {
+func NewGoogleWorkspaceIntegration(client *Client, customerID, _ string, discoveryEnabled bool) *GoogleWorkspaceIntegration {
 	return &GoogleWorkspaceIntegration{
 		client:           client,
 		customerID:       strings.TrimSpace(customerID),
-		primaryDomain:    strings.TrimSpace(primaryDomain),
 		discoveryEnabled: discoveryEnabled,
 	}
 }
@@ -350,7 +347,6 @@ func buildGoogleWorkspaceAccountRows(users []WorkspaceUser, groups []WorkspaceGr
 			DisplayName:    displayName,
 			AccountKind:    googleWorkspaceUserAccountKind(user),
 			EntityCategory: registry.EntityCategoryUser,
-			Status:         status,
 			RawJSON:        raw,
 		})
 	}
@@ -382,7 +378,6 @@ func buildGoogleWorkspaceAccountRows(users []WorkspaceUser, groups []WorkspaceGr
 			DisplayName:    displayName,
 			AccountKind:    registry.AccountKindUnknown,
 			EntityCategory: registry.EntityCategoryGroup,
-			Status:         "active",
 			RawJSON:        raw,
 		})
 	}
@@ -1128,7 +1123,7 @@ func (i *GoogleWorkspaceIntegration) normalizeDiscovery(loginActivities, tokenAc
 	sourceByID := map[string]discovery.SourceRow{}
 	events := make([]discovery.EventRow, 0, len(loginActivities)+len(tokenActivities)+len(tokenGrants))
 
-	upsertSource := func(signalKind, sourceAppID, sourceAppName, sourceDomain, sourceVendor string, seenAt time.Time) (discovery.AppMetadata, bool) {
+	upsertSource := func(sourceAppID, sourceAppName, sourceDomain, sourceVendor string, seenAt time.Time) (discovery.AppMetadata, bool) {
 		sourceAppID = strings.TrimSpace(sourceAppID)
 		if sourceAppID == "" {
 			return discovery.AppMetadata{}, false
@@ -1160,7 +1155,6 @@ func (i *GoogleWorkspaceIntegration) normalizeDiscovery(loginActivities, tokenAc
 				SeenAt:           seenAt,
 			}
 		}
-		_ = signalKind
 		return metadata, true
 	}
 
@@ -1170,7 +1164,7 @@ func (i *GoogleWorkspaceIntegration) normalizeDiscovery(loginActivities, tokenAc
 		if observedAt.IsZero() {
 			observedAt = now
 		}
-		metadata, ok := upsertSource(discovery.SignalKindIDPSSO, sourceAppID, sourceAppName, sourceDomain, sourceAppName, observedAt)
+		metadata, ok := upsertSource(sourceAppID, sourceAppName, sourceDomain, sourceAppName, observedAt)
 		if !ok {
 			continue
 		}
@@ -1224,7 +1218,7 @@ func (i *GoogleWorkspaceIntegration) normalizeDiscovery(loginActivities, tokenAc
 		if observedAt.IsZero() {
 			observedAt = now
 		}
-		metadata, ok := upsertSource(discovery.SignalKindOAuth, sourceAppID, sourceAppName, sourceDomain, sourceAppName, observedAt)
+		metadata, ok := upsertSource(sourceAppID, sourceAppName, sourceDomain, sourceAppName, observedAt)
 		if !ok {
 			continue
 		}
@@ -1276,7 +1270,7 @@ func (i *GoogleWorkspaceIntegration) normalizeDiscovery(loginActivities, tokenAc
 	for _, grant := range tokenGrants {
 		sourceAppID := googleWorkspaceClientExternalID(grant)
 		sourceAppName := strings.TrimSpace(grant.DisplayText)
-		metadata, ok := upsertSource(discovery.SignalKindOAuth, sourceAppID, sourceAppName, "", sourceAppName, now)
+		metadata, ok := upsertSource(sourceAppID, sourceAppName, "", sourceAppName, now)
 		if !ok {
 			continue
 		}

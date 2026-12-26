@@ -29,7 +29,6 @@ type sourceAccountsNeedingAnchorOptions struct {
 	ConnectorKind        string
 	SourceKind           string
 	EntityCategory       string
-	EmptyStateHref       string
 	SyncedEmptyState     string
 	FilteredEmptyState   string
 	UnavailableMessageFn func(configured, enabled bool) string
@@ -62,7 +61,7 @@ func (h *Handlers) renderSourceAccountsNeedingAnchor(c *echo.Context, opts sourc
 		if st := stateView.Raw(opts.ConnectorKind); st != nil && st.ConfigError != "" {
 			msg = "Can’t read the saved configuration for " + opts.ConnectorName + "."
 		}
-		data.PaginatedListPageData = pagination.PageData(layout, 0, msg, opts.EmptyStateHref)
+		data.PaginatedListPageData = pagination.PageData(layout, 0, msg)
 		return render()
 	}
 
@@ -87,7 +86,7 @@ func (h *Handlers) renderSourceAccountsNeedingAnchor(c *echo.Context, opts sourc
 		emptyState = opts.FilteredEmptyState
 	}
 
-	data.PaginatedListPageData = pagination.PageData(layout, len(users), emptyState, opts.EmptyStateHref)
+	data.PaginatedListPageData = pagination.PageData(layout, len(users), emptyState)
 	data.SourceName = sourceName
 	data.Users = users
 	data.HasUsers = len(users) > 0

@@ -52,7 +52,6 @@ type TeamMember struct {
 type TeamRepo struct {
 	FullName   string
 	Permission string
-	RawJSON    []byte
 }
 
 type Repository struct {
@@ -66,7 +65,6 @@ type Repository struct {
 	CreatedAtRaw  string
 	UpdatedAtRaw  string
 	PushedAtRaw   string
-	RawJSON       []byte
 }
 
 type DeployKey struct {
@@ -78,7 +76,6 @@ type DeployKey struct {
 	AddedBy       string
 	CreatedAtRaw  string
 	LastUsedAtRaw string
-	RawJSON       []byte
 }
 
 type AppInstallation struct {
@@ -94,7 +91,6 @@ type AppInstallation struct {
 	CreatedAtRaw        string
 	UpdatedAtRaw        string
 	SuspendedAtRaw      string
-	RawJSON             []byte
 }
 
 type PersonalAccessTokenRequest struct {
@@ -137,24 +133,22 @@ type PersonalAccessToken struct {
 }
 
 type AuditLogEvent struct {
-	DocumentID        string `json:"_document_id"`
-	ID                string `json:"id"`
-	Action            string `json:"action"`
-	Actor             string `json:"actor"`
-	User              string `json:"user"`
-	CreatedAtRaw      string `json:"@timestamp"`
-	Repository        string `json:"repository"`
-	Repo              string `json:"repo"`
-	RequestID         string `json:"request_id"`
-	PATRequestID      string `json:"pat_request_id"`
-	PersonalTokenID   string `json:"personal_access_token_id"`
-	KeyID             string `json:"key_id"`
-	DeployKeyID       string `json:"deploy_key_id"`
-	TokenID           string `json:"token_id"`
-	Fingerprint       string `json:"fingerprint"`
-	OperationType     string `json:"operation_type"`
-	ProgrammaticActor string `json:"programmatic_access_type"`
-	RawJSON           []byte `json:"-"`
+	DocumentID      string `json:"_document_id"`
+	ID              string `json:"id"`
+	Action          string `json:"action"`
+	Actor           string `json:"actor"`
+	User            string `json:"user"`
+	CreatedAtRaw    string `json:"@timestamp"`
+	Repository      string `json:"repository"`
+	Repo            string `json:"repo"`
+	RequestID       string `json:"request_id"`
+	PATRequestID    string `json:"pat_request_id"`
+	PersonalTokenID string `json:"personal_access_token_id"`
+	KeyID           string `json:"key_id"`
+	DeployKeyID     string `json:"deploy_key_id"`
+	TokenID         string `json:"token_id"`
+	Fingerprint     string `json:"fingerprint"`
+	RawJSON         []byte `json:"-"`
 }
 
 type repoPermissions struct {
@@ -321,7 +315,6 @@ func (c *Client) ListTeamRepos(ctx context.Context, org, teamSlug string) ([]Tea
 			out = append(out, TeamRepo{
 				FullName:   r.FullName,
 				Permission: perm,
-				RawJSON:    raw,
 			})
 		}
 		url = next
@@ -364,7 +357,6 @@ func (c *Client) ListOrgRepos(ctx context.Context, org string) ([]Repository, er
 				CreatedAtRaw:  repo.CreatedAtRaw,
 				UpdatedAtRaw:  repo.UpdatedAtRaw,
 				PushedAtRaw:   repo.PushedAtRaw,
-				RawJSON:       raw,
 			})
 		}
 		url = next
@@ -403,7 +395,6 @@ func (c *Client) ListRepoDeployKeys(ctx context.Context, org, repo string) ([]De
 				AddedBy:       item.AddedBy,
 				CreatedAtRaw:  item.CreatedAtRaw,
 				LastUsedAtRaw: item.LastUsedAtRaw,
-				RawJSON:       raw,
 			})
 		}
 		url = next
@@ -562,7 +553,6 @@ func (c *Client) ListOrgInstallations(ctx context.Context, org string) ([]AppIns
 				CreatedAtRaw:        item.CreatedAtRaw,
 				UpdatedAtRaw:        item.UpdatedAtRaw,
 				SuspendedAtRaw:      item.SuspendedAtRaw,
-				RawJSON:             raw,
 			})
 		}
 
@@ -621,24 +611,22 @@ func parseGitHubAuditLogEvent(raw json.RawMessage) (AuditLogEvent, error) {
 		return AuditLogEvent{}, err
 	}
 	return AuditLogEvent{
-		DocumentID:        asString(payload["_document_id"]),
-		ID:                asString(payload["id"]),
-		Action:            asString(payload["action"]),
-		Actor:             asString(payload["actor"]),
-		User:              asString(payload["user"]),
-		CreatedAtRaw:      formatGitHubAuditTimestamp(payload["@timestamp"]),
-		Repository:        asString(payload["repository"]),
-		Repo:              asString(payload["repo"]),
-		RequestID:         asString(payload["request_id"]),
-		PATRequestID:      asString(payload["pat_request_id"]),
-		PersonalTokenID:   asString(payload["personal_access_token_id"]),
-		KeyID:             asString(payload["key_id"]),
-		DeployKeyID:       asString(payload["deploy_key_id"]),
-		TokenID:           asString(payload["token_id"]),
-		Fingerprint:       asString(payload["fingerprint"]),
-		OperationType:     asString(payload["operation_type"]),
-		ProgrammaticActor: asString(payload["programmatic_access_type"]),
-		RawJSON:           raw,
+		DocumentID:      asString(payload["_document_id"]),
+		ID:              asString(payload["id"]),
+		Action:          asString(payload["action"]),
+		Actor:           asString(payload["actor"]),
+		User:            asString(payload["user"]),
+		CreatedAtRaw:    formatGitHubAuditTimestamp(payload["@timestamp"]),
+		Repository:      asString(payload["repository"]),
+		Repo:            asString(payload["repo"]),
+		RequestID:       asString(payload["request_id"]),
+		PATRequestID:    asString(payload["pat_request_id"]),
+		PersonalTokenID: asString(payload["personal_access_token_id"]),
+		KeyID:           asString(payload["key_id"]),
+		DeployKeyID:     asString(payload["deploy_key_id"]),
+		TokenID:         asString(payload["token_id"]),
+		Fingerprint:     asString(payload["fingerprint"]),
+		RawJSON:         raw,
 	}, nil
 }
 

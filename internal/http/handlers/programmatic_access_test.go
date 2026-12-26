@@ -98,14 +98,6 @@ func TestProgrammaticAndIdentitySourceSelection(t *testing.T) {
 			resolve: availableIdentitySourcePairs,
 			want:    []wantPair{{configstore.KindOkta, "acme.okta.com"}},
 		},
-		{
-			name: "configured programmatic sources includes disabled configured connector",
-			specs: []testConnectorSpec{
-				{kind: configstore.KindGitHub, config: configstore.GitHubConfig{Org: "acme-org"}, configured: true, enabled: false, sourceName: "acme-org"},
-			},
-			resolve: configuredProgrammaticSources,
-			want:    []wantPair{{configstore.KindGitHub, "acme-org"}},
-		},
 	}
 
 	for _, tc := range cases {

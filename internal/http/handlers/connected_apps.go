@@ -103,11 +103,7 @@ func (h *Handlers) HandleAppAssetGovernanceUpdate(c *echo.Context) error {
 	ownerEmailInput := auth.NormalizeEmail(c.FormValue("owner_email"))
 	var ownerIdentityID pgtype.Int8
 	if ownerEmailInput != "" {
-		configuredSourceKinds, configuredSourceNames, err := h.loadConfiguredIdentitySourcePairs(ctx)
-		if err != nil {
-			return h.RenderError(c, err)
-		}
-		result, err := h.resolveStrictOwnerByEmail(ctx, "Owner", ownerEmailInput, configuredSourceKinds, configuredSourceNames)
+		result, err := h.resolveStrictOwnerByEmail(ctx, "Owner", ownerEmailInput)
 		if err != nil {
 			return h.RenderError(c, err)
 		}
@@ -428,7 +424,7 @@ func (h *Handlers) HandleConnectedAppGrantRevoke(c *echo.Context) error {
 func (h *Handlers) buildConnectedAppsViewData(ctx context.Context, layout viewmodels.LayoutData, stateView connectorStateView, queryState querystate.ConnectedAppsQuery) (viewmodels.ConnectedAppsViewData, error) {
 	pagination := newPaginatedListState(0, queryState.Page, connectedAppsPerPage)
 	data := viewmodels.ConnectedAppsViewData{
-		PaginatedListPageData: pagination.PageData(layout, 0, "No OAuth apps match the current filters.", ""),
+		PaginatedListPageData: pagination.PageData(layout, 0, "No OAuth apps match the current filters."),
 		Query:                 queryState,
 	}
 
@@ -500,7 +496,7 @@ func (h *Handlers) buildConnectedAppsViewData(ctx context.Context, layout viewmo
 	}
 
 	data.Items = items
-	data.PaginatedListPageData = pagination.PageData(layout, len(items), "No OAuth apps match the current filters.", "")
+	data.PaginatedListPageData = pagination.PageData(layout, len(items), "No OAuth apps match the current filters.")
 	data.HasItems = len(items) > 0
 	if !queryState.HasFilters() {
 		data.PaginatedListPageData.EmptyStateMsg = "No OAuth apps have been synced from Google Workspace yet."
@@ -718,7 +714,6 @@ func (h *Handlers) renderAppAssetShow(c *echo.Context, appID int64, opts connect
 	data := viewmodels.AppAssetShowViewData{
 		Layout: layout,
 		Asset: viewmodels.AppAssetSummaryView{
-			ID:               oauthData.App.ID,
 			SourceKind:       oauthData.App.SourceKind,
 			SourceName:       oauthData.App.SourceName,
 			AssetKind:        connectedAppAssetKindGoogle,

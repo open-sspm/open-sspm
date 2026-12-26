@@ -11,19 +11,6 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-const countOktaApps = `-- name: CountOktaApps :one
-SELECT count(*)
-FROM okta_apps
-WHERE expired_at IS NULL AND last_observed_run_id IS NOT NULL
-`
-
-func (q *Queries) CountOktaApps(ctx context.Context) (int64, error) {
-	row := q.db.QueryRow(ctx, countOktaApps)
-	var count int64
-	err := row.Scan(&count)
-	return count, err
-}
-
 const countOktaAppsFiltered = `-- name: CountOktaAppsFiltered :one
 SELECT count(*)
 FROM okta_apps oa

@@ -20,23 +20,6 @@ import (
 	"github.com/open-sspm/open-sspm/internal/http/views"
 )
 
-func TestRevalidateStaticAssetsDisablesFreshCacheReuse(t *testing.T) {
-	e := echo.New()
-	req := httptest.NewRequest(http.MethodGet, "http://example.com/static/app.entry.js", nil)
-	rec := httptest.NewRecorder()
-	c := e.NewContext(req, rec)
-
-	err := revalidateStaticAssets(func(c *echo.Context) error {
-		return c.NoContent(http.StatusOK)
-	})(c)
-	if err != nil {
-		t.Fatalf("revalidateStaticAssets() error = %v", err)
-	}
-	if got := rec.Header().Get("Cache-Control"); got != "no-cache" {
-		t.Fatalf("Cache-Control = %q, want no-cache", got)
-	}
-}
-
 func TestRevalidateStaticAssetsForVersionMatchesContentFingerprintOnly(t *testing.T) {
 	e := echo.New()
 	mw := revalidateStaticAssetsForVersion("abc123def4567890")

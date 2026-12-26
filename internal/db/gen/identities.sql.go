@@ -339,15 +339,7 @@ FROM identities i
 JOIN email_claims ec ON ec.identity_id = i.id
 WHERE (SELECT count(*) FROM email_claims) = 1
   AND i.resolution_state = 'confirmed'
-  AND COALESCE(cardinality($2::text[]), 0) >= 0
-  AND COALESCE(cardinality($3::text[]), 0) >= 0
 `
-
-type FindUnambiguousIdentityByPrimaryEmailParams struct {
-	PrimaryEmail          string   `json:"primary_email"`
-	ConfiguredSourceKinds []string `json:"configured_source_kinds"`
-	ConfiguredSourceNames []string `json:"configured_source_names"`
-}
 
 // Returns the single confirmed identity matching the email iff exactly one
 // identity claims the email at all. This strict lookup is used by owner write
@@ -355,8 +347,8 @@ type FindUnambiguousIdentityByPrimaryEmailParams struct {
 // email claims even when one claimant has authoritative source evidence.
 // Resolver write paths that can safely produce candidates/provisional links use
 // ResolveIdentityByPrimaryEmail instead.
-func (q *Queries) FindUnambiguousIdentityByPrimaryEmail(ctx context.Context, arg FindUnambiguousIdentityByPrimaryEmailParams) (Identity, error) {
-	row := q.db.QueryRow(ctx, findUnambiguousIdentityByPrimaryEmail, arg.PrimaryEmail, arg.ConfiguredSourceKinds, arg.ConfiguredSourceNames)
+func (q *Queries) FindUnambiguousIdentityByPrimaryEmail(ctx context.Context, primaryEmail string) (Identity, error) {
+	row := q.db.QueryRow(ctx, findUnambiguousIdentityByPrimaryEmail, primaryEmail)
 	var i Identity
 	err := row.Scan(
 		&i.ID,
@@ -401,13 +393,10 @@ SELECT
     WHEN i.kind IN ('service', 'bot') THEN 'not_applicable'
     WHEN ai.identity_id IS NOT NULL THEN 'anchored'
     ELSE 'missing_anchor'
-  END AS anchor_state,
-  COUNT(ia.account_id) AS linked_accounts
+  END AS anchor_state
 FROM identities i
-LEFT JOIN identity_accounts ia ON ia.identity_id = i.id
 LEFT JOIN authoritative_identities ai ON ai.identity_id = i.id
 WHERE i.id = $1
-GROUP BY i.id, ai.identity_id
 `
 
 type GetIdentitySummaryByIDParams struct {
@@ -427,7 +416,6 @@ type GetIdentitySummaryByIDRow struct {
 	IdentityKind    string             `json:"identity_kind"`
 	PrimaryEmailID  pgtype.Int8        `json:"primary_email_id"`
 	AnchorState     string             `json:"anchor_state"`
-	LinkedAccounts  int64              `json:"linked_accounts"`
 }
 
 func (q *Queries) GetIdentitySummaryByID(ctx context.Context, arg GetIdentitySummaryByIDParams) (GetIdentitySummaryByIDRow, error) {
@@ -444,7 +432,6 @@ func (q *Queries) GetIdentitySummaryByID(ctx context.Context, arg GetIdentitySum
 		&i.IdentityKind,
 		&i.PrimaryEmailID,
 		&i.AnchorState,
-		&i.LinkedAccounts,
 	)
 	return i, err
 }
