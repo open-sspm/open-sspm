@@ -72,11 +72,14 @@ func TestDiscoveryRefreshMetricsPreservesGaugesOnQueryError(t *testing.T) {
 		metrics.DiscoveryAppsTotal.WithLabelValues("managed").Set(7)
 		metrics.DiscoveryHotspotsTotal.WithLabelValues("high").Set(3)
 
-		canceledCtx, cancel := context.WithCancel(ctx)
-		cancel()
+		// Break the second query (CountSaaSAppsGroupedByRiskLevel) while allowing the first
+		// query (CountSaaSAppsGroupedByManagedState) to succeed so partial gauge updates fail the test.
+		if _, err := pool.Exec(ctx, `DROP TABLE saas_app_risk_read_models CASCADE`); err != nil {
+			t.Fatalf("drop saas_app_risk_read_models: %v", err)
+		}
 
-		if err := RefreshMetrics(canceledCtx, gen.New(pool), time.Now()); err == nil {
-			t.Fatal("RefreshMetrics(canceled) err = nil, want error")
+		if err := RefreshMetrics(ctx, gen.New(pool), time.Now()); err == nil {
+			t.Fatal("RefreshMetrics(second query failed) err = nil, want error")
 		}
 		if got := testutil.ToFloat64(metrics.DiscoveryAppsTotal.WithLabelValues("managed")); got != 7 {
 			t.Fatalf("DiscoveryAppsTotal[managed] = %v, want preserved 7", got)

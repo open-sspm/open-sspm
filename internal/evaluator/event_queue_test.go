@@ -190,6 +190,19 @@ func (s failingRowSignalSink) WriteEventSignal(ctx context.Context, signal Event
 	return s.onSignal(ctx, signal)
 }
 
+type batchRowSignalSink struct {
+	onSignal func(ctx context.Context, signal EventSignal) (bool, error)
+	onBatch  func(ctx context.Context, signals []EventSignal) (int, error)
+}
+
+func (s batchRowSignalSink) WriteEventSignal(ctx context.Context, signal EventSignal) (bool, error) {
+	return s.onSignal(ctx, signal)
+}
+
+func (s batchRowSignalSink) WriteEventSignals(ctx context.Context, signals []EventSignal) (int, error) {
+	return s.onBatch(ctx, signals)
+}
+
 func TestEventEvaluationClaimPreservesActiveIDsOnError(t *testing.T) {
 	testdb.WithDatabase(t, testdb.Options{NamePrefix: "event_eval_claim_err"}, func(ctx context.Context, pool *pgxpool.Pool, migrator *migrate.Migrate) {
 		testdb.MigrateUp(t, migrator)
@@ -234,9 +247,9 @@ func TestEventQueueProcessorLeaseLossDuringFailedRowDoesNotFlushProcessedRows(t 
 	testdb.WithDatabase(t, testdb.Options{NamePrefix: "event_eval_lease_fail"}, func(ctx context.Context, pool *pgxpool.Pool, migrator *migrate.Migrate) {
 		testdb.MigrateUp(t, migrator)
 
-		// Seed two events: row 1 succeeds (queued in processedIDs), row 2 triggers
-		// lease loss on the heartbeat and then fails evaluation so recordFailedRow
-		// runs after processCtx has been canceled with errEventEvaluationLeaseLost.
+		// Use the production BatchEventSignalSink path so row 2 fails evaluation and enters
+		// recordFailedRow directly after the heartbeat has canceled processCtx with
+		// errEventEvaluationLeaseLost (BUG062).
 		ev1 := writeQueuedTestEvent(t, ctx, pool, "evt-ok-first", "app.oauth2.signon", "discovery.oauth_grant")
 		ev2 := writeQueuedTestEvent(t, ctx, pool, "evt-fail-second", "app.oauth2.signon", "discovery.oauth_grant")
 
@@ -246,8 +259,8 @@ func TestEventQueueProcessorLeaseLossDuringFailedRowDoesNotFlushProcessedRows(t 
 			Title:    "Test event",
 			Match: func(in EventInput) (bool, error) {
 				if in.ProviderEventID == "evt-fail-second" {
-					// Steal row 2's lease while leaving row 1's lease intact so heartbeat
-					// sees partial lease loss and cancels processCtx with errEventEvaluationLeaseLost.
+					// Steal row 2's lease while leaving row 1's lease intact so the 500ms
+					// heartbeat detects lease loss and cancels processCtx before Match returns.
 					if _, err := pool.Exec(ctx, `
 						UPDATE event_evaluation_queue
 						SET claimed_by = 'other-worker'
@@ -255,7 +268,6 @@ func TestEventQueueProcessorLeaseLossDuringFailedRowDoesNotFlushProcessedRows(t 
 					`, ev2.ReceivedAt, ev2.EventID); err != nil {
 						return false, err
 					}
-					// Wait for the 500ms heartbeat tick (for a 1s lease) to detect lease loss.
 					time.Sleep(800 * time.Millisecond)
 					return false, errors.New("row 2 evaluation failed after lease loss")
 				}
@@ -266,12 +278,14 @@ func TestEventQueueProcessorLeaseLossDuringFailedRowDoesNotFlushProcessedRows(t 
 			t.Fatalf("NewEventEvaluator() err = %v", err)
 		}
 
-		// Use non-batch per-row sink so row 1 enters processedIDs before row 2 evaluates.
 		processor, err := NewEventQueueProcessor(gen.New(pool), EventQueueProcessorConfig{
-			ClaimedBy:  "worker-a",
-			Lease:      time.Second,
-			Evaluator:  evaluator,
-			SignalSink: failingRowSignalSink{onSignal: func(context.Context, EventSignal) (bool, error) { return true, nil }},
+			ClaimedBy: "worker-a",
+			Lease:     time.Second,
+			Evaluator: evaluator,
+			SignalSink: batchRowSignalSink{
+				onSignal: func(context.Context, EventSignal) (bool, error) { return true, nil },
+				onBatch:  func(_ context.Context, signals []EventSignal) (int, error) { return len(signals), nil },
+			},
 		})
 		if err != nil {
 			t.Fatalf("NewEventQueueProcessor() err = %v", err)
@@ -282,10 +296,9 @@ func TestEventQueueProcessorLeaseLossDuringFailedRowDoesNotFlushProcessedRows(t 
 			t.Fatalf("ProcessQueued() err = %v, want nil on lease-loss stop", err)
 		}
 		if result.Processed != 0 || result.LeaseLost != 2 {
-			t.Fatalf("result = %+v, want Processed=0 LeaseLost=2 (must not flush row 1 after lease loss)", result)
+			t.Fatalf("result = %+v, want Processed=0 LeaseLost=2", result)
 		}
 
-		// Verify row 1 was NOT marked processed in DB after lease loss.
 		var status1 string
 		if err := pool.QueryRow(ctx, `
 			SELECT status FROM event_evaluation_queue

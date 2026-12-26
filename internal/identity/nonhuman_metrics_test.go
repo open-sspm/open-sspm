@@ -19,18 +19,24 @@ func TestIdentityRefreshMetricsPreservesGaugesOnQueryError(t *testing.T) {
 
 		metrics.NonHumanPrincipalsTotal.Set(11)
 		metrics.NonHumanHighRiskCredentialsTotal.Set(4)
+		metrics.NonHumanIdentitiesWeeklyAdminReviewSessions.Set(2)
 
-		canceledCtx, cancel := context.WithCancel(ctx)
-		cancel()
+		// Break the final query while allowing earlier queries to succeed so partial gauge updates fail the test.
+		if _, err := pool.Exec(ctx, `DROP TABLE non_human_access_events CASCADE`); err != nil {
+			t.Fatalf("drop non_human_access_events: %v", err)
+		}
 
-		if err := RefreshMetrics(canceledCtx, gen.New(pool), time.Now()); err == nil {
-			t.Fatal("RefreshMetrics(canceled) err = nil, want error")
+		if err := RefreshMetrics(ctx, gen.New(pool), time.Now()); err == nil {
+			t.Fatal("RefreshMetrics(final query failed) err = nil, want error")
 		}
 		if got := testutil.ToFloat64(metrics.NonHumanPrincipalsTotal); got != 11 {
 			t.Fatalf("NonHumanPrincipalsTotal = %v, want preserved 11", got)
 		}
 		if got := testutil.ToFloat64(metrics.NonHumanHighRiskCredentialsTotal); got != 4 {
 			t.Fatalf("NonHumanHighRiskCredentialsTotal = %v, want preserved 4", got)
+		}
+		if got := testutil.ToFloat64(metrics.NonHumanIdentitiesWeeklyAdminReviewSessions); got != 2 {
+			t.Fatalf("NonHumanIdentitiesWeeklyAdminReviewSessions = %v, want preserved 2", got)
 		}
 	})
 }

@@ -16,10 +16,11 @@ import (
 )
 
 const (
-	defaultRequestTimeout = 120 * time.Second
-	maxRateLimitRetries   = 4
-	defaultRateLimitBase  = 500 * time.Millisecond
-	maxRateLimitBackoff   = 60 * time.Second
+	defaultRequestTimeout  = 120 * time.Second
+	maxRateLimitRetries    = 4
+	defaultRateLimitBase   = 500 * time.Millisecond
+	maxRateLimitBackoff    = 60 * time.Second
+	maxRateLimitServerWait = 65 * time.Second
 )
 
 var defaultHTTPClient = &http.Client{Timeout: defaultRequestTimeout}
@@ -148,22 +149,34 @@ func getBody(ctx context.Context, reqURL, token string) ([]byte, string, error) 
 	}
 }
 
+func responseClock(resp *http.Response, fallback time.Time) time.Time {
+	if resp != nil {
+		if rawDate := strings.TrimSpace(resp.Header.Get("Date")); rawDate != "" {
+			if parsed, err := http.ParseTime(rawDate); err == nil {
+				return parsed
+			}
+		}
+	}
+	return fallback
+}
+
 func rateLimitRetryDelay(resp *http.Response, attempt int, now time.Time) (time.Duration, bool) {
 	if resp != nil {
+		refNow := responseClock(resp, now)
 		if raw := strings.TrimSpace(resp.Header.Get("Retry-After")); raw != "" {
 			if secs, err := strconv.Atoi(raw); err == nil {
 				if secs <= 0 {
 					return 0, true
 				}
 				d := time.Duration(secs) * time.Second
-				if d > maxRateLimitBackoff {
+				if d > maxRateLimitServerWait {
 					return 0, false
 				}
 				return d, true
 			}
 			if until, err := http.ParseTime(raw); err == nil {
-				if d := until.Sub(now); d > 0 {
-					if d > maxRateLimitBackoff {
+				if d := until.Sub(refNow); d > 0 {
+					if d > maxRateLimitServerWait {
 						return 0, false
 					}
 					return d, true
@@ -172,8 +185,8 @@ func rateLimitRetryDelay(resp *http.Response, attempt int, now time.Time) (time.
 		}
 		if raw := strings.TrimSpace(resp.Header.Get("X-Rate-Limit-Reset")); raw != "" {
 			if resetUnix, err := strconv.ParseInt(raw, 10, 64); err == nil {
-				if d := time.Unix(resetUnix, 0).Sub(now); d > 0 {
-					if d > maxRateLimitBackoff {
+				if d := time.Unix(resetUnix, 0).Sub(refNow); d > 0 {
+					if d > maxRateLimitServerWait {
 						return 0, false
 					}
 					return d, true

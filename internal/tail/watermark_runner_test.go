@@ -446,7 +446,13 @@ func TestTailWatermarkWithCursorErrorsAndMonotonicWatermark(t *testing.T) {
 			t.Fatalf("cursor.LastError = %q, want persisted context canceled error", cursor.LastError)
 		}
 
-		// 7. Cursor lock contention during commitError must NOT misclassify a real API failure as canceled.
+		// 7. When commitError hits watermarkErrorCommitTimeout on a locked cursor row,
+		// RunWatermarkTail must bound the wait and still record status='error', error_kind='api'
+		// (never misclassifying the API failure as canceled / DeadlineExceeded).
+		prevTimeout := watermarkErrorCommitTimeout
+		watermarkErrorCommitTimeout = 100 * time.Millisecond
+		defer func() { watermarkErrorCommitTimeout = prevTimeout }()
+
 		txLock, err := pool.Begin(ctx)
 		if err != nil {
 			t.Fatalf("Begin(lock tx): %v", err)
@@ -460,11 +466,8 @@ func TestTailWatermarkWithCursorErrorsAndMonotonicWatermark(t *testing.T) {
 			_ = txLock.Rollback(ctx)
 			t.Fatalf("lock cursor row: %v", err)
 		}
-		// Release the cursor lock after 150ms while List fails with a 401 API error.
-		// Because commitError uses the live parent ctx (no artificial short timeout), it waits,
-		// persists the API error, and RunWatermarkTail records status='error', error_kind='api'.
 		go func() {
-			time.Sleep(150 * time.Millisecond)
+			time.Sleep(350 * time.Millisecond)
 			_ = txLock.Rollback(context.Background())
 		}()
 		specLockContention := specRunErr
@@ -472,52 +475,11 @@ func TestTailWatermarkWithCursorErrorsAndMonotonicWatermark(t *testing.T) {
 			return nil, errors.New("upstream 401 unauthorized")
 		}
 		runErr := RunWatermarkTail(ctx, q, pool, nil, specLockContention)
-		if runErr == nil || !strings.Contains(runErr.Error(), "upstream 401 unauthorized") {
-			t.Fatalf("RunWatermarkTail(lock contention) = %v, want upstream 401 unauthorized", runErr)
+		if runErr == nil || !strings.Contains(runErr.Error(), "upstream 401 unauthorized") || !strings.Contains(runErr.Error(), "context deadline exceeded") {
+			t.Fatalf("RunWatermarkTail(lock timeout) = %v, want API cause + commit timeout details", runErr)
 		}
-		if errors.Is(runErr, context.DeadlineExceeded) {
-			t.Fatalf("unexpected DeadlineExceeded on API failure under lock contention")
-		}
-		recentRuns, err = q.ListRecentFinishedSyncRunsBySource(ctx, gen.ListRecentFinishedSyncRunsBySourceParams{
-			SourceKind: "datadog",
-			SourceName: "datadoghq.com",
-			RunMode:    string(registry.RunModeTail),
-			Limit:      1,
-		})
-		if err != nil || len(recentRuns) != 1 {
-			t.Fatalf("ListRecentFinishedSyncRunsBySource(lock contention) = %+v, err=%v", recentRuns, err)
-		}
-		if recentRuns[0].Status != registry.SyncStatusError || recentRuns[0].ErrorKind != registry.SyncErrorKindAPI {
-			t.Fatalf("lock-contention run = (status=%q error_kind=%q), want (%q, %q)", recentRuns[0].Status, recentRuns[0].ErrorKind, registry.SyncStatusError, registry.SyncErrorKindAPI)
-		}
-
-		// 8. Even when commitError itself fails (lock timeout), RunWatermarkTail preserves cause and error_kind='api'.
-		txHold, err := pool.Begin(ctx)
-		if err != nil {
-			t.Fatalf("Begin(hold tx): %v", err)
-		}
-		defer txHold.Rollback(context.Background())
-		if err := txHold.QueryRow(ctx, `
-			SELECT 1 FROM connector_cursor_state
-			WHERE source_kind = 'datadog' AND source_name = 'datadoghq.com' AND resource = 'audit_logs'
-			FOR UPDATE
-		`).Scan(&locked); err != nil {
-			t.Fatalf("hold cursor row: %v", err)
-		}
-		shortLockCfg := pool.Config().Copy()
-		shortLockCfg.ConnConfig.RuntimeParams["lock_timeout"] = "50ms"
-		shortLockPool, err := pgxpool.NewWithConfig(ctx, shortLockCfg)
-		if err != nil {
-			t.Fatalf("pgxpool.NewWithConfig(short lock_timeout): %v", err)
-		}
-		defer shortLockPool.Close()
-
-		lockFailErr := RunWatermarkTail(ctx, q, shortLockPool, nil, specLockContention)
-		if lockFailErr == nil || !strings.Contains(lockFailErr.Error(), "upstream 401 unauthorized") || !strings.Contains(lockFailErr.Error(), "record cursor error") {
-			t.Fatalf("RunWatermarkTail(lock fail) = %v, want API cause + record cursor error context", lockFailErr)
-		}
-		if errors.Is(lockFailErr, context.DeadlineExceeded) || errors.Is(lockFailErr, context.Canceled) {
-			t.Fatalf("lock failure must not match context cancellation/timeout: %v", lockFailErr)
+		if errors.Is(runErr, context.DeadlineExceeded) || errors.Is(runErr, context.Canceled) {
+			t.Fatalf("commitError timeout must not make RunWatermarkTail match context cancellation/timeout: %v", runErr)
 		}
 		recentRuns, err = q.ListRecentFinishedSyncRunsBySource(ctx, gen.ListRecentFinishedSyncRunsBySourceParams{
 			SourceKind: "datadog",
@@ -526,10 +488,10 @@ func TestTailWatermarkWithCursorErrorsAndMonotonicWatermark(t *testing.T) {
 			Limit:      1,
 		})
 		if err != nil || len(recentRuns) != 1 {
-			t.Fatalf("ListRecentFinishedSyncRunsBySource(lock fail) = %+v, err=%v", recentRuns, err)
+			t.Fatalf("ListRecentFinishedSyncRunsBySource(lock timeout) = %+v, err=%v", recentRuns, err)
 		}
 		if recentRuns[0].Status != registry.SyncStatusError || recentRuns[0].ErrorKind != registry.SyncErrorKindAPI {
-			t.Fatalf("lock-fail run = (status=%q error_kind=%q), want (%q, %q)", recentRuns[0].Status, recentRuns[0].ErrorKind, registry.SyncStatusError, registry.SyncErrorKindAPI)
+			t.Fatalf("lock-timeout run = (status=%q error_kind=%q), want (%q, %q)", recentRuns[0].Status, recentRuns[0].ErrorKind, registry.SyncStatusError, registry.SyncErrorKindAPI)
 		}
 	})
 }

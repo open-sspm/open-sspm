@@ -98,4 +98,32 @@ func TestRateLimitRetryDelayRespectsHeadersAndCap(t *testing.T) {
 	if got, ok := rateLimitRetryDelay(respReset, 0, now); !ok || got != wantReset {
 		t.Fatalf("X-Rate-Limit-Reset = (%v, %v), want (%v, true)", got, ok, wantReset)
 	}
+
+	// X-Rate-Limit-Reset above cap must stop retrying instead of firing early.
+	respResetHuge := &http.Response{Header: http.Header{
+		"Date":               []string{now.Format(http.TimeFormat)},
+		"X-Rate-Limit-Reset": []string{"1777636980"}, // +180s
+	}}
+	if _, ok := rateLimitRetryDelay(respResetHuge, 0, now); ok {
+		t.Fatalf("X-Rate-Limit-Reset +180s should stop retrying (ok=false)")
+	}
+
+	// HTTP-date Retry-After above cap must also stop retrying.
+	respDateHuge := &http.Response{Header: http.Header{
+		"Date":        []string{now.Format(http.TimeFormat)},
+		"Retry-After": []string{now.Add(180 * time.Second).Format(http.TimeFormat)},
+	}}
+	if _, ok := rateLimitRetryDelay(respDateHuge, 0, now); ok {
+		t.Fatalf("Retry-After HTTP-date +180s should stop retrying (ok=false)")
+	}
+
+	// Response Date header shields against slow local clocks at the start of a 60s window.
+	slowLocalClock := now.Add(-10 * time.Second)
+	respResetWithDate := &http.Response{Header: http.Header{
+		"Date":               []string{now.Format(http.TimeFormat)},
+		"X-Rate-Limit-Reset": []string{"1777636860"}, // +60s relative to server Date, +70s relative to slowLocalClock
+	}}
+	if got, ok := rateLimitRetryDelay(respResetWithDate, 0, slowLocalClock); !ok || got != 60*time.Second {
+		t.Fatalf("X-Rate-Limit-Reset with Date header = (%v, %v), want (60s, true)", got, ok)
+	}
 }

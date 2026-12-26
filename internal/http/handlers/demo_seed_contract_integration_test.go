@@ -26,18 +26,49 @@ func TestDemoSeedContractsHandleDuplicateOwnerIdentityEmails(t *testing.T) {
 			t.Fatalf("owner_identity_id for azure-reference-ops-portal = 0, want non-zero")
 		}
 
-		// Ensure migration 000086 active_credential_artifacts_v resolves all seeded GitHub asset names.
-		var totalGitHubCreds, blankGitHubAssetNames int64
-		if err := pool.QueryRow(ctx, `
-			SELECT count(*), count(*) FILTER (WHERE asset_name = '')
-			FROM active_credential_artifacts_v
+		// Ensure migration 000086 active_credential_artifacts_v resolves all seeded GitHub asset names
+		// and seeded GitHub audit events resolve target_display_name without keeping the kind prefix.
+		assertDemoGitHubCredentialsAndAuditTargets := func(label string) {
+			t.Helper()
+			var totalGitHubCreds, blankGitHubAssetNames int64
+			if err := pool.QueryRow(ctx, `
+				SELECT count(*), count(*) FILTER (WHERE asset_name = '')
+				FROM active_credential_artifacts_v
+				WHERE source_kind = 'github'
+			`).Scan(&totalGitHubCreds, &blankGitHubAssetNames); err != nil {
+				t.Fatalf("%s: query demo github credentials asset names: %v", label, err)
+			}
+			if totalGitHubCreds == 0 || blankGitHubAssetNames != 0 {
+				t.Fatalf("%s: demo github active_credential_artifacts_v = (total=%d blank_asset_name=%d), want >0 total and 0 blank", label, totalGitHubCreds, blankGitHubAssetNames)
+			}
+			var prefixedAuditTargets int64
+			if err := pool.QueryRow(ctx, `
+				SELECT count(*)
+				FROM credential_audit_events
+				WHERE source_kind = 'github'
+				  AND (target_external_id LIKE 'github_app_installation:%' OR target_display_name LIKE 'github_app_installation:%')
+			`).Scan(&prefixedAuditTargets); err != nil {
+				t.Fatalf("%s: query demo github audit targets: %v", label, err)
+			}
+			if prefixedAuditTargets != 0 {
+				t.Fatalf("%s: demo github audit events with unstripped prefix = %d, want 0", label, prefixedAuditTargets)
+			}
+		}
+		assertDemoGitHubCredentialsAndAuditTargets("initial seed")
+
+		// Simulate a preexisting demo database seeded with legacy unprefixed GitHub asset_ref_external_id
+		// values and verify re-running all demo seed files upgrades them in place without failing.
+		if _, err := pool.Exec(ctx, `
+			UPDATE credential_artifacts
+			SET asset_ref_external_id = substr(asset_ref_external_id, strpos(asset_ref_external_id, ':') + 1)
 			WHERE source_kind = 'github'
-		`).Scan(&totalGitHubCreds, &blankGitHubAssetNames); err != nil {
-			t.Fatalf("query demo github credentials asset names: %v", err)
+			  AND asset_ref_kind = 'app_asset'
+			  AND strpos(asset_ref_external_id, ':') > 0
+		`); err != nil {
+			t.Fatalf("simulate legacy unprefixed github credentials: %v", err)
 		}
-		if totalGitHubCreds == 0 || blankGitHubAssetNames != 0 {
-			t.Fatalf("demo github active_credential_artifacts_v = (total=%d blank_asset_name=%d), want >0 total and 0 blank", totalGitHubCreds, blankGitHubAssetNames)
-		}
+		applyDemoSeedFiles(t, ctx, pool)
+		assertDemoGitHubCredentialsAndAuditTargets("re-seed from legacy unprefixed")
 	})
 }
 

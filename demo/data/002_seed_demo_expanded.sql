@@ -1508,6 +1508,33 @@ ON CONFLICT (app_asset_id, owner_kind, owner_external_id) DO UPDATE SET
   updated_at = EXCLUDED.updated_at
 ;
 
+-- Upgrade legacy unprefixed GitHub demo credential references in place so
+-- re-seeding an existing demo database stays idempotent without duplicating
+-- credential rows or credential audit events.
+WITH ctx AS (SELECT * FROM demo_seed_ctx_v2)
+DELETE FROM credential_artifacts old_ca
+USING credential_artifacts new_ca, ctx
+WHERE old_ca.source_kind = 'github'
+  AND old_ca.source_name = ctx.github_org
+  AND old_ca.asset_ref_kind = 'app_asset'
+  AND strpos(old_ca.asset_ref_external_id, ':') = 0
+  AND new_ca.source_kind = old_ca.source_kind
+  AND new_ca.source_name = old_ca.source_name
+  AND new_ca.credential_kind = old_ca.credential_kind
+  AND new_ca.external_id = old_ca.external_id
+  AND new_ca.asset_ref_kind = 'app_asset'
+  AND new_ca.asset_ref_external_id = 'github_app_installation:' || old_ca.asset_ref_external_id
+;
+
+WITH ctx AS (SELECT * FROM demo_seed_ctx_v2)
+UPDATE credential_artifacts
+SET asset_ref_external_id = 'github_app_installation:' || asset_ref_external_id
+WHERE source_kind = 'github'
+  AND source_name = (SELECT github_org FROM ctx)
+  AND asset_ref_kind = 'app_asset'
+  AND strpos(asset_ref_external_id, ':') = 0
+;
+
 -- Programmatic access credentials.
 WITH
   ctx AS (SELECT * FROM demo_seed_ctx_v2),

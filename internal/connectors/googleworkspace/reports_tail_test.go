@@ -67,11 +67,12 @@ func TestGoogleWorkspaceActivityOutcome(t *testing.T) {
 		t.Fatalf("success+suspicious outcome = %q, want %q", got, records.OutcomeFailure)
 	}
 
-	// Multi-event targets pair each event's client ID with its own app name.
+	// Multi-event targets pair each event's client ID with its own app name and deduplicate repeats.
 	var multiTarget WorkspaceActivity
 	if err := json.Unmarshal([]byte(`{
 		"actor":{"email":"alice@example.com","profileId":"u-1"},
 		"events":[
+			{"name":"authorize","parameters":[{"name":"client_id","value":"client-a"},{"name":"app_name","value":"App Alpha"}]},
 			{"name":"authorize","parameters":[{"name":"client_id","value":"client-a"},{"name":"app_name","value":"App Alpha"}]},
 			{"name":"authorize","parameters":[{"name":"client_id","value":"client-b"},{"name":"app_name","value":"App Beta"}]}
 		]
@@ -80,7 +81,7 @@ func TestGoogleWorkspaceActivityOutcome(t *testing.T) {
 	}
 	targets := googleWorkspaceActivityTargets(multiTarget)
 	if len(targets) != 3 || targets[1].ID != "client-a" || targets[1].Name != "App Alpha" || targets[2].ID != "client-b" || targets[2].Name != "App Beta" {
-		t.Fatalf("multi-event targets = %+v, want actor + client-a/App Alpha + client-b/App Beta", targets)
+		t.Fatalf("multi-event targets = %+v, want actor + deduplicated client-a/App Alpha + client-b/App Beta", targets)
 	}
 }
 

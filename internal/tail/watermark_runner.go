@@ -21,8 +21,9 @@ import (
 const (
 	watermarkOverlapCursorKind   = string(capabilities.CursorKindWatermarkOverlap)
 	defaultWatermarkTailLookback = 15 * time.Minute
-	watermarkErrorCommitTimeout  = 5 * time.Second
 )
+
+var watermarkErrorCommitTimeout = 5 * time.Second
 
 type tailSyncError struct {
 	kind string
@@ -199,12 +200,12 @@ func TailWatermarkWithCursor[E any](ctx context.Context, pool *pgxpool.Pool, run
 	stats.Since = since
 
 	commitError := func(cause error) (WatermarkStats, error) {
-		lockCtx := ctx
-		if ctx.Err() != nil {
-			var cancelErrCtx context.CancelFunc
-			lockCtx, cancelErrCtx = context.WithTimeout(context.WithoutCancel(ctx), watermarkErrorCommitTimeout)
-			defer cancelErrCtx()
+		lockParentCtx := ctx
+		if lockParentCtx.Err() != nil {
+			lockParentCtx = context.WithoutCancel(ctx)
 		}
+		lockCtx, cancelErrCtx := context.WithTimeout(lockParentCtx, watermarkErrorCommitTimeout)
+		defer cancelErrCtx()
 		if lockErr := store.WithLockedCursor(lockCtx, cursorKey, func(txCtx context.Context, qtx *gen.Queries, latest gen.ConnectorCursorState) error {
 			return updateWatermarkTailCursorError(txCtx, qtx, spec.SourceKind, latest, runID, attemptedAt, cause)
 		}); lockErr != nil {
