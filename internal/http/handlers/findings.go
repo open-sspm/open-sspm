@@ -104,19 +104,20 @@ func (h *Handlers) HandleFindingsRuleset(c *echo.Context) error {
 		return h.RenderError(c, err)
 	}
 
-	data, err := h.buildFindingsRulesetViewData(ctx, c, rs, nil)
+	rulesCardOnly := isHX(c) && isHXTarget(c, "rules-card")
+	data, err := h.buildFindingsRulesetViewData(ctx, c, rs, rulesCardOnly, nil)
 	if err != nil {
 		return h.RenderError(c, err)
 	}
 
-	if isHX(c) && isHXTarget(c, "rules-card") {
+	if rulesCardOnly {
 		c.Response().Header().Set("HX-Push-Url", data.Query.Href())
 		return h.RenderComponent(c, views.FindingsRulesetRulesCard(data))
 	}
 	return h.RenderComponent(c, views.FindingsRulesetPage(data))
 }
 
-func (h *Handlers) buildFindingsRulesetViewData(ctx context.Context, c *echo.Context, rs gen.Ruleset, alert *viewmodels.AlertViewData) (viewmodels.FindingsRulesetViewData, error) {
+func (h *Handlers) buildFindingsRulesetViewData(ctx context.Context, c *echo.Context, rs gen.Ruleset, rulesCardOnly bool, alert *viewmodels.AlertViewData) (viewmodels.FindingsRulesetViewData, error) {
 	layout, _, err := h.LayoutData(ctx, c, "Ruleset")
 	if err != nil {
 		return viewmodels.FindingsRulesetViewData{}, err
@@ -127,14 +128,17 @@ func (h *Handlers) buildFindingsRulesetViewData(ctx context.Context, c *echo.Con
 		return viewmodels.FindingsRulesetViewData{}, err
 	}
 
-	overrideScope, err := h.findingsConcreteScopeForRuleset(ctx, rs)
-	if err != nil {
-		return viewmodels.FindingsRulesetViewData{}, err
-	}
+	var overrideEnabled bool
+	if !rulesCardOnly {
+		overrideScope, err := h.findingsConcreteScopeForRuleset(ctx, rs)
+		if err != nil {
+			return viewmodels.FindingsRulesetViewData{}, err
+		}
 
-	overrideEnabled, err := h.getRulesetOverride(ctx, rs.ID, overrideScope)
-	if err != nil {
-		return viewmodels.FindingsRulesetViewData{}, err
+		overrideEnabled, err = h.getRulesetOverride(ctx, rs.ID, overrideScope)
+		if err != nil {
+			return viewmodels.FindingsRulesetViewData{}, err
+		}
 	}
 
 	rulesQuery := querystate.ParseFindingsRulesQuery("/findings/rulesets/"+strings.TrimSpace(rs.Key), c.QueryParams())
@@ -363,7 +367,7 @@ func (h *Handlers) HandleFindingsRulesetOverride(c *echo.Context) error {
 			return h.renderFindingsRuleMutationResponse(c, rs, scope, returnRuleKey, nil)
 		}
 
-		data, err := h.buildFindingsRulesetViewData(ctx, c, rs, nil)
+		data, err := h.buildFindingsRulesetViewData(ctx, c, rs, false, nil)
 		if err != nil {
 			return h.RenderError(c, err)
 		}
