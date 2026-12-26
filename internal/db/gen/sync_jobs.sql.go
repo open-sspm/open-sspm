@@ -241,6 +241,52 @@ func (q *Queries) CompleteScheduledSyncJobSuccess(ctx context.Context, arg Compl
 	return result.RowsAffected(), nil
 }
 
+const createScheduledSyncJobIfIdle = `-- name: CreateScheduledSyncJobIfIdle :execrows
+INSERT INTO sync_jobs (
+  id, lane, connector_kind, source_name, trigger_kind, status, available_at
+)
+SELECT
+  $1::uuid,
+  $2::text,
+  $3::text,
+  $4::text,
+  'scheduled',
+  'pending',
+  $5::timestamptz
+WHERE NOT EXISTS (
+  -- Match GetActiveSyncJobByScope across resources, even though the unique index includes resource.
+  SELECT 1
+  FROM sync_jobs
+  WHERE
+    lane = $2
+    AND COALESCE(connector_kind, '') = COALESCE($3, '')
+    AND COALESCE(source_name, '') = COALESCE($4, '')
+    AND status IN ('pending', 'claimed', 'running')
+)
+`
+
+type CreateScheduledSyncJobIfIdleParams struct {
+	ID            pgtype.UUID        `json:"id"`
+	Lane          string             `json:"lane"`
+	ConnectorKind pgtype.Text        `json:"connector_kind"`
+	SourceName    pgtype.Text        `json:"source_name"`
+	AvailableAt   pgtype.Timestamptz `json:"available_at"`
+}
+
+func (q *Queries) CreateScheduledSyncJobIfIdle(ctx context.Context, arg CreateScheduledSyncJobIfIdleParams) (int64, error) {
+	result, err := q.db.Exec(ctx, createScheduledSyncJobIfIdle,
+		arg.ID,
+		arg.Lane,
+		arg.ConnectorKind,
+		arg.SourceName,
+		arg.AvailableAt,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const createSyncJob = `-- name: CreateSyncJob :one
 INSERT INTO sync_jobs (
   id,

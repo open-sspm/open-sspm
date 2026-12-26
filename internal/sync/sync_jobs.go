@@ -114,19 +114,22 @@ func (s *dbSyncJobStore) EnqueueScheduledSyncJob(ctx context.Context, lane, conn
 	lane, connectorKind, sourceName = normalizedSyncJobScope(lane, connectorKind, sourceName)
 
 	for range 5 {
-		if _, ok, err := s.getActiveSyncJobByScope(ctx, lane, connectorKind, sourceName); err != nil {
-			return err
-		} else if ok {
-			return nil
-		}
-
-		if err := s.createSyncJob(ctx, lane, connectorKind, sourceName, syncJobTriggerKindScheduled, time.Now(), 0, false); err != nil {
-			if errors.Is(err, errActiveSyncJobExists) {
+		rows, err := s.q.CreateScheduledSyncJobIfIdle(ctx, gen.CreateScheduledSyncJobIfIdleParams{
+			ID:            db.UUIDFromGoogle(uuid.New()),
+			Lane:          lane,
+			ConnectorKind: db.NullableText(connectorKind),
+			SourceName:    db.NullableText(sourceName),
+			AvailableAt:   db.Timestamptz(time.Now()),
+		})
+		if err != nil {
+			if db.IsUniqueViolation(err) {
 				continue
 			}
 			return err
 		}
-		s.notifyLane(ctx, lane)
+		if rows > 0 {
+			s.notifyLane(ctx, lane)
+		}
 		return nil
 	}
 

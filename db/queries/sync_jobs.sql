@@ -32,6 +32,29 @@ WHERE
   AND status IN ('pending', 'claimed', 'running')
 LIMIT 1;
 
+-- name: CreateScheduledSyncJobIfIdle :execrows
+INSERT INTO sync_jobs (
+  id, lane, connector_kind, source_name, trigger_kind, status, available_at
+)
+SELECT
+  sqlc.arg(id)::uuid,
+  sqlc.arg(lane)::text,
+  sqlc.narg(connector_kind)::text,
+  sqlc.narg(source_name)::text,
+  'scheduled',
+  'pending',
+  sqlc.arg(available_at)::timestamptz
+WHERE NOT EXISTS (
+  -- Match GetActiveSyncJobByScope across resources, even though the unique index includes resource.
+  SELECT 1
+  FROM sync_jobs
+  WHERE
+    lane = sqlc.arg(lane)
+    AND COALESCE(connector_kind, '') = COALESCE(sqlc.narg(connector_kind), '')
+    AND COALESCE(source_name, '') = COALESCE(sqlc.narg(source_name), '')
+    AND status IN ('pending', 'claimed', 'running')
+);
+
 -- name: PromoteSyncJobForManualRequest :one
 UPDATE sync_jobs
 SET

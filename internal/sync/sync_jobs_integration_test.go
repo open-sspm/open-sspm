@@ -3,6 +3,7 @@ package sync
 import (
 	"context"
 	"errors"
+	"sync"
 	"testing"
 	"time"
 
@@ -119,20 +120,84 @@ func TestSyncJobStore_DuplicatePendingManualJobReturnsQueuedError(t *testing.T) 
 	})
 }
 
-func TestScheduledSyncJobRunnerEnqueuesOneActiveJob(t *testing.T) {
+func TestSyncJobStore_ScheduledSkipsActiveScopes(t *testing.T) {
 	t.Parallel()
 
 	withSyncJobsTestDB(t, func(ctx context.Context, store *dbSyncJobStore) {
-		runner := NewScheduledSyncJobRunner(store, registry.RunModeFull)
-		if err := runner.RunOnce(ctx); err != nil {
-			t.Fatalf("RunOnce() first err = %v", err)
+		if _, err := store.db.Exec(ctx, `
+			INSERT INTO sync_jobs (id, lane, connector_kind, source_name, trigger_kind, status, resource, available_at)
+			VALUES
+			  (gen_random_uuid(), 'full', 'github', 'Delayed', 'scheduled', 'pending', NULL, now() + interval '1 hour'),
+			  (gen_random_uuid(), 'full', 'github', 'Manual', 'manual', 'claimed', NULL, now()),
+			  (gen_random_uuid(), 'full', 'github', 'Scoped', 'scheduled', 'running', 'users', now())
+		`); err != nil {
+			t.Fatal(err)
 		}
+		for _, source := range []string{"Delayed", "Manual", "Scoped", "Other"} {
+			if err := store.EnqueueScheduledSyncJob(ctx, " FULL ", " GitHub ", source); err != nil {
+				t.Fatalf("enqueue %s: %v", source, err)
+			}
+		}
+		var total, fresh int
+		if err := store.db.QueryRow(ctx, `
+			SELECT count(*), count(*) FILTER (WHERE source_name = 'Other' AND status = 'pending')
+			FROM sync_jobs
+		`).Scan(&total, &fresh); err != nil {
+			t.Fatal(err)
+		}
+		if total != 4 || fresh != 1 {
+			t.Fatalf("total jobs = %d, fresh jobs = %d, want 4 and 1", total, fresh)
+		}
+	})
+}
+
+func TestScheduledSyncJobRunnerEnqueuesOneActiveJob(t *testing.T) {
+	t.Parallel()
+
+	testdb.WithDatabase(t, testdb.Options{NamePrefix: "opensspm_syncjobs"}, func(ctx context.Context, pool *pgxpool.Pool, migrator *migrate.Migrate) {
+		testdb.MigrateUp(t, migrator)
+		listener, err := pool.Acquire(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer listener.Release()
+		if _, err := listener.Exec(ctx, "LISTEN "+syncJobNotifyChannelFull); err != nil {
+			t.Fatal(err)
+		}
+
+		runner := NewScheduledSyncJobRunner(NewSyncJobStore(pool), registry.RunModeFull)
+		start := make(chan struct{})
+		var wg sync.WaitGroup
+		for range 8 {
+			wg.Go(func() {
+				<-start
+				if err := runner.RunOnce(ctx); err != nil {
+					t.Errorf("concurrent RunOnce: %v", err)
+				}
+			})
+		}
+		close(start)
+		wg.Wait()
 		if err := runner.RunOnce(ctx); err != nil {
-			t.Fatalf("RunOnce() second err = %v", err)
+			t.Fatalf("duplicate RunOnce: %v", err)
+		}
+
+		// Mark the end of the notification stream without relying on a timeout.
+		if _, err := pool.Exec(ctx, "SELECT pg_notify($1, 'done')", syncJobNotifyChannelFull); err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range []string{"", "done"} {
+			n, err := listener.Conn().WaitForNotification(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if n.Payload != want {
+				t.Fatalf("notification payload = %q, want %q", n.Payload, want)
+			}
 		}
 
 		var count int
-		if err := store.db.QueryRow(ctx, `
+		if err := pool.QueryRow(ctx, `
 			SELECT count(*)
 			FROM sync_jobs
 			WHERE lane = 'full'
