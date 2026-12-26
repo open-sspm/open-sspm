@@ -157,6 +157,89 @@ func (q *Queries) GetFindingRuleCurrentByRulesetKeyAndRuleKey(ctx context.Contex
 	return i, err
 }
 
+const getFindingRuleSettings = `-- name: GetFindingRuleSettings :one
+SELECT
+  COALESCE(rso.enabled, true) AS ruleset_enabled,
+  COALESCE(ro.enabled, true) AS rule_enabled,
+  ro.params AS rule_params,
+  COALESCE(a.status, '') AS attestation_status,
+  COALESCE(a.notes, '') AS attestation_notes,
+  a.expires_at
+FROM (
+  SELECT $1::text AS scope_kind,
+         $2::text AS source_kind,
+         $3::text AS source_name
+) s
+LEFT JOIN LATERAL (
+  SELECT o.enabled
+  FROM ruleset_overrides o
+  WHERE o.ruleset_id = $4::bigint
+    AND o.scope_kind = s.scope_kind
+    AND o.source_kind = s.source_kind
+    AND o.source_name IN (s.source_name, '')
+  ORDER BY (o.source_name = s.source_name) DESC
+  LIMIT 1
+) rso ON true
+LEFT JOIN LATERAL (
+  SELECT o.enabled, o.params
+  FROM rule_overrides o
+  WHERE o.rule_id = $5::bigint
+    AND o.scope_kind = s.scope_kind
+    AND o.source_kind = s.source_kind
+    AND o.source_name IN (s.source_name, '')
+  ORDER BY (o.source_name = s.source_name) DESC
+  LIMIT 1
+) ro ON true
+LEFT JOIN LATERAL (
+  SELECT att.status, att.notes, att.expires_at
+  FROM rule_attestations att
+  WHERE att.rule_id = $5::bigint
+    AND att.scope_kind = s.scope_kind
+    AND att.source_kind = s.source_kind
+    AND att.source_name IN (s.source_name, '')
+  ORDER BY (att.source_name = s.source_name) DESC
+  LIMIT 1
+) a ON true
+`
+
+type GetFindingRuleSettingsParams struct {
+	ScopeKind  string `json:"scope_kind"`
+	SourceKind string `json:"source_kind"`
+	SourceName string `json:"source_name"`
+	RulesetID  int64  `json:"ruleset_id"`
+	RuleID     int64  `json:"rule_id"`
+}
+
+type GetFindingRuleSettingsRow struct {
+	RulesetEnabled    bool               `json:"ruleset_enabled"`
+	RuleEnabled       bool               `json:"rule_enabled"`
+	RuleParams        []byte             `json:"rule_params"`
+	AttestationStatus string             `json:"attestation_status"`
+	AttestationNotes  string             `json:"attestation_notes"`
+	ExpiresAt         pgtype.Timestamptz `json:"expires_at"`
+}
+
+// The scope always yields one row. Each setting can fall back independently.
+func (q *Queries) GetFindingRuleSettings(ctx context.Context, arg GetFindingRuleSettingsParams) (GetFindingRuleSettingsRow, error) {
+	row := q.db.QueryRow(ctx, getFindingRuleSettings,
+		arg.ScopeKind,
+		arg.SourceKind,
+		arg.SourceName,
+		arg.RulesetID,
+		arg.RuleID,
+	)
+	var i GetFindingRuleSettingsRow
+	err := row.Scan(
+		&i.RulesetEnabled,
+		&i.RuleEnabled,
+		&i.RuleParams,
+		&i.AttestationStatus,
+		&i.AttestationNotes,
+		&i.ExpiresAt,
+	)
+	return i, err
+}
+
 const listFindingRulesetCurrentByRulesetKey = `-- name: ListFindingRulesetCurrentByRulesetKey :many
 SELECT
   COALESCE(rc.id, 0)::bigint AS id,
