@@ -127,7 +127,9 @@ WHERE
 
 -- name: ListGitHubUsersPageBySourceAndQuery :many
 SELECT
-  au.*,
+  au.id,
+  au.external_id,
+  au.display_name,
   COALESCE(ia.identity_id, 0) AS identity_id
 FROM accounts au
 LEFT JOIN identity_accounts ia ON ia.account_id = au.id
