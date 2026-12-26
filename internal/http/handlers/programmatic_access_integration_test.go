@@ -4,13 +4,30 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"strings"
+	"sync/atomic"
 	"testing"
 
+	"golang.org/x/net/html"
+
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/labstack/echo/v5"
 	"github.com/open-sspm/open-sspm/internal/connectors/configstore"
 	"github.com/open-sspm/open-sspm/internal/db/gen"
 )
+
+type assetCredentialQueryCounter struct {
+	gen.DBTX
+	reads atomic.Int32
+}
+
+func (db *assetCredentialQueryCounter) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
+	if strings.HasPrefix(sql, "-- name: ListCredentialArtifactCountsByAssetRef ") {
+		db.reads.Add(1)
+	}
+	return db.DBTX.Query(ctx, sql, args...)
+}
 
 func TestHandleAppAssetsPaginatesAcrossConfiguredSources(t *testing.T) {
 	withCommandSearchTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, q *gen.Queries, h *Handlers) {
@@ -58,7 +75,53 @@ func TestHandleAppAssetsPaginatesAcrossConfiguredSources(t *testing.T) {
 			)
 		}
 
-		c, rec := newTestContext(http.MethodGet, "http://example.com/app-assets?page=2")
+		insertNonHumanCredentialArtifact(t, ctx, pool, entraRunID, nonHumanCredentialArtifactSeed{
+			SourceKind: configstore.KindEntra, SourceName: "tenant-1", AssetRefKind: "app_asset",
+			AssetRefExternalID: "entra_application:entra-asset-01", CredentialKind: "token", ExternalID: "entra-token",
+		})
+		for _, token := range []string{"github-token-a", "github-token-b"} {
+			insertNonHumanCredentialArtifact(t, ctx, pool, githubRunID, nonHumanCredentialArtifactSeed{
+				SourceKind: configstore.KindGitHub, SourceName: "acme", AssetRefKind: "app_asset",
+				AssetRefExternalID: "github-asset-20", CredentialKind: "token", ExternalID: token,
+			})
+		}
+
+		db := &assetCredentialQueryCounter{DBTX: pool}
+		h.Q = gen.New(db)
+		c, rec := newTestContext(http.MethodGet, "http://example.com/app-assets")
+		if err := h.HandleAppAssets(c); err != nil || rec.Code != http.StatusOK {
+			t.Fatalf("first page: status %d, err %v", rec.Code, err)
+		}
+		// Check the labels and counts shown together in each mobile row.
+		tokens := html.NewTokenizer(rec.Body)
+		var asset, label string
+		counts := make(map[string]string)
+		for kind := tokens.Next(); kind != html.ErrorToken; kind = tokens.Next() {
+			if kind != html.TextToken {
+				continue
+			}
+			value := strings.TrimSpace(string(tokens.Text()))
+			if value == "" {
+				continue
+			}
+			if strings.HasPrefix(value, "Asset ") {
+				asset = value
+			} else if label == "Credentials" && asset != "" {
+				counts[asset] = value
+				asset = ""
+			}
+			label = value
+		}
+		for name, want := range map[string]string{"Asset 01": "1", "Asset 02": "0", "Asset 20": "2"} {
+			if got := counts[name]; got != want {
+				t.Errorf("%s credentials = %q, want %q", name, got, want)
+			}
+		}
+		if got := db.reads.Load(); got != 1 {
+			t.Fatalf("credential reads for two sources = %d, want 1", got)
+		}
+
+		c, rec = newTestContext(http.MethodGet, "http://example.com/app-assets?page=2")
 
 		if err := h.HandleAppAssets(c); err != nil {
 			t.Fatalf("HandleAppAssets(): %v", err)

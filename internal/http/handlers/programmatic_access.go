@@ -141,16 +141,13 @@ func (h *Handlers) HandleAppAssets(c *echo.Context) error {
 		}
 	}
 
-	credentialCounts := map[int64]int{}
-
-	type sourceCredentialRefs struct {
-		sourceKind     string
-		sourceName     string
-		refKinds       []string
-		refExternalIDs []string
+	refs := gen.ListCredentialArtifactCountsByAssetRefParams{
+		SourceKinds:         make([]string, 0, len(assets)),
+		SourceNames:         make([]string, 0, len(assets)),
+		AssetRefKinds:       make([]string, 0, len(assets)),
+		AssetRefExternalIds: make([]string, 0, len(assets)),
 	}
-	refGroups := map[string]*sourceCredentialRefs{}
-	refToAssetID := map[string]int64{}
+	refToAssetID := make(map[string]int64, len(assets))
 	for _, asset := range assets {
 		refKind, refExternalID := appAssetCredentialRef(asset)
 		if refKind == "" || refExternalID == "" {
@@ -159,58 +156,22 @@ func (h *Handlers) HandleAppAssets(c *echo.Context) error {
 
 		assetSourceKind := strings.TrimSpace(asset.SourceKind)
 		assetSourceName := strings.TrimSpace(asset.SourceName)
-		groupKey := identity.SourceKey(assetSourceKind, assetSourceName)
-		group := refGroups[groupKey]
-		if group == nil {
-			group = &sourceCredentialRefs{
-				sourceKind:     assetSourceKind,
-				sourceName:     assetSourceName,
-				refKinds:       make([]string, 0, len(assets)),
-				refExternalIDs: make([]string, 0, len(assets)),
-			}
-			refGroups[groupKey] = group
-		}
-		group.refKinds = append(group.refKinds, refKind)
-		group.refExternalIDs = append(group.refExternalIDs, refExternalID)
+		refs.SourceKinds = append(refs.SourceKinds, assetSourceKind)
+		refs.SourceNames = append(refs.SourceNames, assetSourceName)
+		refs.AssetRefKinds = append(refs.AssetRefKinds, refKind)
+		refs.AssetRefExternalIds = append(refs.AssetRefExternalIds, refExternalID)
 		refToAssetID[credentialSourceRefKey(assetSourceKind, assetSourceName, refKind, refExternalID)] = asset.ID
 	}
 
-	if len(refGroups) > 0 {
-		groupOrder := make([]*sourceCredentialRefs, 0, len(refGroups))
-		for _, group := range refGroups {
-			if len(group.refKinds) == 0 {
-				continue
-			}
-			groupOrder = append(groupOrder, group)
-		}
-		groupCounts := make([][]gen.ListCredentialArtifactCountsByAssetRefRow, len(groupOrder))
-
-		g, gctx := errgroup.WithContext(ctx)
-		g.SetLimit(4)
-		for idx, group := range groupOrder {
-			g.Go(func() error {
-				countRows, err := h.Q.ListCredentialArtifactCountsByAssetRef(gctx, gen.ListCredentialArtifactCountsByAssetRefParams{
-					SourceKind:          group.sourceKind,
-					SourceName:          group.sourceName,
-					AssetRefKinds:       group.refKinds,
-					AssetRefExternalIds: group.refExternalIDs,
-				})
-				if err != nil {
-					return err
-				}
-				groupCounts[idx] = countRows
-				return nil
-			})
-		}
-		if err := g.Wait(); err != nil {
+	credentialCounts := make(map[int64]int, len(assets))
+	if len(refs.AssetRefKinds) > 0 {
+		countRows, err := h.Q.ListCredentialArtifactCountsByAssetRef(ctx, refs)
+		if err != nil {
 			return h.RenderError(c, err)
 		}
-		for idx, group := range groupOrder {
-			for _, row := range groupCounts[idx] {
-				assetID, ok := refToAssetID[credentialSourceRefKey(group.sourceKind, group.sourceName, row.AssetRefKind, row.AssetRefExternalID)]
-				if !ok {
-					continue
-				}
+		for _, row := range countRows {
+			assetID, ok := refToAssetID[credentialSourceRefKey(row.SourceKind, row.SourceName, row.AssetRefKind, row.AssetRefExternalID)]
+			if ok {
 				credentialCounts[assetID] = int(row.CredentialCount)
 			}
 		}
