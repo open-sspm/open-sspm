@@ -1,14 +1,4 @@
--- name: GetActiveTailSyncJobByScope :one
-SELECT *
-FROM sync_jobs
-WHERE lane = 'tail'
-  AND COALESCE(connector_kind, '') = COALESCE(sqlc.narg(connector_kind), '')
-  AND COALESCE(source_name, '') = COALESCE(sqlc.narg(source_name), '')
-  AND COALESCE(resource, '') = COALESCE(sqlc.narg(resource), '')
-  AND status IN ('pending', 'claimed', 'running')
-LIMIT 1;
-
--- name: CreateTailSyncJob :one
+-- name: CreateTailSyncJob :execrows
 INSERT INTO sync_jobs (
   id,
   lane,
@@ -38,7 +28,7 @@ INSERT INTO sync_jobs (
   sqlc.arg(created_reason)::text,
   false
 )
-RETURNING *;
+ON CONFLICT DO NOTHING;
 
 -- name: NotifyTailSyncJobs :exec
 SELECT pg_notify('open_sspm_sync_jobs_tail', '');

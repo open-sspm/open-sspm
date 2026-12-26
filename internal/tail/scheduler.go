@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 	"github.com/open-sspm/open-sspm/internal/db"
 	"github.com/open-sspm/open-sspm/internal/db/gen"
 )
@@ -39,23 +38,12 @@ func (s *Scheduler) Wake(ctx context.Context, wakeup Wakeup) (bool, error) {
 	if err := validateWakeup(wakeup); err != nil {
 		return false, err
 	}
-	_, err := s.q.GetActiveTailSyncJobByScope(ctx, gen.GetActiveTailSyncJobByScopeParams{
-		ConnectorKind: db.NullableText(wakeup.SourceKind),
-		SourceName:    db.NullableText(wakeup.SourceName),
-		Resource:      db.NullableText(wakeup.Resource),
-	})
-	if err == nil {
-		return false, nil
-	}
-	if !errors.Is(err, pgx.ErrNoRows) {
-		return false, fmt.Errorf("check active tail job: %w", err)
-	}
 
 	id, err := uuid.NewV7()
 	if err != nil {
 		return false, fmt.Errorf("generate tail job id: %w", err)
 	}
-	_, err = s.q.CreateTailSyncJob(ctx, gen.CreateTailSyncJobParams{
+	rows, err := s.q.CreateTailSyncJob(ctx, gen.CreateTailSyncJobParams{
 		ID:            db.UUIDFromGoogle(id),
 		ConnectorKind: wakeup.SourceKind,
 		SourceName:    wakeup.SourceName,
@@ -66,10 +54,10 @@ func (s *Scheduler) Wake(ctx context.Context, wakeup Wakeup) (bool, error) {
 		CreatedReason: wakeup.Reason,
 	})
 	if err != nil {
-		if db.IsUniqueViolation(err) {
-			return false, nil
-		}
 		return false, fmt.Errorf("create tail job: %w", err)
+	}
+	if rows == 0 {
+		return false, nil
 	}
 	_ = s.q.NotifyTailSyncJobs(ctx)
 	return true, nil
