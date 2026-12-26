@@ -11,6 +11,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/open-sspm/open-sspm/internal/connectors/capabilities"
 	"github.com/open-sspm/open-sspm/internal/connectors/registry"
 	"github.com/open-sspm/open-sspm/internal/db/gen"
 	canonevents "github.com/open-sspm/open-sspm/internal/events"
@@ -18,7 +19,7 @@ import (
 )
 
 const (
-	WatermarkOverlapCursorKind   = "watermark_overlap"
+	watermarkOverlapCursorKind   = string(capabilities.CursorKindWatermarkOverlap)
 	defaultWatermarkTailLookback = 15 * time.Minute
 )
 
@@ -38,12 +39,6 @@ type WatermarkEventResult struct {
 	OccurredAt      time.Time
 	Record          records.EventRecord
 	Ignore          bool
-}
-
-// WatermarkBatchResult reports inserted vs duplicate event counts for a flushed batch.
-type WatermarkBatchResult struct {
-	Written    int
-	Duplicates int
 }
 
 // WatermarkTailSpec parameterizes a connector's watermark-overlap tail run.
@@ -68,7 +63,7 @@ type WatermarkTailSpec[E any] struct {
 
 	List       func(ctx context.Context, since time.Time) ([]E, error)
 	Convert    func(event E) (WatermarkEventResult, error)
-	WriteBatch func(ctx context.Context, pool *pgxpool.Pool, batch []records.EventRecord) (WatermarkBatchResult, error)
+	WriteBatch func(ctx context.Context, pool *pgxpool.Pool, batch []records.EventRecord) ([]canonevents.WriteResult, error)
 }
 
 // RunWatermarkTail executes the full sync-run lifecycle for a watermark-overlap tail resource.
@@ -162,7 +157,7 @@ func TailWatermarkWithCursor[E any](ctx context.Context, pool *pgxpool.Pool, run
 		SourceKind: spec.SourceKind,
 		SourceName: spec.SourceName,
 		Resource:   spec.Resource,
-		CursorKind: WatermarkOverlapCursorKind,
+		CursorKind: watermarkOverlapCursorKind,
 	}
 	store := NewCursorStore(pool)
 	state, err := store.GetOrInitCursor(ctx, cursorKey)
@@ -190,19 +185,24 @@ func TailWatermarkWithCursor[E any](ctx context.Context, pool *pgxpool.Pool, run
 
 	writeBatch := spec.WriteBatch
 	if writeBatch == nil {
-		writeBatch = WriteCanonicalEventsBatch
+		writeBatch = writeCanonicalEventsBatch
 	}
 
 	flushBatch := func(batch []records.EventRecord) error {
 		if len(batch) == 0 {
 			return nil
 		}
-		res, err := writeBatch(ctx, pool, batch)
+		results, err := writeBatch(ctx, pool, batch)
 		if err != nil {
 			return fmt.Errorf("%s: %w", spec.WriteErrPrefix, err)
 		}
-		stats.Written += res.Written
-		stats.Duplicates += res.Duplicates
+		for _, res := range results {
+			if res.Inserted {
+				stats.Written++
+			} else {
+				stats.Duplicates++
+			}
+		}
 		return nil
 	}
 
@@ -250,22 +250,9 @@ func TailWatermarkWithCursor[E any](ctx context.Context, pool *pgxpool.Pool, run
 	return stats, nil
 }
 
-// WriteCanonicalEventsBatch is the default batch writer for watermark tailers.
-func WriteCanonicalEventsBatch(ctx context.Context, pool *pgxpool.Pool, batch []records.EventRecord) (WatermarkBatchResult, error) {
+func writeCanonicalEventsBatch(ctx context.Context, pool *pgxpool.Pool, batch []records.EventRecord) ([]canonevents.WriteResult, error) {
 	writer := canonevents.NewWriter(pool)
-	results, err := writer.WriteEvents(ctx, batch, canonevents.WriteOptions{})
-	if err != nil {
-		return WatermarkBatchResult{}, err
-	}
-	var out WatermarkBatchResult
-	for _, res := range results {
-		if res.Inserted {
-			out.Written++
-		} else {
-			out.Duplicates++
-		}
-	}
-	return out, nil
+	return writer.WriteEvents(ctx, batch, canonevents.WriteOptions{})
 }
 
 func watermarkTailSince(state gen.ConnectorCursorState, now time.Time, defaultLookback, overlap time.Duration) time.Time {
@@ -341,7 +328,7 @@ func watermarkTailCursorParams(sourceKind string, state gen.ConnectorCursorState
 		SourceID:            state.SourceID,
 		SourceName:          strings.TrimSpace(state.SourceName),
 		Resource:            strings.TrimSpace(state.Resource),
-		CursorKind:          WatermarkOverlapCursorKind,
+		CursorKind:          watermarkOverlapCursorKind,
 		CursorJson:          cursorJSON,
 		Watermark:           state.Watermark,
 		CursorExpiresAt:     state.CursorExpiresAt,

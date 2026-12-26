@@ -14,6 +14,7 @@ import (
 	"github.com/open-sspm/open-sspm/internal/connectors/registry"
 	"github.com/open-sspm/open-sspm/internal/db/gen"
 	"github.com/open-sspm/open-sspm/internal/discovery"
+	canonevents "github.com/open-sspm/open-sspm/internal/events"
 	"github.com/open-sspm/open-sspm/internal/ingest/recorddispatch"
 	"github.com/open-sspm/open-sspm/internal/records"
 	"github.com/open-sspm/open-sspm/internal/rules/datasets"
@@ -204,21 +205,8 @@ func (i *OktaIntegration) systemLogTailSpec() tail.WatermarkTailSpec[SystemLogEv
 		WriteErrPrefix:   "write canonical Okta tail events",
 		CompleteFormat:   "tailed %d events since %s",
 		LogCompleteMsg:   "okta system log tail complete",
-		WriteBatch: func(ctx context.Context, pool *pgxpool.Pool, batch []records.EventRecord) (tail.WatermarkBatchResult, error) {
-			dispatcher := recorddispatch.NewEventDispatcher(pool)
-			results, err := dispatcher.DispatchEvents(ctx, batch)
-			if err != nil {
-				return tail.WatermarkBatchResult{}, err
-			}
-			var out tail.WatermarkBatchResult
-			for _, res := range results {
-				if res.Inserted {
-					out.Written++
-				} else {
-					out.Duplicates++
-				}
-			}
-			return out, nil
+		WriteBatch: func(ctx context.Context, pool *pgxpool.Pool, batch []records.EventRecord) ([]canonevents.WriteResult, error) {
+			return recorddispatch.NewEventDispatcher(pool).DispatchEvents(ctx, batch)
 		},
 	}
 	if i != nil {
@@ -246,14 +234,6 @@ func (i *OktaIntegration) systemLogTailSpec() tail.WatermarkTailSpec[SystemLogEv
 
 func (i *OktaIntegration) runSystemLogTail(ctx context.Context, q *gen.Queries, pool *pgxpool.Pool, report func(registry.Event)) error {
 	return tail.RunWatermarkTail(ctx, q, pool, report, i.systemLogTailSpec())
-}
-
-func (i *OktaIntegration) tailSystemLogWithCursor(ctx context.Context, pool *pgxpool.Pool, runID int64, resource string) (tail.WatermarkStats, error) {
-	spec := i.systemLogTailSpec()
-	if resource != "" {
-		spec.Resource = resource
-	}
-	return tail.TailWatermarkWithCursor(ctx, pool, runID, spec)
 }
 
 func (i *OktaIntegration) listSystemLogEventsSince(ctx context.Context, since time.Time) ([]SystemLogEvent, error) {

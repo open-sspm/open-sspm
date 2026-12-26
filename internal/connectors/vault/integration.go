@@ -200,11 +200,11 @@ func buildVaultAccountRows(entities []Entity, groups []Group, authRoles []AuthRo
 		displayName := registry.FirstNonEmptyTrimmed(entity.Name, entityID)
 		row := registry.SourceAccountRow{
 			ExternalID:     "entity:" + entityID,
-			Email:          strings.ToLower(strings.TrimSpace(bestEntityEmail(entity))),
+			Email:          bestEntityEmail(entity),
 			DisplayName:    displayName,
-			AccountKind:    registry.NormalizeAccountKind(vaultEntityAccountKind(entity)),
-			EntityCategory: registry.NormalizeEntityCategory(registry.EntityCategoryEntity),
-			RawJSON:        registry.NormalizeJSON(registry.WithEntityCategory(withAccountStatus(entity.RawJSON, status), registry.EntityCategoryEntity)),
+			AccountKind:    vaultEntityAccountKind(entity),
+			EntityCategory: registry.EntityCategoryEntity,
+			RawJSON:        registry.WithEntityCategory(withAccountStatus(entity.RawJSON, status), registry.EntityCategoryEntity),
 		}
 		byExternalID[row.ExternalID] = row
 	}
@@ -217,9 +217,9 @@ func buildVaultAccountRows(entities []Entity, groups []Group, authRoles []AuthRo
 			byExternalID[groupExternalID] = registry.SourceAccountRow{
 				ExternalID:     groupExternalID,
 				DisplayName:    displayName,
-				AccountKind:    registry.NormalizeAccountKind(registry.AccountKindService),
-				EntityCategory: registry.NormalizeEntityCategory(registry.EntityCategoryGroup),
-				RawJSON:        registry.NormalizeJSON(registry.WithEntityCategory(withAccountStatus(group.RawJSON, "active"), registry.EntityCategoryGroup)),
+				AccountKind:    registry.AccountKindService,
+				EntityCategory: registry.EntityCategoryGroup,
+				RawJSON:        registry.WithEntityCategory(withAccountStatus(group.RawJSON, "active"), registry.EntityCategoryGroup),
 			}
 		}
 
@@ -235,8 +235,8 @@ func buildVaultAccountRows(entities []Entity, groups []Group, authRoles []AuthRo
 			byExternalID[externalID] = registry.SourceAccountRow{
 				ExternalID:     externalID,
 				DisplayName:    memberID,
-				AccountKind:    registry.NormalizeAccountKind(registry.AccountKindUnknown),
-				EntityCategory: registry.NormalizeEntityCategory(registry.EntityCategoryEntity),
+				AccountKind:    registry.AccountKindUnknown,
+				EntityCategory: registry.EntityCategoryEntity,
 				RawJSON: registry.WithEntityCategory(registry.MarshalJSON(map[string]any{
 					"id":     memberID,
 					"status": "active",
@@ -254,9 +254,9 @@ func buildVaultAccountRows(entities []Entity, groups []Group, authRoles []AuthRo
 		row := registry.SourceAccountRow{
 			ExternalID:     externalID,
 			DisplayName:    registry.FirstNonEmptyTrimmed(role.Name, externalID),
-			AccountKind:    registry.NormalizeAccountKind(registry.AccountKindService),
-			EntityCategory: registry.NormalizeEntityCategory(registry.EntityCategoryAuthRole),
-			RawJSON:        registry.NormalizeJSON(registry.WithEntityCategory(withAccountStatus(role.RawJSON, "active"), registry.EntityCategoryAuthRole)),
+			AccountKind:    registry.AccountKindService,
+			EntityCategory: registry.EntityCategoryAuthRole,
+			RawJSON:        registry.WithEntityCategory(withAccountStatus(role.RawJSON, "active"), registry.EntityCategoryAuthRole),
 		}
 		byExternalID[row.ExternalID] = row
 	}

@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/open-sspm/open-sspm/internal/connectors/registry"
 	"github.com/open-sspm/open-sspm/internal/db/gen"
+	"github.com/open-sspm/open-sspm/internal/tail"
 	"github.com/open-sspm/open-sspm/internal/testdb"
 )
 
@@ -53,9 +54,9 @@ func TestOktaSystemLogTailWritesCanonicalEventsAndAdvancesCursor(t *testing.T) {
 			},
 		}
 
-		stats, err := integration.tailSystemLogWithCursor(ctx, pool, runID, SystemLogTailResource)
+		stats, err := tail.TailWatermarkWithCursor(ctx, pool, runID, integration.systemLogTailSpec())
 		if err != nil {
-			t.Fatalf("tailSystemLogWithCursor() err = %v", err)
+			t.Fatalf("TailWatermarkWithCursor() err = %v", err)
 		}
 		if requestedSince.IsZero() {
 			t.Fatal("expected lister to receive a since watermark")

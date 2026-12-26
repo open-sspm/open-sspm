@@ -225,17 +225,34 @@ func TestBulkWritersMultiBatchAndProgress(t *testing.T) {
 		}
 		assertBatches(t, "app_asset_owners", ownerBatches)
 
-		// 5. Credential artifacts (including nil ScopeJSON and RawJSON to verify NormalizeJSON)
+		// 5. Credential artifacts (distinct timestamps/actors/metadata on rows 0..3,
+		// plus nil ScopeJSON/RawJSON on row 4 to verify NormalizeJSON).
+		baseTime := time.Date(2026, time.May, 16, 12, 0, 0, 0, time.UTC)
 		credRows := make([]CredentialArtifactRow, 5)
 		for i := range credRows {
-			credRows[i] = CredentialArtifactRow{
-				AssetRefKind:       "organization",
-				AssetRefExternalID: sourceName,
-				CredentialKind:     "github_pat_fine_grained",
-				ExternalID:         fmt.Sprintf("pat-%d", i+1),
-				DisplayName:        fmt.Sprintf("PAT %d", i+1),
-				Status:             "active",
+			row := CredentialArtifactRow{
+				AssetRefKind:          "organization",
+				AssetRefExternalID:    sourceName,
+				CredentialKind:        "github_pat_fine_grained",
+				ExternalID:            fmt.Sprintf("pat-%d", i+1),
+				DisplayName:           fmt.Sprintf("PAT %d", i+1),
+				Fingerprint:           fmt.Sprintf("fp-%d", i+1),
+				Status:                "active",
+				CreatedAtSource:       pgtype.Timestamptz{Time: baseTime.Add(time.Duration(i) * time.Hour), Valid: true},
+				ExpiresAtSource:       pgtype.Timestamptz{Time: baseTime.Add(time.Duration(24+i) * time.Hour), Valid: true},
+				LastUsedAtSource:      pgtype.Timestamptz{Time: baseTime.Add(time.Duration(2+i) * time.Hour), Valid: true},
+				CreatedByKind:         "github_user",
+				CreatedByExternalID:   fmt.Sprintf("creator-%d", i+1),
+				CreatedByDisplayName:  fmt.Sprintf("Creator %d", i+1),
+				ApprovedByKind:        "github_admin",
+				ApprovedByExternalID:  fmt.Sprintf("approver-%d", i+1),
+				ApprovedByDisplayName: fmt.Sprintf("Approver %d", i+1),
 			}
+			if i < 4 {
+				row.ScopeJSON = []byte(fmt.Sprintf(`{"repo":"repo-%d"}`, i+1))
+				row.RawJSON = []byte(fmt.Sprintf(`{"id":"pat-%d"}`, i+1))
+			}
+			credRows[i] = row
 		}
 		var credBatches [][2]int
 		n, err = WriteCredentialArtifactRows(ctx, q, WriteCredentialArtifactRowsParams{
@@ -250,6 +267,62 @@ func TestBulkWritersMultiBatchAndProgress(t *testing.T) {
 			t.Fatalf("WriteCredentialArtifactRows = (%d, %v), want (5, nil)", n, err)
 		}
 		assertBatches(t, "credentials", credBatches)
+
+		// Read back every credential column to protect against field-mapping swaps/drops.
+		for i, want := range credRows {
+			var (
+				assetRefKind, assetRefExternalID, credentialKind string
+				displayName, fingerprint, status                 string
+				scopeJSON, rawJSON                               string
+				createdAt, expiresAt, lastUsedAt                 pgtype.Timestamptz
+				createdByKind, createdByExtID, createdByName     string
+				approvedByKind, approvedByExtID, approvedByName  string
+			)
+			if err := pool.QueryRow(ctx, `
+				SELECT
+					asset_ref_kind, asset_ref_external_id, credential_kind,
+					display_name, fingerprint, status,
+					scope_json::text, raw_json::text,
+					created_at_source, expires_at_source, last_used_at_source,
+					created_by_kind, created_by_external_id, created_by_display_name,
+					approved_by_kind, approved_by_external_id, approved_by_display_name
+				FROM credential_artifacts
+				WHERE source_kind = $1 AND source_name = $2 AND external_id = $3
+			`, sourceKind, sourceName, want.ExternalID).Scan(
+				&assetRefKind, &assetRefExternalID, &credentialKind,
+				&displayName, &fingerprint, &status,
+				&scopeJSON, &rawJSON,
+				&createdAt, &expiresAt, &lastUsedAt,
+				&createdByKind, &createdByExtID, &createdByName,
+				&approvedByKind, &approvedByExtID, &approvedByName,
+			); err != nil {
+				t.Fatalf("query credential_artifacts[%d] (%s): %v", i, want.ExternalID, err)
+			}
+			if assetRefKind != want.AssetRefKind || assetRefExternalID != want.AssetRefExternalID || credentialKind != want.CredentialKind ||
+				displayName != want.DisplayName || fingerprint != want.Fingerprint || status != want.Status {
+				t.Fatalf("credential[%d] identity fields mismatch: got (%q,%q,%q,%q,%q,%q)", i, assetRefKind, assetRefExternalID, credentialKind, displayName, fingerprint, status)
+			}
+			if !createdAt.Valid || !createdAt.Time.Equal(want.CreatedAtSource.Time) ||
+				!expiresAt.Valid || !expiresAt.Time.Equal(want.ExpiresAtSource.Time) ||
+				!lastUsedAt.Valid || !lastUsedAt.Time.Equal(want.LastUsedAtSource.Time) {
+				t.Fatalf("credential[%d] timestamps = (%v, %v, %v), want (%v, %v, %v)", i, createdAt, expiresAt, lastUsedAt, want.CreatedAtSource, want.ExpiresAtSource, want.LastUsedAtSource)
+			}
+			if createdByKind != want.CreatedByKind || createdByExtID != want.CreatedByExternalID || createdByName != want.CreatedByDisplayName ||
+				approvedByKind != want.ApprovedByKind || approvedByExtID != want.ApprovedByExternalID || approvedByName != want.ApprovedByDisplayName {
+				t.Fatalf("credential[%d] actors = (%q,%q,%q / %q,%q,%q), want (%q,%q,%q / %q,%q,%q)",
+					i, createdByKind, createdByExtID, createdByName, approvedByKind, approvedByExtID, approvedByName,
+					want.CreatedByKind, want.CreatedByExternalID, want.CreatedByDisplayName, want.ApprovedByKind, want.ApprovedByExternalID, want.ApprovedByDisplayName)
+			}
+			if i == 4 {
+				if scopeJSON != "{}" || rawJSON != "{}" {
+					t.Fatalf("credential[4] nil JSON normalization = (%s, %s), want ({}, {})", scopeJSON, rawJSON)
+				}
+			} else {
+				if !strings.Contains(scopeJSON, fmt.Sprintf("repo-%d", i+1)) || !strings.Contains(rawJSON, want.ExternalID) {
+					t.Fatalf("credential[%d] JSON = (%s, %s), want repo-%d / %s", i, scopeJSON, rawJSON, i+1, want.ExternalID)
+				}
+			}
+		}
 
 		// 6. Credential audit events
 		now := pgtype.Timestamptz{Time: time.Date(2026, time.May, 16, 12, 0, 0, 0, time.UTC), Valid: true}

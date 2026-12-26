@@ -167,9 +167,11 @@ func TestRunWatermarkTailLifecycleAndOverlapDedupe(t *testing.T) {
 			}
 		}
 
-		// Run 1: TrackIgnored=false writes one event and omits "ignored" from stats/cursor JSON.
+		// Run 1: TrackIgnored=false writes two events sharing the exact same timestamp;
+		// last_provider_event_id must tie-break to the later event ("evt-1b") and omit "ignored".
 		if err := RunWatermarkTail(ctx, q, pool, report, makeSpec(false, []stubTailEvent{
-			{id: "evt-1", occurredAt: t1},
+			{id: "evt-1a", occurredAt: t1},
+			{id: "evt-1b", occurredAt: t1},
 		}, nil)); err != nil {
 			t.Fatalf("RunWatermarkTail(run1) err = %v", err)
 		}
@@ -185,7 +187,7 @@ func TestRunWatermarkTailLifecycleAndOverlapDedupe(t *testing.T) {
 		if err != nil {
 			t.Fatalf("GetConnectorCursorState(run1) err = %v", err)
 		}
-		if !cursor1.Watermark.Valid || !cursor1.Watermark.Time.Equal(t1) || cursor1.LastProviderEventID != "evt-1" {
+		if !cursor1.Watermark.Valid || !cursor1.Watermark.Time.Equal(t1) || cursor1.LastProviderEventID != "evt-1b" {
 			t.Fatalf("unexpected cursor1: %+v", cursor1)
 		}
 		var cursor1Payload map[string]any
@@ -196,11 +198,20 @@ func TestRunWatermarkTailLifecycleAndOverlapDedupe(t *testing.T) {
 			t.Fatalf("cursor1 json unexpectedly has ignored key: %v", cursor1Payload)
 		}
 
-		// Run 2: TrackIgnored=true receives overlap since, deduplicates evt-1, ignores evt-2,
-		// and advances watermark + last_provider_event_id to evt-2.
+		// Mark needs_full_resync=true before Run 2 so we verify a successful tail clears it.
+		if _, err := pool.Exec(ctx, `
+			UPDATE connector_cursor_state
+			SET needs_full_resync = true
+			WHERE source_kind = 'aws' AND source_name = 'prod' AND resource = 'cloudtrail_lookup'
+		`); err != nil {
+			t.Fatalf("mark needs_full_resync: %v", err)
+		}
+
+		// Run 2: TrackIgnored=true receives overlap since, deduplicates evt-1a, ignores evt-2,
+		// clears needs_full_resync, and advances watermark + last_provider_event_id to evt-2.
 		var run2Since time.Time
 		if err := RunWatermarkTail(ctx, q, pool, report, makeSpec(true, []stubTailEvent{
-			{id: "evt-1", occurredAt: t1},
+			{id: "evt-1a", occurredAt: t1},
 			{id: "evt-2", occurredAt: t2, ignore: true},
 		}, &run2Since)); err != nil {
 			t.Fatalf("RunWatermarkTail(run2) err = %v", err)
@@ -217,7 +228,7 @@ func TestRunWatermarkTailLifecycleAndOverlapDedupe(t *testing.T) {
 		if err != nil {
 			t.Fatalf("GetConnectorCursorState(run2) err = %v", err)
 		}
-		if !cursor2.Watermark.Valid || !cursor2.Watermark.Time.Equal(t2) || cursor2.LastProviderEventID != "evt-2" {
+		if !cursor2.Watermark.Valid || !cursor2.Watermark.Time.Equal(t2) || cursor2.LastProviderEventID != "evt-2" || cursor2.NeedsFullResync {
 			t.Fatalf("unexpected cursor2: %+v", cursor2)
 		}
 		var cursor2Payload map[string]any
@@ -362,6 +373,30 @@ func TestTailWatermarkWithCursorErrorsAndMonotonicWatermark(t *testing.T) {
 		}
 		if olderStats.Watermark.Before(emptyStats.Watermark) {
 			t.Fatalf("watermark regressed: got %v < prev %v", olderStats.Watermark, emptyStats.Watermark)
+		}
+		// 4. RunWatermarkTail failure records sync_runs status='error' and error_kind='api'.
+		specRunErr := baseSpec
+		specRunErr.Label = "datadog audit"
+		specRunErr.ResourceErrLabel = "datadog"
+		specRunErr.Stage = "tail-audit-logs"
+		specRunErr.StartMessage = "tailing Datadog Audit Logs"
+		specRunErr.List = func(context.Context, time.Time) ([]stubTailEvent, error) {
+			return nil, errors.New("upstream 502")
+		}
+		if err := RunWatermarkTail(ctx, q, pool, nil, specRunErr); err == nil || !strings.Contains(err.Error(), "upstream 502") {
+			t.Fatalf("RunWatermarkTail(list err) = %v, want upstream 502", err)
+		}
+		recentRuns, err := q.ListRecentFinishedSyncRunsBySource(ctx, gen.ListRecentFinishedSyncRunsBySourceParams{
+			SourceKind: "datadog",
+			SourceName: "datadoghq.com",
+			RunMode:    string(registry.RunModeTail),
+			Limit:      1,
+		})
+		if err != nil || len(recentRuns) != 1 {
+			t.Fatalf("ListRecentFinishedSyncRunsBySource() = %+v, err=%v", recentRuns, err)
+		}
+		if recentRuns[0].Status != registry.SyncStatusError || recentRuns[0].ErrorKind != registry.SyncErrorKindAPI {
+			t.Fatalf("failed sync run = (status=%q error_kind=%q), want (%q, %q)", recentRuns[0].Status, recentRuns[0].ErrorKind, registry.SyncStatusError, registry.SyncErrorKindAPI)
 		}
 	})
 }

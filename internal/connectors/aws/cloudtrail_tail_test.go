@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/open-sspm/open-sspm/internal/connectors/registry"
 	"github.com/open-sspm/open-sspm/internal/db/gen"
+	"github.com/open-sspm/open-sspm/internal/tail"
 	"github.com/open-sspm/open-sspm/internal/testdb"
 )
 
@@ -62,9 +63,9 @@ func TestAWSCloudTrailTailWritesCanonicalEventsAndAdvancesCursor(t *testing.T) {
 			}},
 		}, sourceName)
 
-		stats, err := integration.tailCloudTrailWithCursor(ctx, pool, runID, AWSCloudTrailTailResource)
+		stats, err := tail.TailWatermarkWithCursor(ctx, pool, runID, integration.cloudTrailTailSpec())
 		if err != nil {
-			t.Fatalf("tailCloudTrailWithCursor() err = %v", err)
+			t.Fatalf("TailWatermarkWithCursor() err = %v", err)
 		}
 		if stats.Fetched != 1 || stats.Written != 1 || stats.Duplicates != 0 {
 			t.Fatalf("tail stats = %+v, want fetched=1 written=1 duplicates=0", stats)
@@ -112,9 +113,9 @@ func TestAWSCloudTrailTailDoesNotAdvanceCursorAfterPartialWriteFailure(t *testin
 			}},
 		}, sourceName)
 
-		stats, err := integration.tailCloudTrailWithCursor(ctx, pool, runID, AWSCloudTrailTailResource)
+		stats, err := tail.TailWatermarkWithCursor(ctx, pool, runID, integration.cloudTrailTailSpec())
 		if err == nil {
-			t.Fatalf("tailCloudTrailWithCursor() err = nil, want bad raw JSON error")
+			t.Fatalf("TailWatermarkWithCursor() err = nil, want bad raw JSON error")
 		}
 		if stats.Fetched != 2 || stats.Written != 1 {
 			t.Fatalf("tail stats = %+v, want fetched=2 written=1 before failure", stats)

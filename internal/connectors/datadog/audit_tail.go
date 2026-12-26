@@ -66,14 +66,6 @@ func (i *DatadogIntegration) runAuditTail(ctx context.Context, q *gen.Queries, p
 	return tail.RunWatermarkTail(ctx, q, pool, report, i.auditTailSpec())
 }
 
-func (i *DatadogIntegration) tailAuditEventsWithCursor(ctx context.Context, pool *pgxpool.Pool, runID int64, resource string) (tail.WatermarkStats, error) {
-	spec := i.auditTailSpec()
-	if resource != "" {
-		spec.Resource = resource
-	}
-	return tail.TailWatermarkWithCursor(ctx, pool, runID, spec)
-}
-
 func datadogCanonicalAuditEventRecord(sourceName, channel string, event AuditEvent) (records.EventRecord, error) {
 	raw := map[string]any{}
 	if len(event.RawJSON) > 0 {

@@ -68,14 +68,6 @@ func (i *GoogleWorkspaceIntegration) runReportsTail(ctx context.Context, q *gen.
 	return tail.RunWatermarkTail(ctx, q, pool, report, i.reportsTailSpec())
 }
 
-func (i *GoogleWorkspaceIntegration) tailReportsWithCursor(ctx context.Context, pool *pgxpool.Pool, runID int64, resource string) (tail.WatermarkStats, error) {
-	spec := i.reportsTailSpec()
-	if resource != "" {
-		spec.Resource = resource
-	}
-	return tail.TailWatermarkWithCursor(ctx, pool, runID, spec)
-}
-
 func (i *GoogleWorkspaceIntegration) listReportsTailActivities(ctx context.Context, since time.Time) ([]WorkspaceActivity, error) {
 	if i == nil {
 		return nil, errors.New("google workspace integration is nil")

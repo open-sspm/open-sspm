@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/open-sspm/open-sspm/internal/connectors/registry"
 	"github.com/open-sspm/open-sspm/internal/db/gen"
+	"github.com/open-sspm/open-sspm/internal/tail"
 	"github.com/open-sspm/open-sspm/internal/testdb"
 )
 
@@ -262,9 +263,9 @@ func TestDatadogAuditTailWritesCanonicalEventsAndAdvancesCursor(t *testing.T) {
 	withDatadogAuditTailRun(t, func(ctx context.Context, pool *pgxpool.Pool, q *gen.Queries, sourceName string, runID int64, occurredAt time.Time, baseEvent AuditEvent) {
 		integration := NewDatadogIntegration(stubDatadogAdapter{auditEvents: []AuditEvent{baseEvent, baseEvent}}, sourceName, 1)
 
-		stats, err := integration.tailAuditEventsWithCursor(ctx, pool, runID, DatadogAuditTailResource)
+		stats, err := tail.TailWatermarkWithCursor(ctx, pool, runID, integration.auditTailSpec())
 		if err != nil {
-			t.Fatalf("tailAuditEventsWithCursor() err = %v", err)
+			t.Fatalf("TailWatermarkWithCursor() err = %v", err)
 		}
 		if stats.Fetched != 2 || stats.Written != 1 || stats.Duplicates != 1 {
 			t.Fatalf("tail stats = %+v, want fetched=2 written=1 duplicates=1", stats)
@@ -307,9 +308,9 @@ func TestDatadogAuditTailDoesNotAdvanceCursorAfterPartialWriteFailure(t *testing
 		bad.RawJSON = []byte(`{`)
 		integration := NewDatadogIntegration(stubDatadogAdapter{auditEvents: []AuditEvent{good, bad}}, sourceName, 1)
 
-		stats, err := integration.tailAuditEventsWithCursor(ctx, pool, runID, DatadogAuditTailResource)
+		stats, err := tail.TailWatermarkWithCursor(ctx, pool, runID, integration.auditTailSpec())
 		if err == nil {
-			t.Fatalf("tailAuditEventsWithCursor() err = nil, want bad raw JSON error")
+			t.Fatalf("TailWatermarkWithCursor() err = nil, want bad raw JSON error")
 		}
 		if stats.Fetched != 2 || stats.Written != 1 {
 			t.Fatalf("tail stats = %+v, want fetched=2 written=1 before failure", stats)

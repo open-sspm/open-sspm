@@ -65,14 +65,6 @@ func (i *AWSIntegration) runCloudTrailTail(ctx context.Context, q *gen.Queries, 
 	return tail.RunWatermarkTail(ctx, q, pool, report, i.cloudTrailTailSpec())
 }
 
-func (i *AWSIntegration) tailCloudTrailWithCursor(ctx context.Context, pool *pgxpool.Pool, runID int64, resource string) (tail.WatermarkStats, error) {
-	spec := i.cloudTrailTailSpec()
-	if resource != "" {
-		spec.Resource = resource
-	}
-	return tail.TailWatermarkWithCursor(ctx, pool, runID, spec)
-}
-
 func awsCanonicalCloudTrailEventRecord(sourceName, channel string, event CloudTrailEvent) (records.EventRecord, error) {
 	raw := map[string]any{}
 	if len(event.RawJSON) > 0 {
