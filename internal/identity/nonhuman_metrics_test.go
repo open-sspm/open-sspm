@@ -10,33 +10,47 @@ import (
 	"github.com/open-sspm/open-sspm/internal/db/gen"
 	"github.com/open-sspm/open-sspm/internal/metrics"
 	"github.com/open-sspm/open-sspm/internal/testdb"
+	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/testutil"
 )
 
 func TestIdentityRefreshMetricsPreservesGaugesOnQueryError(t *testing.T) {
 	testdb.WithDatabase(t, testdb.Options{NamePrefix: "identity_metrics_err"}, func(ctx context.Context, pool *pgxpool.Pool, migrator *migrate.Migrate) {
+		gauges := []struct {
+			name    string
+			gauge   prometheus.Gauge
+			initial float64
+		}{
+			{"principals", metrics.NonHumanPrincipalsTotal, 11},
+			{"owned principals", metrics.NonHumanPrincipalsWithAccountableOwnerTotal, 7},
+			{"high-risk credentials", metrics.NonHumanHighRiskCredentialsTotal, 4},
+			{"attributed credentials", metrics.NonHumanHighRiskCredentialsWithAttributionTotal, 3},
+			{"weekly sessions", metrics.NonHumanIdentitiesWeeklyAdminReviewSessions, 2},
+		}
+		for _, g := range gauges {
+			g.gauge.Set(g.initial)
+		}
+
+		// Query before the schema exists, then retry against an empty inventory.
+		q := gen.New(pool)
+		now := time.Now()
+		if err := RefreshMetrics(ctx, q, now); err == nil {
+			t.Fatal("RefreshMetrics() err = nil, want query error")
+		}
+		for _, g := range gauges {
+			if got := testutil.ToFloat64(g.gauge); got != g.initial {
+				t.Errorf("%s after failure = %v, want %v", g.name, got, g.initial)
+			}
+		}
+
 		testdb.MigrateUp(t, migrator)
-
-		metrics.NonHumanPrincipalsTotal.Set(11)
-		metrics.NonHumanHighRiskCredentialsTotal.Set(4)
-		metrics.NonHumanIdentitiesWeeklyAdminReviewSessions.Set(2)
-
-		// Break the final query while allowing earlier queries to succeed so partial gauge updates fail the test.
-		if _, err := pool.Exec(ctx, `DROP TABLE non_human_access_events CASCADE`); err != nil {
-			t.Fatalf("drop non_human_access_events: %v", err)
+		if err := RefreshMetrics(ctx, q, now); err != nil {
+			t.Fatal(err)
 		}
-
-		if err := RefreshMetrics(ctx, gen.New(pool), time.Now()); err == nil {
-			t.Fatal("RefreshMetrics(final query failed) err = nil, want error")
-		}
-		if got := testutil.ToFloat64(metrics.NonHumanPrincipalsTotal); got != 11 {
-			t.Fatalf("NonHumanPrincipalsTotal = %v, want preserved 11", got)
-		}
-		if got := testutil.ToFloat64(metrics.NonHumanHighRiskCredentialsTotal); got != 4 {
-			t.Fatalf("NonHumanHighRiskCredentialsTotal = %v, want preserved 4", got)
-		}
-		if got := testutil.ToFloat64(metrics.NonHumanIdentitiesWeeklyAdminReviewSessions); got != 2 {
-			t.Fatalf("NonHumanIdentitiesWeeklyAdminReviewSessions = %v, want preserved 2", got)
+		for _, g := range gauges {
+			if got := testutil.ToFloat64(g.gauge); got != 0 {
+				t.Errorf("%s after successful empty refresh = %v, want 0", g.name, got)
+			}
 		}
 	})
 }

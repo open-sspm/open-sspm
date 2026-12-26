@@ -177,7 +177,8 @@ func TestProjectorRefreshAllNonHumanPrincipalReadModelsCoalescesServiceIdentityA
 			t.Fatalf("stale rows = (%#v, %v), want [%s]", staleRows, err, serviceRef)
 		}
 
-		if cov, err := q.CountConfiguredNonHumanPrincipalOwnerCoverage(ctx); err != nil || cov.PrincipalCount != 2 || cov.WithOwnerCount != 1 {
+		cov, err := q.GetNonHumanAccessMetrics(ctx, pgtype.Timestamptz{Time: now.Add(-7 * 24 * time.Hour), Valid: true})
+		if err != nil || cov.PrincipalCount != 2 || cov.WithOwnerCount != 1 {
 			t.Fatalf("owner coverage = (%+v, %v), want 2/1", cov, err)
 		}
 	})
@@ -345,11 +346,12 @@ func TestProjectorNonHumanPolicyRiskFeedsFiltersSortAndMetrics(t *testing.T) {
 		}); err != nil || len(critRows) != 1 || critRows[0].TotalCount != 1 {
 			t.Fatalf("critical rows = (%#v, %v), want 1 row with TotalCount=1", critRows, err)
 		}
-		if cov, err := q.CountConfiguredNonHumanPrincipalOwnerCoverage(ctx); err != nil || cov.PrincipalCount != 4 || cov.WithOwnerCount != 2 {
+		cov, err := q.GetNonHumanAccessMetrics(ctx, pgtype.Timestamptz{Time: now.Add(-7 * 24 * time.Hour), Valid: true})
+		if err != nil || cov.PrincipalCount != 4 || cov.WithOwnerCount != 2 {
 			t.Fatalf("owner coverage = (%+v, %v), want 4/2", cov, err)
 		}
-		if cov, err := q.CountConfiguredNonHumanHighRiskCredentialAttribution(ctx); err != nil || cov.HighRiskCredentialCount != 2 || cov.HighRiskWithAttributionCount != 1 {
-			t.Fatalf("credential coverage = (%+v, %v), want 2/1", cov, err)
+		if cov.HighRiskCredentialCount != 2 || cov.HighRiskWithAttributionCount != 1 {
+			t.Fatalf("credential coverage = %+v, want 2/1", cov)
 		}
 	})
 }
