@@ -87,51 +87,6 @@ func (q *Queries) ListAppAssetOwnersByAssetID(ctx context.Context, appAssetID in
 	return items, nil
 }
 
-const listAppAssetOwnersByAssetIDs = `-- name: ListAppAssetOwnersByAssetIDs :many
-SELECT id, app_asset_id, owner_kind, owner_external_id, owner_display_name, owner_email, raw_json, seen_in_run_id, seen_at, last_observed_run_id, last_observed_at, expired_at, expired_run_id, created_at, updated_at
-FROM app_asset_owners
-WHERE app_asset_id = ANY($1::bigint[])
-  AND expired_at IS NULL
-  AND last_observed_run_id IS NOT NULL
-ORDER BY app_asset_id ASC, id ASC
-`
-
-func (q *Queries) ListAppAssetOwnersByAssetIDs(ctx context.Context, assetIds []int64) ([]AppAssetOwner, error) {
-	rows, err := q.db.Query(ctx, listAppAssetOwnersByAssetIDs, assetIds)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []AppAssetOwner
-	for rows.Next() {
-		var i AppAssetOwner
-		if err := rows.Scan(
-			&i.ID,
-			&i.AppAssetID,
-			&i.OwnerKind,
-			&i.OwnerExternalID,
-			&i.OwnerDisplayName,
-			&i.OwnerEmail,
-			&i.RawJson,
-			&i.SeenInRunID,
-			&i.SeenAt,
-			&i.LastObservedRunID,
-			&i.LastObservedAt,
-			&i.ExpiredAt,
-			&i.ExpiredRunID,
-			&i.CreatedAt,
-			&i.UpdatedAt,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const promoteAppAssetOwnersSeenInRunBySource = `-- name: PromoteAppAssetOwnersSeenInRunBySource :execrows
 UPDATE app_asset_owners aao
 SET

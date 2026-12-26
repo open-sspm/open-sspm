@@ -100,32 +100,60 @@ WITH configured_sources AS (
     n.name AS source_name
   FROM unnest(sqlc.arg(configured_source_kinds)::text[]) WITH ORDINALITY AS k(kind, ord)
   JOIN unnest(sqlc.arg(configured_source_names)::text[]) WITH ORDINALITY AS n(name, ord) USING (ord)
+), page AS (
+  SELECT
+    aa.id,
+    aa.source_kind,
+    aa.source_name,
+    aa.asset_kind,
+    aa.external_id,
+    aa.display_name,
+    aa.status,
+    aa.last_observed_at,
+    lower(COALESCE(NULLIF(trim(aa.display_name), ''), aa.external_id)) AS sort_name
+  FROM app_assets aa
+  JOIN configured_sources cs
+    ON cs.source_kind = aa.source_kind
+   AND cs.source_name = aa.source_name
+  WHERE
+    aa.expired_at IS NULL
+    AND aa.last_observed_run_id IS NOT NULL
+    AND (
+      sqlc.arg(asset_kind)::text = ''
+      OR aa.asset_kind = sqlc.arg(asset_kind)::text
+    )
+    AND (
+      sqlc.arg(query)::text = ''
+      OR aa.display_name ILIKE ('%' || sqlc.arg(query)::text || '%')
+      OR aa.external_id ILIKE ('%' || sqlc.arg(query)::text || '%')
+      OR aa.parent_external_id ILIKE ('%' || sqlc.arg(query)::text || '%')
+    )
+  ORDER BY
+    sort_name ASC,
+    aa.source_kind ASC,
+    aa.source_name ASC,
+    aa.id ASC
+  LIMIT sqlc.arg(page_limit)::int
+  OFFSET sqlc.arg(page_offset)::int
 )
-SELECT aa.*
-FROM app_assets aa
-JOIN configured_sources cs
-  ON cs.source_kind = aa.source_kind
- AND cs.source_name = aa.source_name
-WHERE
-  aa.expired_at IS NULL
-  AND aa.last_observed_run_id IS NOT NULL
-  AND (
-    sqlc.arg(asset_kind)::text = ''
-    OR aa.asset_kind = sqlc.arg(asset_kind)::text
-  )
-  AND (
-    sqlc.arg(query)::text = ''
-    OR aa.display_name ILIKE ('%' || sqlc.arg(query)::text || '%')
-    OR aa.external_id ILIKE ('%' || sqlc.arg(query)::text || '%')
-    OR aa.parent_external_id ILIKE ('%' || sqlc.arg(query)::text || '%')
-  )
-ORDER BY
-  lower(COALESCE(NULLIF(trim(aa.display_name), ''), aa.external_id)) ASC,
-  aa.source_kind ASC,
-  aa.source_name ASC,
-  aa.id ASC
-LIMIT sqlc.arg(page_limit)::int
-OFFSET sqlc.arg(page_offset)::int;
+SELECT
+  p.id,
+  p.source_kind,
+  p.source_name,
+  p.asset_kind,
+  p.external_id,
+  p.display_name,
+  p.status,
+  p.last_observed_at,
+  (
+    SELECT count(*)
+    FROM app_asset_owners aao
+    WHERE aao.app_asset_id = p.id
+      AND aao.expired_at IS NULL
+      AND aao.last_observed_run_id IS NOT NULL
+  ) AS owner_count
+FROM page p
+ORDER BY p.sort_name ASC, p.source_kind ASC, p.source_name ASC, p.id ASC;
 
 -- name: GetAppAssetByID :one
 SELECT *
