@@ -7,16 +7,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log/slog"
 	"strings"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/open-sspm/open-sspm/internal/connectors/configstore"
 	"github.com/open-sspm/open-sspm/internal/connectors/registry"
 	"github.com/open-sspm/open-sspm/internal/db/gen"
-	canonevents "github.com/open-sspm/open-sspm/internal/events"
 	"github.com/open-sspm/open-sspm/internal/records"
 	"github.com/open-sspm/open-sspm/internal/tail"
 )
@@ -24,161 +21,59 @@ import (
 const (
 	GoogleWorkspaceReportsTailResource        = "reports_activities"
 	googleWorkspaceReportsTailChannel         = "reports_tail"
-	googleWorkspaceReportsTailCursorKind      = "watermark_overlap"
 	googleWorkspaceReportsTailDefaultLookback = 15 * time.Minute
 	googleWorkspaceReportsTailOverlap         = 5 * time.Minute
 )
 
-type googleWorkspaceReportsTailStats struct {
-	Fetched    int
-	Written    int
-	Duplicates int
-	Since      time.Time
-	Watermark  time.Time
+func (i *GoogleWorkspaceIntegration) reportsTailSpec() tail.WatermarkTailSpec[WorkspaceActivity] {
+	spec := tail.WatermarkTailSpec[WorkspaceActivity]{
+		SourceKind:       configstore.KindGoogleWorkspace,
+		Resource:         GoogleWorkspaceReportsTailResource,
+		Channel:          googleWorkspaceReportsTailChannel,
+		DefaultLookback:  googleWorkspaceReportsTailDefaultLookback,
+		Overlap:          googleWorkspaceReportsTailOverlap,
+		Label:            "google workspace reports",
+		ResourceErrLabel: "google workspace",
+		Stage:            "tail-reports",
+		StartMessage:     "tailing Google Workspace Reports activities",
+		ListErrPrefix:    "google workspace list Reports activities",
+		WriteErrPrefix:   "write canonical Google Workspace Reports events",
+		CompleteFormat:   "tailed %d Reports activities since %s",
+		LogCompleteMsg:   "google workspace reports tail complete",
+		Disabled:         i == nil || !i.SupportsRunMode(registry.RunModeTail),
+	}
+	if i != nil {
+		spec.SourceName = i.customerID
+		spec.List = i.listReportsTailActivities
+		spec.Convert = func(activity WorkspaceActivity) (tail.WatermarkEventResult, error) {
+			occurredAt, err := googleWorkspaceActivityOccurredAt(activity)
+			if err != nil {
+				return tail.WatermarkEventResult{}, err
+			}
+			record, err := googleWorkspaceCanonicalActivityRecord(i.customerID, googleWorkspaceReportsTailChannel, activity, occurredAt)
+			if err != nil {
+				return tail.WatermarkEventResult{}, err
+			}
+			return tail.WatermarkEventResult{
+				ProviderEventID: googleWorkspaceActivityProviderID(activity),
+				OccurredAt:      occurredAt,
+				Record:          record,
+			}, nil
+		}
+	}
+	return spec
 }
 
 func (i *GoogleWorkspaceIntegration) runReportsTail(ctx context.Context, q *gen.Queries, pool *pgxpool.Pool, report func(registry.Event)) error {
-	if q == nil {
-		return errors.New("google workspace reports tail requires queries")
-	}
-	if pool == nil {
-		return errors.New("google workspace reports tail requires database pool")
-	}
-	if i == nil || !i.SupportsRunMode(registry.RunModeTail) {
-		return nil
-	}
-
-	resource := GoogleWorkspaceReportsTailResource
-	if scopedResource, ok := registry.ResourceScopeFromContext(ctx); ok {
-		if scopedResource != GoogleWorkspaceReportsTailResource {
-			return fmt.Errorf("google workspace tail resource %q is not supported", scopedResource)
-		}
-		resource = scopedResource
-	}
-
-	started := time.Now()
-	runID, err := registry.StartSyncRunWithMode(ctx, q, configstore.KindGoogleWorkspace, i.customerID, registry.RunModeTail)
-	if err != nil {
-		return err
-	}
-
-	report(registry.Event{Source: configstore.KindGoogleWorkspace, Stage: "tail-reports", Current: 0, Total: 1, Message: "tailing Google Workspace Reports activities"})
-	stats, err := i.tailReportsWithCursor(ctx, pool, runID, resource)
-	if err != nil {
-		report(registry.Event{Source: configstore.KindGoogleWorkspace, Stage: "tail-reports", Current: 1, Total: 1, Message: err.Error(), Err: err})
-		return registry.FailSyncRun(ctx, q, runID, err, registry.SyncErrorKindAPI)
-	}
-
-	duration := time.Since(started)
-	statsPayload := registry.MarshalJSON(map[string]any{
-		"counts": map[string]int{
-			"fetched":    stats.Fetched,
-			"written":    stats.Written,
-			"duplicates": stats.Duplicates,
-		},
-		"duration_ms": duration.Milliseconds(),
-		"resource":    resource,
-		"since":       formatGoogleWorkspaceTailTime(stats.Since),
-		"watermark":   formatGoogleWorkspaceTailTime(stats.Watermark),
-	})
-	if err := q.MarkSyncRunSuccess(ctx, gen.MarkSyncRunSuccessParams{ID: runID, Stats: statsPayload}); err != nil {
-		return registry.FailSyncRun(ctx, q, runID, err, registry.SyncErrorKindDB)
-	}
-	report(registry.Event{
-		Source:  configstore.KindGoogleWorkspace,
-		Stage:   "tail-reports",
-		Current: 1,
-		Total:   1,
-		Message: fmt.Sprintf("tailed %d Reports activities since %s", stats.Fetched, stats.Since.Format(time.RFC3339)),
-	})
-	slog.Info("google workspace reports tail complete", "source", i.customerID, "fetched", stats.Fetched, "written", stats.Written, "duplicates", stats.Duplicates)
-	return nil
+	return tail.RunWatermarkTail(ctx, q, pool, report, i.reportsTailSpec())
 }
 
-func (i *GoogleWorkspaceIntegration) tailReportsWithCursor(ctx context.Context, pool *pgxpool.Pool, runID int64, resource string) (googleWorkspaceReportsTailStats, error) {
-	var stats googleWorkspaceReportsTailStats
-	cursorKey := tail.CursorKey{
-		SourceKind: configstore.KindGoogleWorkspace,
-		SourceName: i.customerID,
-		Resource:   resource,
-		CursorKind: googleWorkspaceReportsTailCursorKind,
+func (i *GoogleWorkspaceIntegration) tailReportsWithCursor(ctx context.Context, pool *pgxpool.Pool, runID int64, resource string) (tail.WatermarkStats, error) {
+	spec := i.reportsTailSpec()
+	if resource != "" {
+		spec.Resource = resource
 	}
-	store := tail.NewCursorStore(pool)
-	state, err := store.GetOrInitCursor(ctx, cursorKey)
-	if err != nil {
-		return stats, err
-	}
-
-	attemptedAt := time.Now().UTC()
-	since := googleWorkspaceReportsTailSince(state, attemptedAt)
-	stats.Since = since
-
-	commitError := func(cause error) (googleWorkspaceReportsTailStats, error) {
-		if lockErr := store.WithLockedCursor(ctx, cursorKey, func(lockCtx context.Context, qtx *gen.Queries, latest gen.ConnectorCursorState) error {
-			return updateGoogleWorkspaceReportsTailCursorError(lockCtx, qtx, latest, runID, attemptedAt, cause)
-		}); lockErr != nil {
-			return stats, lockErr
-		}
-		return stats, cause
-	}
-
-	activities, err := i.listReportsTailActivities(ctx, since)
-	if err != nil {
-		return commitError(fmt.Errorf("google workspace list Reports activities since %s: %w", since.Format(time.RFC3339), err))
-	}
-
-	flushBatch := func(batch []records.EventRecord) error {
-		if len(batch) == 0 {
-			return nil
-		}
-		writer := canonevents.NewWriter(pool)
-		results, err := writer.WriteEvents(ctx, batch, canonevents.WriteOptions{})
-		if err != nil {
-			return fmt.Errorf("write canonical Google Workspace Reports events: %w", err)
-		}
-		for _, res := range results {
-			if res.Inserted {
-				stats.Written++
-			} else {
-				stats.Duplicates++
-			}
-		}
-		return nil
-	}
-
-	stats.Fetched = len(activities)
-	var batchMax time.Time
-	recordsBatch := make([]records.EventRecord, 0, len(activities))
-	for _, activity := range activities {
-		occurredAt, err := googleWorkspaceActivityOccurredAt(activity)
-		if err != nil {
-			_ = flushBatch(recordsBatch)
-			return commitError(err)
-		}
-		if occurredAt.After(batchMax) {
-			batchMax = occurredAt
-		}
-		record, err := googleWorkspaceCanonicalActivityRecord(i.customerID, googleWorkspaceReportsTailChannel, activity, occurredAt)
-		if err != nil {
-			_ = flushBatch(recordsBatch)
-			return commitError(err)
-		}
-		recordsBatch = append(recordsBatch, record)
-	}
-
-	if err := flushBatch(recordsBatch); err != nil {
-		return commitError(err)
-	}
-
-	lastID := lastGoogleWorkspaceActivityID(activities)
-	if err := store.WithLockedCursor(ctx, cursorKey, func(lockCtx context.Context, qtx *gen.Queries, latest gen.ConnectorCursorState) error {
-		watermark := tail.NextWatermark(latest.Watermark, batchMax, attemptedAt)
-		stats.Watermark = watermark
-		return updateGoogleWorkspaceReportsTailCursorSuccess(lockCtx, qtx, latest, runID, attemptedAt, watermark, lastID, stats)
-	}); err != nil {
-		return stats, err
-	}
-	return stats, nil
+	return tail.TailWatermarkWithCursor(ctx, pool, runID, spec)
 }
 
 func (i *GoogleWorkspaceIntegration) listReportsTailActivities(ctx context.Context, since time.Time) ([]WorkspaceActivity, error) {
@@ -203,69 +98,6 @@ func (i *GoogleWorkspaceIntegration) listReportsTailActivities(ctx context.Conte
 	activities = append(activities, loginActivities...)
 	activities = append(activities, tokenActivities...)
 	return activities, nil
-}
-
-func googleWorkspaceReportsTailSince(state gen.ConnectorCursorState, now time.Time) time.Time {
-	now = now.UTC()
-	if state.Watermark.Valid && !state.Watermark.Time.IsZero() {
-		return state.Watermark.Time.UTC().Add(-googleWorkspaceReportsTailOverlap)
-	}
-	return now.Add(-googleWorkspaceReportsTailDefaultLookback)
-}
-
-func updateGoogleWorkspaceReportsTailCursorSuccess(ctx context.Context, q *gen.Queries, state gen.ConnectorCursorState, runID int64, attemptedAt, watermark time.Time, lastProviderEventID string, stats googleWorkspaceReportsTailStats) error {
-	params := googleWorkspaceReportsTailCursorParams(state)
-	params.LastAttemptAt = pgtype.Timestamptz{Time: attemptedAt.UTC(), Valid: true}
-	params.LastSuccessAt = pgtype.Timestamptz{Time: time.Now().UTC(), Valid: true}
-	params.LastErrorAt = pgtype.Timestamptz{}
-	params.LastError = ""
-	params.LastRunID = pgtype.Int8{Int64: runID, Valid: runID != 0}
-	params.LastProviderEventID = strings.TrimSpace(lastProviderEventID)
-	params.Watermark = pgtype.Timestamptz{Time: watermark.UTC(), Valid: !watermark.IsZero()}
-	params.CursorJson = registry.MarshalJSON(map[string]any{
-		"channel":         googleWorkspaceReportsTailChannel,
-		"overlap_seconds": int(googleWorkspaceReportsTailOverlap.Seconds()),
-		"fetched":         stats.Fetched,
-		"written":         stats.Written,
-		"duplicates":      stats.Duplicates,
-		"since":           formatGoogleWorkspaceTailTime(stats.Since),
-		"watermark":       formatGoogleWorkspaceTailTime(watermark),
-	})
-	params.NeedsFullResync = false
-	return q.UpsertConnectorCursorState(ctx, params)
-}
-
-func updateGoogleWorkspaceReportsTailCursorError(ctx context.Context, q *gen.Queries, state gen.ConnectorCursorState, runID int64, attemptedAt time.Time, err error) error {
-	params := googleWorkspaceReportsTailCursorParams(state)
-	params.LastAttemptAt = pgtype.Timestamptz{Time: attemptedAt.UTC(), Valid: true}
-	params.LastErrorAt = pgtype.Timestamptz{Time: time.Now().UTC(), Valid: true}
-	params.LastError = truncateGoogleWorkspaceTailMessage(err)
-	params.LastRunID = pgtype.Int8{Int64: runID, Valid: runID != 0}
-	return q.UpsertConnectorCursorState(ctx, params)
-}
-
-func googleWorkspaceReportsTailCursorParams(state gen.ConnectorCursorState) gen.UpsertConnectorCursorStateParams {
-	cursorJSON := state.CursorJson
-	if len(cursorJSON) == 0 {
-		cursorJSON = []byte(`{}`)
-	}
-	return gen.UpsertConnectorCursorStateParams{
-		SourceKind:          configstore.KindGoogleWorkspace,
-		SourceID:            state.SourceID,
-		SourceName:          strings.TrimSpace(state.SourceName),
-		Resource:            strings.TrimSpace(state.Resource),
-		CursorKind:          googleWorkspaceReportsTailCursorKind,
-		CursorJson:          cursorJSON,
-		Watermark:           state.Watermark,
-		CursorExpiresAt:     state.CursorExpiresAt,
-		LastSuccessAt:       state.LastSuccessAt,
-		LastAttemptAt:       state.LastAttemptAt,
-		LastErrorAt:         state.LastErrorAt,
-		LastError:           strings.TrimSpace(state.LastError),
-		LastRunID:           state.LastRunID,
-		LastProviderEventID: strings.TrimSpace(state.LastProviderEventID),
-		NeedsFullResync:     state.NeedsFullResync,
-	}
 }
 
 func googleWorkspaceCanonicalActivityRecord(sourceName, channel string, activity WorkspaceActivity, occurredAt time.Time) (records.EventRecord, error) {
@@ -418,28 +250,6 @@ func googleWorkspaceActivityDedupeKey(activity WorkspaceActivity, providerEventI
 	return "hash:" + hex.EncodeToString(sum[:])
 }
 
-func lastGoogleWorkspaceActivityID(activities []WorkspaceActivity) string {
-	var (
-		lastID string
-		lastAt time.Time
-	)
-	for _, activity := range activities {
-		id := googleWorkspaceActivityProviderID(activity)
-		if id == "" {
-			continue
-		}
-		occurredAt, err := googleWorkspaceActivityOccurredAt(activity)
-		if err != nil {
-			continue
-		}
-		if lastID == "" || occurredAt.After(lastAt) || occurredAt.Equal(lastAt) {
-			lastID = id
-			lastAt = occurredAt
-		}
-	}
-	return lastID
-}
-
 func firstGoogleWorkspaceActivityParam(activity WorkspaceActivity, names ...string) string {
 	for _, name := range names {
 		values := activity.ParameterValues(name)
@@ -450,23 +260,4 @@ func firstGoogleWorkspaceActivityParam(activity WorkspaceActivity, names ...stri
 		}
 	}
 	return ""
-}
-
-func formatGoogleWorkspaceTailTime(t time.Time) string {
-	if t.IsZero() {
-		return ""
-	}
-	return t.UTC().Format(time.RFC3339Nano)
-}
-
-func truncateGoogleWorkspaceTailMessage(err error) string {
-	if err == nil {
-		return ""
-	}
-	msg := strings.TrimSpace(err.Error())
-	const limit = 2048
-	if len(msg) <= limit {
-		return msg
-	}
-	return msg[:limit]
 }

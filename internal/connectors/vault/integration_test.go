@@ -50,7 +50,7 @@ func TestBuildVaultAccountRows(t *testing.T) {
 		t.Fatalf("expected 6 account rows, got %d", len(rows))
 	}
 
-	byExternalID := make(map[string]vaultAccountUpsertRow, len(rows))
+	byExternalID := make(map[string]registry.SourceAccountRow, len(rows))
 	for _, row := range rows {
 		byExternalID[row.ExternalID] = row
 	}

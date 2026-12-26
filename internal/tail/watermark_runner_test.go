@@ -1,0 +1,367 @@
+package tail
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"strings"
+	"testing"
+	"time"
+	"unicode/utf8"
+
+	"github.com/golang-migrate/migrate/v4"
+	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/open-sspm/open-sspm/internal/connectors/registry"
+	"github.com/open-sspm/open-sspm/internal/db/gen"
+	"github.com/open-sspm/open-sspm/internal/records"
+	"github.com/open-sspm/open-sspm/internal/testdb"
+)
+
+func TestRunWatermarkTailValidation(t *testing.T) {
+	t.Parallel()
+
+	baseSpec := WatermarkTailSpec[string]{
+		SourceKind:       "aws",
+		SourceName:       "prod",
+		Resource:         "cloudtrail_lookup",
+		Label:            "aws cloudtrail",
+		ResourceErrLabel: "aws",
+	}
+
+	if err := RunWatermarkTail(context.Background(), nil, &pgxpool.Pool{}, nil, baseSpec); err == nil || err.Error() != "aws cloudtrail tail requires queries" {
+		t.Fatalf("nil queries err = %v, want queries required error", err)
+	}
+	if err := RunWatermarkTail(context.Background(), &gen.Queries{}, nil, nil, baseSpec); err == nil || err.Error() != "aws cloudtrail tail requires database pool" {
+		t.Fatalf("nil pool err = %v, want pool required error", err)
+	}
+
+	disabledSpec := baseSpec
+	disabledSpec.Disabled = true
+	if err := RunWatermarkTail(context.Background(), &gen.Queries{}, &pgxpool.Pool{}, nil, disabledSpec); err != nil {
+		t.Fatalf("disabled spec err = %v, want nil", err)
+	}
+
+	scopedCtx := registry.WithResourceScope(context.Background(), "other_resource")
+	if err := RunWatermarkTail(scopedCtx, &gen.Queries{}, &pgxpool.Pool{}, nil, baseSpec); err == nil || err.Error() != `aws tail resource "other_resource" is not supported` {
+		t.Fatalf("unsupported resource err = %v, want unsupported resource error", err)
+	}
+}
+
+func TestWatermarkTailSince(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, time.May, 16, 12, 0, 0, 0, time.UTC)
+	wm := time.Date(2026, time.May, 16, 11, 50, 0, 0, time.UTC)
+
+	got := watermarkTailSince(gen.ConnectorCursorState{
+		Watermark: pgtype.Timestamptz{Time: wm, Valid: true},
+	}, now, 15*time.Minute, 2*time.Minute)
+	want := wm.Add(-2 * time.Minute)
+	if !got.Equal(want) {
+		t.Fatalf("watermarkTailSince(valid) = %v, want %v", got, want)
+	}
+
+	gotDefault := watermarkTailSince(gen.ConnectorCursorState{}, now, 0, 5*time.Minute)
+	wantDefault := now.Add(-defaultWatermarkTailLookback)
+	if !gotDefault.Equal(wantDefault) {
+		t.Fatalf("watermarkTailSince(empty) = %v, want %v", gotDefault, wantDefault)
+	}
+}
+
+func TestTruncateTailMessage(t *testing.T) {
+	t.Parallel()
+
+	if got := truncateTailMessage(nil); got != "" {
+		t.Fatalf("truncateTailMessage(nil) = %q, want empty", got)
+	}
+	if got := truncateTailMessage(errors.New("  boom  ")); got != "boom" {
+		t.Fatalf("truncateTailMessage(short) = %q, want boom", got)
+	}
+
+	// Prefix with 2047 ASCII bytes followed by a 3-byte UTF-8 rune so byte 2048
+	// falls mid-rune. Truncation must keep valid UTF-8 and not exceed 2048 bytes.
+	longUTF8 := strings.Repeat("a", 2047) + "€tail"
+	got := truncateTailMessage(errors.New(longUTF8))
+	if len(got) > 2048 {
+		t.Fatalf("len(truncated) = %d, want <= 2048", len(got))
+	}
+	if !utf8.ValidString(got) {
+		t.Fatalf("truncated string is invalid UTF-8")
+	}
+	if got != strings.Repeat("a", 2047) {
+		t.Fatalf("unexpected truncated prefix length %d", len(got))
+	}
+}
+
+type stubTailEvent struct {
+	id         string
+	occurredAt time.Time
+	ignore     bool
+	convertErr error
+}
+
+func stubCanonicalRecord(sourceKind, sourceName, channel string, ev stubTailEvent) records.EventRecord {
+	return records.EventRecord{
+		Source:          records.SourceRef{Kind: sourceKind, Name: sourceName},
+		Channel:         channel,
+		ProviderEventID: ev.id,
+		DedupeKeyValue:  "provider:" + ev.id,
+		EventType:       "test.event",
+		Category:        "test.audit",
+		Action:          "action",
+		OccurredAt:      ev.occurredAt,
+		ObservedAt:      ev.occurredAt,
+		Actor:           records.ActorRef{Kind: "test_actor", ID: "actor-1"},
+		Raw:             map[string]any{"id": ev.id},
+	}
+}
+
+func TestRunWatermarkTailLifecycleAndOverlapDedupe(t *testing.T) {
+	testdb.WithDatabase(t, testdb.Options{NamePrefix: "tail_runner_lifecycle"}, func(ctx context.Context, pool *pgxpool.Pool, migrator *migrate.Migrate) {
+		testdb.MigrateUp(t, migrator)
+		q := gen.New(pool)
+
+		t1 := time.Date(2026, time.May, 16, 12, 0, 0, 0, time.UTC)
+		t2 := t1.Add(2 * time.Minute)
+		var events []registry.Event
+		report := func(ev registry.Event) { events = append(events, ev) }
+
+		makeSpec := func(trackIgnored bool, items []stubTailEvent, seenSince *time.Time) WatermarkTailSpec[stubTailEvent] {
+			return WatermarkTailSpec[stubTailEvent]{
+				SourceKind:       "aws",
+				SourceName:       "prod",
+				Resource:         "cloudtrail_lookup",
+				Channel:          "cloudtrail_tail",
+				DefaultLookback:  15 * time.Minute,
+				Overlap:          5 * time.Minute,
+				TrackIgnored:     trackIgnored,
+				Label:            "aws cloudtrail",
+				ResourceErrLabel: "aws",
+				Stage:            "tail-cloudtrail",
+				StartMessage:     "tailing events",
+				ListErrPrefix:    "list events",
+				WriteErrPrefix:   "write events",
+				CompleteFormat:   "tailed %d events since %s",
+				LogCompleteMsg:   "tail complete",
+				List: func(_ context.Context, since time.Time) ([]stubTailEvent, error) {
+					if seenSince != nil {
+						*seenSince = since
+					}
+					return items, nil
+				},
+				Convert: func(ev stubTailEvent) (WatermarkEventResult, error) {
+					if ev.convertErr != nil {
+						return WatermarkEventResult{}, ev.convertErr
+					}
+					res := WatermarkEventResult{
+						ProviderEventID: ev.id,
+						OccurredAt:      ev.occurredAt,
+						Ignore:          ev.ignore,
+					}
+					if !ev.ignore {
+						res.Record = stubCanonicalRecord("aws", "prod", "cloudtrail_tail", ev)
+					}
+					return res, nil
+				},
+			}
+		}
+
+		// Run 1: TrackIgnored=false writes one event and omits "ignored" from stats/cursor JSON.
+		if err := RunWatermarkTail(ctx, q, pool, report, makeSpec(false, []stubTailEvent{
+			{id: "evt-1", occurredAt: t1},
+		}, nil)); err != nil {
+			t.Fatalf("RunWatermarkTail(run1) err = %v", err)
+		}
+		if len(events) != 2 || events[0].Current != 0 || events[1].Current != 1 {
+			t.Fatalf("unexpected progress events: %+v", events)
+		}
+
+		cursor1, err := q.GetConnectorCursorState(ctx, gen.GetConnectorCursorStateParams{
+			SourceKind: "aws",
+			SourceName: "prod",
+			Resource:   "cloudtrail_lookup",
+		})
+		if err != nil {
+			t.Fatalf("GetConnectorCursorState(run1) err = %v", err)
+		}
+		if !cursor1.Watermark.Valid || !cursor1.Watermark.Time.Equal(t1) || cursor1.LastProviderEventID != "evt-1" {
+			t.Fatalf("unexpected cursor1: %+v", cursor1)
+		}
+		var cursor1Payload map[string]any
+		if err := json.Unmarshal(cursor1.CursorJson, &cursor1Payload); err != nil {
+			t.Fatalf("unmarshal cursor1 json: %v", err)
+		}
+		if _, hasIgnored := cursor1Payload["ignored"]; hasIgnored {
+			t.Fatalf("cursor1 json unexpectedly has ignored key: %v", cursor1Payload)
+		}
+
+		// Run 2: TrackIgnored=true receives overlap since, deduplicates evt-1, ignores evt-2,
+		// and advances watermark + last_provider_event_id to evt-2.
+		var run2Since time.Time
+		if err := RunWatermarkTail(ctx, q, pool, report, makeSpec(true, []stubTailEvent{
+			{id: "evt-1", occurredAt: t1},
+			{id: "evt-2", occurredAt: t2, ignore: true},
+		}, &run2Since)); err != nil {
+			t.Fatalf("RunWatermarkTail(run2) err = %v", err)
+		}
+		if !run2Since.Equal(t1.Add(-5 * time.Minute)) {
+			t.Fatalf("run2 since = %v, want %v", run2Since, t1.Add(-5*time.Minute))
+		}
+
+		cursor2, err := q.GetConnectorCursorState(ctx, gen.GetConnectorCursorStateParams{
+			SourceKind: "aws",
+			SourceName: "prod",
+			Resource:   "cloudtrail_lookup",
+		})
+		if err != nil {
+			t.Fatalf("GetConnectorCursorState(run2) err = %v", err)
+		}
+		if !cursor2.Watermark.Valid || !cursor2.Watermark.Time.Equal(t2) || cursor2.LastProviderEventID != "evt-2" {
+			t.Fatalf("unexpected cursor2: %+v", cursor2)
+		}
+		var cursor2Payload map[string]any
+		if err := json.Unmarshal(cursor2.CursorJson, &cursor2Payload); err != nil {
+			t.Fatalf("unmarshal cursor2 json: %v", err)
+		}
+		if cursor2Payload["ignored"] != float64(1) || cursor2Payload["duplicates"] != float64(1) || cursor2Payload["written"] != float64(0) {
+			t.Fatalf("unexpected cursor2 json: %v", cursor2Payload)
+		}
+
+		var run1StatsRaw, run2StatsRaw []byte
+		rows, err := pool.Query(ctx, `
+			SELECT stats
+			FROM sync_runs
+			WHERE source_kind = 'aws' AND source_name = 'prod' AND run_mode = 'tail' AND status = 'success'
+			ORDER BY id ASC
+		`)
+		if err != nil {
+			t.Fatalf("query sync_runs stats: %v", err)
+		}
+		defer rows.Close()
+		var statsRows [][]byte
+		for rows.Next() {
+			var b []byte
+			if err := rows.Scan(&b); err != nil {
+				t.Fatalf("scan stats: %v", err)
+			}
+			statsRows = append(statsRows, b)
+		}
+		if err := rows.Err(); err != nil {
+			t.Fatalf("iterate stats: %v", err)
+		}
+		if len(statsRows) != 2 {
+			t.Fatalf("len(statsRows) = %d, want 2", len(statsRows))
+		}
+		run1StatsRaw, run2StatsRaw = statsRows[0], statsRows[1]
+
+		var run1Stats, run2Stats map[string]any
+		if err := json.Unmarshal(run1StatsRaw, &run1Stats); err != nil {
+			t.Fatalf("unmarshal run1 stats: %v", err)
+		}
+		counts1, _ := run1Stats["counts"].(map[string]any)
+		if _, hasIgnored := counts1["ignored"]; hasIgnored {
+			t.Fatalf("run1 counts unexpectedly has ignored key: %v", counts1)
+		}
+		if err := json.Unmarshal(run2StatsRaw, &run2Stats); err != nil {
+			t.Fatalf("unmarshal run2 stats: %v", err)
+		}
+		counts2, _ := run2Stats["counts"].(map[string]any)
+		if counts2["ignored"] != float64(1) || counts2["duplicates"] != float64(1) {
+			t.Fatalf("unexpected run2 counts: %v", counts2)
+		}
+	})
+}
+
+func TestTailWatermarkWithCursorErrorsAndMonotonicWatermark(t *testing.T) {
+	testdb.WithDatabase(t, testdb.Options{NamePrefix: "tail_runner_errors"}, func(ctx context.Context, pool *pgxpool.Pool, migrator *migrate.Migrate) {
+		testdb.MigrateUp(t, migrator)
+		q := gen.New(pool)
+
+		runID, err := registry.StartSyncRunWithMode(ctx, q, "datadog", "datadoghq.com", registry.RunModeTail)
+		if err != nil {
+			t.Fatalf("StartSyncRunWithMode: %v", err)
+		}
+
+		baseSpec := WatermarkTailSpec[stubTailEvent]{
+			SourceKind:      "datadog",
+			SourceName:      "datadoghq.com",
+			Resource:        "audit_logs",
+			Channel:         "audit_logs_tail",
+			DefaultLookback: 15 * time.Minute,
+			Overlap:         5 * time.Minute,
+			ListErrPrefix:   "datadog list audit events",
+			WriteErrPrefix:  "write canonical Datadog audit events",
+			Convert: func(ev stubTailEvent) (WatermarkEventResult, error) {
+				if ev.convertErr != nil {
+					return WatermarkEventResult{}, ev.convertErr
+				}
+				return WatermarkEventResult{
+					ProviderEventID: ev.id,
+					OccurredAt:      ev.occurredAt,
+					Record:          stubCanonicalRecord("datadog", "datadoghq.com", "audit_logs_tail", ev),
+				}, nil
+			},
+		}
+
+		// 1. Partial conversion failure flushes earlier valid event and records error without advancing cursor.
+		t1 := time.Date(2026, time.May, 16, 12, 0, 0, 0, time.UTC)
+		specPartial := baseSpec
+		specPartial.List = func(context.Context, time.Time) ([]stubTailEvent, error) {
+			return []stubTailEvent{
+				{id: "evt-ok", occurredAt: t1},
+				{id: "evt-bad", occurredAt: t1.Add(time.Minute), convertErr: errors.New("bad json")},
+			}, nil
+		}
+		stats, err := TailWatermarkWithCursor(ctx, pool, runID, specPartial)
+		if err == nil || !strings.Contains(err.Error(), "bad json") {
+			t.Fatalf("partial failure err = %v, want bad json", err)
+		}
+		if stats.Fetched != 2 || stats.Written != 1 {
+			t.Fatalf("partial failure stats = %+v, want fetched=2 written=1", stats)
+		}
+		cursor, err := q.GetConnectorCursorState(ctx, gen.GetConnectorCursorStateParams{
+			SourceKind: "datadog",
+			SourceName: "datadoghq.com",
+			Resource:   "audit_logs",
+		})
+		if err != nil {
+			t.Fatalf("GetConnectorCursorState(partial): %v", err)
+		}
+		if cursor.Watermark.Valid || cursor.LastSuccessAt.Valid || cursor.LastError != "bad json" {
+			t.Fatalf("unexpected cursor after partial failure: %+v", cursor)
+		}
+
+		// 2. List failure records wrapped error without advancing cursor.
+		specListErr := baseSpec
+		specListErr.List = func(context.Context, time.Time) ([]stubTailEvent, error) {
+			return nil, errors.New("upstream 503")
+		}
+		if _, err := TailWatermarkWithCursor(ctx, pool, runID, specListErr); err == nil || !strings.Contains(err.Error(), "datadog list audit events since") {
+			t.Fatalf("list failure err = %v, want wrapped list error", err)
+		}
+
+		// 3. Empty poll advances watermark to attemptedAt; subsequent older overlap event does not regress watermark.
+		specEmpty := baseSpec
+		specEmpty.List = func(context.Context, time.Time) ([]stubTailEvent, error) { return nil, nil }
+		emptyStats, err := TailWatermarkWithCursor(ctx, pool, runID, specEmpty)
+		if err != nil {
+			t.Fatalf("empty poll err = %v", err)
+		}
+		if emptyStats.Watermark.IsZero() {
+			t.Fatalf("expected non-zero watermark on empty poll")
+		}
+
+		specOlder := baseSpec
+		specOlder.List = func(context.Context, time.Time) ([]stubTailEvent, error) {
+			return []stubTailEvent{{id: "evt-old", occurredAt: t1}}, nil
+		}
+		olderStats, err := TailWatermarkWithCursor(ctx, pool, runID, specOlder)
+		if err != nil {
+			t.Fatalf("older overlap poll err = %v", err)
+		}
+		if olderStats.Watermark.Before(emptyStats.Watermark) {
+			t.Fatalf("watermark regressed: got %v < prev %v", olderStats.Watermark, emptyStats.Watermark)
+		}
+	})
+}

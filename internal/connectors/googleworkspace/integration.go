@@ -40,80 +40,6 @@ type GoogleWorkspaceIntegration struct {
 	reportsActivityLister func(context.Context, time.Time) ([]WorkspaceActivity, error)
 }
 
-type googleWorkspaceAccountRow struct {
-	ExternalID     string
-	Email          string
-	DisplayName    string
-	AccountKind    string
-	EntityCategory string
-	RawJSON        []byte
-}
-
-type googleWorkspaceEntitlementRow struct {
-	AccountExternalID string
-	Kind              string
-	Resource          string
-	Permission        string
-	RawJSON           []byte
-}
-
-type googleWorkspaceAppAssetRow struct {
-	AssetKind        string
-	ExternalID       string
-	ParentExternalID string
-	DisplayName      string
-	Status           string
-	CreatedAtSource  pgtype.Timestamptz
-	UpdatedAtSource  pgtype.Timestamptz
-	RawJSON          []byte
-}
-
-type googleWorkspaceAppAssetOwnerRow struct {
-	AssetKind        string
-	AssetExternalID  string
-	OwnerKind        string
-	OwnerExternalID  string
-	OwnerDisplayName string
-	OwnerEmail       string
-	RawJSON          []byte
-}
-
-type googleWorkspaceCredentialArtifactRow struct {
-	AssetRefKind          string
-	AssetRefExternalID    string
-	CredentialKind        string
-	ExternalID            string
-	DisplayName           string
-	Fingerprint           string
-	ScopeJSON             []byte
-	Status                string
-	CreatedAtSource       pgtype.Timestamptz
-	ExpiresAtSource       pgtype.Timestamptz
-	LastUsedAtSource      pgtype.Timestamptz
-	CreatedByKind         string
-	CreatedByExternalID   string
-	CreatedByDisplayName  string
-	ApprovedByKind        string
-	ApprovedByExternalID  string
-	ApprovedByDisplayName string
-	RawJSON               []byte
-}
-
-type googleWorkspaceCredentialAuditEventRow struct {
-	EventExternalID      string
-	EventType            string
-	EventTime            pgtype.Timestamptz
-	ActorKind            string
-	ActorExternalID      string
-	ActorDisplayName     string
-	TargetKind           string
-	TargetExternalID     string
-	TargetDisplayName    string
-	CredentialKind       string
-	CredentialExternalID string
-	RawJSON              []byte
-}
-
 func NewGoogleWorkspaceIntegration(client *Client, customerID string, discoveryEnabled bool) *GoogleWorkspaceIntegration {
 	return &GoogleWorkspaceIntegration{
 		client:           client,
@@ -209,7 +135,22 @@ func (i *GoogleWorkspaceIntegration) runFull(ctx context.Context, q *gen.Queries
 	report(registry.Event{Source: configstore.KindGoogleWorkspace, Stage: "list-groups", Current: 1, Total: 1, Message: fmt.Sprintf("found %d groups", len(groups))})
 
 	accounts := buildGoogleWorkspaceAccountRows(users, groups)
-	if err := i.upsertAccounts(ctx, q, report, runID, accounts); err != nil {
+	report(registry.Event{
+		Source:  configstore.KindGoogleWorkspace,
+		Stage:   "write-users",
+		Current: 0,
+		Total:   int64(len(accounts)),
+		Message: fmt.Sprintf("writing %d users and groups", len(accounts)),
+	})
+	if _, err := registry.WriteSourceAccountRows(ctx, q, registry.WriteSourceAccountRowsParams{
+		SourceKind: configstore.KindGoogleWorkspace,
+		SourceName: i.customerID,
+		RunID:      runID,
+		BatchSize:  googleWorkspaceAccountBatchSize,
+		Rows:       accounts,
+		OnBatch:    registry.BatchProgressCallback(report, configstore.KindGoogleWorkspace, "write-users", "accounts"),
+	}); err != nil {
+		err = fmt.Errorf("upsert google workspace accounts: %w", err)
 		report(registry.Event{Source: configstore.KindGoogleWorkspace, Stage: "write-users", Message: err.Error(), Err: err})
 		return registry.FailSyncRun(ctx, q, runID, err, registry.SyncErrorKindDB)
 	}
@@ -234,10 +175,19 @@ func (i *GoogleWorkspaceIntegration) runFull(ctx context.Context, q *gen.Queries
 	report(registry.Event{Source: configstore.KindGoogleWorkspace, Stage: "list-admin-roles", Current: 1, Total: 1, Message: fmt.Sprintf("found %d roles and %d assignments", len(roles), len(assignments))})
 
 	adminEntitlements := buildGoogleWorkspaceAdminRoleEntitlements(roles, assignments)
-	allEntitlements := make([]googleWorkspaceEntitlementRow, 0, len(groupEntitlements)+len(adminEntitlements))
+	allEntitlements := make([]registry.EntitlementRow, 0, len(groupEntitlements)+len(adminEntitlements))
 	allEntitlements = append(allEntitlements, groupEntitlements...)
 	allEntitlements = append(allEntitlements, adminEntitlements...)
-	if err := i.upsertEntitlements(ctx, q, report, runID, allEntitlements); err != nil {
+	report(registry.Event{Source: configstore.KindGoogleWorkspace, Stage: "write-entitlements", Current: 0, Total: int64(len(allEntitlements)), Message: fmt.Sprintf("writing %d entitlements", len(allEntitlements))})
+	if _, err := registry.WriteEntitlementRows(ctx, q, registry.WriteEntitlementRowsParams{
+		SourceKind: configstore.KindGoogleWorkspace,
+		SourceName: i.customerID,
+		RunID:      runID,
+		BatchSize:  googleWorkspaceEntitlementBatchSize,
+		Rows:       allEntitlements,
+		OnBatch:    registry.BatchProgressCallback(report, configstore.KindGoogleWorkspace, "write-entitlements", "entitlements"),
+	}); err != nil {
+		err = fmt.Errorf("upsert google workspace entitlements: %w", err)
 		report(registry.Event{Source: configstore.KindGoogleWorkspace, Stage: "write-entitlements", Message: err.Error(), Err: err})
 		return registry.FailSyncRun(ctx, q, runID, err, registry.SyncErrorKindDB)
 	}
@@ -251,15 +201,42 @@ func (i *GoogleWorkspaceIntegration) runFull(ctx context.Context, q *gen.Queries
 	report(registry.Event{Source: configstore.KindGoogleWorkspace, Stage: "list-oauth-grants", Current: 1, Total: 1, Message: fmt.Sprintf("found %d OAuth grants", len(grants))})
 
 	assets, owners, credentials := i.buildOAuthInventoryRows(grants, users)
-	if err := i.upsertAppAssets(ctx, q, report, runID, assets); err != nil {
+	report(registry.Event{Source: configstore.KindGoogleWorkspace, Stage: "write-app-assets", Current: 0, Total: int64(len(assets)), Message: fmt.Sprintf("writing %d app assets", len(assets))})
+	if _, err := registry.WriteAppAssetRows(ctx, q, registry.WriteAppAssetRowsParams{
+		SourceKind: configstore.KindGoogleWorkspace,
+		SourceName: i.customerID,
+		RunID:      runID,
+		BatchSize:  googleWorkspaceAssetBatchSize,
+		Rows:       assets,
+		OnBatch:    registry.BatchProgressCallback(report, configstore.KindGoogleWorkspace, "write-app-assets", "app assets"),
+	}); err != nil {
+		err = fmt.Errorf("upsert google app assets: %w", err)
 		report(registry.Event{Source: configstore.KindGoogleWorkspace, Stage: "write-app-assets", Message: err.Error(), Err: err})
 		return registry.FailSyncRun(ctx, q, runID, err, registry.SyncErrorKindDB)
 	}
-	if err := i.upsertAppAssetOwners(ctx, q, report, runID, owners); err != nil {
+	report(registry.Event{Source: configstore.KindGoogleWorkspace, Stage: "write-owners", Current: 0, Total: int64(len(owners)), Message: fmt.Sprintf("writing %d owners", len(owners))})
+	if _, err := registry.WriteAppAssetOwnerRows(ctx, q, registry.WriteAppAssetOwnerRowsParams{
+		SourceKind: configstore.KindGoogleWorkspace,
+		SourceName: i.customerID,
+		RunID:      runID,
+		BatchSize:  googleWorkspaceOwnerBatchSize,
+		Rows:       owners,
+		OnBatch:    registry.BatchProgressCallback(report, configstore.KindGoogleWorkspace, "write-owners", "owners"),
+	}); err != nil {
+		err = fmt.Errorf("upsert google app owners: %w", err)
 		report(registry.Event{Source: configstore.KindGoogleWorkspace, Stage: "write-owners", Message: err.Error(), Err: err})
 		return registry.FailSyncRun(ctx, q, runID, err, registry.SyncErrorKindDB)
 	}
-	if err := i.upsertCredentialArtifacts(ctx, q, report, runID, credentials); err != nil {
+	report(registry.Event{Source: configstore.KindGoogleWorkspace, Stage: "write-credentials", Current: 0, Total: int64(len(credentials)), Message: fmt.Sprintf("writing %d credentials", len(credentials))})
+	if _, err := registry.WriteCredentialArtifactRows(ctx, q, registry.WriteCredentialArtifactRowsParams{
+		SourceKind: configstore.KindGoogleWorkspace,
+		SourceName: i.customerID,
+		RunID:      runID,
+		BatchSize:  googleWorkspaceCredentialBatchSize,
+		Rows:       credentials,
+		OnBatch:    registry.BatchProgressCallback(report, configstore.KindGoogleWorkspace, "write-credentials", "credentials"),
+	}); err != nil {
+		err = fmt.Errorf("upsert google credentials: %w", err)
 		report(registry.Event{Source: configstore.KindGoogleWorkspace, Stage: "write-credentials", Message: err.Error(), Err: err})
 		return registry.FailSyncRun(ctx, q, runID, err, registry.SyncErrorKindDB)
 	}
@@ -273,7 +250,15 @@ func (i *GoogleWorkspaceIntegration) runFull(ctx context.Context, q *gen.Queries
 	report(registry.Event{Source: configstore.KindGoogleWorkspace, Stage: "list-token-audit", Current: 1, Total: 1, Message: fmt.Sprintf("found %d token audit activities", len(tokenActivities))})
 
 	auditRows := buildGoogleWorkspaceAuditEventRows(tokenActivities)
-	if err := i.upsertCredentialAuditEvents(ctx, q, report, auditRows); err != nil {
+	report(registry.Event{Source: configstore.KindGoogleWorkspace, Stage: "write-audit-events", Current: 0, Total: int64(len(auditRows)), Message: fmt.Sprintf("writing %d audit events", len(auditRows))})
+	if _, err := registry.WriteCredentialAuditEventRows(ctx, q, registry.WriteCredentialAuditEventRowsParams{
+		SourceKind: configstore.KindGoogleWorkspace,
+		SourceName: i.customerID,
+		BatchSize:  googleWorkspaceAuditEventBatchSize,
+		Rows:       auditRows,
+		OnBatch:    registry.BatchProgressCallback(report, configstore.KindGoogleWorkspace, "write-audit-events", "audit events"),
+	}); err != nil {
+		err = fmt.Errorf("upsert google audit events: %w", err)
 		report(registry.Event{Source: configstore.KindGoogleWorkspace, Stage: "write-audit-events", Message: err.Error(), Err: err})
 		return registry.FailSyncRun(ctx, q, runID, err, registry.SyncErrorKindDB)
 	}
@@ -314,8 +299,8 @@ func (i *GoogleWorkspaceIntegration) runDiscovery(ctx context.Context, q *gen.Qu
 	return nil
 }
 
-func buildGoogleWorkspaceAccountRows(users []WorkspaceUser, groups []WorkspaceGroup) []googleWorkspaceAccountRow {
-	rows := make([]googleWorkspaceAccountRow, 0, len(users)+len(groups))
+func buildGoogleWorkspaceAccountRows(users []WorkspaceUser, groups []WorkspaceGroup) []registry.SourceAccountRow {
+	rows := make([]registry.SourceAccountRow, 0, len(users)+len(groups))
 	for _, user := range users {
 		externalID := strings.TrimSpace(user.ID)
 		if externalID == "" {
@@ -342,7 +327,7 @@ func buildGoogleWorkspaceAccountRows(users []WorkspaceUser, groups []WorkspaceGr
 			"status":        status,
 		}), registry.EntityCategoryUser)
 
-		rows = append(rows, googleWorkspaceAccountRow{
+		rows = append(rows, registry.SourceAccountRow{
 			ExternalID:     externalID,
 			Email:          email,
 			DisplayName:    displayName,
@@ -373,7 +358,7 @@ func buildGoogleWorkspaceAccountRows(users []WorkspaceUser, groups []WorkspaceGr
 			"status": "active",
 		}), registry.EntityCategoryGroup)
 
-		rows = append(rows, googleWorkspaceAccountRow{
+		rows = append(rows, registry.SourceAccountRow{
 			ExternalID:     externalID,
 			Email:          email,
 			DisplayName:    displayName,
@@ -400,76 +385,11 @@ func googleWorkspaceUserAccountKind(user WorkspaceUser) string {
 	return registry.AccountKindUnknown
 }
 
-func (i *GoogleWorkspaceIntegration) upsertAccounts(ctx context.Context, q *gen.Queries, report func(registry.Event), runID int64, rows []googleWorkspaceAccountRow) error {
-	report(registry.Event{
-		Source:  configstore.KindGoogleWorkspace,
-		Stage:   "write-users",
-		Current: 0,
-		Total:   int64(len(rows)),
-		Message: fmt.Sprintf("writing %d users and groups", len(rows)),
-	})
-	if len(rows) == 0 {
-		return nil
-	}
-
-	for start := 0; start < len(rows); start += googleWorkspaceAccountBatchSize {
-		end := min(start+googleWorkspaceAccountBatchSize, len(rows))
-		batch := rows[start:end]
-
-		externalIDs := make([]string, 0, len(batch))
-		emails := make([]string, 0, len(batch))
-		displayNames := make([]string, 0, len(batch))
-		accountKinds := make([]string, 0, len(batch))
-		entityCategories := make([]string, 0, len(batch))
-		rawJSONs := make([][]byte, 0, len(batch))
-		lastLoginAts := make([]pgtype.Timestamptz, 0, len(batch))
-		lastLoginIPs := make([]string, 0, len(batch))
-		lastLoginRegions := make([]string, 0, len(batch))
-		for _, row := range batch {
-			externalIDs = append(externalIDs, row.ExternalID)
-			emails = append(emails, row.Email)
-			displayNames = append(displayNames, row.DisplayName)
-			accountKinds = append(accountKinds, row.AccountKind)
-			entityCategories = append(entityCategories, row.EntityCategory)
-			rawJSONs = append(rawJSONs, row.RawJSON)
-			lastLoginAts = append(lastLoginAts, pgtype.Timestamptz{})
-			lastLoginIPs = append(lastLoginIPs, "")
-			lastLoginRegions = append(lastLoginRegions, "")
-		}
-
-		if _, err := q.UpsertSourceAccountsBulkBySource(ctx, gen.UpsertSourceAccountsBulkBySourceParams{
-			SourceKind:       configstore.KindGoogleWorkspace,
-			SourceName:       i.customerID,
-			SeenInRunID:      runID,
-			ExternalIds:      externalIDs,
-			Emails:           emails,
-			DisplayNames:     displayNames,
-			AccountKinds:     accountKinds,
-			EntityCategories: entityCategories,
-			RawJsons:         rawJSONs,
-			LastLoginAts:     lastLoginAts,
-			LastLoginIps:     lastLoginIPs,
-			LastLoginRegions: lastLoginRegions,
-		}); err != nil {
-			return fmt.Errorf("upsert google workspace accounts: %w", err)
-		}
-
-		report(registry.Event{
-			Source:  configstore.KindGoogleWorkspace,
-			Stage:   "write-users",
-			Current: int64(end),
-			Total:   int64(len(rows)),
-			Message: fmt.Sprintf("accounts %d/%d", end, len(rows)),
-		})
-	}
-	return nil
-}
-
-func (i *GoogleWorkspaceIntegration) collectGroupMemberEntitlements(ctx context.Context, report func(registry.Event), groups []WorkspaceGroup) ([]googleWorkspaceEntitlementRow, error) {
+func (i *GoogleWorkspaceIntegration) collectGroupMemberEntitlements(ctx context.Context, report func(registry.Event), groups []WorkspaceGroup) ([]registry.EntitlementRow, error) {
 	if len(groups) == 0 {
 		return nil, nil
 	}
-	rows := make([]googleWorkspaceEntitlementRow, 0)
+	rows := make([]registry.EntitlementRow, 0)
 	report(registry.Event{Source: configstore.KindGoogleWorkspace, Stage: "list-group-members", Current: 0, Total: int64(len(groups)), Message: fmt.Sprintf("listing members for %d groups", len(groups))})
 
 	for idx, group := range groups {
@@ -490,7 +410,7 @@ func (i *GoogleWorkspaceIntegration) collectGroupMemberEntitlements(ctx context.
 			if permission == "" {
 				permission = "member"
 			}
-			rows = append(rows, googleWorkspaceEntitlementRow{
+			rows = append(rows, registry.EntitlementRow{
 				AccountExternalID: memberID,
 				Kind:              "google_group_member",
 				Resource:          "google_group:" + groupID,
@@ -518,7 +438,7 @@ func (i *GoogleWorkspaceIntegration) collectGroupMemberEntitlements(ctx context.
 	return rows, nil
 }
 
-func buildGoogleWorkspaceAdminRoleEntitlements(roles []WorkspaceAdminRole, assignments []WorkspaceAdminRoleAssignment) []googleWorkspaceEntitlementRow {
+func buildGoogleWorkspaceAdminRoleEntitlements(roles []WorkspaceAdminRole, assignments []WorkspaceAdminRoleAssignment) []registry.EntitlementRow {
 	roleByID := make(map[string]WorkspaceAdminRole, len(roles))
 	for _, role := range roles {
 		roleID := strings.TrimSpace(role.RoleID)
@@ -528,7 +448,7 @@ func buildGoogleWorkspaceAdminRoleEntitlements(roles []WorkspaceAdminRole, assig
 		roleByID[roleID] = role
 	}
 
-	rows := make([]googleWorkspaceEntitlementRow, 0, len(assignments))
+	rows := make([]registry.EntitlementRow, 0, len(assignments))
 	for _, assignment := range assignments {
 		roleID := strings.TrimSpace(assignment.RoleID)
 		assignedTo := strings.TrimSpace(assignment.AssignedTo)
@@ -543,7 +463,7 @@ func buildGoogleWorkspaceAdminRoleEntitlements(roles []WorkspaceAdminRole, assig
 		if role, ok := roleByID[roleID]; ok {
 			roleName = strings.TrimSpace(role.RoleName)
 		}
-		rows = append(rows, googleWorkspaceEntitlementRow{
+		rows = append(rows, registry.EntitlementRow{
 			AccountExternalID: assignedTo,
 			Kind:              "google_admin_role",
 			Resource:          "google_admin_role:" + roleID,
@@ -561,62 +481,15 @@ func buildGoogleWorkspaceAdminRoleEntitlements(roles []WorkspaceAdminRole, assig
 	return rows
 }
 
-func (i *GoogleWorkspaceIntegration) upsertEntitlements(ctx context.Context, q *gen.Queries, report func(registry.Event), runID int64, rows []googleWorkspaceEntitlementRow) error {
-	report(registry.Event{Source: configstore.KindGoogleWorkspace, Stage: "write-entitlements", Current: 0, Total: int64(len(rows)), Message: fmt.Sprintf("writing %d entitlements", len(rows))})
-	if len(rows) == 0 {
-		return nil
-	}
-
-	for start := 0; start < len(rows); start += googleWorkspaceEntitlementBatchSize {
-		end := min(start+googleWorkspaceEntitlementBatchSize, len(rows))
-		batch := rows[start:end]
-
-		accountExternalIDs := make([]string, 0, len(batch))
-		kinds := make([]string, 0, len(batch))
-		resources := make([]string, 0, len(batch))
-		permissions := make([]string, 0, len(batch))
-		rawJSONs := make([][]byte, 0, len(batch))
-		for _, row := range batch {
-			accountExternalIDs = append(accountExternalIDs, row.AccountExternalID)
-			kinds = append(kinds, row.Kind)
-			resources = append(resources, row.Resource)
-			permissions = append(permissions, row.Permission)
-			rawJSONs = append(rawJSONs, row.RawJSON)
-		}
-
-		if _, err := q.UpsertEntitlementsBulkBySource(ctx, gen.UpsertEntitlementsBulkBySourceParams{
-			SourceKind:         configstore.KindGoogleWorkspace,
-			SourceName:         i.customerID,
-			SeenInRunID:        runID,
-			AccountExternalIds: accountExternalIDs,
-			Kinds:              kinds,
-			Resources:          resources,
-			Permissions:        permissions,
-			RawJsons:           rawJSONs,
-		}); err != nil {
-			return fmt.Errorf("upsert google workspace entitlements: %w", err)
-		}
-
-		report(registry.Event{
-			Source:  configstore.KindGoogleWorkspace,
-			Stage:   "write-entitlements",
-			Current: int64(end),
-			Total:   int64(len(rows)),
-			Message: fmt.Sprintf("entitlements %d/%d", end, len(rows)),
-		})
-	}
-	return nil
-}
-
-func (i *GoogleWorkspaceIntegration) buildOAuthInventoryRows(grants []WorkspaceOAuthTokenGrant, users []WorkspaceUser) ([]googleWorkspaceAppAssetRow, []googleWorkspaceAppAssetOwnerRow, []googleWorkspaceCredentialArtifactRow) {
+func (i *GoogleWorkspaceIntegration) buildOAuthInventoryRows(grants []WorkspaceOAuthTokenGrant, users []WorkspaceUser) ([]registry.AppAssetRow, []registry.AppAssetOwnerRow, []registry.CredentialArtifactRow) {
 	userByID := make(map[string]WorkspaceUser, len(users))
 	for _, user := range users {
 		userByID[strings.TrimSpace(user.ID)] = user
 	}
 
-	assetByExternalID := map[string]googleWorkspaceAppAssetRow{}
-	ownerRows := make([]googleWorkspaceAppAssetOwnerRow, 0, len(grants))
-	credentialRows := make([]googleWorkspaceCredentialArtifactRow, 0, len(grants))
+	assetByExternalID := map[string]registry.AppAssetRow{}
+	ownerRows := make([]registry.AppAssetOwnerRow, 0, len(grants))
+	credentialRows := make([]registry.CredentialArtifactRow, 0, len(grants))
 
 	for _, grant := range grants {
 		clientExternalID := googleWorkspaceClientExternalID(grant)
@@ -625,7 +498,7 @@ func (i *GoogleWorkspaceIntegration) buildOAuthInventoryRows(grants []WorkspaceO
 			displayName = clientExternalID
 		}
 
-		assetRow := googleWorkspaceAppAssetRow{
+		assetRow := registry.AppAssetRow{
 			AssetKind:        "google_oauth_client",
 			ExternalID:       clientExternalID,
 			ParentExternalID: "",
@@ -662,7 +535,7 @@ func (i *GoogleWorkspaceIntegration) buildOAuthInventoryRows(grants []WorkspaceO
 		}
 
 		if ownerExternalID != "" {
-			ownerRows = append(ownerRows, googleWorkspaceAppAssetOwnerRow{
+			ownerRows = append(ownerRows, registry.AppAssetOwnerRow{
 				AssetKind:        "google_oauth_client",
 				AssetExternalID:  clientExternalID,
 				OwnerKind:        "google_user",
@@ -676,7 +549,7 @@ func (i *GoogleWorkspaceIntegration) buildOAuthInventoryRows(grants []WorkspaceO
 			})
 		}
 
-		credentialRows = append(credentialRows, googleWorkspaceCredentialArtifactRow{
+		credentialRows = append(credentialRows, registry.CredentialArtifactRow{
 			AssetRefKind:          "google_oauth_client",
 			AssetRefExternalID:    registry.AppAssetRefExternalID("google_oauth_client", clientExternalID),
 			CredentialKind:        "google_oauth_grant",
@@ -705,7 +578,7 @@ func (i *GoogleWorkspaceIntegration) buildOAuthInventoryRows(grants []WorkspaceO
 		})
 	}
 
-	assets := make([]googleWorkspaceAppAssetRow, 0, len(assetByExternalID))
+	assets := make([]registry.AppAssetRow, 0, len(assetByExternalID))
 	for _, row := range assetByExternalID {
 		assets = append(assets, row)
 	}
@@ -738,183 +611,9 @@ func googleWorkspaceGrantExternalID(clientExternalID, userKey string) string {
 	return fmt.Sprintf("grant:%s:%x", clientExternalID, h.Sum64())
 }
 
-func (i *GoogleWorkspaceIntegration) upsertAppAssets(ctx context.Context, q *gen.Queries, report func(registry.Event), runID int64, rows []googleWorkspaceAppAssetRow) error {
-	report(registry.Event{Source: configstore.KindGoogleWorkspace, Stage: "write-app-assets", Current: 0, Total: int64(len(rows)), Message: fmt.Sprintf("writing %d app assets", len(rows))})
-	if len(rows) == 0 {
-		return nil
-	}
-	for start := 0; start < len(rows); start += googleWorkspaceAssetBatchSize {
-		end := min(start+googleWorkspaceAssetBatchSize, len(rows))
-		batch := rows[start:end]
-
-		assetKinds := make([]string, 0, len(batch))
-		externalIDs := make([]string, 0, len(batch))
-		parentExternalIDs := make([]string, 0, len(batch))
-		displayNames := make([]string, 0, len(batch))
-		statuses := make([]string, 0, len(batch))
-		createdAtSources := make([]pgtype.Timestamptz, 0, len(batch))
-		updatedAtSources := make([]pgtype.Timestamptz, 0, len(batch))
-		rawJSONs := make([][]byte, 0, len(batch))
-		for _, row := range batch {
-			assetKinds = append(assetKinds, row.AssetKind)
-			externalIDs = append(externalIDs, row.ExternalID)
-			parentExternalIDs = append(parentExternalIDs, row.ParentExternalID)
-			displayNames = append(displayNames, row.DisplayName)
-			statuses = append(statuses, row.Status)
-			createdAtSources = append(createdAtSources, row.CreatedAtSource)
-			updatedAtSources = append(updatedAtSources, row.UpdatedAtSource)
-			rawJSONs = append(rawJSONs, row.RawJSON)
-		}
-
-		if _, err := q.UpsertAppAssetsBulkBySource(ctx, gen.UpsertAppAssetsBulkBySourceParams{
-			SourceKind:        configstore.KindGoogleWorkspace,
-			SourceName:        i.customerID,
-			SeenInRunID:       runID,
-			AssetKinds:        assetKinds,
-			ExternalIds:       externalIDs,
-			ParentExternalIds: parentExternalIDs,
-			DisplayNames:      displayNames,
-			Statuses:          statuses,
-			CreatedAtSources:  createdAtSources,
-			UpdatedAtSources:  updatedAtSources,
-			RawJsons:          rawJSONs,
-		}); err != nil {
-			return fmt.Errorf("upsert google app assets: %w", err)
-		}
-
-		report(registry.Event{Source: configstore.KindGoogleWorkspace, Stage: "write-app-assets", Current: int64(end), Total: int64(len(rows)), Message: fmt.Sprintf("app assets %d/%d", end, len(rows))})
-	}
-	return nil
-}
-
-func (i *GoogleWorkspaceIntegration) upsertAppAssetOwners(ctx context.Context, q *gen.Queries, report func(registry.Event), runID int64, rows []googleWorkspaceAppAssetOwnerRow) error {
-	report(registry.Event{Source: configstore.KindGoogleWorkspace, Stage: "write-owners", Current: 0, Total: int64(len(rows)), Message: fmt.Sprintf("writing %d owners", len(rows))})
-	if len(rows) == 0 {
-		return nil
-	}
-	for start := 0; start < len(rows); start += googleWorkspaceOwnerBatchSize {
-		end := min(start+googleWorkspaceOwnerBatchSize, len(rows))
-		batch := rows[start:end]
-
-		assetKinds := make([]string, 0, len(batch))
-		assetExternalIDs := make([]string, 0, len(batch))
-		ownerKinds := make([]string, 0, len(batch))
-		ownerExternalIDs := make([]string, 0, len(batch))
-		ownerDisplayNames := make([]string, 0, len(batch))
-		ownerEmails := make([]string, 0, len(batch))
-		rawJSONs := make([][]byte, 0, len(batch))
-		for _, row := range batch {
-			assetKinds = append(assetKinds, row.AssetKind)
-			assetExternalIDs = append(assetExternalIDs, row.AssetExternalID)
-			ownerKinds = append(ownerKinds, row.OwnerKind)
-			ownerExternalIDs = append(ownerExternalIDs, row.OwnerExternalID)
-			ownerDisplayNames = append(ownerDisplayNames, row.OwnerDisplayName)
-			ownerEmails = append(ownerEmails, row.OwnerEmail)
-			rawJSONs = append(rawJSONs, row.RawJSON)
-		}
-
-		if _, err := q.UpsertAppAssetOwnersBulkBySource(ctx, gen.UpsertAppAssetOwnersBulkBySourceParams{
-			SourceKind:        configstore.KindGoogleWorkspace,
-			SourceName:        i.customerID,
-			SeenInRunID:       runID,
-			AssetKinds:        assetKinds,
-			AssetExternalIds:  assetExternalIDs,
-			OwnerKinds:        ownerKinds,
-			OwnerExternalIds:  ownerExternalIDs,
-			OwnerDisplayNames: ownerDisplayNames,
-			OwnerEmails:       ownerEmails,
-			RawJsons:          rawJSONs,
-		}); err != nil {
-			return fmt.Errorf("upsert google app owners: %w", err)
-		}
-
-		report(registry.Event{Source: configstore.KindGoogleWorkspace, Stage: "write-owners", Current: int64(end), Total: int64(len(rows)), Message: fmt.Sprintf("owners %d/%d", end, len(rows))})
-	}
-	return nil
-}
-
-func (i *GoogleWorkspaceIntegration) upsertCredentialArtifacts(ctx context.Context, q *gen.Queries, report func(registry.Event), runID int64, rows []googleWorkspaceCredentialArtifactRow) error {
-	report(registry.Event{Source: configstore.KindGoogleWorkspace, Stage: "write-credentials", Current: 0, Total: int64(len(rows)), Message: fmt.Sprintf("writing %d credentials", len(rows))})
-	if len(rows) == 0 {
-		return nil
-	}
-	for start := 0; start < len(rows); start += googleWorkspaceCredentialBatchSize {
-		end := min(start+googleWorkspaceCredentialBatchSize, len(rows))
-		batch := rows[start:end]
-
-		assetRefKinds := make([]string, 0, len(batch))
-		assetRefExternalIDs := make([]string, 0, len(batch))
-		credentialKinds := make([]string, 0, len(batch))
-		externalIDs := make([]string, 0, len(batch))
-		displayNames := make([]string, 0, len(batch))
-		fingerprints := make([]string, 0, len(batch))
-		scopeJSONs := make([][]byte, 0, len(batch))
-		statuses := make([]string, 0, len(batch))
-		createdAtSources := make([]pgtype.Timestamptz, 0, len(batch))
-		expiresAtSources := make([]pgtype.Timestamptz, 0, len(batch))
-		lastUsedAtSources := make([]pgtype.Timestamptz, 0, len(batch))
-		createdByKinds := make([]string, 0, len(batch))
-		createdByExternalIDs := make([]string, 0, len(batch))
-		createdByDisplayNames := make([]string, 0, len(batch))
-		approvedByKinds := make([]string, 0, len(batch))
-		approvedByExternalIDs := make([]string, 0, len(batch))
-		approvedByDisplayNames := make([]string, 0, len(batch))
-		rawJSONs := make([][]byte, 0, len(batch))
-		for _, row := range batch {
-			assetRefKinds = append(assetRefKinds, row.AssetRefKind)
-			assetRefExternalIDs = append(assetRefExternalIDs, row.AssetRefExternalID)
-			credentialKinds = append(credentialKinds, row.CredentialKind)
-			externalIDs = append(externalIDs, row.ExternalID)
-			displayNames = append(displayNames, row.DisplayName)
-			fingerprints = append(fingerprints, row.Fingerprint)
-			scopeJSONs = append(scopeJSONs, row.ScopeJSON)
-			statuses = append(statuses, row.Status)
-			createdAtSources = append(createdAtSources, row.CreatedAtSource)
-			expiresAtSources = append(expiresAtSources, row.ExpiresAtSource)
-			lastUsedAtSources = append(lastUsedAtSources, row.LastUsedAtSource)
-			createdByKinds = append(createdByKinds, row.CreatedByKind)
-			createdByExternalIDs = append(createdByExternalIDs, row.CreatedByExternalID)
-			createdByDisplayNames = append(createdByDisplayNames, row.CreatedByDisplayName)
-			approvedByKinds = append(approvedByKinds, row.ApprovedByKind)
-			approvedByExternalIDs = append(approvedByExternalIDs, row.ApprovedByExternalID)
-			approvedByDisplayNames = append(approvedByDisplayNames, row.ApprovedByDisplayName)
-			rawJSONs = append(rawJSONs, row.RawJSON)
-		}
-
-		if _, err := q.UpsertCredentialArtifactsBulkBySource(ctx, gen.UpsertCredentialArtifactsBulkBySourceParams{
-			SourceKind:             configstore.KindGoogleWorkspace,
-			SourceName:             i.customerID,
-			SeenInRunID:            runID,
-			AssetRefKinds:          assetRefKinds,
-			AssetRefExternalIds:    assetRefExternalIDs,
-			CredentialKinds:        credentialKinds,
-			ExternalIds:            externalIDs,
-			DisplayNames:           displayNames,
-			Fingerprints:           fingerprints,
-			ScopeJsons:             scopeJSONs,
-			Statuses:               statuses,
-			CreatedAtSources:       createdAtSources,
-			ExpiresAtSources:       expiresAtSources,
-			LastUsedAtSources:      lastUsedAtSources,
-			CreatedByKinds:         createdByKinds,
-			CreatedByExternalIds:   createdByExternalIDs,
-			CreatedByDisplayNames:  createdByDisplayNames,
-			ApprovedByKinds:        approvedByKinds,
-			ApprovedByExternalIds:  approvedByExternalIDs,
-			ApprovedByDisplayNames: approvedByDisplayNames,
-			RawJsons:               rawJSONs,
-		}); err != nil {
-			return fmt.Errorf("upsert google credentials: %w", err)
-		}
-
-		report(registry.Event{Source: configstore.KindGoogleWorkspace, Stage: "write-credentials", Current: int64(end), Total: int64(len(rows)), Message: fmt.Sprintf("credentials %d/%d", end, len(rows))})
-	}
-	return nil
-}
-
-func buildGoogleWorkspaceAuditEventRows(activities []WorkspaceActivity) []googleWorkspaceCredentialAuditEventRow {
+func buildGoogleWorkspaceAuditEventRows(activities []WorkspaceActivity) []registry.CredentialAuditEventRow {
 	now := time.Now().UTC()
-	rows := make([]googleWorkspaceCredentialAuditEventRow, 0, len(activities))
+	rows := make([]registry.CredentialAuditEventRow, 0, len(activities))
 	for _, activity := range activities {
 		clientID, clientName, _ := discoverySourceFromActivity(activity)
 		if clientID == "" {
@@ -938,7 +637,7 @@ func buildGoogleWorkspaceAuditEventRows(activities []WorkspaceActivity) []google
 			if eventType == "" {
 				eventType = "token.activity"
 			}
-			rows = append(rows, googleWorkspaceCredentialAuditEventRow{
+			rows = append(rows, registry.CredentialAuditEventRow{
 				EventExternalID:      activityEventExternalID("token", activity, idx),
 				EventType:            eventType,
 				EventTime:            registry.PgTimestamptzPtr(&observedAt),
@@ -955,66 +654,6 @@ func buildGoogleWorkspaceAuditEventRows(activities []WorkspaceActivity) []google
 		}
 	}
 	return rows
-}
-
-func (i *GoogleWorkspaceIntegration) upsertCredentialAuditEvents(ctx context.Context, q *gen.Queries, report func(registry.Event), rows []googleWorkspaceCredentialAuditEventRow) error {
-	report(registry.Event{Source: configstore.KindGoogleWorkspace, Stage: "write-audit-events", Current: 0, Total: int64(len(rows)), Message: fmt.Sprintf("writing %d audit events", len(rows))})
-	if len(rows) == 0 {
-		return nil
-	}
-	for start := 0; start < len(rows); start += googleWorkspaceAuditEventBatchSize {
-		end := min(start+googleWorkspaceAuditEventBatchSize, len(rows))
-		batch := rows[start:end]
-
-		eventExternalIDs := make([]string, 0, len(batch))
-		eventTypes := make([]string, 0, len(batch))
-		eventTimes := make([]pgtype.Timestamptz, 0, len(batch))
-		actorKinds := make([]string, 0, len(batch))
-		actorExternalIDs := make([]string, 0, len(batch))
-		actorDisplayNames := make([]string, 0, len(batch))
-		targetKinds := make([]string, 0, len(batch))
-		targetExternalIDs := make([]string, 0, len(batch))
-		targetDisplayNames := make([]string, 0, len(batch))
-		credentialKinds := make([]string, 0, len(batch))
-		credentialExternalIDs := make([]string, 0, len(batch))
-		rawJSONs := make([][]byte, 0, len(batch))
-		for _, row := range batch {
-			eventExternalIDs = append(eventExternalIDs, row.EventExternalID)
-			eventTypes = append(eventTypes, row.EventType)
-			eventTimes = append(eventTimes, row.EventTime)
-			actorKinds = append(actorKinds, row.ActorKind)
-			actorExternalIDs = append(actorExternalIDs, row.ActorExternalID)
-			actorDisplayNames = append(actorDisplayNames, row.ActorDisplayName)
-			targetKinds = append(targetKinds, row.TargetKind)
-			targetExternalIDs = append(targetExternalIDs, row.TargetExternalID)
-			targetDisplayNames = append(targetDisplayNames, row.TargetDisplayName)
-			credentialKinds = append(credentialKinds, row.CredentialKind)
-			credentialExternalIDs = append(credentialExternalIDs, row.CredentialExternalID)
-			rawJSONs = append(rawJSONs, row.RawJSON)
-		}
-
-		if _, err := q.UpsertCredentialAuditEventsBulkBySource(ctx, gen.UpsertCredentialAuditEventsBulkBySourceParams{
-			SourceKind:            configstore.KindGoogleWorkspace,
-			SourceName:            i.customerID,
-			EventExternalIds:      eventExternalIDs,
-			EventTypes:            eventTypes,
-			EventTimes:            eventTimes,
-			ActorKinds:            actorKinds,
-			ActorExternalIds:      actorExternalIDs,
-			ActorDisplayNames:     actorDisplayNames,
-			TargetKinds:           targetKinds,
-			TargetExternalIds:     targetExternalIDs,
-			TargetDisplayNames:    targetDisplayNames,
-			CredentialKinds:       credentialKinds,
-			CredentialExternalIds: credentialExternalIDs,
-			RawJsons:              rawJSONs,
-		}); err != nil {
-			return fmt.Errorf("upsert google audit events: %w", err)
-		}
-
-		report(registry.Event{Source: configstore.KindGoogleWorkspace, Stage: "write-audit-events", Current: int64(end), Total: int64(len(rows)), Message: fmt.Sprintf("audit events %d/%d", end, len(rows))})
-	}
-	return nil
 }
 
 func (i *GoogleWorkspaceIntegration) syncDiscovery(ctx context.Context, q *gen.Queries, report func(registry.Event), runID int64) error {

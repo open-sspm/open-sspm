@@ -103,11 +103,27 @@ func (i *EntraIntegration) runFull(ctx context.Context, q *gen.Queries, pool *pg
 	if err != nil {
 		return registry.FailSyncRun(ctx, q, runID, err, registry.SyncErrorKindUnknown)
 	}
-	if err := i.upsertAppAssets(ctx, q, report, runID, assetRows); err != nil {
+	report(registry.Event{Source: "entra", Stage: "write-app-assets", Current: 0, Total: int64(len(assetRows)), Message: fmt.Sprintf("writing %d app assets", len(assetRows))})
+	if _, err := registry.WriteAppAssetRows(ctx, q, registry.WriteAppAssetRowsParams{
+		SourceKind: "entra",
+		SourceName: i.tenantID,
+		RunID:      runID,
+		BatchSize:  entraAppAssetBatchSize,
+		Rows:       assetRows,
+		OnBatch:    registry.BatchProgressCallback(report, "entra", "write-app-assets", "app assets"),
+	}); err != nil {
 		report(registry.Event{Source: "entra", Stage: "write-app-assets", Message: err.Error(), Err: err})
 		return registry.FailSyncRun(ctx, q, runID, err, registry.SyncErrorKindDB)
 	}
-	if err := i.upsertCredentialArtifacts(ctx, q, report, runID, credentialRows); err != nil {
+	report(registry.Event{Source: "entra", Stage: "write-credentials", Current: 0, Total: int64(len(credentialRows)), Message: fmt.Sprintf("writing %d credential rows", len(credentialRows))})
+	if _, err := registry.WriteCredentialArtifactRows(ctx, q, registry.WriteCredentialArtifactRowsParams{
+		SourceKind: "entra",
+		SourceName: i.tenantID,
+		RunID:      runID,
+		BatchSize:  entraCredentialBatchSize,
+		Rows:       credentialRows,
+		OnBatch:    registry.BatchProgressCallback(report, "entra", "write-credentials", "credentials"),
+	}); err != nil {
 		report(registry.Event{Source: "entra", Stage: "write-credentials", Message: err.Error(), Err: err})
 		return registry.FailSyncRun(ctx, q, runID, err, registry.SyncErrorKindDB)
 	}
@@ -126,7 +142,15 @@ func (i *EntraIntegration) runFull(ctx context.Context, q *gen.Queries, pool *pg
 		report(registry.Event{Source: "entra", Stage: "list-owners", Message: err.Error(), Err: err})
 		return registry.FailSyncRun(ctx, q, runID, err, registry.SyncErrorKindAPI)
 	}
-	if err := i.upsertAppAssetOwners(ctx, q, report, runID, ownerRows); err != nil {
+	report(registry.Event{Source: "entra", Stage: "write-owners", Current: 0, Total: int64(len(ownerRows)), Message: fmt.Sprintf("writing %d owner rows", len(ownerRows))})
+	if _, err := registry.WriteAppAssetOwnerRows(ctx, q, registry.WriteAppAssetOwnerRowsParams{
+		SourceKind: "entra",
+		SourceName: i.tenantID,
+		RunID:      runID,
+		BatchSize:  entraOwnerBatchSize,
+		Rows:       ownerRows,
+		OnBatch:    registry.BatchProgressCallback(report, "entra", "write-owners", "owners"),
+	}); err != nil {
 		report(registry.Event{Source: "entra", Stage: "write-owners", Message: err.Error(), Err: err})
 		return registry.FailSyncRun(ctx, q, runID, err, registry.SyncErrorKindDB)
 	}
@@ -136,7 +160,16 @@ func (i *EntraIntegration) runFull(ctx context.Context, q *gen.Queries, pool *pg
 		report(registry.Event{Source: "entra", Stage: "list-entitlements", Message: err.Error(), Err: err})
 		return registry.FailSyncRun(ctx, q, runID, err, registry.SyncErrorKindAPI)
 	}
-	if err := i.upsertEntraEntitlements(ctx, q, report, runID, entitlementRows); err != nil {
+	report(registry.Event{Source: "entra", Stage: "write-entitlements", Current: 0, Total: int64(len(entitlementRows)), Message: fmt.Sprintf("writing %d entitlements", len(entitlementRows))})
+	if _, err := registry.WriteEntitlementRows(ctx, q, registry.WriteEntitlementRowsParams{
+		SourceKind: "entra",
+		SourceName: i.tenantID,
+		RunID:      runID,
+		BatchSize:  entraEntitlementBatchSize,
+		Rows:       entitlementRows,
+		OnBatch:    registry.BatchProgressCallback(report, "entra", "write-entitlements", "entitlements"),
+	}); err != nil {
+		err = fmt.Errorf("upsert entra entitlements: %w", err)
 		report(registry.Event{Source: "entra", Stage: "write-entitlements", Message: err.Error(), Err: err})
 		return registry.FailSyncRun(ctx, q, runID, err, registry.SyncErrorKindDB)
 	}
@@ -382,7 +415,7 @@ func deserializeGraphModel[T any](raw []byte, factory absser.ParsableFactory) (T
 	return typed, nil
 }
 
-func (i *EntraIntegration) syncCredentialAuditEvents(ctx context.Context, q *gen.Queries, report func(registry.Event)) ([]credentialAuditEventUpsertRow, error) {
+func (i *EntraIntegration) syncCredentialAuditEvents(ctx context.Context, q *gen.Queries, report func(registry.Event)) ([]registry.CredentialAuditEventRow, error) {
 	report(registry.Event{Source: "entra", Stage: "list-audit-events", Current: 0, Total: 1, Message: "listing directory audit events"})
 	since, err := i.latestCredentialAuditSince(ctx, q)
 	if err != nil {
@@ -405,7 +438,14 @@ func (i *EntraIntegration) syncCredentialAuditEvents(ctx context.Context, q *gen
 	if err != nil {
 		return nil, err
 	}
-	if err := i.upsertCredentialAuditEvents(ctx, q, report, rows); err != nil {
+	report(registry.Event{Source: "entra", Stage: "write-audit-events", Current: 0, Total: int64(len(rows)), Message: fmt.Sprintf("writing %d credential audit events", len(rows))})
+	if _, err := registry.WriteCredentialAuditEventRows(ctx, q, registry.WriteCredentialAuditEventRowsParams{
+		SourceKind: "entra",
+		SourceName: i.tenantID,
+		BatchSize:  entraAuditEventBatchSize,
+		Rows:       rows,
+		OnBatch:    registry.BatchProgressCallback(report, "entra", "write-audit-events", "audit events"),
+	}); err != nil {
 		report(registry.Event{Source: "entra", Stage: "write-audit-events", Message: err.Error(), Err: err})
 		return nil, err
 	}

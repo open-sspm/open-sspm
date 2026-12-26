@@ -183,161 +183,77 @@ func (i *OktaIntegration) runDiscovery(ctx context.Context, q *gen.Queries, pool
 const (
 	SystemLogTailResource            = "system_log"
 	SystemLogTailChannel             = "system_log_tail"
-	oktaSystemLogTailCursorKind      = "watermark_overlap"
 	oktaSystemLogTailDefaultLookback = 15 * time.Minute
 	oktaSystemLogTailOverlap         = 2 * time.Minute
 )
 
-type oktaSystemLogTailStats struct {
-	Fetched    int
-	Written    int
-	Duplicates int
-	Ignored    int
-	Since      time.Time
-	Watermark  time.Time
+func (i *OktaIntegration) systemLogTailSpec() tail.WatermarkTailSpec[SystemLogEvent] {
+	spec := tail.WatermarkTailSpec[SystemLogEvent]{
+		SourceKind:       configstore.KindOkta,
+		Resource:         SystemLogTailResource,
+		Channel:          SystemLogTailChannel,
+		DefaultLookback:  oktaSystemLogTailDefaultLookback,
+		Overlap:          oktaSystemLogTailOverlap,
+		TrackIgnored:     true,
+		Disabled:         i == nil,
+		Label:            "okta system log",
+		ResourceErrLabel: "okta",
+		Stage:            "tail-system-log",
+		StartMessage:     "tailing Okta System Log",
+		ListErrPrefix:    "okta list system log events",
+		WriteErrPrefix:   "write canonical Okta tail events",
+		CompleteFormat:   "tailed %d events since %s",
+		LogCompleteMsg:   "okta system log tail complete",
+		WriteBatch: func(ctx context.Context, pool *pgxpool.Pool, batch []records.EventRecord) (tail.WatermarkBatchResult, error) {
+			dispatcher := recorddispatch.NewEventDispatcher(pool)
+			results, err := dispatcher.DispatchEvents(ctx, batch)
+			if err != nil {
+				return tail.WatermarkBatchResult{}, err
+			}
+			var out tail.WatermarkBatchResult
+			for _, res := range results {
+				if res.Inserted {
+					out.Written++
+				} else {
+					out.Duplicates++
+				}
+			}
+			return out, nil
+		},
+	}
+	if i != nil {
+		spec.SourceName = i.sourceName
+		spec.List = i.listSystemLogEventsSince
+		spec.Convert = func(event SystemLogEvent) (tail.WatermarkEventResult, error) {
+			res := tail.WatermarkEventResult{
+				ProviderEventID: event.ID,
+				OccurredAt:      event.Published,
+			}
+			if !oktaTailShouldWriteEvent(event) {
+				res.Ignore = true
+				return res, nil
+			}
+			record, err := CanonicalEventRecord(i.sourceName, SystemLogTailChannel, event)
+			if err != nil {
+				return tail.WatermarkEventResult{}, err
+			}
+			res.Record = record
+			return res, nil
+		}
+	}
+	return spec
 }
 
 func (i *OktaIntegration) runSystemLogTail(ctx context.Context, q *gen.Queries, pool *pgxpool.Pool, report func(registry.Event)) error {
-	if q == nil {
-		return errors.New("okta system log tail requires queries")
-	}
-	if pool == nil {
-		return errors.New("okta system log tail requires database pool")
-	}
-
-	resource := SystemLogTailResource
-	if scopedResource, ok := registry.ResourceScopeFromContext(ctx); ok {
-		if scopedResource != SystemLogTailResource {
-			return fmt.Errorf("okta tail resource %q is not supported", scopedResource)
-		}
-		resource = scopedResource
-	}
-
-	started := time.Now()
-	runID, err := registry.StartSyncRunWithMode(ctx, q, configstore.KindOkta, i.sourceName, registry.RunModeTail)
-	if err != nil {
-		return err
-	}
-
-	report(registry.Event{Source: "okta", Stage: "tail-system-log", Current: 0, Total: 1, Message: "tailing Okta System Log"})
-	stats, err := i.tailSystemLogWithCursor(ctx, pool, runID, resource)
-	if err != nil {
-		report(registry.Event{Source: "okta", Stage: "tail-system-log", Current: 1, Total: 1, Message: err.Error(), Err: err})
-		return registry.FailSyncRun(ctx, q, runID, err, registry.SyncErrorKindAPI)
-	}
-
-	duration := time.Since(started)
-	statsPayload := registry.MarshalJSON(map[string]any{
-		"counts": map[string]int{
-			"fetched":    stats.Fetched,
-			"written":    stats.Written,
-			"duplicates": stats.Duplicates,
-			"ignored":    stats.Ignored,
-		},
-		"duration_ms": duration.Milliseconds(),
-		"resource":    resource,
-		"since":       formatOptionalTime(stats.Since),
-		"watermark":   formatOptionalTime(stats.Watermark),
-	})
-	if err := q.MarkSyncRunSuccess(ctx, gen.MarkSyncRunSuccessParams{ID: runID, Stats: statsPayload}); err != nil {
-		return registry.FailSyncRun(ctx, q, runID, err, registry.SyncErrorKindDB)
-	}
-	report(registry.Event{
-		Source:  "okta",
-		Stage:   "tail-system-log",
-		Current: 1,
-		Total:   1,
-		Message: fmt.Sprintf("tailed %d events since %s", stats.Fetched, stats.Since.Format(time.RFC3339)),
-	})
-	slog.Info("okta system log tail complete", "source", i.sourceName, "fetched", stats.Fetched, "written", stats.Written, "duplicates", stats.Duplicates, "ignored", stats.Ignored)
-	return nil
+	return tail.RunWatermarkTail(ctx, q, pool, report, i.systemLogTailSpec())
 }
 
-func (i *OktaIntegration) tailSystemLogWithCursor(ctx context.Context, pool *pgxpool.Pool, runID int64, resource string) (oktaSystemLogTailStats, error) {
-	var stats oktaSystemLogTailStats
-	cursorKey := tail.CursorKey{
-		SourceKind: "okta",
-		SourceName: i.sourceName,
-		Resource:   resource,
-		CursorKind: oktaSystemLogTailCursorKind,
+func (i *OktaIntegration) tailSystemLogWithCursor(ctx context.Context, pool *pgxpool.Pool, runID int64, resource string) (tail.WatermarkStats, error) {
+	spec := i.systemLogTailSpec()
+	if resource != "" {
+		spec.Resource = resource
 	}
-	store := tail.NewCursorStore(pool)
-	state, err := store.GetOrInitCursor(ctx, cursorKey)
-	if err != nil {
-		return stats, err
-	}
-
-	attemptedAt := time.Now().UTC()
-	since := oktaSystemLogTailSince(state, attemptedAt)
-	stats.Since = since
-
-	commitError := func(cause error) (oktaSystemLogTailStats, error) {
-		if lockErr := store.WithLockedCursor(ctx, cursorKey, func(lockCtx context.Context, qtx *gen.Queries, latest gen.ConnectorCursorState) error {
-			return updateOktaTailCursorError(lockCtx, qtx, latest, runID, attemptedAt, cause)
-		}); lockErr != nil {
-			return stats, lockErr
-		}
-		return stats, cause
-	}
-
-	events, err := i.listSystemLogEventsSince(ctx, since)
-	if err != nil {
-		return commitError(fmt.Errorf("okta list system log events since %s: %w", since.Format(time.RFC3339), err))
-	}
-
-	stats.Fetched = len(events)
-	watermark := maxOktaSystemLogWatermark(events)
-	if watermark.IsZero() {
-		watermark = attemptedAt
-	}
-	stats.Watermark = watermark
-
-	flushBatch := func(batch []records.EventRecord) error {
-		if len(batch) == 0 {
-			return nil
-		}
-		dispatcher := recorddispatch.NewEventDispatcher(pool)
-		results, err := dispatcher.DispatchEvents(ctx, batch)
-		if err != nil {
-			return fmt.Errorf("write canonical Okta tail events: %w", err)
-		}
-		for _, res := range results {
-			if res.Inserted {
-				stats.Written++
-			} else {
-				stats.Duplicates++
-			}
-		}
-		return nil
-	}
-
-	recordsBatch := make([]records.EventRecord, 0, len(events))
-	for _, event := range events {
-		if !oktaTailShouldWriteEvent(event) {
-			stats.Ignored++
-			continue
-		}
-		record, err := CanonicalEventRecord(i.sourceName, SystemLogTailChannel, event)
-		if err != nil {
-			_ = flushBatch(recordsBatch)
-			return commitError(err)
-		}
-		recordsBatch = append(recordsBatch, record)
-	}
-
-	if err := flushBatch(recordsBatch); err != nil {
-		return commitError(err)
-	}
-
-	lastProviderEventID := lastOktaSystemLogEventID(events)
-	if err := store.WithLockedCursor(ctx, cursorKey, func(lockCtx context.Context, qtx *gen.Queries, latest gen.ConnectorCursorState) error {
-		finalWatermark := tail.NextWatermark(latest.Watermark, maxOktaSystemLogWatermark(events), attemptedAt)
-		stats.Watermark = finalWatermark
-		return updateOktaTailCursorSuccess(lockCtx, qtx, latest, runID, attemptedAt, finalWatermark, lastProviderEventID, stats)
-	}); err != nil {
-		return stats, err
-	}
-	return stats, nil
+	return tail.TailWatermarkWithCursor(ctx, pool, runID, spec)
 }
 
 func (i *OktaIntegration) listSystemLogEventsSince(ctx context.Context, since time.Time) ([]SystemLogEvent, error) {
@@ -350,127 +266,11 @@ func (i *OktaIntegration) listSystemLogEventsSince(ctx context.Context, since ti
 	return i.client.ListSystemLogEventsSince(ctx, since)
 }
 
-func oktaSystemLogTailSince(state gen.ConnectorCursorState, now time.Time) time.Time {
-	now = now.UTC()
-	if state.Watermark.Valid && !state.Watermark.Time.IsZero() {
-		return state.Watermark.Time.UTC().Add(-oktaSystemLogTailOverlap)
-	}
-	return now.Add(-oktaSystemLogTailDefaultLookback)
-}
-
-func updateOktaTailCursorSuccess(ctx context.Context, q *gen.Queries, state gen.ConnectorCursorState, runID int64, attemptedAt, watermark time.Time, lastProviderEventID string, stats oktaSystemLogTailStats) error {
-	params := oktaTailCursorParams(state)
-	params.LastAttemptAt = pgtype.Timestamptz{Time: attemptedAt.UTC(), Valid: true}
-	params.LastSuccessAt = pgtype.Timestamptz{Time: time.Now().UTC(), Valid: true}
-	params.LastErrorAt = pgtype.Timestamptz{}
-	params.LastError = ""
-	params.LastRunID = pgtype.Int8{Int64: runID, Valid: runID != 0}
-	params.LastProviderEventID = strings.TrimSpace(lastProviderEventID)
-	params.Watermark = pgtype.Timestamptz{Time: watermark.UTC(), Valid: !watermark.IsZero()}
-	params.CursorJson = registry.MarshalJSON(map[string]any{
-		"channel":         SystemLogTailChannel,
-		"overlap_seconds": int(oktaSystemLogTailOverlap.Seconds()),
-		"fetched":         stats.Fetched,
-		"written":         stats.Written,
-		"duplicates":      stats.Duplicates,
-		"ignored":         stats.Ignored,
-		"since":           formatOptionalTime(stats.Since),
-		"watermark":       formatOptionalTime(watermark),
-	})
-	params.NeedsFullResync = false
-	return q.UpsertConnectorCursorState(ctx, params)
-}
-
-func updateOktaTailCursorError(ctx context.Context, q *gen.Queries, state gen.ConnectorCursorState, runID int64, attemptedAt time.Time, err error) error {
-	params := oktaTailCursorParams(state)
-	params.LastAttemptAt = pgtype.Timestamptz{Time: attemptedAt.UTC(), Valid: true}
-	params.LastErrorAt = pgtype.Timestamptz{Time: time.Now().UTC(), Valid: true}
-	params.LastError = truncateSyncMessage(err)
-	params.LastRunID = pgtype.Int8{Int64: runID, Valid: runID != 0}
-	return q.UpsertConnectorCursorState(ctx, params)
-}
-
-func oktaTailCursorParams(state gen.ConnectorCursorState) gen.UpsertConnectorCursorStateParams {
-	cursorJSON := state.CursorJson
-	if len(cursorJSON) == 0 {
-		cursorJSON = []byte(`{}`)
-	}
-	return gen.UpsertConnectorCursorStateParams{
-		SourceKind:          "okta",
-		SourceID:            state.SourceID,
-		SourceName:          strings.TrimSpace(state.SourceName),
-		Resource:            strings.TrimSpace(state.Resource),
-		CursorKind:          oktaSystemLogTailCursorKind,
-		CursorJson:          cursorJSON,
-		Watermark:           state.Watermark,
-		CursorExpiresAt:     state.CursorExpiresAt,
-		LastSuccessAt:       state.LastSuccessAt,
-		LastAttemptAt:       state.LastAttemptAt,
-		LastErrorAt:         state.LastErrorAt,
-		LastError:           strings.TrimSpace(state.LastError),
-		LastRunID:           state.LastRunID,
-		LastProviderEventID: strings.TrimSpace(state.LastProviderEventID),
-		NeedsFullResync:     state.NeedsFullResync,
-	}
-}
-
-func maxOktaSystemLogWatermark(events []SystemLogEvent) time.Time {
-	var watermark time.Time
-	for _, event := range events {
-		published := event.Published.UTC()
-		if published.IsZero() {
-			continue
-		}
-		if watermark.IsZero() || published.After(watermark) {
-			watermark = published
-		}
-	}
-	return watermark
-}
-
-func lastOktaSystemLogEventID(events []SystemLogEvent) string {
-	var (
-		lastID        string
-		lastPublished time.Time
-	)
-	for _, event := range events {
-		id := strings.TrimSpace(event.ID)
-		if id == "" {
-			continue
-		}
-		published := event.Published.UTC()
-		if lastID == "" || published.After(lastPublished) || published.Equal(lastPublished) {
-			lastID = id
-			lastPublished = published
-		}
-	}
-	return lastID
-}
-
 func oktaTailShouldWriteEvent(event SystemLogEvent) bool {
 	if strings.TrimSpace(event.ID) == "" {
 		return false
 	}
 	return ShouldIngestEventInboxEvent(event)
-}
-
-func formatOptionalTime(t time.Time) string {
-	if t.IsZero() {
-		return ""
-	}
-	return t.UTC().Format(time.RFC3339Nano)
-}
-
-func truncateSyncMessage(err error) string {
-	if err == nil {
-		return ""
-	}
-	msg := strings.TrimSpace(err.Error())
-	const limit = 2048
-	if len(msg) <= limit {
-		return msg
-	}
-	return msg[:limit]
 }
 
 func (i *OktaIntegration) EvaluateCompliance(ctx context.Context, q *gen.Queries, pool *pgxpool.Pool, report func(registry.Event)) error {

@@ -94,7 +94,7 @@ func TestBuildGoogleWorkspaceAccountRowsMapsUsersAndGroups(t *testing.T) {
 		t.Fatalf("len(rows) = %d, want 3", len(rows))
 	}
 
-	rowByExternalID := make(map[string]googleWorkspaceAccountRow, len(rows))
+	rowByExternalID := make(map[string]registry.SourceAccountRow, len(rows))
 	for _, row := range rows {
 		rowByExternalID[row.ExternalID] = row
 	}
@@ -227,7 +227,7 @@ func TestBuildOAuthInventoryRowsMapsAssetsOwnersAndCredentials(t *testing.T) {
 		t.Fatalf("unexpected asset row: %#v", assets[0])
 	}
 
-	ownerByExternalID := make(map[string]googleWorkspaceAppAssetOwnerRow, len(owners))
+	ownerByExternalID := make(map[string]registry.AppAssetOwnerRow, len(owners))
 	for _, owner := range owners {
 		ownerByExternalID[owner.OwnerExternalID] = owner
 	}

@@ -55,7 +55,7 @@ func TestCollectEntraAppRoleEntitlementsBuildsEffectiveUserAccess(t *testing.T) 
 		t.Fatalf("len(rows)=%d want 4", len(rows))
 	}
 
-	byAccount := make(map[string]entraEntitlementUpsertRow, len(rows))
+	byAccount := make(map[string]registry.EntitlementRow, len(rows))
 	for _, row := range rows {
 		byAccount[row.AccountExternalID+"|"+row.Permission] = row
 	}
@@ -69,7 +69,7 @@ func TestCollectEntraAppRoleEntitlementsBuildsEffectiveUserAccess(t *testing.T) 
 		AssignmentSource     string               `json:"assignment_source"`
 		GrantingGroups       []entraGrantingGroup `json:"granting_groups"`
 	}
-	decode := func(row entraEntitlementUpsertRow) appRolePayload {
+	decode := func(row registry.EntitlementRow) appRolePayload {
 		t.Helper()
 		var p appRolePayload
 		if err := json.Unmarshal(row.RawJSON, &p); err != nil {
@@ -227,7 +227,7 @@ func TestCollectEntraDirectoryRoleEntitlementsBuildsRows(t *testing.T) {
 		t.Fatalf("len(rows)=%d want 5 (nil-principal assignment should be skipped)", len(rows))
 	}
 
-	byAccountAndResource := make(map[string]entraEntitlementUpsertRow, len(rows))
+	byAccountAndResource := make(map[string]registry.EntitlementRow, len(rows))
 	for _, row := range rows {
 		if row.Kind != "entra_directory_role" || row.Permission != entraDirectoryRolePermission {
 			t.Fatalf("unexpected row kind/permission: %+v", row)

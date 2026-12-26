@@ -8,7 +8,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/open-sspm/open-sspm/internal/connectors/registry"
 	"github.com/open-sspm/open-sspm/internal/db/gen"
@@ -24,32 +23,6 @@ type VaultIntegration struct {
 	client        *Client
 	sourceName    string
 	scanAuthRoles bool
-}
-
-type vaultAccountUpsertRow struct {
-	ExternalID     string
-	Email          string
-	DisplayName    string
-	AccountKind    string
-	EntityCategory string
-	RawJSON        []byte
-}
-
-type vaultEntitlementUpsertRow struct {
-	AccountExternalID string
-	Kind              string
-	Resource          string
-	Permission        string
-	RawJSON           []byte
-}
-
-type vaultAssetUpsertRow struct {
-	AssetKind        string
-	ExternalID       string
-	ParentExternalID string
-	DisplayName      string
-	Status           string
-	RawJSON          []byte
 }
 
 func NewVaultIntegration(client *Client, sourceName string, scanAuthRoles bool) *VaultIntegration {
@@ -152,19 +125,43 @@ func (i *VaultIntegration) Run(ctx context.Context, q *gen.Queries, pool *pgxpoo
 	})
 
 	accountRows := buildVaultAccountRows(entities, groups, authRoles)
-	if err := upsertVaultAccounts(ctx, q, report, runID, i.sourceName, accountRows); err != nil {
+	report(registry.Event{Source: "vault", Stage: "write-users", Current: 0, Total: int64(len(accountRows)), Message: fmt.Sprintf("writing %d principals", len(accountRows))})
+	if _, err := registry.WriteSourceAccountRows(ctx, q, registry.WriteSourceAccountRowsParams{
+		SourceKind: "vault",
+		SourceName: i.sourceName,
+		RunID:      runID,
+		BatchSize:  vaultUserBatchSize,
+		Rows:       accountRows,
+		OnBatch:    registry.BatchProgressCallback(report, "vault", "write-users", "principals"),
+	}); err != nil {
 		report(registry.Event{Source: "vault", Stage: "write-users", Message: err.Error(), Err: err})
 		return registry.FailSyncRun(ctx, q, runID, err, registry.SyncErrorKindDB)
 	}
 
 	entitlementRows := buildVaultEntitlementRows(entities, groups, authRoles)
-	if err := upsertVaultEntitlements(ctx, q, report, runID, i.sourceName, entitlementRows); err != nil {
+	report(registry.Event{Source: "vault", Stage: "write-entitlements", Current: 0, Total: int64(len(entitlementRows)), Message: fmt.Sprintf("writing %d entitlements", len(entitlementRows))})
+	if _, err := registry.WriteEntitlementRows(ctx, q, registry.WriteEntitlementRowsParams{
+		SourceKind: "vault",
+		SourceName: i.sourceName,
+		RunID:      runID,
+		BatchSize:  vaultEntitlementBatchSize,
+		Rows:       entitlementRows,
+		OnBatch:    registry.BatchProgressCallback(report, "vault", "write-entitlements", "entitlements"),
+	}); err != nil {
 		report(registry.Event{Source: "vault", Stage: "write-entitlements", Message: err.Error(), Err: err})
 		return registry.FailSyncRun(ctx, q, runID, err, registry.SyncErrorKindDB)
 	}
 
 	assetRows := buildVaultAssetRows(authMounts, secretsMounts, authRoles)
-	if err := upsertVaultAssets(ctx, q, report, runID, i.sourceName, assetRows); err != nil {
+	report(registry.Event{Source: "vault", Stage: "write-assets", Current: 0, Total: int64(len(assetRows)), Message: fmt.Sprintf("writing %d app assets", len(assetRows))})
+	if _, err := registry.WriteAppAssetRows(ctx, q, registry.WriteAppAssetRowsParams{
+		SourceKind: "vault",
+		SourceName: i.sourceName,
+		RunID:      runID,
+		BatchSize:  vaultAssetBatchSize,
+		Rows:       assetRows,
+		OnBatch:    registry.BatchProgressCallback(report, "vault", "write-assets", "assets"),
+	}); err != nil {
 		report(registry.Event{Source: "vault", Stage: "write-assets", Message: err.Error(), Err: err})
 		return registry.FailSyncRun(ctx, q, runID, err, registry.SyncErrorKindDB)
 	}
@@ -188,8 +185,8 @@ func (i *VaultIntegration) Run(ctx context.Context, q *gen.Queries, pool *pgxpoo
 	return nil
 }
 
-func buildVaultAccountRows(entities []Entity, groups []Group, authRoles []AuthRole) []vaultAccountUpsertRow {
-	byExternalID := make(map[string]vaultAccountUpsertRow, len(entities)+len(groups)+len(authRoles))
+func buildVaultAccountRows(entities []Entity, groups []Group, authRoles []AuthRole) []registry.SourceAccountRow {
+	byExternalID := make(map[string]registry.SourceAccountRow, len(entities)+len(groups)+len(authRoles))
 
 	for _, entity := range entities {
 		entityID := strings.TrimSpace(entity.ID)
@@ -201,13 +198,13 @@ func buildVaultAccountRows(entities []Entity, groups []Group, authRoles []AuthRo
 			status = "disabled"
 		}
 		displayName := registry.FirstNonEmptyTrimmed(entity.Name, entityID)
-		row := vaultAccountUpsertRow{
+		row := registry.SourceAccountRow{
 			ExternalID:     "entity:" + entityID,
-			Email:          bestEntityEmail(entity),
+			Email:          strings.ToLower(strings.TrimSpace(bestEntityEmail(entity))),
 			DisplayName:    displayName,
-			AccountKind:    vaultEntityAccountKind(entity),
-			EntityCategory: registry.EntityCategoryEntity,
-			RawJSON:        registry.WithEntityCategory(withAccountStatus(entity.RawJSON, status), registry.EntityCategoryEntity),
+			AccountKind:    registry.NormalizeAccountKind(vaultEntityAccountKind(entity)),
+			EntityCategory: registry.NormalizeEntityCategory(registry.EntityCategoryEntity),
+			RawJSON:        registry.NormalizeJSON(registry.WithEntityCategory(withAccountStatus(entity.RawJSON, status), registry.EntityCategoryEntity)),
 		}
 		byExternalID[row.ExternalID] = row
 	}
@@ -217,12 +214,12 @@ func buildVaultAccountRows(entities []Entity, groups []Group, authRoles []AuthRo
 		groupExternalID := vaultGroupExternalID(groupID)
 		if groupExternalID != "" {
 			displayName := registry.FirstNonEmptyTrimmed(group.Name, groupID, groupExternalID)
-			byExternalID[groupExternalID] = vaultAccountUpsertRow{
+			byExternalID[groupExternalID] = registry.SourceAccountRow{
 				ExternalID:     groupExternalID,
 				DisplayName:    displayName,
-				AccountKind:    registry.AccountKindService,
-				EntityCategory: registry.EntityCategoryGroup,
-				RawJSON:        registry.WithEntityCategory(withAccountStatus(group.RawJSON, "active"), registry.EntityCategoryGroup),
+				AccountKind:    registry.NormalizeAccountKind(registry.AccountKindService),
+				EntityCategory: registry.NormalizeEntityCategory(registry.EntityCategoryGroup),
+				RawJSON:        registry.NormalizeJSON(registry.WithEntityCategory(withAccountStatus(group.RawJSON, "active"), registry.EntityCategoryGroup)),
 			}
 		}
 
@@ -235,11 +232,11 @@ func buildVaultAccountRows(entities []Entity, groups []Group, authRoles []AuthRo
 			if _, exists := byExternalID[externalID]; exists {
 				continue
 			}
-			byExternalID[externalID] = vaultAccountUpsertRow{
+			byExternalID[externalID] = registry.SourceAccountRow{
 				ExternalID:     externalID,
 				DisplayName:    memberID,
-				AccountKind:    registry.AccountKindUnknown,
-				EntityCategory: registry.EntityCategoryEntity,
+				AccountKind:    registry.NormalizeAccountKind(registry.AccountKindUnknown),
+				EntityCategory: registry.NormalizeEntityCategory(registry.EntityCategoryEntity),
 				RawJSON: registry.WithEntityCategory(registry.MarshalJSON(map[string]any{
 					"id":     memberID,
 					"status": "active",
@@ -254,28 +251,28 @@ func buildVaultAccountRows(entities []Entity, groups []Group, authRoles []AuthRo
 		if externalID == "" {
 			continue
 		}
-		row := vaultAccountUpsertRow{
+		row := registry.SourceAccountRow{
 			ExternalID:     externalID,
 			DisplayName:    registry.FirstNonEmptyTrimmed(role.Name, externalID),
-			AccountKind:    registry.AccountKindService,
-			EntityCategory: registry.EntityCategoryAuthRole,
-			RawJSON:        registry.WithEntityCategory(withAccountStatus(role.RawJSON, "active"), registry.EntityCategoryAuthRole),
+			AccountKind:    registry.NormalizeAccountKind(registry.AccountKindService),
+			EntityCategory: registry.NormalizeEntityCategory(registry.EntityCategoryAuthRole),
+			RawJSON:        registry.NormalizeJSON(registry.WithEntityCategory(withAccountStatus(role.RawJSON, "active"), registry.EntityCategoryAuthRole)),
 		}
 		byExternalID[row.ExternalID] = row
 	}
 
-	rows := make([]vaultAccountUpsertRow, 0, len(byExternalID))
+	rows := make([]registry.SourceAccountRow, 0, len(byExternalID))
 	for _, row := range byExternalID {
 		rows = append(rows, row)
 	}
 	return rows
 }
 
-func buildVaultEntitlementRows(entities []Entity, groups []Group, authRoles []AuthRole) []vaultEntitlementUpsertRow {
+func buildVaultEntitlementRows(entities []Entity, groups []Group, authRoles []AuthRole) []registry.EntitlementRow {
 	seen := make(map[string]struct{})
-	rows := make([]vaultEntitlementUpsertRow, 0)
+	rows := make([]registry.EntitlementRow, 0)
 
-	add := func(row vaultEntitlementUpsertRow) {
+	add := func(row registry.EntitlementRow) {
 		row.AccountExternalID = strings.TrimSpace(row.AccountExternalID)
 		row.Kind = strings.TrimSpace(row.Kind)
 		row.Resource = strings.TrimSpace(row.Resource)
@@ -301,7 +298,7 @@ func buildVaultEntitlementRows(entities []Entity, groups []Group, authRoles []Au
 			if policy == "" {
 				continue
 			}
-			add(vaultEntitlementUpsertRow{
+			add(registry.EntitlementRow{
 				AccountExternalID: "entity:" + entityID,
 				Kind:              "vault_entity_policy",
 				Resource:          "vault_policy:" + policy,
@@ -323,7 +320,7 @@ func buildVaultEntitlementRows(entities []Entity, groups []Group, authRoles []Au
 		groupResource := "vault_group:" + groupRef
 		memberEntityIDs := registry.DistinctNonEmptyStrings(group.MemberEntityIDs)
 		for _, memberID := range memberEntityIDs {
-			add(vaultEntitlementUpsertRow{
+			add(registry.EntitlementRow{
 				AccountExternalID: "entity:" + memberID,
 				Kind:              "vault_group_member",
 				Resource:          groupResource,
@@ -335,7 +332,7 @@ func buildVaultEntitlementRows(entities []Entity, groups []Group, authRoles []Au
 				}),
 			})
 			for _, policy := range registry.DistinctNonEmptyStrings(group.Policies) {
-				add(vaultEntitlementUpsertRow{
+				add(registry.EntitlementRow{
 					AccountExternalID: "entity:" + memberID,
 					Kind:              "vault_group_policy",
 					Resource:          "vault_policy:" + policy,
@@ -357,7 +354,7 @@ func buildVaultEntitlementRows(entities []Entity, groups []Group, authRoles []Au
 			continue
 		}
 		for _, policy := range registry.DistinctNonEmptyStrings(role.Policies) {
-			add(vaultEntitlementUpsertRow{
+			add(registry.EntitlementRow{
 				AccountExternalID: externalID,
 				Kind:              "vault_auth_role_policy",
 				Resource:          "vault_policy:" + policy,
@@ -375,11 +372,11 @@ func buildVaultEntitlementRows(entities []Entity, groups []Group, authRoles []Au
 	return rows
 }
 
-func buildVaultAssetRows(authMounts []AuthMount, secretsMounts []SecretsMount, authRoles []AuthRole) []vaultAssetUpsertRow {
+func buildVaultAssetRows(authMounts []AuthMount, secretsMounts []SecretsMount, authRoles []AuthRole) []registry.AppAssetRow {
 	seen := make(map[string]struct{})
-	rows := make([]vaultAssetUpsertRow, 0, len(authMounts)+len(secretsMounts)+len(authRoles))
+	rows := make([]registry.AppAssetRow, 0, len(authMounts)+len(secretsMounts)+len(authRoles))
 
-	add := func(row vaultAssetUpsertRow) {
+	add := func(row registry.AppAssetRow) {
 		row.AssetKind = strings.TrimSpace(row.AssetKind)
 		row.ExternalID = strings.TrimSpace(row.ExternalID)
 		row.ParentExternalID = strings.TrimSpace(row.ParentExternalID)
@@ -403,7 +400,7 @@ func buildVaultAssetRows(authMounts []AuthMount, secretsMounts []SecretsMount, a
 	}
 
 	for _, mount := range authMounts {
-		add(vaultAssetUpsertRow{
+		add(registry.AppAssetRow{
 			AssetKind:   "vault_auth_mount",
 			ExternalID:  mount.Path,
 			DisplayName: registry.FirstNonEmptyTrimmed(mount.Description, mount.Path),
@@ -413,7 +410,7 @@ func buildVaultAssetRows(authMounts []AuthMount, secretsMounts []SecretsMount, a
 	}
 
 	for _, mount := range secretsMounts {
-		add(vaultAssetUpsertRow{
+		add(registry.AppAssetRow{
 			AssetKind:   "vault_secrets_mount",
 			ExternalID:  mount.Path,
 			DisplayName: registry.FirstNonEmptyTrimmed(mount.Description, mount.Path),
@@ -427,7 +424,7 @@ func buildVaultAssetRows(authMounts []AuthMount, secretsMounts []SecretsMount, a
 		if externalID == "" {
 			continue
 		}
-		add(vaultAssetUpsertRow{
+		add(registry.AppAssetRow{
 			AssetKind:        "vault_auth_role",
 			ExternalID:       externalID,
 			ParentExternalID: strings.TrimSpace(role.MountPath),
@@ -438,174 +435,6 @@ func buildVaultAssetRows(authMounts []AuthMount, secretsMounts []SecretsMount, a
 	}
 
 	return rows
-}
-
-func upsertVaultAccounts(ctx context.Context, q *gen.Queries, report func(registry.Event), runID int64, sourceName string, rows []vaultAccountUpsertRow) error {
-	report(registry.Event{Source: "vault", Stage: "write-users", Current: 0, Total: int64(len(rows)), Message: fmt.Sprintf("writing %d principals", len(rows))})
-	if len(rows) == 0 {
-		return nil
-	}
-
-	for start := 0; start < len(rows); start += vaultUserBatchSize {
-		end := min(start+vaultUserBatchSize, len(rows))
-		batch := rows[start:end]
-
-		externalIDs := make([]string, 0, len(batch))
-		emails := make([]string, 0, len(batch))
-		displayNames := make([]string, 0, len(batch))
-		accountKinds := make([]string, 0, len(batch))
-		entityCategories := make([]string, 0, len(batch))
-		rawJSONs := make([][]byte, 0, len(batch))
-		lastLoginAts := make([]pgtype.Timestamptz, 0, len(batch))
-		lastLoginIPs := make([]string, 0, len(batch))
-		lastLoginRegions := make([]string, 0, len(batch))
-
-		for _, row := range batch {
-			externalIDs = append(externalIDs, row.ExternalID)
-			emails = append(emails, strings.ToLower(strings.TrimSpace(row.Email)))
-			displayNames = append(displayNames, row.DisplayName)
-			accountKinds = append(accountKinds, registry.NormalizeAccountKind(row.AccountKind))
-			entityCategories = append(entityCategories, registry.NormalizeEntityCategory(row.EntityCategory))
-			rawJSONs = append(rawJSONs, registry.NormalizeJSON(row.RawJSON))
-			lastLoginAts = append(lastLoginAts, pgtype.Timestamptz{})
-			lastLoginIPs = append(lastLoginIPs, "")
-			lastLoginRegions = append(lastLoginRegions, "")
-		}
-
-		if _, err := q.UpsertSourceAccountsBulkBySource(ctx, gen.UpsertSourceAccountsBulkBySourceParams{
-			SourceKind:       "vault",
-			SourceName:       sourceName,
-			SeenInRunID:      runID,
-			ExternalIds:      externalIDs,
-			Emails:           emails,
-			DisplayNames:     displayNames,
-			AccountKinds:     accountKinds,
-			EntityCategories: entityCategories,
-			RawJsons:         rawJSONs,
-			LastLoginAts:     lastLoginAts,
-			LastLoginIps:     lastLoginIPs,
-			LastLoginRegions: lastLoginRegions,
-		}); err != nil {
-			return err
-		}
-
-		report(registry.Event{
-			Source:  "vault",
-			Stage:   "write-users",
-			Current: int64(end),
-			Total:   int64(len(rows)),
-			Message: fmt.Sprintf("principals %d/%d", end, len(rows)),
-		})
-	}
-
-	return nil
-}
-
-func upsertVaultEntitlements(ctx context.Context, q *gen.Queries, report func(registry.Event), runID int64, sourceName string, rows []vaultEntitlementUpsertRow) error {
-	report(registry.Event{Source: "vault", Stage: "write-entitlements", Current: 0, Total: int64(len(rows)), Message: fmt.Sprintf("writing %d entitlements", len(rows))})
-	if len(rows) == 0 {
-		return nil
-	}
-
-	for start := 0; start < len(rows); start += vaultEntitlementBatchSize {
-		end := min(start+vaultEntitlementBatchSize, len(rows))
-		batch := rows[start:end]
-
-		accountExternalIDs := make([]string, 0, len(batch))
-		kinds := make([]string, 0, len(batch))
-		resources := make([]string, 0, len(batch))
-		permissions := make([]string, 0, len(batch))
-		rawJSONs := make([][]byte, 0, len(batch))
-
-		for _, row := range batch {
-			accountExternalIDs = append(accountExternalIDs, row.AccountExternalID)
-			kinds = append(kinds, row.Kind)
-			resources = append(resources, row.Resource)
-			permissions = append(permissions, row.Permission)
-			rawJSONs = append(rawJSONs, registry.NormalizeJSON(row.RawJSON))
-		}
-
-		if _, err := q.UpsertEntitlementsBulkBySource(ctx, gen.UpsertEntitlementsBulkBySourceParams{
-			SeenInRunID:        runID,
-			SourceKind:         "vault",
-			SourceName:         sourceName,
-			AccountExternalIds: accountExternalIDs,
-			Kinds:              kinds,
-			Resources:          resources,
-			Permissions:        permissions,
-			RawJsons:           rawJSONs,
-		}); err != nil {
-			return err
-		}
-
-		report(registry.Event{
-			Source:  "vault",
-			Stage:   "write-entitlements",
-			Current: int64(end),
-			Total:   int64(len(rows)),
-			Message: fmt.Sprintf("entitlements %d/%d", end, len(rows)),
-		})
-	}
-
-	return nil
-}
-
-func upsertVaultAssets(ctx context.Context, q *gen.Queries, report func(registry.Event), runID int64, sourceName string, rows []vaultAssetUpsertRow) error {
-	report(registry.Event{Source: "vault", Stage: "write-assets", Current: 0, Total: int64(len(rows)), Message: fmt.Sprintf("writing %d app assets", len(rows))})
-	if len(rows) == 0 {
-		return nil
-	}
-
-	for start := 0; start < len(rows); start += vaultAssetBatchSize {
-		end := min(start+vaultAssetBatchSize, len(rows))
-		batch := rows[start:end]
-
-		assetKinds := make([]string, 0, len(batch))
-		externalIDs := make([]string, 0, len(batch))
-		parentExternalIDs := make([]string, 0, len(batch))
-		displayNames := make([]string, 0, len(batch))
-		statuses := make([]string, 0, len(batch))
-		createdAtSources := make([]pgtype.Timestamptz, 0, len(batch))
-		updatedAtSources := make([]pgtype.Timestamptz, 0, len(batch))
-		rawJSONs := make([][]byte, 0, len(batch))
-
-		for _, row := range batch {
-			assetKinds = append(assetKinds, row.AssetKind)
-			externalIDs = append(externalIDs, row.ExternalID)
-			parentExternalIDs = append(parentExternalIDs, row.ParentExternalID)
-			displayNames = append(displayNames, row.DisplayName)
-			statuses = append(statuses, row.Status)
-			createdAtSources = append(createdAtSources, pgtype.Timestamptz{})
-			updatedAtSources = append(updatedAtSources, pgtype.Timestamptz{})
-			rawJSONs = append(rawJSONs, registry.NormalizeJSON(row.RawJSON))
-		}
-
-		if _, err := q.UpsertAppAssetsBulkBySource(ctx, gen.UpsertAppAssetsBulkBySourceParams{
-			SourceKind:        "vault",
-			SourceName:        sourceName,
-			SeenInRunID:       runID,
-			AssetKinds:        assetKinds,
-			ExternalIds:       externalIDs,
-			ParentExternalIds: parentExternalIDs,
-			DisplayNames:      displayNames,
-			Statuses:          statuses,
-			CreatedAtSources:  createdAtSources,
-			UpdatedAtSources:  updatedAtSources,
-			RawJsons:          rawJSONs,
-		}); err != nil {
-			return err
-		}
-
-		report(registry.Event{
-			Source:  "vault",
-			Stage:   "write-assets",
-			Current: int64(end),
-			Total:   int64(len(rows)),
-			Message: fmt.Sprintf("assets %d/%d", end, len(rows)),
-		})
-	}
-
-	return nil
 }
 
 func bestEntityEmail(entity Entity) string {

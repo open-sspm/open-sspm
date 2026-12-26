@@ -52,57 +52,6 @@ type entraClient interface {
 	LookupUsersByIDs(context.Context, []string) ([]User, error)
 }
 
-type appAssetUpsertRow struct {
-	AssetKind        string
-	ExternalID       string
-	ParentExternalID string
-	DisplayName      string
-	Status           string
-	CreatedAtSource  pgtype.Timestamptz
-	UpdatedAtSource  pgtype.Timestamptz
-	RawJSON          []byte
-}
-
-type appAssetOwnerUpsertRow struct {
-	AssetKind        string
-	AssetExternalID  string
-	OwnerKind        string
-	OwnerExternalID  string
-	OwnerDisplayName string
-	OwnerEmail       string
-	RawJSON          []byte
-}
-
-type credentialArtifactUpsertRow struct {
-	AssetRefKind       string
-	AssetRefExternalID string
-	CredentialKind     string
-	ExternalID         string
-	DisplayName        string
-	Fingerprint        string
-	ScopeJSON          []byte
-	Status             string
-	CreatedAtSource    pgtype.Timestamptz
-	ExpiresAtSource    pgtype.Timestamptz
-	LastUsedAtSource   pgtype.Timestamptz
-	RawJSON            []byte
-}
-
-type credentialAuditEventUpsertRow struct {
-	EventExternalID      string
-	EventType            string
-	EventTime            pgtype.Timestamptz
-	ActorKind            string
-	ActorExternalID      string
-	ActorDisplayName     string
-	TargetKind           string
-	TargetExternalID     string
-	TargetDisplayName    string
-	CredentialKind       string
-	CredentialExternalID string
-	RawJSON              []byte
-}
-
 func NewEntraIntegration(client entraClient, tenantID string, discoveryEnabled bool) *EntraIntegration {
 	return &EntraIntegration{
 		client:           client,
@@ -204,16 +153,7 @@ func (i *EntraIntegration) writeUsers(ctx context.Context, q *gen.Queries, repor
 	report(registry.Event{Source: "entra", Stage: "list-users", Current: 1, Total: 1, Message: fmt.Sprintf("found %d users", len(users))})
 	report(registry.Event{Source: "entra", Stage: "write-users", Current: 0, Total: int64(len(users)), Message: fmt.Sprintf("writing %d users", len(users))})
 
-	externalIDs := make([]string, 0, len(users))
-	emails := make([]string, 0, len(users))
-	displayNames := make([]string, 0, len(users))
-	accountKinds := make([]string, 0, len(users))
-	entityCategories := make([]string, 0, len(users))
-	rawJSONs := make([][]byte, 0, len(users))
-	lastLoginAts := make([]pgtype.Timestamptz, 0, len(users))
-	lastLoginIps := make([]string, 0, len(users))
-	lastLoginRegions := make([]string, 0, len(users))
-
+	rows := make([]registry.SourceAccountRow, 0, len(users))
 	for _, user := range users {
 		externalID := entityID(user)
 		if externalID == "" {
@@ -237,48 +177,28 @@ func (i *EntraIntegration) writeUsers(ctx context.Context, q *gen.Queries, repor
 			return 0, fmt.Errorf("serialize entra user %s: %w", externalID, err)
 		}
 
-		externalIDs = append(externalIDs, externalID)
-		emails = append(emails, email)
-		displayNames = append(displayNames, display)
-		accountKinds = append(accountKinds, entraUserAccountKind(user))
-		entityCategories = append(entityCategories, registry.EntityCategoryUser)
-		rawJSONs = append(rawJSONs, registry.WithEntityCategory(raw, registry.EntityCategoryUser))
-		lastLoginAts = append(lastLoginAts, pgtype.Timestamptz{})
-		lastLoginIps = append(lastLoginIps, "")
-		lastLoginRegions = append(lastLoginRegions, "")
-	}
-
-	for start := 0; start < len(externalIDs); start += entraUserBatchSize {
-		end := min(start+entraUserBatchSize, len(externalIDs))
-
-		_, err := q.UpsertSourceAccountsBulkBySource(ctx, gen.UpsertSourceAccountsBulkBySourceParams{
-			SourceKind:       "entra",
-			SourceName:       i.tenantID,
-			SeenInRunID:      runID,
-			ExternalIds:      externalIDs[start:end],
-			Emails:           emails[start:end],
-			DisplayNames:     displayNames[start:end],
-			AccountKinds:     accountKinds[start:end],
-			EntityCategories: entityCategories[start:end],
-			RawJsons:         rawJSONs[start:end],
-			LastLoginAts:     lastLoginAts[start:end],
-			LastLoginIps:     lastLoginIps[start:end],
-			LastLoginRegions: lastLoginRegions[start:end],
-		})
-		if err != nil {
-			return 0, err
-		}
-
-		report(registry.Event{
-			Source:  "entra",
-			Stage:   "write-users",
-			Current: int64(end),
-			Total:   int64(len(externalIDs)),
-			Message: fmt.Sprintf("users %d/%d", end, len(externalIDs)),
+		rows = append(rows, registry.SourceAccountRow{
+			ExternalID:     externalID,
+			Email:          email,
+			DisplayName:    display,
+			AccountKind:    entraUserAccountKind(user),
+			EntityCategory: registry.EntityCategoryUser,
+			RawJSON:        registry.WithEntityCategory(raw, registry.EntityCategoryUser),
 		})
 	}
 
-	return len(externalIDs), nil
+	if _, err := registry.WriteSourceAccountRows(ctx, q, registry.WriteSourceAccountRowsParams{
+		SourceKind: "entra",
+		SourceName: i.tenantID,
+		RunID:      runID,
+		BatchSize:  entraUserBatchSize,
+		Rows:       rows,
+		OnBatch:    registry.BatchProgressCallback(report, "entra", "write-users", "users"),
+	}); err != nil {
+		return 0, err
+	}
+
+	return len(rows), nil
 }
 
 func (i *EntraIntegration) writeGroups(ctx context.Context, q *gen.Queries, report func(registry.Event), runID int64, groups []Group) (int, error) {
@@ -289,16 +209,7 @@ func (i *EntraIntegration) writeGroups(ctx context.Context, q *gen.Queries, repo
 
 	report(registry.Event{Source: "entra", Stage: "write-users", Current: 0, Total: int64(len(groups)), Message: fmt.Sprintf("writing %d groups", len(groups))})
 
-	externalIDs := make([]string, 0, len(groups))
-	emails := make([]string, 0, len(groups))
-	displayNames := make([]string, 0, len(groups))
-	accountKinds := make([]string, 0, len(groups))
-	entityCategories := make([]string, 0, len(groups))
-	rawJSONs := make([][]byte, 0, len(groups))
-	lastLoginAts := make([]pgtype.Timestamptz, 0, len(groups))
-	lastLoginIps := make([]string, 0, len(groups))
-	lastLoginRegions := make([]string, 0, len(groups))
-
+	rows := make([]registry.SourceAccountRow, 0, len(groups))
 	for _, group := range groups {
 		externalID := entraGroupExternalID(entityID(group))
 		if externalID == "" {
@@ -310,54 +221,35 @@ func (i *EntraIntegration) writeGroups(ctx context.Context, q *gen.Queries, repo
 			display = externalID
 		}
 
-		externalIDs = append(externalIDs, externalID)
-		emails = append(emails, identity.NormalizeEmail(stringValue(group.GetMail())))
-		displayNames = append(displayNames, display)
-		accountKinds = append(accountKinds, registry.AccountKindService)
-		entityCategories = append(entityCategories, registry.EntityCategoryGroup)
 		raw, err := mergeSerializedSDKModel(group, map[string]any{
 			"status": "",
 		})
 		if err != nil {
 			return 0, fmt.Errorf("serialize entra group %s: %w", externalID, err)
 		}
-		rawJSONs = append(rawJSONs, registry.WithEntityCategory(raw, registry.EntityCategoryGroup))
-		lastLoginAts = append(lastLoginAts, pgtype.Timestamptz{})
-		lastLoginIps = append(lastLoginIps, "")
-		lastLoginRegions = append(lastLoginRegions, "")
-	}
 
-	for start := 0; start < len(externalIDs); start += entraUserBatchSize {
-		end := min(start+entraUserBatchSize, len(externalIDs))
-
-		_, err := q.UpsertSourceAccountsBulkBySource(ctx, gen.UpsertSourceAccountsBulkBySourceParams{
-			SourceKind:       "entra",
-			SourceName:       i.tenantID,
-			SeenInRunID:      runID,
-			ExternalIds:      externalIDs[start:end],
-			Emails:           emails[start:end],
-			DisplayNames:     displayNames[start:end],
-			AccountKinds:     accountKinds[start:end],
-			EntityCategories: entityCategories[start:end],
-			RawJsons:         rawJSONs[start:end],
-			LastLoginAts:     lastLoginAts[start:end],
-			LastLoginIps:     lastLoginIps[start:end],
-			LastLoginRegions: lastLoginRegions[start:end],
-		})
-		if err != nil {
-			return 0, err
-		}
-
-		report(registry.Event{
-			Source:  "entra",
-			Stage:   "write-users",
-			Current: int64(end),
-			Total:   int64(len(externalIDs)),
-			Message: fmt.Sprintf("groups %d/%d", end, len(externalIDs)),
+		rows = append(rows, registry.SourceAccountRow{
+			ExternalID:     externalID,
+			Email:          identity.NormalizeEmail(stringValue(group.GetMail())),
+			DisplayName:    display,
+			AccountKind:    registry.AccountKindService,
+			EntityCategory: registry.EntityCategoryGroup,
+			RawJSON:        registry.WithEntityCategory(raw, registry.EntityCategoryGroup),
 		})
 	}
 
-	return len(externalIDs), nil
+	if _, err := registry.WriteSourceAccountRows(ctx, q, registry.WriteSourceAccountRowsParams{
+		SourceKind: "entra",
+		SourceName: i.tenantID,
+		RunID:      runID,
+		BatchSize:  entraUserBatchSize,
+		Rows:       rows,
+		OnBatch:    registry.BatchProgressCallback(report, "entra", "write-users", "groups"),
+	}); err != nil {
+		return 0, err
+	}
+
+	return len(rows), nil
 }
 
 func (i *EntraIntegration) writeServicePrincipalAccounts(ctx context.Context, q *gen.Queries, report func(registry.Event), runID int64, servicePrincipals []ServicePrincipal) (int, error) {
@@ -373,16 +265,7 @@ func (i *EntraIntegration) writeServicePrincipalAccounts(ctx context.Context, q 
 		Message: fmt.Sprintf("writing %d service principals", len(servicePrincipals)),
 	})
 
-	externalIDs := make([]string, 0, len(servicePrincipals))
-	emails := make([]string, 0, len(servicePrincipals))
-	displayNames := make([]string, 0, len(servicePrincipals))
-	accountKinds := make([]string, 0, len(servicePrincipals))
-	entityCategories := make([]string, 0, len(servicePrincipals))
-	rawJSONs := make([][]byte, 0, len(servicePrincipals))
-	lastLoginAts := make([]pgtype.Timestamptz, 0, len(servicePrincipals))
-	lastLoginIps := make([]string, 0, len(servicePrincipals))
-	lastLoginRegions := make([]string, 0, len(servicePrincipals))
-
+	rows := make([]registry.SourceAccountRow, 0, len(servicePrincipals))
 	for _, sp := range servicePrincipals {
 		externalID := entraServicePrincipalExternalID(entityID(sp))
 		if externalID == "" {
@@ -397,59 +280,39 @@ func (i *EntraIntegration) writeServicePrincipalAccounts(ctx context.Context, q 
 			display = externalID
 		}
 
-		externalIDs = append(externalIDs, externalID)
-		emails = append(emails, "")
-		displayNames = append(displayNames, display)
-		accountKinds = append(accountKinds, registry.AccountKindService)
-		entityCategories = append(entityCategories, registry.EntityCategoryServicePrincipal)
 		raw, err := mergeSerializedSDKModel(sp, map[string]any{
 			"status": entraAccountStatus(sp.GetAccountEnabled()),
 		})
 		if err != nil {
 			return 0, fmt.Errorf("serialize entra service principal %s: %w", externalID, err)
 		}
-		rawJSONs = append(rawJSONs, registry.WithEntityCategory(raw, registry.EntityCategoryServicePrincipal))
-		lastLoginAts = append(lastLoginAts, pgtype.Timestamptz{})
-		lastLoginIps = append(lastLoginIps, "")
-		lastLoginRegions = append(lastLoginRegions, "")
-	}
 
-	for start := 0; start < len(externalIDs); start += entraUserBatchSize {
-		end := min(start+entraUserBatchSize, len(externalIDs))
-
-		_, err := q.UpsertSourceAccountsBulkBySource(ctx, gen.UpsertSourceAccountsBulkBySourceParams{
-			SourceKind:       "entra",
-			SourceName:       i.tenantID,
-			SeenInRunID:      runID,
-			ExternalIds:      externalIDs[start:end],
-			Emails:           emails[start:end],
-			DisplayNames:     displayNames[start:end],
-			AccountKinds:     accountKinds[start:end],
-			EntityCategories: entityCategories[start:end],
-			RawJsons:         rawJSONs[start:end],
-			LastLoginAts:     lastLoginAts[start:end],
-			LastLoginIps:     lastLoginIps[start:end],
-			LastLoginRegions: lastLoginRegions[start:end],
-		})
-		if err != nil {
-			return 0, err
-		}
-
-		report(registry.Event{
-			Source:  "entra",
-			Stage:   "write-users",
-			Current: int64(end),
-			Total:   int64(len(externalIDs)),
-			Message: fmt.Sprintf("service principals %d/%d", end, len(externalIDs)),
+		rows = append(rows, registry.SourceAccountRow{
+			ExternalID:     externalID,
+			DisplayName:    display,
+			AccountKind:    registry.AccountKindService,
+			EntityCategory: registry.EntityCategoryServicePrincipal,
+			RawJSON:        registry.WithEntityCategory(raw, registry.EntityCategoryServicePrincipal),
 		})
 	}
 
-	return len(externalIDs), nil
+	if _, err := registry.WriteSourceAccountRows(ctx, q, registry.WriteSourceAccountRowsParams{
+		SourceKind: "entra",
+		SourceName: i.tenantID,
+		RunID:      runID,
+		BatchSize:  entraUserBatchSize,
+		Rows:       rows,
+		OnBatch:    registry.BatchProgressCallback(report, "entra", "write-users", "service principals"),
+	}); err != nil {
+		return 0, err
+	}
+
+	return len(rows), nil
 }
 
-func buildEntraAssetAndCredentialRows(applications []Application, servicePrincipals []ServicePrincipal) ([]appAssetUpsertRow, []credentialArtifactUpsertRow, error) {
-	assetRows := make([]appAssetUpsertRow, 0, len(applications)+len(servicePrincipals))
-	credentialRows := make([]credentialArtifactUpsertRow, 0)
+func buildEntraAssetAndCredentialRows(applications []Application, servicePrincipals []ServicePrincipal) ([]registry.AppAssetRow, []registry.CredentialArtifactRow, error) {
+	assetRows := make([]registry.AppAssetRow, 0, len(applications)+len(servicePrincipals))
+	credentialRows := make([]registry.CredentialArtifactRow, 0)
 
 	for _, app := range applications {
 		externalID := entityID(app)
@@ -466,7 +329,7 @@ func buildEntraAssetAndCredentialRows(applications []Application, servicePrincip
 			return nil, nil, fmt.Errorf("serialize entra application %s: %w", externalID, err)
 		}
 
-		assetRows = append(assetRows, appAssetUpsertRow{
+		assetRows = append(assetRows, registry.AppAssetRow{
 			AssetKind:        "entra_application",
 			ExternalID:       externalID,
 			ParentExternalID: "",
@@ -509,7 +372,7 @@ func buildEntraAssetAndCredentialRows(applications []Application, servicePrincip
 			return nil, nil, fmt.Errorf("serialize entra service principal asset %s: %w", externalID, err)
 		}
 
-		assetRows = append(assetRows, appAssetUpsertRow{
+		assetRows = append(assetRows, registry.AppAssetRow{
 			AssetKind:        "entra_service_principal",
 			ExternalID:       externalID,
 			ParentExternalID: stringValue(sp.GetAppId()),
@@ -540,7 +403,7 @@ func buildEntraAssetAndCredentialRows(applications []Application, servicePrincip
 	return assetRows, credentialRows, nil
 }
 
-func buildEntraPasswordCredentialRow(assetKind, assetExternalID, assetRefExternalID string, credential PasswordCredential) (credentialArtifactUpsertRow, error) {
+func buildEntraPasswordCredentialRow(assetKind, assetExternalID, assetRefExternalID string, credential PasswordCredential) (registry.CredentialArtifactRow, error) {
 	createdAt := registry.ParseRFC3339Timestamptz(timeValueString(credential.GetStartDateTime()))
 	expiresAt := registry.ParseRFC3339Timestamptz(timeValueString(credential.GetEndDateTime()))
 	externalID := uuidValueString(credential.GetKeyId())
@@ -563,10 +426,10 @@ func buildEntraPasswordCredentialRow(assetKind, assetExternalID, assetRefExterna
 
 	rawJSON, err := serializeSDKModel(credential)
 	if err != nil {
-		return credentialArtifactUpsertRow{}, fmt.Errorf("serialize entra password credential %s for %s %s: %w", externalID, assetKind, assetExternalID, err)
+		return registry.CredentialArtifactRow{}, fmt.Errorf("serialize entra password credential %s for %s %s: %w", externalID, assetKind, assetExternalID, err)
 	}
 
-	return credentialArtifactUpsertRow{
+	return registry.CredentialArtifactRow{
 		AssetRefKind:       "app_asset",
 		AssetRefExternalID: assetRefExternalID,
 		CredentialKind:     "entra_client_secret",
@@ -584,7 +447,7 @@ func buildEntraPasswordCredentialRow(assetKind, assetExternalID, assetRefExterna
 	}, nil
 }
 
-func buildEntraCertificateCredentialRow(assetKind, assetExternalID, assetRefExternalID string, credential KeyCredential) (credentialArtifactUpsertRow, error) {
+func buildEntraCertificateCredentialRow(assetKind, assetExternalID, assetRefExternalID string, credential KeyCredential) (registry.CredentialArtifactRow, error) {
 	createdAt := registry.ParseRFC3339Timestamptz(timeValueString(credential.GetStartDateTime()))
 	expiresAt := registry.ParseRFC3339Timestamptz(timeValueString(credential.GetEndDateTime()))
 	externalID := uuidValueString(credential.GetKeyId())
@@ -609,10 +472,10 @@ func buildEntraCertificateCredentialRow(assetKind, assetExternalID, assetRefExte
 
 	rawJSON, err := serializeSDKModel(credential)
 	if err != nil {
-		return credentialArtifactUpsertRow{}, fmt.Errorf("serialize entra certificate credential %s for %s %s: %w", externalID, assetKind, assetExternalID, err)
+		return registry.CredentialArtifactRow{}, fmt.Errorf("serialize entra certificate credential %s for %s %s: %w", externalID, assetKind, assetExternalID, err)
 	}
 
-	return credentialArtifactUpsertRow{
+	return registry.CredentialArtifactRow{
 		AssetRefKind:       "app_asset",
 		AssetRefExternalID: assetRefExternalID,
 		CredentialKind:     "entra_certificate",
@@ -630,11 +493,11 @@ func buildEntraCertificateCredentialRow(assetKind, assetExternalID, assetRefExte
 	}, nil
 }
 
-func (i *EntraIntegration) collectAppAssetOwners(ctx context.Context, report func(registry.Event), applications []Application, servicePrincipals []ServicePrincipal) ([]appAssetOwnerUpsertRow, error) {
+func (i *EntraIntegration) collectAppAssetOwners(ctx context.Context, report func(registry.Event), applications []Application, servicePrincipals []ServicePrincipal) ([]registry.AppAssetOwnerRow, error) {
 	totalAssets := len(applications) + len(servicePrincipals)
 	report(registry.Event{Source: "entra", Stage: "list-owners", Current: 0, Total: int64(totalAssets), Message: fmt.Sprintf("listing owners for %d app assets", totalAssets)})
 
-	rows := make([]appAssetOwnerUpsertRow, 0)
+	rows := make([]registry.AppAssetOwnerRow, 0)
 	processed := 0
 
 	for _, app := range applications {
@@ -680,8 +543,8 @@ func (i *EntraIntegration) collectAppAssetOwners(ctx context.Context, report fun
 	return rows, nil
 }
 
-func buildOwnerRows(assetKind, assetExternalID string, owners []DirectoryOwner) ([]appAssetOwnerUpsertRow, error) {
-	rows := make([]appAssetOwnerUpsertRow, 0, len(owners))
+func buildOwnerRows(assetKind, assetExternalID string, owners []DirectoryOwner) ([]registry.AppAssetOwnerRow, error) {
+	rows := make([]registry.AppAssetOwnerRow, 0, len(owners))
 	for _, owner := range owners {
 		ownerExternalID := entraOwnerExternalID(owner)
 		if ownerExternalID == "" {
@@ -702,7 +565,7 @@ func buildOwnerRows(assetKind, assetExternalID string, owners []DirectoryOwner) 
 			return nil, fmt.Errorf("serialize entra owner %s for %s %s: %w", ownerExternalID, assetKind, assetExternalID, err)
 		}
 
-		rows = append(rows, appAssetOwnerUpsertRow{
+		rows = append(rows, registry.AppAssetOwnerRow{
 			AssetKind:        assetKind,
 			AssetExternalID:  assetExternalID,
 			OwnerKind:        entraOwnerKind(stringValue(owner.GetOdataType())),
@@ -715,188 +578,8 @@ func buildOwnerRows(assetKind, assetExternalID string, owners []DirectoryOwner) 
 	return rows, nil
 }
 
-func (i *EntraIntegration) upsertAppAssets(ctx context.Context, q *gen.Queries, report func(registry.Event), runID int64, rows []appAssetUpsertRow) error {
-	report(registry.Event{Source: "entra", Stage: "write-app-assets", Current: 0, Total: int64(len(rows)), Message: fmt.Sprintf("writing %d app assets", len(rows))})
-	if len(rows) == 0 {
-		return nil
-	}
-
-	for start := 0; start < len(rows); start += entraAppAssetBatchSize {
-		end := min(start+entraAppAssetBatchSize, len(rows))
-		batch := rows[start:end]
-
-		assetKinds := make([]string, 0, len(batch))
-		externalIDs := make([]string, 0, len(batch))
-		parentExternalIDs := make([]string, 0, len(batch))
-		displayNames := make([]string, 0, len(batch))
-		statuses := make([]string, 0, len(batch))
-		createdAtSources := make([]pgtype.Timestamptz, 0, len(batch))
-		updatedAtSources := make([]pgtype.Timestamptz, 0, len(batch))
-		rawJSONs := make([][]byte, 0, len(batch))
-		for _, row := range batch {
-			assetKinds = append(assetKinds, row.AssetKind)
-			externalIDs = append(externalIDs, row.ExternalID)
-			parentExternalIDs = append(parentExternalIDs, row.ParentExternalID)
-			displayNames = append(displayNames, row.DisplayName)
-			statuses = append(statuses, row.Status)
-			createdAtSources = append(createdAtSources, row.CreatedAtSource)
-			updatedAtSources = append(updatedAtSources, row.UpdatedAtSource)
-			rawJSONs = append(rawJSONs, row.RawJSON)
-		}
-
-		if _, err := q.UpsertAppAssetsBulkBySource(ctx, gen.UpsertAppAssetsBulkBySourceParams{
-			SourceKind:        "entra",
-			SourceName:        i.tenantID,
-			SeenInRunID:       runID,
-			AssetKinds:        assetKinds,
-			ExternalIds:       externalIDs,
-			ParentExternalIds: parentExternalIDs,
-			DisplayNames:      displayNames,
-			Statuses:          statuses,
-			CreatedAtSources:  createdAtSources,
-			UpdatedAtSources:  updatedAtSources,
-			RawJsons:          rawJSONs,
-		}); err != nil {
-			return err
-		}
-
-		report(registry.Event{Source: "entra", Stage: "write-app-assets", Current: int64(end), Total: int64(len(rows)), Message: fmt.Sprintf("app assets %d/%d", end, len(rows))})
-	}
-
-	return nil
-}
-
-func (i *EntraIntegration) upsertAppAssetOwners(ctx context.Context, q *gen.Queries, report func(registry.Event), runID int64, rows []appAssetOwnerUpsertRow) error {
-	report(registry.Event{Source: "entra", Stage: "write-owners", Current: 0, Total: int64(len(rows)), Message: fmt.Sprintf("writing %d owner rows", len(rows))})
-	if len(rows) == 0 {
-		return nil
-	}
-
-	for start := 0; start < len(rows); start += entraOwnerBatchSize {
-		end := min(start+entraOwnerBatchSize, len(rows))
-		batch := rows[start:end]
-
-		assetKinds := make([]string, 0, len(batch))
-		assetExternalIDs := make([]string, 0, len(batch))
-		ownerKinds := make([]string, 0, len(batch))
-		ownerExternalIDs := make([]string, 0, len(batch))
-		ownerDisplayNames := make([]string, 0, len(batch))
-		ownerEmails := make([]string, 0, len(batch))
-		rawJSONs := make([][]byte, 0, len(batch))
-		for _, row := range batch {
-			assetKinds = append(assetKinds, row.AssetKind)
-			assetExternalIDs = append(assetExternalIDs, row.AssetExternalID)
-			ownerKinds = append(ownerKinds, row.OwnerKind)
-			ownerExternalIDs = append(ownerExternalIDs, row.OwnerExternalID)
-			ownerDisplayNames = append(ownerDisplayNames, row.OwnerDisplayName)
-			ownerEmails = append(ownerEmails, row.OwnerEmail)
-			rawJSONs = append(rawJSONs, row.RawJSON)
-		}
-
-		if _, err := q.UpsertAppAssetOwnersBulkBySource(ctx, gen.UpsertAppAssetOwnersBulkBySourceParams{
-			SeenInRunID:       runID,
-			SourceKind:        "entra",
-			SourceName:        i.tenantID,
-			AssetKinds:        assetKinds,
-			AssetExternalIds:  assetExternalIDs,
-			OwnerKinds:        ownerKinds,
-			OwnerExternalIds:  ownerExternalIDs,
-			OwnerDisplayNames: ownerDisplayNames,
-			OwnerEmails:       ownerEmails,
-			RawJsons:          rawJSONs,
-		}); err != nil {
-			return err
-		}
-
-		report(registry.Event{Source: "entra", Stage: "write-owners", Current: int64(end), Total: int64(len(rows)), Message: fmt.Sprintf("owners %d/%d", end, len(rows))})
-	}
-
-	return nil
-}
-
-func (i *EntraIntegration) upsertCredentialArtifacts(ctx context.Context, q *gen.Queries, report func(registry.Event), runID int64, rows []credentialArtifactUpsertRow) error {
-	report(registry.Event{Source: "entra", Stage: "write-credentials", Current: 0, Total: int64(len(rows)), Message: fmt.Sprintf("writing %d credential rows", len(rows))})
-	if len(rows) == 0 {
-		return nil
-	}
-
-	for start := 0; start < len(rows); start += entraCredentialBatchSize {
-		end := min(start+entraCredentialBatchSize, len(rows))
-		batch := rows[start:end]
-
-		assetRefKinds := make([]string, 0, len(batch))
-		assetRefExternalIDs := make([]string, 0, len(batch))
-		credentialKinds := make([]string, 0, len(batch))
-		externalIDs := make([]string, 0, len(batch))
-		displayNames := make([]string, 0, len(batch))
-		fingerprints := make([]string, 0, len(batch))
-		scopeJSONs := make([][]byte, 0, len(batch))
-		statuses := make([]string, 0, len(batch))
-		createdAtSources := make([]pgtype.Timestamptz, 0, len(batch))
-		expiresAtSources := make([]pgtype.Timestamptz, 0, len(batch))
-		lastUsedAtSources := make([]pgtype.Timestamptz, 0, len(batch))
-		createdByKinds := make([]string, 0, len(batch))
-		createdByExternalIDs := make([]string, 0, len(batch))
-		createdByDisplayNames := make([]string, 0, len(batch))
-		approvedByKinds := make([]string, 0, len(batch))
-		approvedByExternalIDs := make([]string, 0, len(batch))
-		approvedByDisplayNames := make([]string, 0, len(batch))
-		rawJSONs := make([][]byte, 0, len(batch))
-		for _, row := range batch {
-			assetRefKinds = append(assetRefKinds, row.AssetRefKind)
-			assetRefExternalIDs = append(assetRefExternalIDs, row.AssetRefExternalID)
-			credentialKinds = append(credentialKinds, row.CredentialKind)
-			externalIDs = append(externalIDs, row.ExternalID)
-			displayNames = append(displayNames, row.DisplayName)
-			fingerprints = append(fingerprints, row.Fingerprint)
-			scopeJSONs = append(scopeJSONs, row.ScopeJSON)
-			statuses = append(statuses, row.Status)
-			createdAtSources = append(createdAtSources, row.CreatedAtSource)
-			expiresAtSources = append(expiresAtSources, row.ExpiresAtSource)
-			lastUsedAtSources = append(lastUsedAtSources, row.LastUsedAtSource)
-			createdByKinds = append(createdByKinds, "")
-			createdByExternalIDs = append(createdByExternalIDs, "")
-			createdByDisplayNames = append(createdByDisplayNames, "")
-			approvedByKinds = append(approvedByKinds, "")
-			approvedByExternalIDs = append(approvedByExternalIDs, "")
-			approvedByDisplayNames = append(approvedByDisplayNames, "")
-			rawJSONs = append(rawJSONs, row.RawJSON)
-		}
-
-		if _, err := q.UpsertCredentialArtifactsBulkBySource(ctx, gen.UpsertCredentialArtifactsBulkBySourceParams{
-			SourceKind:             "entra",
-			SourceName:             i.tenantID,
-			SeenInRunID:            runID,
-			AssetRefKinds:          assetRefKinds,
-			AssetRefExternalIds:    assetRefExternalIDs,
-			CredentialKinds:        credentialKinds,
-			ExternalIds:            externalIDs,
-			DisplayNames:           displayNames,
-			Fingerprints:           fingerprints,
-			ScopeJsons:             scopeJSONs,
-			Statuses:               statuses,
-			CreatedAtSources:       createdAtSources,
-			ExpiresAtSources:       expiresAtSources,
-			LastUsedAtSources:      lastUsedAtSources,
-			CreatedByKinds:         createdByKinds,
-			CreatedByExternalIds:   createdByExternalIDs,
-			CreatedByDisplayNames:  createdByDisplayNames,
-			ApprovedByKinds:        approvedByKinds,
-			ApprovedByExternalIds:  approvedByExternalIDs,
-			ApprovedByDisplayNames: approvedByDisplayNames,
-			RawJsons:               rawJSONs,
-		}); err != nil {
-			return err
-		}
-
-		report(registry.Event{Source: "entra", Stage: "write-credentials", Current: int64(end), Total: int64(len(rows)), Message: fmt.Sprintf("credentials %d/%d", end, len(rows))})
-	}
-
-	return nil
-}
-
-func buildCredentialAuditEventRows(events []DirectoryAuditEvent) ([]credentialAuditEventUpsertRow, error) {
-	rows := make([]credentialAuditEventUpsertRow, 0, len(events))
+func buildCredentialAuditEventRows(events []DirectoryAuditEvent) ([]registry.CredentialAuditEventRow, error) {
+	rows := make([]registry.CredentialAuditEventRow, 0, len(events))
 	for _, event := range events {
 		if !isEntraGovernanceAuditEvent(event) {
 			continue
@@ -935,7 +618,7 @@ func buildCredentialAuditEventRows(events []DirectoryAuditEvent) ([]credentialAu
 			return nil, fmt.Errorf("serialize entra directory audit event %s: %w", eventExternalID, err)
 		}
 
-		rows = append(rows, credentialAuditEventUpsertRow{
+		rows = append(rows, registry.CredentialAuditEventRow{
 			EventExternalID:      eventExternalID,
 			EventType:            eventType,
 			EventTime:            eventTime,
@@ -1131,75 +814,6 @@ func extractCredentialExternalIDFromValue(v any) string {
 		}
 	}
 	return ""
-}
-
-func (i *EntraIntegration) upsertCredentialAuditEvents(ctx context.Context, q *gen.Queries, report func(registry.Event), rows []credentialAuditEventUpsertRow) error {
-	report(registry.Event{Source: "entra", Stage: "write-audit-events", Current: 0, Total: int64(len(rows)), Message: fmt.Sprintf("writing %d credential audit events", len(rows))})
-	if len(rows) == 0 {
-		return nil
-	}
-
-	for start := 0; start < len(rows); start += entraAuditEventBatchSize {
-		end := min(start+entraAuditEventBatchSize, len(rows))
-		batch := rows[start:end]
-
-		eventExternalIDs := make([]string, 0, len(batch))
-		eventTypes := make([]string, 0, len(batch))
-		eventTimes := make([]pgtype.Timestamptz, 0, len(batch))
-		actorKinds := make([]string, 0, len(batch))
-		actorExternalIDs := make([]string, 0, len(batch))
-		actorDisplayNames := make([]string, 0, len(batch))
-		targetKinds := make([]string, 0, len(batch))
-		targetExternalIDs := make([]string, 0, len(batch))
-		targetDisplayNames := make([]string, 0, len(batch))
-		credentialKinds := make([]string, 0, len(batch))
-		credentialExternalIDs := make([]string, 0, len(batch))
-		rawJSONs := make([][]byte, 0, len(batch))
-
-		for _, row := range batch {
-			eventExternalIDs = append(eventExternalIDs, row.EventExternalID)
-			eventTypes = append(eventTypes, row.EventType)
-			eventTimes = append(eventTimes, row.EventTime)
-			actorKinds = append(actorKinds, row.ActorKind)
-			actorExternalIDs = append(actorExternalIDs, row.ActorExternalID)
-			actorDisplayNames = append(actorDisplayNames, row.ActorDisplayName)
-			targetKinds = append(targetKinds, row.TargetKind)
-			targetExternalIDs = append(targetExternalIDs, row.TargetExternalID)
-			targetDisplayNames = append(targetDisplayNames, row.TargetDisplayName)
-			credentialKinds = append(credentialKinds, row.CredentialKind)
-			credentialExternalIDs = append(credentialExternalIDs, row.CredentialExternalID)
-			rawJSONs = append(rawJSONs, row.RawJSON)
-		}
-
-		if _, err := q.UpsertCredentialAuditEventsBulkBySource(ctx, gen.UpsertCredentialAuditEventsBulkBySourceParams{
-			SourceKind:            "entra",
-			SourceName:            i.tenantID,
-			EventExternalIds:      eventExternalIDs,
-			EventTypes:            eventTypes,
-			EventTimes:            eventTimes,
-			ActorKinds:            actorKinds,
-			ActorExternalIds:      actorExternalIDs,
-			ActorDisplayNames:     actorDisplayNames,
-			TargetKinds:           targetKinds,
-			TargetExternalIds:     targetExternalIDs,
-			TargetDisplayNames:    targetDisplayNames,
-			CredentialKinds:       credentialKinds,
-			CredentialExternalIds: credentialExternalIDs,
-			RawJsons:              rawJSONs,
-		}); err != nil {
-			return err
-		}
-
-		report(registry.Event{
-			Source:  "entra",
-			Stage:   "write-audit-events",
-			Current: int64(end),
-			Total:   int64(len(rows)),
-			Message: fmt.Sprintf("audit events %d/%d", end, len(rows)),
-		})
-	}
-
-	return nil
 }
 
 func (i *EntraIntegration) syncDiscovery(ctx context.Context, q *gen.Queries, report func(registry.Event), runID int64, applications []Application, servicePrincipals []ServicePrincipal) error {
