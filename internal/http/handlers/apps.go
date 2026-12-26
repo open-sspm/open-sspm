@@ -250,17 +250,19 @@ func (h *Handlers) renderOktaApp(c *echo.Context, showAssignments bool) error {
 		return h.RenderError(c, err)
 	}
 
-	oktaAccountIDs := make([]int64, 0, len(assignments))
+	groupAssignedIDs := make([]int64, 0, len(assignments))
 	for _, row := range assignments {
-		oktaAccountIDs = append(oktaAccountIDs, row.OktaAccountID)
+		if isOktaGroupAssignment(row.Scope) {
+			groupAssignedIDs = append(groupAssignedIDs, row.OktaAccountID)
+		}
 	}
 
 	grantingGroups := make(map[int64][]string)
-	if len(oktaAccountIDs) > 0 {
+	if len(groupAssignedIDs) > 0 {
 		rows, err := h.Q.ListOktaAppGrantingGroupsFromEntitlementsForAccounts(ctx, gen.ListOktaAppGrantingGroupsFromEntitlementsForAccountsParams{
 			SourceName:     app.SourceName,
 			AppExternalID:  app.ExternalID,
-			OktaAccountIds: oktaAccountIDs,
+			OktaAccountIds: groupAssignedIDs,
 		})
 		if err != nil {
 			return h.RenderError(c, err)
@@ -430,8 +432,12 @@ func oktaAssignedVia(scope string) string {
 	}
 }
 
+func isOktaGroupAssignment(scope string) bool {
+	return strings.ToUpper(strings.TrimSpace(scope)) == "GROUP"
+}
+
 func oktaAssignmentGroups(scope string, grantingGroups []string) []string {
-	if strings.ToUpper(strings.TrimSpace(scope)) != "GROUP" {
+	if !isOktaGroupAssignment(scope) {
 		return nil
 	}
 

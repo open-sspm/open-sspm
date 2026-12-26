@@ -2,9 +2,23 @@ package handlers
 
 import (
 	"errors"
+	"slices"
 	"testing"
 	"time"
 )
+
+func TestOktaAssignmentGroups(t *testing.T) {
+	groups := []string{"Sales", "Engineering"}
+	if got := oktaAssignmentGroups(" group ", groups); !slices.Equal(got, []string{"Engineering", "Sales"}) {
+		t.Errorf("group labels = %v, want sorted labels", got)
+	}
+	if got := oktaAssignmentGroups("USER", groups); len(got) != 0 {
+		t.Errorf("direct assignment labels = %v, want none", got)
+	}
+	if got := oktaAssignmentGroups("GROUP", nil); !slices.Equal(got, []string{"(unknown)"}) {
+		t.Errorf("unresolved group labels = %v, want (unknown)", got)
+	}
+}
 
 func TestOktaAppStatusesCache(t *testing.T) {
 	current := time.Date(2026, time.April, 12, 10, 0, 0, 0, time.UTC)
