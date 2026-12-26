@@ -199,10 +199,10 @@ func TestIdentityResolutionCandidatesAndEvidenceAreIdempotent(t *testing.T) {
 			t.Fatalf("ListIdentityLinkEvidenceForCandidateIDs() = (len=%d, %v), want (1, nil)", len(rows), err)
 		}
 
-		if err := q.RejectIdentityMatchCandidate(ctx, RejectIdentityMatchCandidateParams{
-			ID: first.ID, ReviewedBy: pgtype.Text{String: "reviewer@example.com", Valid: true}, ReviewNote: pgtype.Text{String: "not this identity", Valid: true},
-		}); err != nil {
-			t.Fatalf("RejectIdentityMatchCandidate(): %v", err)
+		if applied, err := q.RejectIdentityMatchCandidate(ctx, RejectIdentityMatchCandidateParams{
+			ID: first.ID, ReviewedBy: pgtype.Text{String: "reviewer@example.com", Valid: true}, ReviewNote: []byte("not this identity"),
+		}); err != nil || !applied {
+			t.Fatalf("RejectIdentityMatchCandidate() = (%v, %v), want (true, nil)", applied, err)
 		}
 		rejected, err := q.UpsertIdentityMatchCandidate(ctx, params)
 		if err != nil || rejected.ID != first.ID || rejected.Status != "rejected" {

@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -254,12 +255,12 @@ func TestHandleIdentityResolutionCandidateAcceptHTMXConflictUsesTriggerNoRedirec
 			candidateName:       "Reviewed Candidate",
 			resolverFingerprint: "reviewed-candidate",
 		})
-		if err := q.RejectIdentityMatchCandidate(ctx, gen.RejectIdentityMatchCandidateParams{
+		if applied, err := q.RejectIdentityMatchCandidate(ctx, gen.RejectIdentityMatchCandidateParams{
 			ReviewedBy: pgtype.Text{String: "admin@example.com", Valid: true},
-			ReviewNote: pgtype.Text{String: "stale", Valid: true},
+			ReviewNote: []byte("stale"),
 			ID:         seeded.candidate.ID,
-		}); err != nil {
-			t.Fatalf("RejectIdentityMatchCandidate(): %v", err)
+		}); err != nil || !applied {
+			t.Fatalf("RejectIdentityMatchCandidate() = (%v, %v), want (true, nil)", applied, err)
 		}
 
 		c, rec := newResolutionCandidateActionContext(seeded.candidate.ID, "accept", "", true)
@@ -487,25 +488,116 @@ func TestHandleIdentityResolutionCandidateMarkServiceClassifiesCurrentRollupAndR
 	})
 }
 
-func TestHandleIdentityResolutionCandidateRejectIgnoresReviewedByFormValue(t *testing.T) {
+func TestHandleIdentityResolutionCandidateReject(t *testing.T) {
 	withCommandSearchTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, q *gen.Queries, h *Handlers) {
-		seeded := seedResolutionCandidate(t, ctx, pool, q, resolutionCandidateSeed{})
-
-		c, rec := newResolutionCandidateActionContext(seeded.candidate.ID, "reject", "reviewed_by=spoof@example.com", true)
-		if err := h.HandleIdentityResolutionCandidateReject(c); err != nil {
-			t.Fatalf("HandleIdentityResolutionCandidateReject(): %v", err)
+		id := seedResolutionCandidate(t, ctx, pool, q, resolutionCandidateSeed{}).candidate.ID
+		reject := func(target int64, query string, status int) *httptest.ResponseRecorder {
+			t.Helper()
+			c, rec := newResolutionCandidateActionContext(target, "reject", query, true)
+			c.Request().Header.Set("HX-Prompt", "fallback")
+			if err := h.HandleIdentityResolutionCandidateReject(c); err != nil {
+				t.Fatal(err)
+			}
+			if rec.Code != status {
+				t.Fatalf("reject %d (%q): status = %d, want %d", target, query, rec.Code, status)
+			}
+			return rec
 		}
+
+		reject(id+1, "", http.StatusNotFound)
+		for _, note := range []string{"review_note=%00", "review_note=%FF"} {
+			reject(id+1, note, http.StatusNotFound)
+			reject(id, note, http.StatusInternalServerError)
+		}
+		rec := reject(id, "reviewed_by=spoof@example.com&review_note=+different+person+", http.StatusOK)
 		assertIdentityResolutionHXSuccess(t, rec, "rejected")
-
-		after, err := q.GetIdentityMatchCandidate(ctx, seeded.candidate.ID)
-		if err != nil {
-			t.Fatalf("GetIdentityMatchCandidate(): %v", err)
+		for _, note := range []string{"", "review_note=%00", "review_note=%FF"} {
+			rec := reject(id, note, http.StatusConflict)
+			if !strings.Contains(rec.Header().Get("HX-Trigger"), `"status":"conflict"`) {
+				t.Fatal("duplicate rejection did not signal a conflict")
+			}
 		}
-		if after.Status != "rejected" {
-			t.Fatalf("candidate status = %q, want rejected", after.Status)
+
+		after, err := q.GetIdentityMatchCandidate(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if after.Status != "rejected" || !after.ReviewedAt.Valid || after.ReviewNote.String != "different person" {
+			t.Fatalf("unexpected review after duplicate rejection: %+v", after)
 		}
 		if !after.ReviewedBy.Valid || after.ReviewedBy.String != "admin@example.com" {
 			t.Fatalf("reviewed_by = %+v, want authenticated principal", after.ReviewedBy)
+		}
+	})
+}
+
+func TestHandleIdentityResolutionCandidateRejectNoteFallback(t *testing.T) {
+	withCommandSearchTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, q *gen.Queries, h *Handlers) {
+		for _, tc := range []struct{ prompt, want string }{{"  résumé  ", "résumé"}, {"", "existing"}} {
+			id := seedResolutionCandidate(t, ctx, pool, q, resolutionCandidateSeed{externalID: tc.want}).candidate.ID
+			if _, err := pool.Exec(ctx, "UPDATE identity_match_candidates SET review_note = 'existing' WHERE id = $1", id); err != nil {
+				t.Fatal(err)
+			}
+			c, rec := newResolutionCandidateActionContext(id, "reject", "review_note=+", true)
+			c.Request().Header.Set("HX-Prompt", tc.prompt)
+			if err := h.HandleIdentityResolutionCandidateReject(c); err != nil {
+				t.Fatal(err)
+			}
+			assertIdentityResolutionHXSuccess(t, rec, "rejected")
+			after, err := q.GetIdentityMatchCandidate(ctx, id)
+			if err != nil || after.ReviewNote.String != tc.want {
+				t.Fatalf("review note = %q, want %q (err=%v)", after.ReviewNote.String, tc.want, err)
+			}
+		}
+	})
+}
+
+func TestHandleIdentityResolutionCandidateRejectWaitsForApproval(t *testing.T) {
+	withCommandSearchTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, q *gen.Queries, h *Handlers) {
+		id := seedResolutionCandidate(t, ctx, pool, q, resolutionCandidateSeed{}).candidate.ID
+		tx, err := pool.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback(ctx)
+		approval := gen.AcceptIdentityMatchCandidateParams{
+			ID:         id,
+			ReviewedBy: pgtype.Text{String: "other@example.com", Valid: true},
+			ReviewNote: pgtype.Text{String: "confirmed", Valid: true},
+		}
+		if err := q.WithTx(tx).AcceptIdentityMatchCandidate(ctx, approval); err != nil {
+			t.Fatal(err)
+		}
+
+		c, rec := newResolutionCandidateActionContext(id, "reject", "review_note=wrong", true)
+		c.SetRequest(c.Request().WithContext(ctx))
+		done := make(chan error, 1)
+		go func() { done <- h.HandleIdentityResolutionCandidateReject(c) }()
+
+		// Commit only once PostgreSQL confirms the rejection is waiting on this transaction.
+		waitCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		for {
+			var blocked bool
+			if err := tx.QueryRow(waitCtx, `
+				SELECT EXISTS (SELECT FROM pg_locks WHERE NOT granted
+					AND pg_backend_pid() = ANY(pg_blocking_pids(pid)))`).Scan(&blocked); err != nil {
+				t.Fatalf("waiting for blocked rejection: %v", err)
+			}
+			if blocked {
+				break
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		if err := tx.Commit(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if err := <-done; err != nil || rec.Code != http.StatusConflict {
+			t.Fatalf("reject after approval: status = %d, err = %v", rec.Code, err)
+		}
+		after, err := q.GetIdentityMatchCandidate(ctx, id)
+		if err != nil || after.Status != "accepted" || after.ReviewedBy != approval.ReviewedBy || after.ReviewNote != approval.ReviewNote {
+			t.Fatalf("approval lost: %+v, err = %v", after, err)
 		}
 	})
 }
