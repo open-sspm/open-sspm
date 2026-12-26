@@ -619,3 +619,62 @@ func (q *Queries) UpsertIdentityMergeRedirect(ctx context.Context, arg UpsertIde
 	)
 	return i, err
 }
+
+const upsertLinkedAccountIdentityRelationships = `-- name: UpsertLinkedAccountIdentityRelationships :execrows
+WITH whitespace AS (
+  SELECT E'\u0009\u000a\u000b\u000c\u000d\u0020\u0085\u00a0\u1680' ||
+         E'\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a' ||
+         E'\u2028\u2029\u202f\u205f\u3000' AS chars
+)
+INSERT INTO account_identity_relationships (
+  account_id, identity_id, relationship_type, source_kind, source_name,
+  confidence, lifecycle_state, last_seen_at, updated_at
+)
+SELECT
+  a.id,
+  $1::bigint,
+  $2::text,
+  CASE WHEN btrim(a.source_kind, whitespace.chars) <> '' THEN trim(a.source_kind) END,
+  CASE WHEN btrim(a.source_name, whitespace.chars) <> '' THEN trim(a.source_name) END,
+  $3::int,
+  'active',
+  now(),
+  now()
+FROM accounts a
+JOIN identity_accounts ia ON ia.account_id = a.id
+CROSS JOIN whitespace
+WHERE ia.identity_id = $4::bigint
+  AND a.expired_at IS NULL
+  AND a.last_observed_run_id IS NOT NULL
+ORDER BY a.source_kind, a.source_name, a.external_id
+ON CONFLICT (account_id, identity_id, relationship_type)
+WHERE lifecycle_state = 'active'
+DO UPDATE SET
+  source_kind = COALESCE(EXCLUDED.source_kind, account_identity_relationships.source_kind),
+  source_name = COALESCE(EXCLUDED.source_name, account_identity_relationships.source_name),
+  confidence = EXCLUDED.confidence,
+  last_seen_at = EXCLUDED.last_seen_at,
+  updated_at = EXCLUDED.updated_at
+`
+
+type UpsertLinkedAccountIdentityRelationshipsParams struct {
+	OwnerIdentityID     int64  `json:"owner_identity_id"`
+	RelationshipType    string `json:"relationship_type"`
+	Confidence          int32  `json:"confidence"`
+	PrincipalIdentityID int64  `json:"principal_identity_id"`
+}
+
+// Match strings.TrimSpace for the blank check, but trim only ordinary spaces
+// from nonblank values, as in UpsertAccountIdentityRelationship.
+func (q *Queries) UpsertLinkedAccountIdentityRelationships(ctx context.Context, arg UpsertLinkedAccountIdentityRelationshipsParams) (int64, error) {
+	result, err := q.db.Exec(ctx, upsertLinkedAccountIdentityRelationships,
+		arg.OwnerIdentityID,
+		arg.RelationshipType,
+		arg.Confidence,
+		arg.PrincipalIdentityID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}

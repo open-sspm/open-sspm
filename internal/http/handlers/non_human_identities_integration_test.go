@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"testing"
 	"time"
 
@@ -15,6 +16,7 @@ import (
 	"github.com/open-sspm/open-sspm/internal/connectors/configstore"
 	"github.com/open-sspm/open-sspm/internal/db/gen"
 	"github.com/open-sspm/open-sspm/internal/http/authn"
+	"github.com/open-sspm/open-sspm/internal/http/viewmodels"
 )
 
 type entraServicePrincipalFixture struct {
@@ -304,9 +306,9 @@ func TestHandleNonHumanIdentityRelationshipCreate(t *testing.T) {
 		refreshCommandSearchSourceReadModels(t, ctx, q, configstore.KindEntra, "tenant-1")
 
 		ref := "identity-" + fmt.Sprint(entra.serviceIdentityID)
-		postRelationship := func(t *testing.T, email string) {
+		postRelationship := func(t *testing.T, email, role string) *viewmodels.ToastViewData {
 			t.Helper()
-			form := url.Values{"identity_email": {email}, "relationship_type": {"owner"}}
+			form := url.Values{"identity_email": {email}, "relationship_type": {role}}
 			c, rec := newFormTestContext(http.MethodPost, "http://example.com/non-human-identities/"+ref+"/relationships", form)
 			(*c).SetPath("/non-human-identities/:ref/relationships")
 			(*c).SetPathValues(echo.PathValues{{Name: "ref", Value: ref}})
@@ -316,10 +318,14 @@ func TestHandleNonHumanIdentityRelationshipCreate(t *testing.T) {
 			if rec.Code != http.StatusSeeOther {
 				t.Fatalf("status = %d, want %d; body=%s", rec.Code, http.StatusSeeOther, rec.Body.String())
 			}
+			for _, cookie := range rec.Result().Cookies() {
+				c.Request().AddCookie(cookie)
+			}
+			return popFlashToast(c)
 		}
 
 		t.Run("rejects ambiguous email", func(t *testing.T) {
-			postRelationship(t, "ambiguous@example.com")
+			postRelationship(t, "ambiguous@example.com", "owner")
 			relationships, err := q.ListIdentityScopedAccountRelationships(ctx, gen.ListIdentityScopedAccountRelationshipsParams{
 				IdentityID:     entra.serviceIdentityID,
 				LifecycleState: "active",
@@ -333,7 +339,7 @@ func TestHandleNonHumanIdentityRelationshipCreate(t *testing.T) {
 		})
 
 		t.Run("stores account-scoped relationship and refreshes owner coverage", func(t *testing.T) {
-			postRelationship(t, "owner@example.com")
+			postRelationship(t, "owner@example.com", "owner")
 			relationships, err := q.ListIdentityScopedAccountRelationships(ctx, gen.ListIdentityScopedAccountRelationshipsParams{
 				IdentityID:     entra.serviceIdentityID,
 				LifecycleState: "active",
@@ -375,6 +381,67 @@ func TestHandleNonHumanIdentityRelationshipCreate(t *testing.T) {
 			}
 			if coverage.PrincipalCount != 1 || coverage.WithOwnerCount != 1 {
 				t.Fatalf("coverage = %+v, want 1/1", coverage)
+			}
+		})
+
+		t.Run("saves only linked observed active accounts and updates in place", func(t *testing.T) {
+			addAccount := func(externalID string, identityID int64) int64 {
+				t.Helper()
+				id := insertCommandSearchAccount(t, ctx, pool, entra.runID, commandSearchAccountSeed{
+					SourceKind: " \tlegacy\t ", SourceName: "\t\u00a0", ExternalID: externalID,
+					Status: "active", AccountKind: "service", EntityCategory: "service_principal", RawJSON: "{}",
+				})
+				if identityID != 0 {
+					insertCommandSearchIdentityAccountLink(t, ctx, pool, identityID, id)
+				}
+				return id
+			}
+			second := addAccount("second", entra.serviceIdentityID)
+			addAccount("expired", entra.serviceIdentityID)
+			addAccount("unobserved", entra.serviceIdentityID)
+			addAccount("unlinked", 0)
+			addAccount("other", ownerID)
+			if _, err := pool.Exec(ctx, `
+				UPDATE accounts SET expired_at = now() WHERE external_id = 'expired';
+				UPDATE accounts SET last_observed_run_id = NULL WHERE external_id = 'unobserved';
+			`); err != nil {
+				t.Fatal(err)
+			}
+
+			save := func(wantName pgtype.Text) {
+				t.Helper()
+				toast := postRelationship(t, "owner@example.com", "approver")
+				if toast == nil || toast.Category != "success" {
+					t.Fatalf("toast = %+v", toast)
+				}
+				var ids []int64
+				err := pool.QueryRow(ctx, `
+					SELECT array_agg(account_id ORDER BY account_id)
+					FROM account_identity_relationships WHERE relationship_type = 'approver'
+				`).Scan(&ids)
+				if err != nil || !slices.Equal(ids, []int64{entra.serviceAccountID, second}) {
+					t.Fatalf("approver account IDs = %v, err = %v", ids, err)
+				}
+				rows, err := q.ListAccountIdentityRelationships(ctx, gen.ListAccountIdentityRelationshipsParams{AccountID: second, LifecycleState: "active"})
+				if err != nil || len(rows) != 1 || rows[0].IdentityID != ownerID || rows[0].Confidence != 60 ||
+					rows[0].SourceKind != (pgtype.Text{String: "\tlegacy\t", Valid: true}) || rows[0].SourceName != wantName {
+					t.Fatalf("second account relationships = %+v, err = %v", rows, err)
+				}
+			}
+			save(pgtype.Text{})
+			if _, err := pool.Exec(ctx, `UPDATE account_identity_relationships SET source_name = 'prior', confidence = 1 WHERE account_id = $1`, second); err != nil {
+				t.Fatal(err)
+			}
+			save(pgtype.Text{String: "prior", Valid: true})
+		})
+
+		t.Run("warns when no active source accounts remain", func(t *testing.T) {
+			if _, err := pool.Exec(ctx, "UPDATE accounts SET expired_at = now()"); err != nil {
+				t.Fatal(err)
+			}
+			toast := postRelationship(t, "owner@example.com", "custodian")
+			if toast == nil || toast.Category != "error" || toast.Title != "Relationship not saved" || toast.Description != "No active source accounts are linked to this non-human identity." {
+				t.Fatalf("toast = %+v", toast)
 			}
 		})
 	})

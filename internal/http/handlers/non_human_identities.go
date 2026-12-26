@@ -10,7 +10,6 @@ import (
 	"strings"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/labstack/echo/v5"
 	"github.com/open-sspm/open-sspm/internal/connectors/registry"
 	"github.com/open-sspm/open-sspm/internal/db/gen"
@@ -341,38 +340,21 @@ func (h *Handlers) HandleNonHumanIdentityRelationshipCreate(c *echo.Context) err
 		})
 	}
 
-	err = h.WithTx(ctx, func(qtx *gen.Queries) error {
-		accounts, err := qtx.ListLinkedAccountsForIdentity(ctx, principal.IdentityID)
-		if err != nil {
-			return err
-		}
-		if len(accounts) == 0 {
-			return pgx.ErrNoRows
-		}
-		for _, account := range accounts {
-			if _, err := qtx.UpsertAccountIdentityRelationship(ctx, gen.UpsertAccountIdentityRelationshipParams{
-				AccountID:        account.ID,
-				IdentityID:       ownerIdentity.ID,
-				RelationshipType: relationshipType,
-				SourceKind:       pgtype.Text{String: account.SourceKind, Valid: strings.TrimSpace(account.SourceKind) != ""},
-				SourceName:       pgtype.Text{String: account.SourceName, Valid: strings.TrimSpace(account.SourceName) != ""},
-				Confidence:       identityResolutionRelationshipConfidence(relationshipType),
-				LifecycleState:   "active",
-			}); err != nil {
-				return err
-			}
-		}
-		return nil
+	affected, err := h.Q.UpsertLinkedAccountIdentityRelationships(ctx, gen.UpsertLinkedAccountIdentityRelationshipsParams{
+		PrincipalIdentityID: principal.IdentityID,
+		OwnerIdentityID:     ownerIdentity.ID,
+		RelationshipType:    relationshipType,
+		Confidence:          identityResolutionRelationshipConfidence(relationshipType),
 	})
 	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return redirectWithFlash(c, redirectPath, viewmodels.ToastViewData{
-				Category:    "error",
-				Title:       "Relationship not saved",
-				Description: "No active source accounts are linked to this non-human identity.",
-			})
-		}
 		return h.RenderError(c, err)
+	}
+	if affected == 0 {
+		return redirectWithFlash(c, redirectPath, viewmodels.ToastViewData{
+			Category:    "error",
+			Title:       "Relationship not saved",
+			Description: "No active source accounts are linked to this non-human identity.",
+		})
 	}
 
 	return redirectWithFlash(c, redirectPath, viewmodels.ToastViewData{
