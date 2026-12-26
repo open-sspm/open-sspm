@@ -225,30 +225,25 @@ func (h *Handlers) renderOktaApp(c *echo.Context, showAssignments bool) error {
 	queryState := querystate.ParseBasicListQuery(basePath, c.Request().URL.Query(), querystate.BasicListOptions{
 		NormalizeState: normalizeActiveInactiveState,
 	})
-	page := queryState.Page
 
-	totalCount, err := h.Q.CountOktaAppAssignedAccountsFromEntitlementsByQuery(ctx, gen.CountOktaAppAssignedAccountsFromEntitlementsByQueryParams{
+	assignments, err := h.Q.ListOktaAppAssignedAccountsFromEntitlementsPageByQuery(ctx, gen.ListOktaAppAssignedAccountsFromEntitlementsPageByQueryParams{
 		SourceName:    app.SourceName,
 		AppExternalID: app.ExternalID,
 		State:         queryState.State,
 		Query:         queryState.Q,
+		RequestedPage: int64(queryState.Page),
+		PageLimit:     perPage,
 	})
 	if err != nil {
 		return h.RenderError(c, err)
 	}
 
-	pagination := newPaginatedListState(totalCount, page, perPage)
-	assignments, err := listPageIfMatches(ctx, totalCount, h.Q.ListOktaAppAssignedAccountsFromEntitlementsPageByQuery, gen.ListOktaAppAssignedAccountsFromEntitlementsPageByQueryParams{
-		SourceName:    app.SourceName,
-		AppExternalID: app.ExternalID,
-		State:         queryState.State,
-		Query:         queryState.Q,
-		PageOffset:    int32(pagination.Offset()),
-		PageLimit:     int32(perPage),
-	})
-	if err != nil {
-		return h.RenderError(c, err)
+	// SQL clamps to the last page, so an empty page means no matches.
+	var totalCount int64
+	if len(assignments) > 0 {
+		totalCount = assignments[0].TotalCount
 	}
+	pagination := newPaginatedListState(totalCount, queryState.Page, perPage)
 
 	groupAssignedIDs := make([]int64, 0, len(assignments))
 	for _, row := range assignments {

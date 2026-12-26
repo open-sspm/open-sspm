@@ -2,8 +2,11 @@ package handlers
 
 import (
 	"context"
+	"fmt"
+	"math"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -165,6 +168,63 @@ func TestHandleOktaAppShowGrantingGroupLookups(t *testing.T) {
 				}
 				assertContains(t, rec.Body.String(), tc.wantText)
 			})
+		}
+	})
+}
+
+func TestHandleOktaAppAssignmentsClampsFilteredPages(t *testing.T) {
+	withCommandSearchTestDatabase(t, func(ctx context.Context, pool *pgxpool.Pool, q *gen.Queries, h *Handlers) {
+		const source = "example.okta.com"
+		upsertCommandSearchConnectorConfig(t, ctx, pool, configstore.KindOkta, true, configstore.OktaConfig{Domain: source})
+		runID := insertCommandSearchSyncRun(t, ctx, pool, configstore.KindOkta, source)
+		insertCommandSearchOktaApp(t, ctx, q, runID, "payroll", "Payroll", "payroll", "active")
+		for _, limit := range []int32{0, 1} {
+			rows, err := q.ListOktaAppAssignedAccountsFromEntitlementsPageByQuery(ctx, gen.ListOktaAppAssignedAccountsFromEntitlementsPageByQueryParams{
+				SourceName: source, AppExternalID: "payroll", RequestedPage: 1, PageLimit: limit,
+			})
+			if err != nil || len(rows) != 0 {
+				t.Errorf("empty app with limit %d returned %d rows, err = %v", limit, len(rows), err)
+			}
+		}
+		assign := func(name, status, category string) int64 {
+			t.Helper()
+			id := insertCommandSearchAccount(t, ctx, pool, runID, commandSearchAccountSeed{
+				SourceKind: configstore.KindOkta, SourceName: source, ExternalID: name, DisplayName: name,
+				Status: status, AccountKind: "human", EntityCategory: category, RawJSON: "{}",
+			})
+			insertDashboardEntitlement(t, ctx, pool, runID, id, "application_assignment", "payroll", "GROUP", "{}")
+			return id
+		}
+		for i := 1; i <= 40; i++ {
+			assign(fmt.Sprintf("Staff %02d", i), "ACTIVE", "user")
+		}
+		last := assign("Staff 41", "ACTIVE", "unknown")
+		insertDashboardEntitlement(t, ctx, pool, runID, last, "application_assignment", "payroll", " user ", `{"profile":{"appUserName":"winner"}}`)
+		insertDashboardEntitlement(t, ctx, pool, runID, last, "application_assignment", "payroll", "USER", `{"profile":{"appUserName":"later"}}`)
+		assign("Staff 42", "active", "user")
+		assign(" GrOuP:Staff", "ACTIVE", "unknown")
+		assign("Other", "ACTIVE", "user")
+
+		for _, tc := range []struct {
+			page         int
+			want, absent string
+		}{
+			{2, "Showing 21–40 of 41", "Staff 41"},
+			{math.MaxInt, "Showing 41–41 of 41", "Staff 40"},
+		} {
+			c, rec := newTestContext(http.MethodGet, "http://example.com/assigned-apps/"+source+"/payroll/assignments?state=active&q=staff&page="+strconv.Itoa(tc.page))
+			c.SetPath("/assigned-apps/:sourceName/:externalID/assignments")
+			c.SetPathValues(echo.PathValues{{Name: "sourceName", Value: source}, {Name: "externalID", Value: "payroll"}})
+			if err := h.HandleOktaAppAssignments(c); err != nil || rec.Code != http.StatusOK {
+				t.Fatalf("page %d: status %d, err %v", tc.page, rec.Code, err)
+			}
+			body := rec.Body.String()
+			assertContains(t, body, tc.want)
+			assertNotContains(t, body, tc.absent)
+			if tc.page == math.MaxInt {
+				assertContains(t, body, "appUserName: winner")
+				assertNotContains(t, body, "appUserName: later")
+			}
 		}
 	})
 }
